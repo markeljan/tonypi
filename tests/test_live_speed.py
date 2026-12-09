@@ -34,7 +34,7 @@ def test_brain_speed_settings_apply_on_start_and_resume(monkeypatch, resume):
     assert asyncio.run(brain.setup_thread()) == "brain"
     method, params = calls[0]
     assert method == ("thread/resume" if resume else "thread/start")
-    assert params["model"] == live.MODEL == "gpt-6.1-terra"
+    assert params["model"] == live.MODEL == "gpt-6.2-sol"
     assert params["serviceTier"] == live.SERVICE_TIER
     assert params["config"]["model_reasoning_effort"] == "low"
     assert params["developerInstructions"].endswith("## Memory snapshot\nMEM")

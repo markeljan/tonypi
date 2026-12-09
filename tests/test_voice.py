@@ -273,7 +273,7 @@ def test_goal_worker_keeps_going_then_reports_without_token_cap(mk, fork):
     brain = mk()
 
     async def go():
-        r = await brain._start_task({"title": "Walk 1 m", "brief": "walk", "uses_body": True, "tier": "sol",
+        r = await brain._start_task({"title": "Walk 1 m", "brief": "walk", "uses_body": True, "tier": "astra",
                                      "goal": "1 m straight, 3/3 without falling", "goal_id": "g3",
                                      "full_context": fork})
         task_id = r.split()[1].rstrip(";")
@@ -282,7 +282,7 @@ def test_goal_worker_keeps_going_then_reports_without_token_cap(mk, fork):
         assert start["ephemeral"] is False
         if not fork:
             assert start["serviceName"] == "tonypi-task"
-        assert start["model"] == live.MODELS["sol"]
+        assert start["model"] == live.MODELS["astra"]
         assert goal[0] == "thread/goal/set" and "3/3" in goal[1]["objective"]
         assert "tokenBudget" not in goal[1]
         assert "outputSchema" not in turn and "MEMORY-SNAPSHOT" in turn["additionalContext"]["memory"]["value"]

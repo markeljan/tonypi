@@ -132,13 +132,13 @@ voice sleeps; if GPT-Live keeps failing, the local ears take requests to the bra
 ## Live mode (default, 2026-10-30): GPT-Live-1 + Tony's own Codex brain, full access
 Architecture, data files and runbook: **docs/BRAIN.md** (docs/LIVE_MODE_SPEC.md is the older spec; BRAIN.md wins).
 `src/tonypi/voice/live.py`: GPT-Live is the voice (prompt `prompts/live_voice.md`: delegate every request); with
-`clientManagedHandoffs:false` its Codex app-server thread L (gpt-6.1-terra, effort low, fast tier,
+`clientManagedHandoffs:false` its Codex app-server thread L (gpt-6.2-sol, effort low, fast tier,
 `danger-full-access`, approval never, CODEX_HOME `~/.config/tonypi/codex-live`, config =
 provision/files/codex-live.config.toml, keep both identical) is the brain: shell, file edits incl. its own code, live
 web search, images, subagents (`.codex/agents/`), skills (`.agents/skills/`), the robot MCP and the phone MCP. L reads
 root `AGENTS.md` + `prompts/codex_developer.md` + a memory snapshot; it is persistent (`~/.local/share/tonypi/live/
 state.json`), compacts at 80k tokens and rotates after 20 h. Codex speaks its `[FINAL]` messages (bemTags). Tools
-`tony_*`: speak now, background tasks (persistent worker threads, tier terra/sol, optional Codex goal; result spoken
+`tony_*`: speak now, background tasks (persistent worker threads, tier sol/astra, optional Codex goal; result spoken
 once), steer/cancel tasks, restart its own voice. The voice service merges utterance fragments and bridges requests
 GPT-Live or Codex missed.
 - **Autonomy** (`src/tonypi/voice/autonomy.py`): off unless told to wander (owner, 2026-10-30: no tokens while he
