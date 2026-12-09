@@ -305,3 +305,27 @@ def test_tonyd_body_respects_the_shared_robot_lock(tmp_path):
             TonydBody(client=FakeTonyd(), allow_motion=True, lock_path=str(lock))
     finally:
         os.close(fd)
+
+
+def test_claude_deliberator_uses_opus_with_structured_goals():
+    from types import SimpleNamespace
+
+    from tonypi.cortex.prefrontal import CLAUDE_DEFAULT_MODEL, claude_deliberator
+
+    sent = {}
+
+    class Messages:
+        def create(self, **kw):
+            sent.update(kw)
+            text = ('{"thought": "the toy is the ball", "goals": [{"kind": "approach", "target": "red_ball", '
+                    '"args": {"deg": null, "then": "wave", "seconds": null, "text": null}}]}')
+            return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=text)])
+
+    client = SimpleNamespace(beta=SimpleNamespace(messages=Messages()))
+    plan = claude_deliberator(client=client)({"request": "bring me your toy"})
+    assert sent["model"] == CLAUDE_DEFAULT_MODEL == "claude-opus-5-5"
+    assert sent["output_config"]["format"]["type"] == "json_schema" and sent["fallbacks"] == "default"
+    assert plan["goals"] == [{"kind": "approach", "target": "red_ball", "args": {"then": "wave"}}]
+
+    Messages.create = lambda self, **kw: SimpleNamespace(stop_reason="refusal", content=[])
+    assert claude_deliberator(client=client)({"request": "x"})["goals"] == []

@@ -327,6 +327,70 @@ class Prefrontal:
             self.finish(g, False, "too many attempts")
 
 
+SYSTEM2_PROMPT = (
+    "You are the prefrontal cortex of Tony, a 35 cm humanoid robot. Fast habits already handle simple requests; you "
+    "are consulted only for requests they could not parse or when a goal has stalled (an impasse). You get the "
+    "situation as JSON: pose, the object map, drives, current goals, what recently reached awareness, and the "
+    "available library skills. Reply with one short thought and at most 3 goals. Goal kinds: "
+    + ", ".join(GOAL_KINDS) + ". Targets are object names from the map (snake_case). args may carry deg (turn, + = "
+    "left), then (a gesture after approach), seconds (explore) or text (say); use null for the others. Tony can only "
+    "run library skills: never describe joint movements. If the request is unsafe or impossible, return no goals and "
+    "say why in the thought.")
+
+SYSTEM2_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "thought": {"type": "string"},
+        "goals": {"type": "array", "items": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": list(GOAL_KINDS)},
+                "target": {"type": "string"},
+                "args": {"type": "object", "properties": {
+                    "deg": {"type": ["number", "null"]}, "then": {"type": ["string", "null"]},
+                    "seconds": {"type": ["number", "null"]}, "text": {"type": ["string", "null"]}},
+                    "required": ["deg", "then", "seconds", "text"], "additionalProperties": False}},
+            "required": ["kind", "target", "args"], "additionalProperties": False}}},
+    "required": ["thought", "goals"],
+    "additionalProperties": False,
+}
+
+# Owner's model policy (2026-12-09): the flagship for most work, the most capable model only when needed.
+CLAUDE_DEFAULT_MODEL = "claude-opus-5-5"
+CLAUDE_ESCALATION_MODEL = "claude-fable-5-2"
+
+
+def claude_deliberator(model: str = CLAUDE_DEFAULT_MODEL, effort: str = "medium", client=None) -> Deliberator:
+    """System 2 on Claude (default Opus 5.5; pass CLAUDE_ESCALATION_MODEL for Fable 5.2). Structured output keeps
+    the reply in the goal vocabulary; server-side fallbacks answer a policy refusal with another model."""
+    if client is None:
+        import anthropic
+
+        client = anthropic.Anthropic()
+
+    def deliberate(situation: dict) -> dict:
+        response = client.beta.messages.create(
+            model=model,
+            max_tokens=16000,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            system=SYSTEM2_PROMPT,
+            output_config={"effort": effort, "format": {"type": "json_schema", "schema": SYSTEM2_SCHEMA}},
+            messages=[{"role": "user", "content": json.dumps(situation, default=str)}],
+        )
+        if response.stop_reason == "refusal":
+            return {"thought": "I won't plan that.", "goals": []}
+        text = next((b.text for b in response.content if b.type == "text"), "")
+        plan = json.loads(text) if text else {"thought": "", "goals": []}
+        for g in plan.get("goals") or []:  # drop the nulls the strict schema needs
+            g["args"] = {k: v for k, v in (g.get("args") or {}).items() if v is not None}
+            if not g.get("target"):
+                g.pop("target", None)
+        return plan
+
+    return deliberate
+
+
 def gemini_deliberator(model: str | None = None) -> Deliberator:
     """System 2 on Gemini (the repo's brain model). Returns goals in the cortex vocabulary only."""
     from tonypi.agent.gemini_brain import GeminiBrain

@@ -31,7 +31,7 @@ behaviour.
 | Cerebellum | `cerebellum.py` | Per library skill forward model (yaw/step, tilt, fall risk, duration, stride), delta-rule learning from prediction error, turn/step planning with the learned models. Seeded from `jobs.jsonl`. | Forward models, climbing-fibre error |
 | Basal ganglia | `basal_ganglia.py` | Go (value, urgency, Q) vs NoGo (predicted fall risk, recent failure, vetoes). A softmax picks among proposals over threshold. Reward prediction error updates Q. | Disinhibition, dopamine RPE |
 | Hippocampus | `hippocampus.py` | Path integration (IMU heading + predicted displacement), place map of objects, episodic log, replay of surprising episodes | Grid/place cells, sharp-wave replay |
-| Prefrontal | `prefrontal.py` | Goals (find, approach, face, turn, gesture, explore, rest, say) and System 1 policies. An optional System 2 `Deliberator` (Gemini via `gemini_deliberator`) is called only for unparsed requests or impasses. | Executive control, dual process |
+| Prefrontal | `prefrontal.py` | Goals (find, approach, face, turn, gesture, explore, rest, say) and System 1 policies. An optional System 2 `Deliberator` is called only for unparsed requests or impasses: Claude Opus 5.5 by default (`claude_deliberator`), Claude Fable 5.2 with `--deliberate fable` for hard cases, or Gemini (`gemini_deliberator`). Its replies use structured output, so they stay in the goal vocabulary. | Executive control, dual process |
 | Workspace | `workspace.py` | Up to `slots` contents ignite each cycle. Salience is base × (1 + surprise) × drive gain, with habituation. | Global Workspace Theory |
 | Precision | `brain.py` | REBUS dial. An impasse relaxes precision: hotter selection, lower ignition, faster learning, weaker lateral priors, less fear of falling. Precision consolidates again after a few cycles. | REBUS / entropic brain |
 
@@ -55,6 +55,8 @@ uv run tonypi-cortex experiment --seeds 30 --out runs/cortex   # presets × scen
 # on the robot (stop the voice brain from moving him first; the shared lock is checked):
 uv run tonypi-cortex run "find the red ball" --vision                       # observe-only
 uv run tonypi-cortex run "go to the red ball" --vision --allow-motion       # moves with everyday skills
+# System 2 needs Anthropic credentials on the Pi (`ant auth login` or ANTHROPIC_API_KEY); without them it stays silent
+# and System 1 carries on. Calls happen only on impasses, so no token budget is set.
 ```
 
 On the robot, logs go to `~/.local/share/tonypi/cortex/` (`stream.jsonl`, `episodes.jsonl`, `cerebellum.json`).

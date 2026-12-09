@@ -4,7 +4,7 @@
   tonypi-cortex experiment --presets all --scenarios all --seeds 20 --out runs/cortex-2026-12-09
   tonypi-cortex presets
   tonypi-cortex run "find the red ball" --vision            # real robot, observe-only (head and camera only)
-  tonypi-cortex run "go to the red ball" --vision --allow-motion --deliberate gemini
+  tonypi-cortex run "go to the red ball" --vision --allow-motion --deliberate fable
 
 On the robot, motion needs --allow-motion and the shared robot lock; every body call is tonyd's everyday
 ``execute`` (curated catalog, reflexes, stop latch). The cerebellum's forward models persist in
@@ -71,7 +71,10 @@ def _run(a) -> int:
     vision = lab_color_vision() if a.vision else None
     body = TonydBody(allow_motion=a.allow_motion, vision=vision)
     deliberator = None
-    if a.deliberate == "gemini":
+    if a.deliberate in ("claude", "fable"):
+        from tonypi.cortex.prefrontal import CLAUDE_DEFAULT_MODEL, CLAUDE_ESCALATION_MODEL, claude_deliberator
+        deliberator = claude_deliberator(CLAUDE_ESCALATION_MODEL if a.deliberate == "fable" else CLAUDE_DEFAULT_MODEL)
+    elif a.deliberate == "gemini":
         from tonypi.cortex.prefrontal import gemini_deliberator
         deliberator = gemini_deliberator()
     log_dir = Path(a.log_dir or USER_DIR / "cortex")
@@ -129,7 +132,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--allow-motion", action="store_true")
     r.add_argument("--no-auto-get-up", dest="auto_get_up", action="store_false")
     r.add_argument("--vision", action="store_true", help="LAB colour blobs from data/lab_colors.yaml (needs opencv)")
-    r.add_argument("--deliberate", choices=["none", "gemini"], default="none")
+    r.add_argument("--deliberate", choices=["claude", "fable", "gemini", "none"], default="claude",
+                   help="System 2 on impasses: claude = Opus 5.5 (default), fable = Fable 5.2 for hard cases")
     r.add_argument("--log-dir")
     r.set_defaults(fn=_run)
 
