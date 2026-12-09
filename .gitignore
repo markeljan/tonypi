@@ -15,3 +15,8 @@ evidence/
 /factory-motions/
 **/*.d6a
 /data/learned_own/
+
+# secrets (API keys): never committed; the services read /home/pi/tonypi/.env
+.env
+.env.*
+!.env.example

@@ -12,6 +12,8 @@ RuntimeDirectoryPreserve=yes
 Environment=PYTHONUNBUFFERED=1 TONYPI_VOICE_MODE=live TONYPI_BRAIN_PROVIDER=auto TONYPI_VISION_PROVIDER=auto
 # Optional Gemini config: set GEMINI_API_KEY and TONYPI_VOICE_MODE=gemini-live in /etc/tonypi/gemini.env
 # to activate Gemini 3.8 Live voice + Gemini 4 Hydrogen brain + Gemini Robotics ER 2 vision (falls back offline)
+# API keys (gitignored, chmod 600; see .env.example)
+EnvironmentFile=-/home/pi/tonypi/.env
 EnvironmentFile=-/etc/tonypi/gemini.env
 # optional overrides for debugging (values in this file win over Environment= and /etc/tonypi/gemini.env)
 EnvironmentFile=-/run/tonypi/voice.env

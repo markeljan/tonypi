@@ -15,6 +15,8 @@ Environment=PYTHONUNBUFFERED=1 TONYPI_BRAIN_PROVIDER=auto TONYPI_VISION_PROVIDER
 # Optional Gemini credentials: when GEMINI_API_KEY is set, uses Gemini 4 Hydrogen brain +
 # Gemini Robotics ER 2 vision automatically; falls back cleanly to local LFM3 / Piper offline
 EnvironmentFile=-/etc/tonypi/gemini.env
+# API keys (gitignored, chmod 600; see .env.example)
+EnvironmentFile=-/home/pi/tonypi/.env
 ExecStart=/home/pi/tonypi/.venv/bin/tonypi-agent
 Restart=on-failure
 # voice front end: keep it over dev jobs and the LLM
