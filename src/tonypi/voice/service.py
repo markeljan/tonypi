@@ -44,7 +44,8 @@ from tonypi.voice import SOCK
 
 log = logging.getLogger("tonypi.voice")
 
-ALSA_DEV = os.environ.get("TONYPI_ALSA", "plughw:0,0")
+# the USB "PnP Audio Device" by name: plugged in after boot it is card 2 (card 0 = HDMI), 2026-12-09
+ALSA_DEV = os.environ.get("TONYPI_ALSA", "plughw:CARD=Device,DEV=0")
 MIC_RATE, OUT_RATE = 16000, 48000
 MIC_CHUNK = 320  # 20 ms at 16 kHz
 OUT_CHUNK = 960  # 20 ms at 48 kHz

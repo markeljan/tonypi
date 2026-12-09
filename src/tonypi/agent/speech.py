@@ -26,7 +26,7 @@ MODELS = Path("/home/pi/models")
 VOICE = MODELS / "en_US-lessac-medium.onnx"
 KWS_DIR = MODELS / "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 ASR_DIR = MODELS / "sherpa-onnx-streaming-zipformer-en-2023-06-26"
-ALSA_DEV = "plughw:0,0"  # USB "PnP Audio Device": speaker + mic
+ALSA_DEV = os.environ.get("TONYPI_ALSA", "plughw:CARD=Device,DEV=0")  # USB "PnP Audio Device" by name (any card number)
 RATE = 16000
 WAKE_PHRASES = ["HEY TONY", "HI TONY", "HEY TONI", "OK TONY", "A TONY"]
 PREROLL_S = 2.5  # the spotter fires ~0.3-1 s after "Tony", so the transcriber gets the recent audio too
