@@ -25,7 +25,7 @@
 - **Voices** [V, from listVoices]: cove, juniper, maple, spruce, ember, vale, breeze, arbor, sol, aube … viola. `marin` is not available. A wrong voice reportedly gives a 403 [U].
 - **No VAD or turn-detection settings.** The model is full duplex and manages turns itself.
 - **Audio is Opus over WebRTC**, and aiortc decodes it at 48 kHz [V].
-  - Mic: `arecord` on plughw:0,0 at 16 kHz s16 mono, into an aiortc track. aiortc's Opus encoder should resample to 48 kHz itself [U].
+  - Mic: `arecord` on plughw:CARD=Device,DEV=0 at 16 kHz s16 mono, into an aiortc track. aiortc's Opus encoder should resample to 48 kHz itself [U].
   - Speaker: resample the 48 kHz frames to mono and pipe them to `aplay`.
   - aiortc 1.15.0 worked in a scratch venv. It still has to be added to the tonypi venv.
 - **One process owns the USB card in both directions.** There is no echo cancellation, so the model may hear Tony's own speech [U, test this]. Session `expires_at` was about 2 h after start.
@@ -108,9 +108,9 @@ async def main(route_to_harness):
     cx.stdin.write(b'{"method":"initialized"}\n')
     tid = (await rpc("thread/start"))["thread"]["id"]       # result shape [U]
 
-    mic = await asyncio.create_subprocess_exec("arecord", "-D", "plughw:0,0", "-f", "S16_LE",
+    mic = await asyncio.create_subprocess_exec("arecord", "-D", "plughw:CARD=Device,DEV=0", "-f", "S16_LE",
         "-r", "16000", "-c", "1", "-t", "raw", stdout=P)
-    spk = await asyncio.create_subprocess_exec("aplay", "-D", "plughw:0,0", "-f", "S16_LE",
+    spk = await asyncio.create_subprocess_exec("aplay", "-D", "plughw:CARD=Device,DEV=0", "-f", "S16_LE",
         "-r", "48000", "-c", "1", "-t", "raw", stdin=P)
     pc = RTCPeerConnection(); pc.addTrack(Mic(mic)); dc = pc.createDataChannel("oai-events")
     rs = av.AudioResampler(format="s16", layout="mono", rate=48000)
