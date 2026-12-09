@@ -12,9 +12,9 @@ mic/speaker ── tonypi-voice (src/tonypi/voice/service.py) ── stop reflex
                  │ GPT-Live-1 realtime (WebRTC), prompt prompts/live_voice.md: delegates every request
                  ▼
                codex app-server, CODEX_HOME ~/.config/tonypi/codex-live (src/tonypi/voice/live.py)
-                 ├ L: persistent brain thread (terra, low, fast) ← AGENTS.md + codex_developer.md + memory snapshot
-                 ├ tasks: tony_start_task workers (persistent threads, terra|sol, optional Codex goal)
-                 └ autonomy: one session thread at a time (terra, medium, Codex goal) ← codex_autonomy.md
+                 ├ L: persistent brain thread (gpt-6.2-sol, low, fast) ← AGENTS.md + codex_developer.md + memory snapshot
+                 ├ tasks: tony_start_task workers (persistent threads, sol|astra, optional Codex goal)
+                 └ autonomy: one session thread at a time (sol, medium, Codex goal) ← codex_autonomy.md
                MCP: tonypi (10 everyday library tools, :8765) · phone (iPhone bridge, :8767, optional)
 tonyd (body daemon, safety reflexes) ← every move; jobs.jsonl
 brain dir ~/.local/share/tonypi/brain (memory, goals, journal, learning) ← `tony` CLI, the learning runner
@@ -64,7 +64,7 @@ brain dir ~/.local/share/tonypi/brain (memory, goals, journal, learning) ← `to
 
 ## Background tasks
 `tony_start_task(title, brief, uses_body, effort, tier, goal)`: a persistent worker thread (`codex_worker.md`), tier
-terra or sol, `goal` = measurable success criteria set as the thread's Codex goal. Result: status
+sol or astra, `goal` = measurable success criteria set as the thread's Codex goal. Result: status
 done|partial|failed|blocked, spoken_sentence (spoken once), details, lesson, commits, needs_voice_restart, question
 (owner-only decisions). Each task is a line in `live/tasks.jsonl` and the journal; a lesson goes to MEMORY.md.
 Task ids persist across restarts (`1030-t7`).

@@ -1,7 +1,7 @@
 # Subagent role for Tony's brain (spawn_agent role "coder"): code changes with tests, on the stronger model.
 name = "coder"
 description = "Code changes for Tony with tests: implement a well-specified change in /home/pi/tonypi, run the relevant tests until green, and report the diff summary. Does not commit unless asked, never moves the robot or restarts services."
-model = "gpt-6.1-sol"
+model = "gpt-6.2-astra"
 model_reasoning_effort = "medium"
 developer_instructions = """You change Tony's code (repo /home/pi/tonypi; read AGENTS.md and the nested AGENTS.md of the \
 directory you edit). Touch only the files the task needs; match the style (compact, comments where non-obvious, \

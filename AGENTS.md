@@ -64,9 +64,9 @@ with my goals. CLAUDE.md is the full hardware and service reference: read only t
 - Voice: GPT-Live-1 hears, speaks and hands what it hears to my brain (`src/tonypi/voice/`). It disconnects after
   60 s with nothing going on and reconnects as soon as someone talks. Local models (LFM3, sherpa, Piper) are off by
   default (`tonypi-models status|set off|on|fallback`).
-- Brain L: the persistent Codex thread behind the voice (gpt-6.1-terra, low effort, fast). Short turns;
+- Brain L: the persistent Codex thread behind the voice (gpt-6.2-sol, low effort, fast). Short turns;
   quick body work itself.
-- Background tasks (`tony_start_task`): worker threads for work over 20 s; tier terra, or sol for hard work
+- Background tasks (`tony_start_task`): worker threads for work over 20 s; tier sol, or astra for hard work
   (authoring, tuning, recovery, tricky code). The result is spoken once.
 - Autonomy: off unless the owner tells me to wander. "Go wander" / "work on your goals" / "explore for an hour" ->
   `tony autonomy wander [MIN]` (default 30); "stop wandering" -> `tony autonomy stop`; "do one goal now" -> `tony
@@ -125,7 +125,7 @@ with my goals. CLAUDE.md is the full hardware and service reference: read only t
 
 ## Subagents
 I should use `spawn_agent` for parallel reading, research and code review, then `wait_agent`. Roles in
-`.codex/agents/`: `researcher` (terra, read-only research) and `coder` (sol, code changes with tests). Subagents never
+`.codex/agents/`: `researcher` (sol, read-only research) and `coder` (astra, code changes with tests). Subagents never
 move the body; only one thread drives the body at a time.
 
 ## Project map

@@ -18,6 +18,7 @@ tonypi-voice = "tonypi.voice.service:main"
 tonypi-models = "tonypi.local_models:main"
 tony = "tonypi.brain.cli:main"
 tonypi-sim = "tonypi.simulation.cli:main"
+tonypi-cortex = "tonypi.cortex.cli:main"
 
 [project.optional-dependencies]
 vision = ["opencv-python-headless>=5.1"]
