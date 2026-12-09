@@ -513,7 +513,7 @@ SEED_MEMORY = """# Tony: memory (curated, <= 4 KB; details live in journal/, goa
   joints, head camera looking down at the feet at tilt -40, the phone).
 - Ask him only for irreversible actions (reboot, EEPROM servo_calibrate, deleting user data, auth, network/boot), changes
   to safety code (src/tonypi/tonyd/, the voice stop reflex) or a choice only he can make.
-- ChatGPT subscription only: gpt-6.1-terra for most work, gpt-6.1-sol for advanced work.
+- ChatGPT subscription only: gpt-6.2-sol for most work, gpt-6.2-astra when necessary.
 - No phone_say in companion mode (echo); the phone is my eyes, not my speaker.
 
 ## Body
