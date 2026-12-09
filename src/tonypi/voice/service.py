@@ -4,8 +4,11 @@ Owns the USB mic + speaker. Two modes:
 - gpt-live: GPT-Live-1 (`gpt-live-1-codex`) through `codex app-server` realtime v3 over WebRTC (aiortc), on the
   ChatGPT login (docs/GPT_LIVE.md). In live mode (TONYPI_VOICE_MODE=live, the default) GPT-Live's own Codex thread is
   Tony's brain, with background tasks and autonomy sessions (live.py, docs/BRAIN.md).
-- local: "hey Tony" wake word + streaming ASR (tonypi.agent.speech.Listener) and Piper TTS, while GPT-Live is down:
-  it handles only stop and "switch to local" (the offline LFM3 agent, tonypi-agent).
+- local ears (only when local models are allowed, tonypi.local_models: "fallback"): continuous sherpa-onnx speech
+  recognition and Piper TTS stand in while GPT-Live is down, and take requests to the brain.
+There is no wake word: the mic, camera and body sensors run all the time and the companion engine (tonypi.companion,
+docs/COMPANION.md) wakes the cloud voice when someone starts talking, judges whether speech is meant for Tony and
+handles stop as an intent (no keyword override).
 
 Socket /run/tonypi/voice.sock, JSON lines ({"op", "rid"?, ...} -> {"ok", "rid", ...}):
   {"op":"say","text":"..."}                          speak unprompted
@@ -13,7 +16,8 @@ Socket /run/tonypi/voice.sock, JSON lines ({"op", "rid"?, ...} -> {"ok", "rid", 
   {"op":"status"} / {"op":"tasks"} / {"op":"ping"}
   {"op":"inject","wav":"/path.wav"}                  tests: play a WAV into the mic as if the user said it
   {"op":"record","seconds":5,"path":"/path.wav"}     debugging: record the mic (as GPT-Live hears it) to a WAV
-"Stop" never depends on a model: the transcript reflex stops tonyd itself (with a latch in live mode).
+"Stop" never depends on a model: the engine stops tonyd itself (with a latch in live mode) when a stop is meant for
+Tony or anything moves.
 """
 
 from __future__ import annotations
@@ -24,7 +28,6 @@ import collections
 import fractions
 import itertools
 import queue
-import re
 import threading
 import json
 import logging
@@ -34,7 +37,9 @@ from pathlib import Path
 
 import numpy as np
 
-from tonypi import switch
+from tonypi import local_models, switch
+from tonypi.companion import CompanionEngine
+from tonypi.companion.attention import STOP_ANY, STOP_WORDS  # noqa: F401  (gemini_live and tests import them here)
 from tonypi.voice import SOCK
 
 log = logging.getLogger("tonypi.voice")
@@ -68,16 +73,13 @@ def _live_session_mode(mode: str | None = None) -> str:
 # GPT-Live doesn't hear (and transcribe, or act on) Tony's own voice. 1 = full duplex (barge-in while Tony talks).
 DUPLEX = os.environ.get("TONYPI_VOICE_DUPLEX", "0") == "1"
 APPEND_MAX = 450
-# "stop" never depends on a model: GPT-Live sometimes treats a bare "Stop." as "stop talking" and delegates nothing
-# Leading fillers and punctuation are allowed: a replayed "Hey, Tony. Stop." or "Whoa, stop!" must match too.
-STOP_WORDS = re.compile(r"^\W*(?:(?:hey|hi|ok|okay|oh|whoa|wait|no)\W+)*(?:tony\W+)?(stop|halt|freeze|stop it|stop moving)\b",
-                        re.I)
-STOP_ANY = re.compile(r"\b(stop|halt|freeze)\b", re.I)  # an utterance with one of these never lifts the stop latch
-# The GPT-Live session runs only while someone talks to Tony: "Tony" / "hey Tony" (local keyword spotter) starts it, and
-# it ends after this long with nothing going on (no user speech, no brain turn, no background task, Tony not talking).
-# Tony's brain (the Codex app-server, thread L, tasks, autonomy) keeps running either way. 0 = never sleep.
-VOICE_IDLE_S = float(os.environ.get("TONYPI_VOICE_IDLE_S", "30"))
-PREROLL_CHUNKS = 100  # 2 s of mic kept before the wake word fired: GPT-Live hears "hey Tony, wave" whole
+# Tony always listens (the companion engine hears every mic chunk); the cloud voice session is only connected while
+# there is something to hear: a speech onset that stands out from the background starts it (the 2 s before the onset
+# are replayed into it), and it disconnects after this long with nothing going on (no speech, no brain turn, no
+# background task, Tony not talking). The brain (the Codex app-server, thread L, tasks, autonomy) keeps running.
+# 0 = never disconnect.
+VOICE_IDLE_S = float(os.environ.get("TONYPI_VOICE_IDLE_S", "60"))
+PREROLL_CHUNKS = 100  # 2 s of mic kept before the speech onset: GPT-Live hears "Tony, wave" whole
 HOLD_MAX_CHUNKS = 1500  # 30 s: mic held while the session starts, then replayed into it
 # Replay catches up with the live mic: sent REPLAY_SPEED x real time, and silences over 0.2 s skipped. A 20 ms chunk is
 # silent below max(QUIET_RMS, QUIET_FACTOR x the held audio's noise floor (20th percentile RMS)): the mic runs at max
@@ -92,7 +94,10 @@ VOICE_START_TIMEOUT_S = 25.0  # a session start that takes longer fails (below t
 # Speech that never leads anywhere (a TV, people talking among themselves) keeps the session awake at most this long
 # after the last real exchange (a delegation, a brain turn, Tony speaking, a typed request).
 HEARD_AWAKE_S = float(os.environ.get("TONYPI_HEARD_AWAKE_S", "120"))
-WAKE_FAILS_LOCAL = 2  # consecutive failed session starts -> the local ears (wake word + ASR) take requests to the brain
+WAKE_FAILS_LOCAL = 2  # consecutive failed session starts -> the local ears take over (local models "fallback" only)
+BODY_POLL_S = 0.2  # tonyd state for the engine's sense of touch
+JOINTS_EVERY_S = float(os.environ.get("TONYPI_TOUCH_JOINTS_S", "1.0"))  # joint positions while idle (0 = never)
+SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
 
 # GPT-Live's fallback prompt (live.py loads prompts/live_voice.md). Keep the delegation wording: it delegated reliably
 # in live tests (2026-10-29). Two rewrites that asked GPT-Live to judge whether speech was meant for Tony made it
@@ -281,7 +286,7 @@ class Audio:
     def add_local(self, pcm48: np.ndarray) -> None:
         self.local = np.concatenate([self.local, pcm48])
         self.spoken_s["piper"] += len(pcm48) / OUT_RATE
-        # the same measured echo tail as GPT-Live's voice: else the spotter hears the end of Tony's own sentence
+        # the same measured echo tail as GPT-Live's voice: else the engine hears the end of Tony's own sentence
         self.mute_mic_until = max(self.mute_mic_until, time.monotonic()) + len(pcm48) / OUT_RATE + ECHO_TAIL_S
 
     @property
@@ -320,7 +325,7 @@ class Audio:
             if play_failed or self.play.returncode is not None or self.play.stdin.is_closing():
                 # the speaker went away (USB hiccup, 2026-10-30: Tony was mute for an hour): reopen it. What was
                 # queued is dropped: speech that couldn't play when it was current mustn't play minutes later (and
-                # speaking_local would keep the spotter deaf meanwhile).
+                # speaking_local would keep the engine deaf meanwhile).
                 log.warning("speaker stopped (aplay exit %s); reopening in 1 s", self.play.returncode)
                 self.local = np.zeros(0, np.int16)
                 self.remote = np.zeros(0, np.int16)
@@ -713,43 +718,6 @@ class Live:
             self.proc.terminate()
 
 
-class WakeSpotter:
-    """The keyword spotter (sherpa-onnx, the same model as the local agent) that runs while the voice sleeps:
-    "Tony" / "hey Tony" starts a GPT-Live session, "stop" / "freeze" / "halt" also stops the body at once."""
-
-    WAKE = ["HEY TONY", "HI TONY", "OK TONY", "A TONY", "TONY"]
-    STOP = ["STOP", "FREEZE", "HALT"]
-
-    def __init__(self) -> None:
-        import sherpa_onnx
-
-        from tonypi.agent.speech import KWS_DIR, _keywords_file
-
-        phrases = self.WAKE + self.STOP
-        self.kws = sherpa_onnx.KeywordSpotter(
-            tokens=str(KWS_DIR / "tokens.txt"),
-            encoder=str(KWS_DIR / "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"),
-            decoder=str(KWS_DIR / "decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"),
-            joiner=str(KWS_DIR / "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"),
-            keywords_file=_keywords_file(KWS_DIR / "bpe.model", phrases), num_threads=1,
-            keywords_score=float(os.environ.get("TONYPI_WAKE_SCORE", "2.5")),
-            keywords_threshold=float(os.environ.get("TONYPI_WAKE_THRESHOLD", "0.15")))
-        self.stream = self.kws.create_stream()
-
-    def feed(self, samples: np.ndarray) -> str | None:
-        """16 kHz float samples in; the keyword heard ("HEY_TONY", "STOP", ...) or None."""
-        self.stream.accept_waveform(MIC_RATE, samples)
-        while self.kws.is_ready(self.stream):
-            self.kws.decode_stream(self.stream)
-            if word := self.kws.get_result(self.stream):
-                self.kws.reset_stream(self.stream)
-                return word
-        return None
-
-    def reset(self) -> None:
-        self.stream = self.kws.create_stream()
-
-
 SWITCH_LABEL = {"local": "the local agent", "live": "live mode"}
 
 
@@ -775,27 +743,85 @@ class Hub:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.voice = "off"  # GPT-Live session: off (sleeping) | starting | on
         self.last_heard_t = 0.0  # monotonic: the last transcript piece GPT-Live heard
-        self.wakes = 0  # wake words heard (status, tests)
-        self.spotter: WakeSpotter | None = None
+        self.wakes = 0  # times the engine started the voice (status, tests)
+        self.engine = CompanionEngine(self)
+        self.body_state: dict = {}  # the latest tonyd state (the engine's body sense; refreshed by watch_body)
+        self.senses = False  # the engine hears the mic: the voice may disconnect when idle (a voice wakes it)
         self._voice_lock = asyncio.Lock()
         self.pending_speech: list[str] = []  # handed over while a session was starting: spoken once it is up
         self.wake_failures = 0  # consecutive failed session starts
         self.next_retry_t = 0.0  # keep_voice: earliest next reconnect / retry
-        self.spot_stop_t = -1e9  # the spotter last heard stop / freeze / halt
-        self.last_wake_t = -1e9  # the spotter last heard the wake word
+        self.last_wake_t = -1e9  # the engine last woke the voice for someone talking
         self.reconnect = False  # the session dropped while the brain worked: bring it back (not after a sleep)
         self.local_fallback = False  # GPT-Live keeps failing: the local ears stand in (announced once)
+        self.brain_failures = 0  # consecutive failed brain starts
 
-    # ---- reflexes ------------------------------------------------------------------------------------------
+    # ---- the companion engine's effects (tonypi.companion.engine.Effects) -------------------------------------
+
+    def stop_body(self, why: str, latch: bool = True) -> None:
+        self._stop_body(why, latch)
+
+    def unlatch(self, why: str) -> None:
+        self._unlatch(why)
+
+    def wake_voice(self, why: str) -> None:
+        if self.live is None or self.mode not in _LIVE_MODES:
+            return
+        self.wakes += 1
+        self.last_wake_t = time.monotonic()
+        if hasattr(self.live, "_user_activity"):
+            self.live._user_activity()  # someone is here: an autonomy session ends
+        if self.voice == "starting":
+            self.audio.start_hold()  # the start in progress replays it
+        elif self.voice == "off":
+            asyncio.create_task(self.wake(why))
+
+    def voice_awake(self) -> bool:
+        return self.voice in ("on", "starting") and self.mode in _LIVE_MODES
+
+    def notice(self, text: str) -> None:
+        if self.live is not None and hasattr(self.live, "notice"):
+            asyncio.create_task(self.live.notice(text))
+
+    def attention(self, verdict) -> None:
+        if self.live is not None and hasattr(self.live, "attention"):
+            asyncio.create_task(self.live.attention(verdict))
+
+    def look_at(self, pan_deg: float) -> None:
+        tilt = float((self.body_state.get("head_deg") or {}).get("tilt", 0.0))
+
+        def look() -> None:
+            try:
+                from tonypi.tonyd.client import TonydClient
+
+                c = TonydClient()
+                try:
+                    c.head(pan_deg, tilt, ms=350)
+                finally:
+                    c.close()
+            except Exception as e:
+                log.info("orienting head failed: %s", e)
+        threading.Thread(target=look, daemon=True).start()
+
+    def body(self) -> dict:
+        st = self.body_state
+        live = self.live
+        work = bool(live is not None and hasattr(live, "body_work_active") and live.body_work_active())
+        return {"busy": bool(st.get("busy")), "body_work": work, "latched": bool(st.get("stop_latched")),
+                "head_pan": (st.get("head_deg") or {}).get("pan", 0.0)}
+
+    # ---- hearing ---------------------------------------------------------------------------------------------
+
+    def _hear(self, chunk: bytes) -> None:
+        """Every mic chunk (event loop): the engine's ears. Muted chunks and Tony's own voice are not the world."""
+        a = self.audio
+        deaf = a.speaking_local or time.monotonic() < a.voice_until + ECHO_TAIL_S or not any(chunk[:64])
+        self.engine.on_mic(chunk, deaf=deaf)
 
     def on_transcript(self, text: str) -> None:
-        """What GPT-Live heard, piece by piece: the stop reflex, and the whole utterance once it pauses (switch
-        commands may never become a delegation: GPT-Live may find a misheard brain name meaningless)."""
-        if STOP_WORDS.match("".join(self.utt_parts) + text):
-            if self.audio.replaying and time.monotonic() - self.spot_stop_t < 30:
-                log.info("stop in replayed audio: the spotter already stopped tonyd")  # (and its interrupt_all
-            else:                                                                     # would kill the next request)
-                self._stop_body("".join(self.utt_parts) + text)
+        """What GPT-Live heard, piece by piece: the engine's stop check on the words so far, and the whole utterance
+        once it pauses (switch commands may never become a delegation: GPT-Live may find a misheard name meaningless)."""
+        self.engine.on_partial("".join(self.utt_parts) + text)
         self.last_heard_t = time.monotonic()
         self.utt_parts.append(text)
         if self.utt_timer:
@@ -803,11 +829,12 @@ class Hub:
         self.utt_timer = asyncio.get_running_loop().call_later(1.0, self._utterance_done)
         log.info("transcript %r", text)
 
-    def _stop_body(self, text: str) -> None:
+    def _stop_body(self, text: str, latch: bool | None = None) -> None:
         if time.monotonic() - self.last_stop_t < 3:
             return
         self.last_stop_t = time.monotonic()
-        log.warning("stop heard (%r): stopping tonyd directly", text)
+        latch = _is_live_brain_mode() if latch is None else latch  # live: no brain may carry on moving
+        log.warning("stop (%s): stopping tonyd directly%s", text, " with a latch" if latch else "")
 
         def stop() -> None:
             try:
@@ -815,7 +842,7 @@ class Hub:
 
                 c = TonydClient()
                 try:
-                    c.stop(latch=_is_live_brain_mode())  # live: no brain may carry on moving
+                    c.stop(latch=latch)
                 finally:
                     c.close()
             except Exception as e:
@@ -824,24 +851,26 @@ class Hub:
         if _is_live_brain_mode() and self.live is not None and hasattr(self.live, "interrupt_all"):
             asyncio.create_task(self.live.interrupt_all(body_only=True))
 
+    def _replayed_stop(self) -> bool:
+        """Are these words the held mic replayed around a stop the engine already acted on?"""
+        now = time.monotonic()
+        return now - self.engine.stop_t < 30 and (self.audio.replaying or now - self.audio.replay_done_t < 3)
+
     def _utterance_done(self) -> None:
         text, self.utt_parts = "".join(self.utt_parts), []
         if (target := parse_switch(text)) is not None:
             self._switch(target, None)
-        elif _is_live_brain_mode() and text.strip() and not STOP_WORDS.match(text):
-            if hasattr(self.live, "utterance_done"):
-                self.live.utterance_done(" ".join(text.split()))
-            self._unlatch(text)
+            return
+        if not text.strip():
+            return
+        verdict = self.engine.on_utterance(text, "mic", replayed_stop=self._replayed_stop())
+        if _is_live_brain_mode() and not verdict.stop and hasattr(self.live, "utterance_done"):
+            self.live.utterance_done(" ".join(text.split()), verdict)
 
     def _unlatch(self, text: str) -> None:
-        """The user spoke again after a stop: moving is allowed again. Not when the words hold a stop word ("Hey,
-        Tony. Stop. ..."), nor when they are the replay of what the spotter's stop was heard in."""
-        now = time.monotonic()
+        """The owner asked Tony for something again after a stop: moving is allowed again (the engine decides)."""
         if STOP_ANY.search(text):
             log.info("no unlatch: %r has a stop word", text)
-            return
-        if now - self.spot_stop_t < 30 and (self.audio.replaying or now - self.audio.replay_done_t < 3):
-            log.info("no unlatch: %r is replayed audio from around a stop", text)
             return
 
         def unlatch() -> None:
@@ -878,12 +907,17 @@ class Hub:
         asyncio.get_running_loop().call_later(3.0, switch.request_switch, target)  # let it say so first
 
     def on_request(self, text: str, item_id: str | None) -> None:
-        """A request without the live brain (local fallback ASR, or GPT-Live in a non-live mode): only the reflexes."""
+        """Speech without the live voice (the local ears, or GPT-Live in a non-live mode): the engine judges it, the
+        brain gets what was meant for Tony."""
         log.info("heard (%s): %r", self.mode, text)
         if (target := parse_switch(text)) is not None:
             self._switch(target, item_id)
-        elif STOP_WORDS.match(text):
-            self._stop_body(text)
+            return
+        verdict = self.engine.on_utterance(text, "local_asr")
+        if verdict.stop:
+            return
+        if verdict.addressed == "no":
+            log.info("not for Tony (%s): %r", verdict.note(), text)
         elif (_is_live_brain_mode() and self.live is not None and hasattr(self.live, "send_text")
               and not self.live.closed.is_set() and text.strip()):
             asyncio.create_task(self._local_request(text))  # live voice is down but the brain is up
@@ -892,7 +926,6 @@ class Hub:
                                            "local brain.")
 
     async def _local_request(self, text: str) -> None:
-        self._unlatch(text)
         try:
             await self.live.send_text(text, "local_asr")
         except Exception as e:
@@ -909,6 +942,9 @@ class Hub:
         asyncio.create_task(self.say_local(text))
 
     async def say_local(self, text: str) -> None:
+        if not local_models.allowed():  # local models off: Piper never loads; the cloud voice says it when it can
+            log.warning("can't say %r: the cloud voice is down and local models are off", text)
+            return
         if self.piper is None:
             self.piper = await asyncio.to_thread(Piper)
         pcm = await asyncio.to_thread(self.piper.synth, text)
@@ -917,8 +953,8 @@ class Hub:
     # ---- the voice session: wake word on, idle off ------------------------------------------------------------
 
     async def wake(self, why: str, hold: bool = True) -> bool:
-        """Start the live voice session (no-op if it is up). hold: replay the mic from just before the wake word into
-        it, so "hey Tony, wave" arrives whole. True once the session hears the mic."""
+        """Start the live voice session (no-op if it is up). hold: replay the mic from just before the speech onset
+        into it, so "Tony, wave" arrives whole. True once the session hears the mic."""
         live = self.live
         if live is None or self.mode not in _LIVE_MODES:
             return False
@@ -948,10 +984,11 @@ class Hub:
                 speech, self.pending_speech = self.pending_speech, []
                 for text in speech:
                     await self.say_local(text)
-                can_local = _is_live_brain_mode() and hasattr(live, "send_text")
+                can_local = (_is_live_brain_mode() and hasattr(live, "send_text")
+                             and local_models.mode() == "fallback")
                 if self.wake_failures >= WAKE_FAILS_LOCAL and can_local:
                     await self._go_local()
-                elif why.startswith("wake") or self.last_wake_t >= t0:  # someone called Tony: say why nothing comes
+                elif self.last_wake_t >= t0 - 1.0:  # someone is talking to Tony: say why nothing comes
                     await self.say_local("I can't reach my voice right now.")
                 return False
             self.voice = "on"
@@ -979,25 +1016,27 @@ class Hub:
                 await self.say_local(text)
 
     async def _go_local(self) -> None:
-        """GPT-Live keeps failing: the local ears (wake word + ASR, Piper) take requests to the brain, which stays
-        up; keep_voice tries GPT-Live again every RETRY_LIVE_S."""
+        """GPT-Live keeps failing (local models "fallback"): the local ears (continuous ASR, Piper) take requests to
+        the brain, which stays up; keep_voice tries GPT-Live again every RETRY_LIVE_S."""
+        try:
+            await self.start_local()
+        except Exception as e:
+            log.warning("local ears unavailable (%s): waiting for GPT-Live", e)
+            return
         self.mode = "local"
         self.next_retry_t = time.monotonic() + RETRY_LIVE_S
         if self.local_fallback:  # a retry failed again: no new announcement
             return
         self.local_fallback = True
         log.warning("GPT-Live failed %d times: local ears until it comes back", self.wake_failures)
-        await self.say_local("My voice connection is down. I'm listening with my own ears: say hey Tony, then "
-                             "your request.")
+        await self.say_local("My voice connection is down. I'm listening with my own ears for now.")
 
     async def sleep_voice(self, why: str) -> None:
         async with self._voice_lock:
             if self.voice != "on":
                 return
             self.voice = "off"
-            log.info("voice going to sleep (%s); say 'Tony' to wake it", why)
-            if self.spotter is not None:
-                self.spotter.reset()
+            log.info("voice disconnected (%s); the senses keep listening", why)
             await self.live.stop_voice()
 
     def voice_idle_s(self) -> float:
@@ -1035,7 +1074,7 @@ class Hub:
                     self.reconnect = False  # back, or nothing left to say
                 if self.voice == "off" and self.reconnect and now >= self.next_retry_t:
                     await self.wake("reconnect: the brain is still working", hold=False)
-                elif (self.voice == "on" and VOICE_IDLE_S > 0 and self.spotter is not None and not live.busy()
+                elif (self.voice == "on" and VOICE_IDLE_S > 0 and self.senses and not live.busy()
                       and not self.audio.speaking_local and not self.audio.replaying
                       and self.voice_idle_s() > VOICE_IDLE_S):
                     await self.sleep_voice(f"idle {VOICE_IDLE_S:.0f} s")
@@ -1044,109 +1083,116 @@ class Hub:
             except Exception:
                 log.exception("keep_voice")
 
-    def on_keyword(self, word: str) -> None:
-        """The spotter heard a keyword while the voice slept, was starting, or replayed held audio (event loop)."""
-        self.wakes += 1
-        log.info("keyword %s (voice %s)", word, self.voice)
-        live = self.live
-        if word in ("STOP", "FREEZE", "HALT"):
-            self.spot_stop_t = time.monotonic()
-            # A TV says "stop" too: stopped (latched) only while Tony moves or body work is going on (between two
-            # trial moves tonyd isn't busy); else ignored. Never replayed: the replay would latch it anyway.
-            body_work = bool(live is not None and hasattr(live, "body_work_active") and live.body_work_active())
-            loop = asyncio.get_running_loop()
+    # ---- the senses ------------------------------------------------------------------------------------------
 
-            def stop_if_moving() -> None:
-                busy = body_work
-                if not busy:
-                    try:
-                        from tonypi.tonyd.client import TonydClient
-
-                        c = TonydClient()
-                        try:
-                            busy = bool(c.state().get("busy"))
-                        finally:
-                            c.close()
-                    except Exception as e:
-                        log.warning("tonyd state for %s: %s", word, e)
-                        busy = True  # can't tell: stop
-                loop.call_soon_threadsafe(self._spotted_stop, word, busy)
-            threading.Thread(target=stop_if_moving, daemon=True).start()
+    def start_senses(self) -> None:
+        """Ears (every mic chunk), touch (tonyd state) and sight (camera motion + cloud looks), all the time."""
+        if self.senses:
             return
-        if self.voice == "on":  # replaying: GPT-Live has these words already
-            return
-        self.last_wake_t = time.monotonic()
-        if live is not None and hasattr(live, "_user_activity"):
-            live._user_activity()  # the owner is here: an autonomy session ends
-        if self.voice == "starting":
-            self.audio.start_hold()  # the start in progress replays it (a typed request or reconnect had none)
-        else:
-            asyncio.create_task(self.wake(f"wake word {word}"))
-
-    def _spotted_stop(self, word: str, moving: bool) -> None:
-        if not moving:
-            log.info("keyword %s while nothing moves: ignored", word)
-            return
-        self._stop_body(word.lower())
-        if self.voice == "off":  # the owner is here and may say more: wake (the replay holds the stop: latched anyway)
-            asyncio.create_task(self.wake(f"wake word {word}"))
-
-    async def start_spotter(self) -> None:
-        self.spotter = await asyncio.to_thread(WakeSpotter)
+        self.audio.mic_listeners.append(self._hear)
+        self.senses = True
         loop = asyncio.get_running_loop()
-        buf = bytearray()
-        q: "queue.Queue[np.ndarray]" = queue.Queue(maxsize=100)
+        threading.Thread(target=self._watch_body, args=(loop,), name="senses-touch", daemon=True).start()
+        if SIGHT_EVERY_S > 0:
+            threading.Thread(target=self._watch_sight, args=(loop,), name="senses-sight", daemon=True).start()
+        log.info("senses on: hearing, touch%s (no wake word)", ", sight" if SIGHT_EVERY_S > 0 else "")
 
-        def deaf() -> bool:
-            """GPT-Live hears the live mic itself (its transcripts run the stop reflex): no spotting. While it is
-            still catching up on held audio, the spotter keeps listening for stop."""
-            return self.voice == "on" and not self.audio.replaying
+    def _watch_body(self, loop: asyncio.AbstractEventLoop) -> None:
+        """tonyd state at 5 Hz (+ joints at 1 Hz while idle with torque off) -> the engine's sense of touch."""
+        from tonypi.tonyd.client import TonydClient
 
-        def feed(chunk: bytes) -> None:  # event loop: batch 0.1 s, spot in a thread
-            if deaf() or self.mode not in _LIVE_MODES or self.audio.speaking_local:
-                buf.clear()
-                return
-            buf.extend(chunk)
-            if len(buf) >= 3200:
-                x = np.frombuffer(bytes(buf), np.int16).astype(np.float32) / 32768
-                buf.clear()
-                if not q.full():
-                    q.put_nowait(x)
+        c, joints_t = None, 0.0
+        while True:
+            try:
+                if c is None:
+                    c = TonydClient()
+                st = c.state()
+                joints = None
+                now = time.monotonic()
+                if (JOINTS_EVERY_S > 0 and now - joints_t >= JOINTS_EVERY_S and not st.get("busy")
+                        and not st.get("torque_on")):
+                    joints_t = now
+                    try:
+                        raw = c.joints()
+                        joints = {int(k): v for k, v in (raw.get("raw") or raw.get("pos") or {}).items()
+                                  if str(k).isdigit() and isinstance(v, (int, float))}
+                    except Exception:
+                        joints = None
+                self.body_state = st
+                loop.call_soon_threadsafe(self.engine.on_body_state, st, joints)
+            except Exception as e:
+                log.debug("body sense: %s", e)
+                if c is not None:
+                    try:
+                        c.close()
+                    except Exception:
+                        pass
+                c = None
+                time.sleep(3.0)
+            time.sleep(BODY_POLL_S)
 
-        def spot() -> None:
-            while True:
-                x = q.get()
-                if deaf():
+    def _watch_sight(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Camera frames at ~1 Hz -> motion -> (rate-limited) a cloud look -> the engine."""
+        from tonypi.companion.sight import claude_look, decode_gray
+        from tonypi.tonyd.client import TonydClient
+
+        look = None
+        if os.environ.get("ANTHROPIC_API_KEY") and os.environ.get("TONYPI_SIGHT_MODEL", "x") != "none":
+            try:
+                look = claude_look()
+            except Exception as e:
+                log.warning("cloud looks unavailable (%s): motion only", e)
+        if look is None:
+            log.info("sight: motion only (no cloud vision credentials; the brain can still look)")
+        c = None
+        while True:
+            time.sleep(SIGHT_EVERY_S)
+            try:
+                st = self.body_state
+                if not (st.get("camera") or {}).get("ok", True):
                     continue
-                try:
-                    word = self.spotter.feed(x)
-                except Exception:
-                    log.exception("wake spotter")
-                    continue
-                if word:
-                    loop.call_soon_threadsafe(self.on_keyword, word)
+                if c is None:
+                    c = TonydClient()
+                snap = c.snapshot()
+                jpeg = Path(snap["path"]).read_bytes()
+                gray = decode_gray(jpeg)
+                if gray is None:
+                    log.warning("sight off: neither Pillow nor OpenCV is installed")
+                    return
+                moving = bool(snap.get("head_moving"))
+                why = asyncio.run_coroutine_threadsafe(self._on_frame(gray, moving), loop).result(5)
+                if why and look is not None:
+                    p = look(jpeg, why)
+                    p.head_pan = float((snap.get("head_deg") or {}).get("pan", 0.0))
+                    loop.call_soon_threadsafe(self.engine.on_percept, p)
+            except Exception as e:
+                log.debug("sight: %s", e)
+                if c is not None:
+                    try:
+                        c.close()
+                    except Exception:
+                        pass
+                c = None
+                time.sleep(3.0)
 
-        threading.Thread(target=spot, name="wake-spotter", daemon=True).start()
-        self.audio.mic_listeners.append(feed)
-        log.info("wake spotter ready ('Tony' starts the voice)")
+    async def _on_frame(self, gray, moving: bool):
+        return self.engine.on_frame(gray, moving)
 
-    # ---- local fallback ---------------------------------------------------------------------------------------
+    # ---- local ears (local models "fallback") -------------------------------------------------------------------
 
     async def start_local(self) -> None:
+        """Continuous on-device speech recognition (sherpa-onnx, no wake word) for while GPT-Live is down. Only
+        with local models allowed; loaded on first use."""
         if self.listener is not None:
             return
-        from tonypi.agent import speech
-
-        class _Quiet:  # Listener only needs speaker.quiet_until
-            quiet_until = 0.0
+        if not local_models.allowed():
+            raise RuntimeError("local models are off")
+        from tonypi.companion.local_ears import LocalEars
 
         loop = asyncio.get_running_loop()
-        lis = await asyncio.to_thread(
-            speech.Listener, _Quiet(), lambda: None,
-            lambda text, *a, **k: loop.call_soon_threadsafe(self.on_request, text, None), mode="stream")
-        st = lis.new_state()
-        buf = bytearray()
+        ears = await asyncio.to_thread(LocalEars, lambda text: loop.call_soon_threadsafe(self.on_request, text, None))
         q: "queue.Queue[np.ndarray]" = queue.Queue(maxsize=100)
+        buf = bytearray()
 
         def feed(chunk: bytes) -> None:  # in the event loop: batch to 0.1 s, recognise in a thread (keeps audio smooth)
             buf.extend(chunk)
@@ -1159,12 +1205,12 @@ class Hub:
 
         def recognise() -> None:
             while True:
-                lis.feed(st, q.get())
+                ears.feed(q.get())
 
         threading.Thread(target=recognise, name="local-asr", daemon=True).start()
-        self.listener = lis
+        self.listener = ears
         self.audio.mic_listeners.append(feed)
-        log.info("local voice ready (say 'hey Tony')")
+        log.info("local ears ready (continuous recognition, no wake word)")
 
     def _create_live_session(self):
         if VOICE_MODE == "gemini-live":
@@ -1183,6 +1229,7 @@ class Hub:
             helpers: list[asyncio.Task] = []
             try:
                 await self.live.start_brain()
+                self.brain_failures = 0
                 self.mode = _live_session_mode()
                 if hasattr(self.live, "watchdog"):
                     helpers.append(asyncio.create_task(self.live.watchdog()))
@@ -1190,13 +1237,18 @@ class Hub:
                     helpers.append(t)
                 helpers.append(asyncio.create_task(self.keep_voice()))
                 if not await self.wake("service start", hold=False):  # awake at start (greets after a restart)
-                    log.warning("the first %s session failed: the brain stays up; a wake word or retry brings it",
+                    log.warning("the first %s session failed: the brain stays up; speech or a retry brings it",
                                 self.mode)
                 await self.live.closed.wait()
                 log.warning("the %s backend exited; restarting", self.mode)
             except Exception as e:
-                log.warning("%s unavailable (%s): local voice for now, retry in %d s",
-                            _live_session_mode(), e, RETRY_LIVE_S)
+                self.brain_failures += 1
+                log.warning("%s unavailable (%s, %d in a row): retry in %d s",
+                            _live_session_mode(), e, self.brain_failures, RETRY_LIVE_S)
+                if self.brain_failures >= WAKE_FAILS_LOCAL and local_models.mode() == "fallback":
+                    log.warning("the cloud brain keeps failing: switching to the local agent (local models fallback)")
+                    await self.say_local("My cloud brain is unreachable, so I'm switching to my local brain.")
+                    switch.request_switch("local")
             self.voice = "off"
             for t in helpers:
                 t.cancel()
@@ -1213,7 +1265,7 @@ class Hub:
         if op == "say":
             self._speak_or_append(None, str(msg.get("text") or ""))
             return {"spoken": True}
-        if op == "record":  # debugging: the next N s of the mic as GPT-Live / the spotter get it, to a WAV
+        if op == "record":  # debugging: the next N s of the mic as GPT-Live / the engine get it, to a WAV
             import wave
 
             seconds, path = min(float(msg.get("seconds", 5)), 60.0), str(msg["path"])
@@ -1266,6 +1318,8 @@ class Hub:
                     "mic_peaks": [int(np.abs(np.frombuffer(b, np.int16)).max(initial=0)) for b in
                                   list(self.audio.ring)[-50::5]],
                     "autonomy": auto.status() if auto is not None else None,
+                    "local_models": local_models.mode(), "senses": self.senses,
+                    "companion": self.engine.status(),
                     "spoken_s": {k: round(v, 1) for k, v in self.audio.spoken_s.items()},
                     "mic_s": round(self.audio.mic_chunks * MIC_CHUNK / MIC_RATE, 1),
                     "sent_to_live_s": round(self.audio.sent_chunks * MIC_CHUNK / MIC_RATE, 1)}
@@ -1301,13 +1355,12 @@ class Hub:
             await server.serve_forever()
 
     async def main(self) -> None:
+        if local_models.local_only():  # local models "on": the offline agent is Tony's brain, not this service
+            log.warning("local models are 'on' (local only): starting the local agent instead of live mode")
+            switch.request_switch("local")
+            await asyncio.Event().wait()
         await self.audio.start()
-        await self.start_local()
-        if self.live_enabled:
-            try:
-                await self.start_spotter()
-            except Exception as e:
-                log.warning("no wake spotter (%s): the voice session never sleeps", e)
+        self.start_senses()
         self.mode = "local"
         tasks = [asyncio.create_task(self.serve())]
         if self.live_enabled:
@@ -1317,7 +1370,7 @@ class Hub:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--no-live", action="store_true", help="local wake word + Piper only (no GPT-Live)")
+    ap.add_argument("--no-live", action="store_true", help="senses + local ears only (no GPT-Live; needs local models)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     asyncio.run(Hub(live_enabled=not args.no_live).main())

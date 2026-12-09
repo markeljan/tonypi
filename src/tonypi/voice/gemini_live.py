@@ -350,7 +350,8 @@ class GeminiLiveVoice:
                 if text:
                     self.last_heard_t = time.monotonic()
                     self._input_transcript_buf += text
-                    if STOP_WORDS.match(text) or STOP_WORDS.match(self._input_transcript_buf):
+                    engine = getattr(self.hub, "engine", None)  # the companion engine judges stops in on_transcript
+                    if engine is None and (STOP_WORDS.match(text) or STOP_WORDS.match(self._input_transcript_buf)):
                         self._trigger_hard_stop(self._input_transcript_buf or text)
                     if self.hub is not None and hasattr(self.hub, "on_transcript"):
                         self.hub.on_transcript(text)
