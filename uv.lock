@@ -1982,6 +1982,7 @@ dependencies = [
 
 [package.optional-dependencies]
 agent = [
+    { name = "anthropic" },
     { name = "claude-agent-sdk" },
     { name = "google-genai" },
     { name = "mcp" },
@@ -2015,6 +2016,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aiortc", marker = "extra == 'voice'", specifier = ">=1.15" },
+    { name = "anthropic", marker = "extra == 'agent'", specifier = ">=2.18" },
     { name = "anthropic", marker = "extra == 'voice'", specifier = ">=2.18" },
     { name = "claude-agent-sdk", marker = "extra == 'agent'", specifier = ">=0.2" },
     { name = "google-genai", marker = "extra == 'agent'", specifier = ">=3.2.0" },

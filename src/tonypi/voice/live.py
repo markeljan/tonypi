@@ -36,8 +36,9 @@ CODEX_HOME_LIVE = os.environ.get("TONYPI_LIVE_CODEX_HOME", "/home/pi/.config/ton
 DATA = LIVE_DIR
 PROMPTS = Path(__file__).parent / "prompts"
 REPO = "/home/pi/tonypi"
-MODELS = {"terra": os.environ.get("TONYPI_LIVE_MODEL", "gpt-6.1-terra"), "sol": "gpt-6.1-sol"}
-MODEL = MODELS["terra"]  # L, autonomy and default workers; "sol" only when a task asks for tier sol
+# Owner (2026-12-09): flagship cloud models; gpt-6.2-sol for most work, gpt-6.2-astra only when necessary.
+MODELS = {"sol": os.environ.get("TONYPI_LIVE_MODEL", "gpt-6.2-sol"), "astra": "gpt-6.2-astra"}
+MODEL = MODELS["sol"]  # L, autonomy and default workers; "astra" only when a task asks for tier astra
 L_EFFORT = "low"
 AUTONOMY_EFFORT = "medium"
 # Codex calls Fast mode "fast" in config and sends it as the priority service tier.
@@ -167,7 +168,7 @@ DYNAMIC_TOOLS = [
                        "camera; then you must not move the body yourself until it finishes"},
          "goal": {"type": "string", "description": "measurable success criteria; makes the worker persist until met"},
          "goal_id": {"type": "string", "description": "the ledger goal this serves (e.g. g3), if any"},
-         "tier": {"type": "string", "enum": ["terra", "sol"], "description": "model: terra (default) or sol for hard "
+         "tier": {"type": "string", "enum": ["sol", "astra"], "description": "model: sol (default) or astra for hard "
                   "reasoning/code"},
          "full_context": {"type": "boolean", "description": "fork this thread (whole conversation) instead of brief + "
                           "recent transcript; expensive"},
@@ -975,7 +976,7 @@ class LiveBrain(Live):
             return "refused: another background task already uses the body; cancel it first"
         task_id = self._next_task_id()
         effort = a.get("effort") or "low"
-        tier = a.get("tier") if a.get("tier") in MODELS else "terra"
+        tier = a.get("tier") if a.get("tier") in MODELS else "sol"
         goal = str(a.get("goal") or "").strip()
         cfg = {"model_reasoning_effort": effort, "model_reasoning_summary": "concise",
                "features.multi_agent": False, "service_tier": SERVICE_TIER}

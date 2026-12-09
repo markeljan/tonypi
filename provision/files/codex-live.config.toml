@@ -3,7 +3,7 @@
 # Full access is intended by the owner. Auth: access token shared from Hermes by tools/share_chatgpt_login.py
 # (placeholder refresh_token): never run codex login/logout here.
 cli_auth_credentials_store = "file"
-model = "gpt-6.1-terra"
+model = "gpt-6.2-sol"
 service_tier = "fast"
 model_reasoning_effort = "low"
 model_reasoning_summary = "concise"
