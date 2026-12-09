@@ -53,15 +53,18 @@ uv run tonypi-cortex presets                                   # the configurati
 uv run tonypi-cortex sim --scenario cluttered --stream         # watch one run's stream of consciousness
 uv run tonypi-cortex experiment --seeds 30 --out runs/cortex   # presets × scenarios × seeds → results.{jsonl,md}
 # on the robot (stop the voice brain from moving him first; the shared lock is checked):
-uv run tonypi-cortex run "find the red ball" --vision                       # observe-only
-uv run tonypi-cortex run "go to the red ball" --vision --allow-motion       # moves with everyday skills
+uv run tonypi-cortex run "find the red ball"                       # observe-only
+uv run tonypi-cortex run "go to the red ball" --allow-motion       # moves with everyday skills
 # System 2 needs Anthropic credentials on the Pi (`ant auth login` or ANTHROPIC_API_KEY); without them it stays silent
 # and System 1 carries on. Calls happen only on impasses, so no token budget is set.
 ```
 
 On the robot, logs go to `~/.local/share/tonypi/cortex/` (`stream.jsonl`, `episodes.jsonl`, `cerebellum.json`).
-`--vision` uses LAB colour blobs from `data/lab_colors.yaml` (needs the `vision` extra). Bearings come from the
-image column and the ~60° HFOV. Distance is only a rough apparent-size guess.
+Perception runs on Claude Opus 5.5 over wifi (owner's direction: flagship cloud models, nothing local). Each look
+sends the head-camera snapshot and gets back labelled objects with their image column and an estimated distance.
+Bearing comes from the column and the ~60° HFOV. A look is reused for 4 s unless the head or body moved, so a cycle
+does not cost a call. `--vision colors` uses LAB colour blobs from `data/lab_colors.yaml` instead (plain OpenCV, no
+model).
 
 ## Hypotheses as presets
 
@@ -109,7 +112,7 @@ real robot.
 ## Limits and next steps
 
 - The simulator is kinematic: there is no MuJoCo body and falls are random draws. `tonypi.simulation` (MuJoCo) could back a `SimBody` later.
-- Real vision is colour blobs only. Object features for the columns could come from `gemini-robotics-er-2` or the phone's detectors (`phone_detect`, `phone_depth_at`) for real distances.
+- Cloud vision gives labels and guessed distances, not object parts, so on the robot each object is a single-feature model. The phone's LiDAR (`phone_depth_at`) could replace the guessed distances.
 - Displacement is never measured by tonyd. The cerebellum learns stride only from visual odometry, which is noisy at range.
 - Not yet on hardware: first run observe-only, then `--allow-motion` with the owner present (docs/ACCEPTANCE.md).
 - Swarm-of-agents ideas (an LLM per column, H3 criticality) belong in the separate swarm work. The interfaces here (`Content`, `Proposal`, `Deliberator`) are where they would plug in.

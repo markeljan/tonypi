@@ -265,7 +265,10 @@ class MotionRefused(RuntimeError):
 class TonydBody:
     """tonyd through its socket. Observe-only by default."""
 
-    def __init__(self, client=None, allow_motion: bool = False, vision=None, lock_path: str = ROBOT_LOCK) -> None:
+    def __init__(self, client=None, allow_motion: bool = False, vision=None, lock_path: str = ROBOT_LOCK,
+                 observe_every_s: float = 4.0) -> None:
+        self.observe_every_s = observe_every_s  # cloud vision is slow and billed: reuse a look until something moves
+        self._seen: tuple[float, list] | None = None
         if client is None:
             from tonypi.tonyd.client import TonydClient
             client = TonydClient()
@@ -315,10 +318,12 @@ class TonydBody:
             raise MotionRefused("observe-only: start the cortex with --allow-motion to move")
         if skill not in EVERYDAY_SKILLS:
             raise MotionRefused(f"{skill} is not an everyday library action")
+        self._seen = None
         return self.client.call("execute", timeout=185, skill=skill, count=max(1, min(5, int(count))),
                                 wait=True, wait_s=180)["job"]
 
     def head(self, pan_deg: float, tilt_deg: float) -> dict[str, float]:
+        self._seen = None
         return self.client.head(pan_deg=pan_deg, tilt_deg=tilt_deg)
 
     def stop(self) -> None:
@@ -327,9 +332,14 @@ class TonydBody:
     def observe(self) -> list[Observation]:
         if self.vision is None:
             return []
+        now = time.monotonic()
+        if self._seen is not None and now - self._seen[0] < self.observe_every_s:
+            return list(self._seen[1])
         shot = self.client.snapshot()
         head = shot.get("head_deg") or {}
-        return self.vision(shot["path"], float(head.get("pan", 0.0)))
+        obs = self.vision(shot["path"], float(head.get("pan", 0.0)))
+        self._seen = (now, obs)
+        return list(obs)
 
 
 def lab_color_vision(colors_path: Path | None = None, min_area: int = 400):
@@ -362,6 +372,66 @@ def lab_color_vision(colors_path: Path | None = None, min_area: int = 400):
                 bearing = pan_deg + (0.5 - cx / w) * HFOV_DEG
                 dist = max(0.1, 0.25 * math.sqrt((w * h) / area) / 4)
                 out.append(Observation("vision", name, round(bearing, 1), round(dist, 2), confidence=0.5))
+        return out
+
+    return detect
+
+
+VISION_SCHEMA = {
+    "type": "object",
+    "properties": {"objects": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"label": {"type": "string"}, "x_center": {"type": "number"},
+                       "distance_m": {"type": ["number", "null"]}, "confidence": {"type": "number"}},
+        "required": ["label", "x_center", "distance_m", "confidence"], "additionalProperties": False}}},
+    "required": ["objects"],
+    "additionalProperties": False,
+}
+
+VISION_PROMPT = (
+    "This is the head camera of Tony, a 35 cm humanoid robot standing on the floor (640x480, ~60 deg horizontal "
+    "field of view). List the distinct objects and people you can see, at most 12. For each: label (short snake_case "
+    "noun, the same word every time for the same kind of thing, e.g. red_ball, chair, person, door), x_center (0 = "
+    "left edge, 1 = right edge, the object's horizontal centre), distance_m (your estimate of the floor distance "
+    "from the robot in metres, null if you cannot tell) and confidence (0..1).")
+
+
+def claude_vision(model: str = "claude-opus-5-5", effort: str = "low", client=None):
+    """Perception on the flagship cloud model (owner, 2026-12-09: flagship models over wifi, nothing local).
+    Returns labelled objects with a bearing from the image column and the model's distance estimate."""
+    import base64
+
+    if client is None:
+        import anthropic
+
+        client = anthropic.Anthropic()
+
+    def detect(image_path: str, pan_deg: float) -> list[Observation]:
+        data = base64.standard_b64encode(Path(image_path).read_bytes()).decode()
+        response = client.beta.messages.create(
+            model=model,
+            max_tokens=4096,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            output_config={"effort": effort, "format": {"type": "json_schema", "schema": VISION_SCHEMA}},
+            messages=[{"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
+                {"type": "text", "text": VISION_PROMPT}]}],
+        )
+        if response.stop_reason == "refusal":
+            return []
+        import json
+
+        text = next((b.text for b in response.content if b.type == "text"), "")
+        out = []
+        for o in (json.loads(text).get("objects") if text else []) or []:
+            x = max(0.0, min(1.0, float(o["x_center"])))
+            dist = o.get("distance_m")
+            out.append(Observation("vision", str(o["label"]).strip().lower().replace(" ", "_"),
+                                   round(pan_deg + (0.5 - x) * HFOV_DEG, 1),
+                                   round(float(dist), 2) if dist else 1.5,
+                                   confidence=max(0.1, min(1.0, float(o.get("confidence", 0.5)))
+                                                  * (1.0 if dist else 0.5))))
         return out
 
     return detect

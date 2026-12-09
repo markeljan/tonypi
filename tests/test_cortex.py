@@ -329,3 +329,42 @@ def test_claude_deliberator_uses_opus_with_structured_goals():
 
     Messages.create = lambda self, **kw: SimpleNamespace(stop_reason="refusal", content=[])
     assert claude_deliberator(client=client)({"request": "x"})["goals"] == []
+
+
+def test_claude_vision_turns_labels_into_bearings(tmp_path):
+    from types import SimpleNamespace
+
+    from tonypi.cortex.body import claude_vision
+
+    img = tmp_path / "snap.jpg"
+    img.write_bytes(b"\xff\xd8fake")
+    sent = {}
+
+    class Messages:
+        def create(self, **kw):
+            sent.update(kw)
+            text = ('{"objects": [{"label": "Red Ball", "x_center": 0.25, "distance_m": 1.2, "confidence": 0.9},'
+                    '{"label": "door", "x_center": 0.5, "distance_m": null, "confidence": 0.8}]}')
+            return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=text)])
+
+    obs = claude_vision(client=SimpleNamespace(beta=SimpleNamespace(messages=Messages())))(str(img), 10.0)
+    assert sent["model"] == "claude-opus-5-5"
+    assert sent["messages"][0]["content"][0]["type"] == "image"
+    assert (obs[0].feature, obs[0].bearing_deg, obs[0].distance_m) == ("red_ball", 25.0, 1.2)
+    assert obs[1].bearing_deg == 10.0 and obs[1].confidence == pytest.approx(0.4)  # no distance: less sure
+
+
+def test_tonyd_body_reuses_a_look_until_something_moves(tmp_path):
+    t = FakeTonyd()
+    looks = []
+    body = TonydBody(client=t, allow_motion=True, lock_path=str(tmp_path / "robot.lock"),
+                     vision=lambda path, pan: looks.append(pan) or [Observation("vision", "red", pan, 1.0)])
+    body.observe()
+    body.observe()
+    assert len(looks) == 1  # the second look reuses the first (cloud calls are slow and billed)
+    body.head(20, 0)
+    body.observe()
+    body.execute("wave")
+    body.observe()
+    assert len(looks) == 3
+    body.close()

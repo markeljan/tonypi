@@ -3,8 +3,10 @@
   tonypi-cortex sim "go to the red ball" --preset balanced --seed 3 --stream
   tonypi-cortex experiment --presets all --scenarios all --seeds 20 --out runs/cortex-2026-12-09
   tonypi-cortex presets
-  tonypi-cortex run "find the red ball" --vision            # real robot, observe-only (head and camera only)
-  tonypi-cortex run "go to the red ball" --vision --allow-motion --deliberate fable
+  tonypi-cortex run "find the red ball"                     # real robot, observe-only (head and camera only)
+  tonypi-cortex run "go to the red ball" --allow-motion --deliberate fable
+
+Perception and deliberation run on flagship cloud models (Claude Opus 5.5) over wifi; nothing runs locally.
 
 On the robot, motion needs --allow-motion and the shared robot lock; every body call is tonyd's everyday
 ``execute`` (curated catalog, reflexes, stop latch). The cerebellum's forward models persist in
@@ -65,10 +67,10 @@ def _experiment(a) -> int:
 
 
 def _run(a) -> int:
-    from tonypi.cortex.body import TonydBody, lab_color_vision
+    from tonypi.cortex.body import TonydBody, claude_vision, lab_color_vision
     from tonypi.tonyd.studio import USER_DIR
 
-    vision = lab_color_vision() if a.vision else None
+    vision = {"claude": claude_vision, "colors": lab_color_vision}.get(a.vision, lambda: None)()
     body = TonydBody(allow_motion=a.allow_motion, vision=vision)
     deliberator = None
     if a.deliberate in ("claude", "fable"):
@@ -131,7 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--seconds", type=float, default=300)
     r.add_argument("--allow-motion", action="store_true")
     r.add_argument("--no-auto-get-up", dest="auto_get_up", action="store_false")
-    r.add_argument("--vision", action="store_true", help="LAB colour blobs from data/lab_colors.yaml (needs opencv)")
+    r.add_argument("--vision", choices=["claude", "colors", "none"], default="claude",
+                   help="claude = Opus 5.5 on the head camera (default); colors = LAB colour blobs (opencv)")
     r.add_argument("--deliberate", choices=["claude", "fable", "gemini", "none"], default="claude",
                    help="System 2 on impasses: claude = Opus 5.5 (default), fable = Fable 5.2 for hard cases")
     r.add_argument("--log-dir")
