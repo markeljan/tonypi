@@ -306,8 +306,30 @@ class Agent:
                 self.clients.discard(conn)
             conn.close()
 
+    def _return_to_live(self) -> None:
+        """Local models "fallback": this offline agent only stands in while the cloud is unreachable. Once the
+        internet has been back for a minute, hand Tony back to live mode (the units conflict: this one stops)."""
+        from tonypi import local_models, switch
+
+        net, ok_since = local_models.Connectivity(ttl_s=0), None
+        while True:
+            time.sleep(30)
+            if local_models.mode() != "fallback":
+                ok_since = None
+                continue
+            if not net.online():
+                ok_since = None
+            elif ok_since is None:
+                ok_since = time.monotonic()
+            elif time.monotonic() - ok_since >= 60:
+                log.info("internet is back: switching to live mode (local models fallback)")
+                self.speaker.say("I'm back online. Switching to my cloud brain.")
+                switch.request_switch("live")
+                return
+
     def run(self) -> None:
         threading.Thread(target=self._worker, name="worker", daemon=True).start()
+        threading.Thread(target=self._return_to_live, name="return-to-live", daemon=True).start()
         threading.Thread(target=self._serve, name="socket", daemon=True).start()
         if self.listener:
             self.listener.start()

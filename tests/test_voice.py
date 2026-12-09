@@ -128,24 +128,35 @@ def test_switch_to_local_starts_the_agent_and_switch_to_live_only_acks(monkeypat
     assert "offline" in said[0]
 
 
-def test_bare_stop_stops_the_body_without_any_model(monkeypatch):
+def test_stop_is_an_engine_intent_not_a_keyword_override(monkeypatch):
+    """No model in the stop path: a stop at the start of an utterance stops a moving body on the words so far; while
+    nothing moves, a stop meant for Tony stops (and latches) once the utterance ends; background talk doesn't."""
     stopped = []
     import tonypi.tonyd.client as tc
 
     monkeypatch.setattr(tc.TonydClient, "__init__", lambda self, *a, **k: None)
+    monkeypatch.setattr(tc.TonydClient, "close", lambda self: None)
     monkeypatch.setattr(tc.TonydClient, "stop", lambda self, latch=False: stopped.append(latch))
 
     async def run():
         hub = service.Hub(live_enabled=False)
-        hub.on_transcript(" Stop")
-        hub.on_transcript(".")
-        await asyncio.sleep(0.2)
-        hub.last_stop_t = -1e9
-        hub.on_request("stop", None)  # local fallback ASR
-        await asyncio.sleep(0.2)
+        hub.body_state = {"busy": True}
+        hub.on_transcript(" Stop")  # moving: stopped on the partial transcript
+        await asyncio.sleep(0.1)
+        assert stopped == [service._is_live_brain_mode()]  # live mode latches
+        hub.utt_timer.cancel()
+        hub._utterance_done()  # the same utterance ending doesn't stop twice
+        await asyncio.sleep(0.1)
+        assert len(stopped) == 1
+        hub.body_state = {"busy": False}
+        hub.engine.stop_t = hub.last_stop_t = -1e9
+        hub.on_request("hey Sarah, stop it, you're blocking the TV, and then let us talk about something else entirely", None)
+        await asyncio.sleep(0.1)
+        assert len(stopped) == 1  # idle, and talking to someone else: not a stop for Tony
+        hub.on_request("Tony, stop", None)  # local ears: meant for Tony
+        await asyncio.sleep(0.1)
+        assert len(stopped) == 2
     asyncio.run(run())
-    assert len(stopped) == 2
-
 
 def test_socket_ops_without_relay():
     async def run():
@@ -562,9 +573,10 @@ def _voice_hub(monkeypatch, idle=0.3):
     monkeypatch.setattr(tc.TonydClient, "close", lambda self: None)
     monkeypatch.setattr(tc.TonydClient, "state", lambda self: dict(tonyd))
     hub = service.Hub(live_enabled=False)
-    hub.mode, hub.spotter = "gpt-live", type("S", (), {"reset": lambda self: None})()
+    hub.mode, hub.senses = "gpt-live", True
     hub.stopped, hub.said, hub.tonyd = [], [], tonyd
-    hub._stop_body = hub.stopped.append
+    hub.body_state = tonyd  # the engine's body sense (watch_body keeps it fresh on the robot)
+    hub._stop_body = lambda text, latch=None: hub.stopped.append(text)
 
     async def say_local(text):
         hub.said.append(text)
@@ -573,7 +585,7 @@ def _voice_hub(monkeypatch, idle=0.3):
     return hub
 
 
-def test_voice_sleeps_when_idle_and_the_wake_word_brings_it_back(monkeypatch):
+def test_voice_disconnects_when_idle_and_someone_talking_brings_it_back(monkeypatch):
     async def run():
         hub = _voice_hub(monkeypatch)
         fake = hub.live
@@ -585,10 +597,13 @@ def test_voice_sleeps_when_idle_and_the_wake_word_brings_it_back(monkeypatch):
         fake.is_busy = False
         await asyncio.sleep(1.2)
         assert hub.voice == "off" and fake.stops == 1
-        hub.on_keyword("HEY_TONY")
+        for _ in range(100):  # 2 s of quiet room, then someone talks: no wake word
+            hub._hear(_chunk(300))
+        for _ in range(20):
+            hub._hear(_chunk(6000))
         await asyncio.sleep(0.05)
         assert hub.voice == "on" and fake.starts == 2 and fake.activity  # an autonomy session was told
-        assert hub.audio.hold is None or hub.audio.hold_released
+        assert hub.audio.hold is None or hub.audio.hold_released  # the words were held and replayed
         fake.voice_closed.set()  # dropped while working: reconnects
         fake.is_busy = True
         await asyncio.sleep(1.2)
@@ -602,26 +617,36 @@ def test_voice_sleeps_when_idle_and_the_wake_word_brings_it_back(monkeypatch):
         keeper.cancel()
     asyncio.run(run())
 
-
-def test_a_spotted_stop_latches_only_while_the_body_works_and_is_never_replayed(monkeypatch):
+def test_background_talk_is_habituated_and_does_not_keep_waking_the_voice(monkeypatch):
     async def run():
         hub = _voice_hub(monkeypatch)
         fake = hub.live
-        hub.on_keyword("STOP")  # nothing moves, no body work (a TV said it): ignored, no wake, no replay
-        await asyncio.sleep(0.1)
-        assert hub.stopped == [] and hub.voice == "off" and fake.starts == 0 and hub.audio.hold is None
-        hub.tonyd["busy"] = True  # a move runs: stopped at once (no model), and the voice wakes
-        hub.on_keyword("FREEZE")
-        await asyncio.sleep(0.1)
-        assert hub.stopped == ["freeze"] and hub.voice == "on"
+        eng = hub.engine
+        for _ in range(100):
+            hub._hear(_chunk(300))
+        for _ in range(20):  # a TV starts talking: the first onset wakes the voice
+            hub._hear(_chunk(3000))
+        for _ in range(40):
+            hub._hear(_chunk(300))
+        await asyncio.sleep(0.05)
+        assert fake.starts == 1
+        v = eng.on_utterance("and in tonight's weather the storm moves east across the region with heavy rain "
+                             "expected through the weekend and into early next week for most of the coastal areas "
+                             "so keep your umbrellas handy", "mic")
+        assert v.addressed == "no" and eng.hearing.ambient_db is not None
         await hub.sleep_voice("test")
-        hub.tonyd["busy"] = False
-        fake.body_work = True  # between two trial moves: tonyd idle, but body work is going on
-        hub.on_keyword("STOP")
-        await asyncio.sleep(0.1)
-        assert hub.stopped == ["freeze", "stop"]
+        eng.social = type(eng.social)()  # nobody engaged with Tony
+        for _ in range(20):  # the TV again, as loud as before: ignored
+            hub._hear(_chunk(3000))
+        for _ in range(40):
+            hub._hear(_chunk(300))
+        await asyncio.sleep(0.05)
+        assert fake.starts == 1
+        for _ in range(20):  # someone close by, much louder than the TV: wakes it
+            hub._hear(_chunk(12000))
+        await asyncio.sleep(0.05)
+        assert fake.starts == 2
     asyncio.run(run())
-
 
 def test_stop_words_tolerate_fillers_and_punctuation():
     for text in ("Stop.", "Hey, Tony. Stop.", "OK Tony stop", "Whoa, whoa, stop!", "tony, freeze", "No, stop it"):
@@ -630,30 +655,22 @@ def test_stop_words_tolerate_fillers_and_punctuation():
         assert not service.STOP_WORDS.match(text), text
 
 
-def test_no_unlatch_from_stop_words_or_the_replay_of_a_spotted_stop(monkeypatch):
-    import tonypi.tonyd.client as tc
-
-    unlatched = []
-    monkeypatch.setattr(tc.TonydClient, "__init__", lambda self, *a, **k: None)
-    monkeypatch.setattr(tc.TonydClient, "close", lambda self: None)
-    monkeypatch.setattr(tc.TonydClient, "unlatch", lambda self: unlatched.append(1))
-
+def test_the_latch_lifts_only_when_the_owner_talks_to_tony_again(monkeypatch):
     async def run():
-        hub = service.Hub(live_enabled=False)
-        hub._unlatch("please stop that")  # a stop word anywhere
-        hub.spot_stop_t = time.monotonic()
-        hub.audio.replay_done_t = time.monotonic()  # the replay of the stop just caught up
-        hub._unlatch("Tony, okay")
-        await asyncio.sleep(0.05)
+        hub = _voice_hub(monkeypatch)
+        unlatched = []
+        hub.unlatch = unlatched.append
+        hub.tonyd["stop_latched"] = True
+        hub.engine.on_utterance("please stop that", "mic")  # a stop word: still latched
+        hub.engine.on_utterance("the weather is nice today", "mic")  # not for Tony
+        hub.engine.on_utterance("Tony, walk forward", "mic", replayed_stop=True)  # the replay around the stop
+        hub.engine.on_utterance("Tony, walk forward", "phone_mic")  # the phone's ears never unlatch
         assert unlatched == []
-        hub.spot_stop_t = -1e9
-        hub._unlatch("walk forward")
-        await asyncio.sleep(0.05)
-        assert unlatched == [1]
+        hub.engine.on_utterance("Tony, walk forward", "mic")
+        assert len(unlatched) == 1
     asyncio.run(run())
 
-
-def test_a_wake_word_while_a_session_starts_holds_the_mic(monkeypatch):
+def test_someone_talking_while_a_session_starts_holds_the_mic(monkeypatch):
     async def run():
         hub = _voice_hub(monkeypatch)
         gate = asyncio.Event()
@@ -669,12 +686,11 @@ def test_a_wake_word_while_a_session_starts_holds_the_mic(monkeypatch):
         t = asyncio.create_task(hub.wake("typed request", hold=False))
         await asyncio.sleep(0.01)
         assert hub.voice == "starting" and hub.audio.hold is None
-        hub.on_keyword("TONY")  # "Tony, also wave" while it starts
+        hub.wake_voice("someone started talking")  # "Tony, also wave" while it starts
         assert hub.audio.hold is not None and fake.activity and fake.starts == 1
         gate.set()
         assert await t and hub.audio.hold_released  # replayed into the session
     asyncio.run(run())
-
 
 def test_speech_waits_for_a_starting_session_and_piper_says_it_if_the_start_fails(monkeypatch, mk):
     async def run():
@@ -699,9 +715,19 @@ def test_live_brain_queues_speech_while_the_voice_starts(mk):
     assert brain.speak("Hello.") is True and brain.hub.pending_speech == ["Hello."]
 
 
+def _fallback(monkeypatch, hub):
+    """local models "fallback" with fake local ears."""
+    monkeypatch.setenv("TONYPI_LOCAL_MODELS", "fallback")
+
+    async def start_local():
+        hub.listener = object()
+    hub.start_local = start_local
+
+
 def test_failed_reconnects_are_retried_then_the_local_ears_take_over(monkeypatch):
     async def run():
         hub = _voice_hub(monkeypatch)
+        _fallback(monkeypatch, hub)
         fake = hub.live
         assert await hub.wake("service start", hold=False)
         keeper = asyncio.create_task(hub.keep_voice())
@@ -985,7 +1011,7 @@ def test_voice_stays_awake_while_held_words_are_replayed(monkeypatch):
 
     async def run():
         hub = service.Hub(live_enabled=False)
-        hub.mode, hub.spotter = "gpt-live", type("S", (), {"reset": lambda self: None})()
+        hub.mode, hub.senses = "gpt-live", True
         hub.live = fake = FakeVoiceLive(hub)
         await hub.wake("test", hold=False)
         hub.audio.start_hold()
@@ -1050,11 +1076,12 @@ def test_a_repeated_delegation_codex_already_took_is_not_bridged_again(mk):
 def test_the_fallback_is_announced_once_however_many_retries_fail(monkeypatch):
     async def run():
         hub = _voice_hub(monkeypatch)
+        _fallback(monkeypatch, hub)
         fake = hub.live
         fake.fail = 10
         keeper = asyncio.create_task(hub.keep_voice())
         for _ in range(2):
-            assert not await hub.wake("wake word TONY")
+            assert not await hub.wake("someone started talking")
         assert hub.mode == "local" and hub.local_fallback
         for _ in range(2):  # retries from keep_voice fail too
             hub.next_retry_t = 0.0
@@ -1068,7 +1095,7 @@ def test_the_fallback_is_announced_once_however_many_retries_fail(monkeypatch):
     asyncio.run(run())
 
 
-def test_a_failed_start_tells_a_wake_word_that_joined_it(monkeypatch):
+def test_a_failed_start_tells_someone_talking_that_joined_it(monkeypatch):
     async def run():
         hub = _voice_hub(monkeypatch)
         fake = hub.live
@@ -1081,7 +1108,7 @@ def test_a_failed_start_tells_a_wake_word_that_joined_it(monkeypatch):
         fake.start_voice = failing_start
         t = asyncio.create_task(hub.wake("typed request", hold=False))
         await asyncio.sleep(0.01)
-        hub.on_keyword("TONY")  # joins the typed request's start
+        hub.wake_voice("someone started talking")  # joins the typed request's start
         gate.set()
         assert not await t
         assert "I can't reach my voice right now." in hub.said
@@ -1171,17 +1198,42 @@ def test_a_typed_request_steering_a_running_turn_gets_its_answer_spoken(mk):
     assert brain.spoken == ["It's noon."]
 
 
-def test_the_replay_of_a_spotted_stop_does_not_stop_again(monkeypatch):
+def test_the_replay_of_a_stop_does_not_stop_again(monkeypatch):
     async def run():
         hub = service.Hub(live_enabled=False)
         stops = []
-        hub._stop_body = stops.append
-        hub.spot_stop_t = time.monotonic()
-        hub.audio.hold, hub.audio.hold_released = __import__("collections").deque(), True  # replaying
+        hub._stop_body = lambda text, latch=None: stops.append(text)
+        hub.body_state = {"busy": True}
         hub.on_transcript("Stop.")
-        hub.audio.drop_hold()
-        hub.utt_parts = []
-        hub.on_transcript("Stop!")  # said live after the replay: stops
-        assert stops == ["Stop!"]
+        assert len(stops) == 1
         hub.utt_timer.cancel()
+        hub._utterance_done()
+        hub.on_transcript("Stop.")  # the replayed words, 0.5 s later: the engine already stopped
+        assert len(stops) == 1
+        hub.utt_timer.cancel()
+        hub._utterance_done()
+        hub.engine.stop_t -= 3.0
+        hub.on_transcript("Stop!")  # said again later: stops again
+        assert len(stops) == 2
+        hub.utt_timer.cancel()
+    asyncio.run(run())
+
+def test_local_models_off_never_takes_the_local_ears_or_piper(monkeypatch):
+    monkeypatch.setenv("TONYPI_LOCAL_MODELS", "off")
+
+    async def run():
+        hub = _voice_hub(monkeypatch)
+        loaded = []
+
+        async def start_local():
+            loaded.append(1)
+        hub.start_local = start_local
+        hub.live.fail = 10
+        for _ in range(3):
+            assert not await hub.wake("someone started talking")
+        assert hub.mode == "gpt-live" and not hub.local_fallback and loaded == []
+        del hub.say_local  # the real one: refuses to load Piper
+        hub.piper = None
+        await service.Hub.say_local(hub, "hello")
+        assert hub.piper is None
     asyncio.run(run())

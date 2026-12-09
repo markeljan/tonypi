@@ -118,15 +118,17 @@ before `tools/bench.py`** or anything else that opens the board.
 ## Voice (`tonypi-voice.service`, enabled at boot): Tony's ears + mouth
 `src/tonypi/voice/` owns the USB mic + speaker (conflicts with tonypi-agent: starting one stops the other).
 GPT-Live-1 (`gpt-live-1-codex`) via `codex app-server` realtime v3 over WebRTC (aiortc) on the shared ChatGPT login
-(docs/GPT_LIVE.md); falls back to local wake word + ASR + Piper. Socket `/run/tonypi/voice.sock` (`VoiceClient`): say,
+(docs/GPT_LIVE.md). Socket `/run/tonypi/voice.sock` (`VoiceClient`): say,
 text (typed request), status, tasks, ping, inject (a WAV as if the user spoke; tests). Half duplex by
-default (mic silenced while Tony talks: no echo cancellation). "Stop" / "halt" / "freeze" is caught by the voice
-service itself and stops tonyd directly with a latch (motion refused until the user speaks again), whatever the brain
-does. **Wake word** (2026-10-30): the GPT-Live session sleeps after 30 s idle (`TONYPI_VOICE_IDLE_S`; no delegation,
-L turn, running task or Tony speaking; background talk counts for at most 120 s); "Tony" / "hey Tony" (local
-sherpa-onnx spotter) starts it again in ~4.5 s and replays the held mic into it (answer heard ~8-10 s after the
-wake word). The spotter's "stop/freeze/halt" latches only while the body works. The brain keeps running while the
-voice sleeps; if GPT-Live keeps failing, the local ears take requests to the brain and Piper answers. The speaker
+default (mic silenced while Tony talks: no echo cancellation). **No wake word** (owner, 2026-12-09; docs/COMPANION.md):
+the companion engine (`src/tonypi/companion/`) runs the mic, head camera and tonyd's IMU/joints all the time, reconnects
+the GPT-Live session when someone starts talking (held mic replayed; it disconnects after 60 s idle), judges who
+speech is for (name, conversation, someone facing Tony, imperative, loudness vs habituated background) and tells the
+brain its doubt; it notices people arriving/waving and being handled. Stop is an engine intent, never a model: a
+moving body stops (latched) on the partial transcript; idle, only a stop meant for Tony latches; a shout or being
+held pauses a move; the latch lifts when the owner talks to Tony again. **Local models** (`tonypi-models`, default
+off): off = never load LFM3/sherpa/Piper; on = the offline agent only; fallback = local ears + Piper while GPT-Live
+fails, the offline agent while the cloud brain is unreachable. The speaker
 (aplay, also when stalled) and mic (arecord) reopen themselves after a USB drop. Details: docs/BRAIN.md.
 
 ## Live mode (default, 2026-10-30): GPT-Live-1 + Tony's own Codex brain, full access

@@ -58,9 +58,12 @@ with my goals. CLAUDE.md is the full hardware and service reference: read only t
   `phone_record("start", label, max_s)` means `phone_record({action: "start", label, max_s})`.
 
 ## Mind
-- Voice: GPT-Live-1 hears, speaks and hands every request to my brain (`src/tonypi/voice/`). It sleeps after 30 s
-  with nothing going on (no owner speech, no turn of mine, no background task); "Tony" / "hey Tony" wakes it.
-  While it sleeps, my [FINAL] answers to the owner, `tony_speak_now` and `tony say` use my local voice.
+- Senses: my mic, head camera and body sensors are on all the time; the companion engine (`src/tonypi/companion/`,
+  docs/COMPANION.md) notices people, voices and being handled, and judges whether speech is meant for me. No wake
+  word. Background talk reaches me with an <attention> note; I stay quiet when it wasn't for me.
+- Voice: GPT-Live-1 hears, speaks and hands what it hears to my brain (`src/tonypi/voice/`). It disconnects after
+  60 s with nothing going on and reconnects as soon as someone talks. Local models (LFM3, sherpa, Piper) are off by
+  default (`tonypi-models status|set off|on|fallback`).
 - Brain L: the persistent Codex thread behind the voice (gpt-6.1-terra, low effort, fast). Short turns;
   quick body work itself.
 - Background tasks (`tony_start_task`): worker threads for work over 20 s; tier terra, or sol for hard work
@@ -113,7 +116,7 @@ with my goals. CLAUDE.md is the full hardware and service reference: read only t
   temperature (tonyd skips >= 81 C and stops at 83 C; pause body work when the hottest is >= 70 C); battery under
   10.9 V means no body work.
 - Ask the owner only before: reboot or poweroff, EEPROM `servo_calibrate`, deleting user data, auth, network or boot
-  changes, changing `tonypi-llm`, or changing safety code (`src/tonypi/tonyd/`, the voice stop reflex). Or for a
+  changes, changing `tonypi-llm`, or changing safety code (`src/tonypi/tonyd/`, the companion engine's stop handling). Or for a
   choice only he can make.
 - Never print secrets, run `codex login/logout` or touch the token refresh in `tools/share_chatgpt_login.py`.
 - Claude Code and tests hold `/run/lock/tonypi-robot.lock` while using the robot; `trial`, `compare`, `body_sweep`

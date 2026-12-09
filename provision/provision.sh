@@ -174,9 +174,17 @@ systemctl daemon-reload
 ln -sf "$REPO/.venv/bin/tonypi-chat" /usr/local/bin/tonypi-chat
 # USB mic gain to max (default ~82%): the robot's mic is weak at a distance
 amixer -c 0 -q cset name='Mic Capture Volume' 496 && alsactl store || log "  could not set mic gain"
-for u in tonypi-llm.service tonypi-tonyd.service tonypi-mcp.service tonypi-bootcheck.service; do
+for u in tonypi-tonyd.service tonypi-mcp.service tonypi-bootcheck.service; do
   [[ -f /etc/systemd/system/$u ]] && systemctl enable --now "$u" || true
 done
+# local models (owner, 2026-12-09): off by default, so llama-server (~3 GB) runs only when they are allowed
+# (`tonypi-models set on|fallback --apply`; tonypi-agent also pulls it in when started)
+lm_mode=$(as_user "$REPO/.venv/bin/python" -c 'from tonypi import local_models; print(local_models.mode())' 2>/dev/null || echo off)
+if [[ $lm_mode == off ]]; then
+  systemctl disable --now tonypi-llm.service >/dev/null 2>&1 || true
+else
+  [[ -f /etc/systemd/system/tonypi-llm.service ]] && systemctl enable --now tonypi-llm.service || true
+fi
 # live mode (tonypi-voice) is Tony's brain at boot; tonypi-agent (offline LFM3) stays installed as the fallback that
 # "switch to local" starts. They conflict, so starting the voice stops a running agent.
 systemctl disable tonypi-agent.service >/dev/null 2>&1 || true

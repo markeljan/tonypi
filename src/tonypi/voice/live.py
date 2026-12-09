@@ -26,6 +26,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from tonypi import local_models
 from tonypi.brain import BRAIN_DIR, LIVE_DIR
 from tonypi.voice.service import DUPLEX, LIVE_PROMPT, VOICE, Live
 
@@ -47,7 +48,8 @@ L_MAX_INPUT_TOKENS = 90_000  # ... or when its last request sent more input toke
 IDLE_END_S = 60  # an autonomy session or goal worker with no turn for this long has finished
 BRIDGE_QUIET_S = 2.0  # bridge an undelegated request after this much user silence
 BRIDGE_AFTER_L_TURN_S = 3.0  # ... but not if an L turn started this recently (it has the request)
-BRIDGE_ADDRESSED_S = 60.0  # ... and only if it names Tony or follows a wake / exchange this recently
+BRIDGE_ADDRESSED_S = 60.0  # ... and (no engine verdict) only if it names Tony or follows an exchange this recently
+NOTICE_MIN_GAP_S = 10.0  # the senses' notices start a turn at most this often (the engine rate-limits them too)
 DEDUPE_S = 20.0  # the same line (role + words) isn't logged twice within this window
 DUPLICATE_DELEGATION_S = 10.0  # the same words delegated again this soon after one Codex took: not bridged
 # Robot MCP tools that move the body: hidden from autonomy sessions when the body gates fail.
@@ -464,6 +466,9 @@ class LiveBrain(Live):
             self._move_asked(text)  # phone speech doesn't clear the stop latch, nor the body pause
         self._user_activity()
         self.last_typed_t = time.monotonic()
+        engine = getattr(self.hub, "engine", None)
+        if engine is not None and source in ("typed", "phone_app"):
+            engine.social.typed_t = self.last_typed_t
         self.l_turn_owner = True  # also when this steers a running turn: its answer is for the owner
         self.convo.add("user", text, source=source)
         if hasattr(self.hub, "wake") and source != "local_asr":
@@ -545,6 +550,12 @@ class LiveBrain(Live):
         if getattr(hub, "voice", "on") == "starting" and isinstance(getattr(hub, "pending_speech", None), list):
             hub.pending_speech.append(text)
             return True
+        if (getattr(hub, "voice", "on") == "off" and isinstance(getattr(hub, "pending_speech", None), list)
+                and hasattr(hub, "wake") and not local_models.allowed()):
+            # no Piper (local models off): connect the cloud voice and say it there
+            hub.pending_speech.append(text)
+            asyncio.get_running_loop().create_task(hub.wake("Tony has something to say", hold=False))
+            return True
         say_local = getattr(hub, "say_local", None)
         if say_local is None:
             return False
@@ -621,6 +632,9 @@ class LiveBrain(Live):
             if role in ("user", "assistant") and text:
                 self._utt[role] = []
                 self.convo.add(role, text, source="voice")
+                engine = getattr(self.hub, "engine", None)
+                if role == "assistant" and engine is not None:
+                    engine.on_tony_spoke(text)  # a reply right after this is probably for Tony
             else:
                 self._flush_utterances()
             return True
@@ -640,7 +654,7 @@ class LiveBrain(Live):
         log.warning("Codex didn't take delegation %r: bridging it", text)
         await self._bridge(item_id, text)
 
-    def utterance_done(self, text: str) -> None:
+    def utterance_done(self, text: str, verdict=None) -> None:
         """Called by the Hub when a user utterance pauses (1 s). GPT-Live sometimes answers without handing off
         ("Okay, marching" and nothing moves), and people pause mid-sentence: fragments are collected and bridged as
         one request once the user was quiet BRIDGE_QUIET_S and nothing reached the brain since the first one."""
@@ -651,6 +665,8 @@ class LiveBrain(Live):
         if not self._frags:
             self._frag_t = time.monotonic() - 1.5  # the delegation may come just before the pause
         self._frags.append(text)
+        if verdict is not None:
+            self._frag_verdict = verdict  # the companion engine's addressee judgement of the latest fragment
         if self._frag_task is None or self._frag_task.done():
             self._frag_task = asyncio.create_task(self._bridge_fragments())
 
@@ -669,11 +685,17 @@ class LiveBrain(Live):
             if len(re.findall(r"\w+", text)) <= 2:
                 log.info("not bridging fragment %r", text)
                 return
-            recent = max(getattr(self.hub, "last_wake_t", -1e9), self.last_delegation_t, self.last_typed_t,
-                         self.spoke_t, self.voice_started_t)
-            if not re.search(r"\bton(y|i)\b", text, re.I) and now - recent > BRIDGE_ADDRESSED_S:
-                log.info("not bridging %r: not addressed to Tony (a TV? people talking)", text)
-                return
+            verdict, self._frag_verdict = getattr(self, "_frag_verdict", None), None
+            if verdict is not None:
+                if verdict.addressed != "yes":
+                    log.info("not bridging %r: %s", text, verdict.note())
+                    return
+            else:
+                recent = max(getattr(self.hub, "last_wake_t", -1e9), self.last_delegation_t, self.last_typed_t,
+                             self.spoke_t, self.voice_started_t)
+                if not re.search(r"\bton(y|i)\b", text, re.I) and now - recent > BRIDGE_ADDRESSED_S:
+                    log.info("not bridging %r: not addressed to Tony (a TV? people talking)", text)
+                    return
             log.warning("GPT-Live didn't hand off %r: bridging it", text)
             self.convo.add("user", text, source="voice (bridged)")
             await self._bridge("", text)
@@ -699,6 +721,43 @@ class LiveBrain(Live):
         turn = (r.get("turn") or {}).get("id")
         if turn:
             self.bridged[turn] = (item_id, gen)
+
+    # ---- the companion engine: what the senses noticed, and who speech was for ---------------------------
+
+    async def notice(self, text: str) -> None:
+        """Something the senses noticed (someone arrived, waved, picked Tony up). L reacts as a companion would, or
+        not at all: a new turn when it is idle, else a note it sees at its next step."""
+        now = time.monotonic()
+        if now - getattr(self, "_notice_t", -1e9) < NOTICE_MIN_GAP_S and not self.l_turn:
+            return
+        self._notice_t = now
+        msg = f"<senses>{text}</senses>"
+        self.convo.add("senses", text, source="companion")
+        if self.l_turn:
+            await self._inject(self.tid, msg)
+            return
+        try:
+            await self._rpc("turn/start", {"threadId": self.tid, "input": [{"type": "text", "text": msg}]})
+        except Exception as e:
+            log.info("notice %r not delivered: %s", text, e)
+
+    async def attention(self, verdict) -> None:
+        """The engine's addressee judgement of an utterance. Only doubt is passed on: for "maybe" / "no", L is told
+        (a steer of the turn the delegation started, else a note) so it can stay silent when the words weren't for
+        Tony."""
+        if verdict.addressed == "yes" or verdict.stop or not verdict.text:
+            return
+        note = (f'<attention>The speech "{verdict.text}" was judged {verdict.note()}. If it was not meant for you, '
+                "do nothing and reply with [COMMENTARY] only; answer only if it clearly was.</attention>")
+        await asyncio.sleep(0.5)  # the delegation usually starts L's turn right about now
+        if self.l_turn:
+            try:
+                await self._rpc("turn/steer", {"threadId": self.tid, "expectedTurnId": self.l_turn,
+                                               "input": [{"type": "text", "text": note}]})
+                return
+            except Exception as e:
+                log.info("attention steer failed (%s): note instead", e)
+        await self._inject(self.tid, note)
 
     async def watchdog(self) -> None:
         """A turn with no progress for 30 s is stuck (seen when Codex's link to the call dropped): interrupt, re-run.
