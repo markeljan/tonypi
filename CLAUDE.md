@@ -153,6 +153,11 @@ Logs: `~/.local/share/tonypi/live/conversation.jsonl`, `tasks.jsonl`, the brain 
 voice.sock. Auth: Hermes stays installed only as the ChatGPT token refresher (`tools/share_chatgpt_login.py`); never
 `codex login/logout` in a tonypi CODEX_HOME.
 
+## Cortex (experimental, 2026-12-09)
+`src/tonypi/cortex/`, `tonypi-cortex`: a brain-region harness (docs/CORTEX.md) that runs in its own simulator or on
+tonyd through the everyday `execute` op only; observe-only unless `--allow-motion` (takes the robot lock). Not wired
+into voice or autonomy.
+
 ## Fallback: switch to local / live
 The bake-off harnesses (own, Hermes, pi) were retired 2026-10-30 to branches `deprecated/harness-{own,hermes,pi}`
 (docs/archive/HARNESS_BAKEOFF.md). "Switch to local" (or `tools/switch.sh local`) starts the offline LFM3 agent

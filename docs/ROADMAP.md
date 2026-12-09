@@ -48,6 +48,8 @@ Status markers: [x] done · [~] in progress · [ ] todo
   2026-10-30, to be proven by `docs/ACCEPTANCE.md`
 - [ ] Voice relay quality: >= 9/10 spoken commands reach the brain exactly once; first motion after "wave" < 8 s
 - [ ] "Go get that": phone/camera target → turn by gyro → walk in checked legs (skill walk-to-target), then visual servoing
+- [~] Cortex harness (2026-12-09, `docs/CORTEX.md`): brain-region modules (columns, cerebellum, basal ganglia,
+  hippocampus, prefrontal, global workspace) in simulation; next: observe-only run on hardware, then supervised motion
 - [ ] Nightly memory curation session (merge Recent into sections, dedupe, keep MEMORY.md <= 4 KB)
 
 ## 5. Better motion
