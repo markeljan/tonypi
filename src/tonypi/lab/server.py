@@ -214,7 +214,14 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
 
     async def api_head(request):
         b = await body(request)
-        return await call(lab.robot.head, float(b.get("pan", 0)), float(b.get("tilt", 0)))
+        pan, tilt = float(b.get("pan", 0)), float(b.get("tilt", 0))
+
+        def go():
+            out = lab.robot.head(pan, tilt)
+            if lab.live:
+                lab.live.set_head((pan, tilt))
+            return out
+        return await call(go)
 
     async def api_console(request):
         b = await body(request)
@@ -355,8 +362,9 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
                     try:
                         pose = await asyncio.to_thread(lab.body_pose)
                         lab.live.set_ghost(pose)
+                        st = await asyncio.to_thread(lab.robot.state)
+                        lab.live.set_head(_commanded_head(st))
                         if tick % 30 == 0:
-                            st = await asyncio.to_thread(lab.robot.state)
                             await websocket.send_text(json.dumps({"event": "robot", "state": st}, default=str))
                     except Exception as e:
                         lab.live.set_ghost(None)
@@ -416,6 +424,14 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         WebSocketRoute("/ws", ws), Mount("/static", StaticFiles(directory=WEB), name="static"),
     ]
     return Starlette(routes=routes, middleware=[Middleware(Auth)] if token else [])
+
+
+def _commanded_head(state: dict) -> tuple[float, float] | None:
+    """tonyd's head angles are what it last commanded (PWM servos have no feedback); unknown until it moves the head."""
+    head = (state.get("head") or {}).get("head_deg") or {}
+    if "pan" not in head:
+        return None
+    return float(head.get("pan", 0.0)), float(head.get("tilt", 0.0))
 
 
 def lab_token(root: Path) -> str:

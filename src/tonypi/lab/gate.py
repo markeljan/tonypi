@@ -52,6 +52,10 @@ def checks(compiled: dict, physics: dict) -> list[dict]:
     add("stays in place (or declares locomotion)", lim["locomotion"] or not travelled,
         {"m": physics["displacement_m"], "yaw_deg": physics["yaw_deg"]}, {"m": LOCOMOTION_M, "yaw_deg": LOCOMOTION_YAW_DEG},
         why="the feet moved; set limits.locomotion (refused while tethered)")
+    overlaps = physics.get("start_overlaps") or []
+    add("start pose clear of itself", not overlaps, overlaps, [], block=False,
+        why="the start pose already overlaps in the model (measured pose under a rough calibration?); "
+            "tolerated unless the move presses deeper")
     margin = physics["min_support_margin_mm"]
     add("support margin", margin is None or margin >= 5, margin, 5, block=False,
         why="the centre of mass came close to or past the edge of the feet")

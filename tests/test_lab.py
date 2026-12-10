@@ -310,6 +310,25 @@ def test_refiner_improves_objective(tmp_path, world):
 
 
 @needs_model
+def test_start_pose_overlap_is_a_baseline_not_a_failure(world):
+    """A measured pose under a rough calibration can start with the feet overlapping in the model (the dashboard's
+    pose button failed on 'l_ankle_pitch x r_ankle_pitch' at Tony's standing pose). Holding it, or moving an arm, passes
+    with a warning; pressing the legs further together still fails."""
+    cal = Calibration()
+    start = {**HOME, 5: 4.0, 13: -4.0, 1: -4.0, 9: 4.0}  # hips rolled 4 deg inward: soles, ankles and knees overlap
+    for extra in ({}, {8: -90.0}):
+        move = {"name": "t", "keyframes": [{"ms": 1000, "pose": {**start, **extra}, "hold_ms": 300}]}
+        c = compile_move(move, cal, start)
+        physics = world.evaluate(c)
+        rows = gate.checks(c, physics)
+        assert physics["start_overlaps"] and not physics["self_collisions"]
+        assert gate.verdict(rows)["passed"] and "start pose clear of itself" in gate.verdict(rows)["warnings"]
+    worse = {"name": "t", "keyframes": [{"ms": 1000, "pose": {**HOME, 5: 8.0, 13: -8.0, 1: -8.0, 9: 8.0}}]}
+    c = compile_move(worse, cal, start)
+    assert world.evaluate(c)["self_collisions"]
+
+
+@needs_model
 def test_live_sim_and_mesh_payload(world):
     from tonypi.lab.sim import LiveSim
 
@@ -322,6 +341,12 @@ def test_live_sim_and_mesh_payload(world):
         assert len(f["poses"]) == 7 * len(world.visual) and f["joints"][8] < -60
         live.set_ghost(HOME)
         assert "ghost" in live.frame()
+        assert live.frame()["head"] is None
+        live.set_head((30.0, -20.0))  # tonyd: pan + = left, tilt + = up
+        pan_adr, tilt_adr = world.head_qadr
+        assert math.isclose(live.ghost.qpos[pan_adr], math.radians(30), abs_tol=1e-6)
+        assert math.isclose(live.ghost.qpos[tilt_adr], math.radians(20), abs_tol=1e-6)  # model tilt + = down
+        assert live.frame()["head"]["pan"] == 30.0
     finally:
         live.running = False
     payload = world.mesh_payload()
@@ -374,6 +399,23 @@ def test_agent_tool_loop_and_body_arming(tmp_path, world):
     assert results[1]["is_error"] and "not armed" in results[1]["content"]
     assert not robot.played
     assert client.requests[0]["model"] == "claude-opus-5-5" and client.requests[0]["fallbacks"] == "default"
+
+
+def test_dashboard_buttons_use_the_routes_methods():
+    """Every api() call without a body is a GET; it must not hit a POST-only route (Unlatch/Stop gave HTTP 405)."""
+    import re
+    from pathlib import Path
+
+    import tonypi.lab.server as server
+
+    web = Path(server.__file__).parent / "web" / "app.js"
+    src = Path(server.__file__).read_text()
+    post_only = set(re.findall(r'Route\("(/api/[^"]+)", \w+, methods=\["POST"\]\)', src))
+    assert "/api/unlatch" in post_only and "/api/stop" in post_only
+    gets = re.findall(r'api\([`"](/api/[^`"]+)[`"]\)', web.read_text())
+    normalise = lambda p: re.sub(r"\$\{[^}]+\}", "{x}", p)
+    post_norm = {re.sub(r"\{[^}]+\}", "{x}", p) for p in post_only}
+    assert not [p for p in gets if normalise(p) in post_norm]
 
 
 @needs_model
