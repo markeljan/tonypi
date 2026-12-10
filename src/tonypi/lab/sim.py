@@ -24,6 +24,7 @@ import numpy as np
 from .joints import JOINTS
 
 SAMPLE_HZ = 30
+OVERLAP_GROWTH_M = 0.004  # a start-pose overlap may press this much deeper before it counts as a collision
 
 
 def model_path() -> Path:
@@ -80,17 +81,41 @@ class World:
         self.visual = [g for g in range(m.ngeom) if m.geom_group[g] == 2 and m.geom_type[g] == mj.mjtGeom.mjGEOM_MESH]
         self.forcerange = m.actuator_forcerange[self.act].copy()
         self.home = mj.mj_name2id(m, mj.mjtObj.mjOBJ_KEY, "home")
+        # Head (PWM servos, no position feedback on the real robot): shown from tonyd's last commanded angles.
+        hj = [jid(n) for n in ("head_pan", "head_tilt")]
+        self.head_qadr = [int(m.jnt_qposadr[j]) for j in hj] if min(hj) >= 0 else []
+        self.head_range = [tuple(m.jnt_range[j]) for j in hj] if self.head_qadr else []
+        ha = [aid(n) for n in ("head_pan", "head_tilt")]
+        self.head_act = ha if min(ha) >= 0 else []
 
     # ---- state helpers ---------------------------------------------------------------------------------------------
+
+    def head_rad(self, pan_deg: float, tilt_deg: float) -> list[float]:
+        """tonyd head degrees (pan + = left, tilt + = up) -> model joint radians (pan about +z = left; tilt about +x
+        = down, so negated), clamped to the model's range (pan +-45 deg, tilt -30..+52 deg down)."""
+        out = []
+        for v, (lo, hi) in zip((math.radians(pan_deg), -math.radians(tilt_deg)), self.head_range):
+            out.append(min(hi, max(lo, v)))
+        return out
+
+    def set_head(self, d, pan_deg: float, tilt_deg: float, ctrl: bool = True) -> None:
+        if not self.head_qadr:
+            return
+        q = self.head_rad(pan_deg, tilt_deg)
+        for adr, v in zip(self.head_qadr, q):
+            d.qpos[adr] = v
+        if ctrl and self.head_act:
+            d.ctrl[self.head_act] = q
+        self.mj.mj_forward(self.model, d)
 
     def new_data(self):
         d = self.mj.MjData(self.model)
         self.mj.mj_resetDataKeyframe(self.model, d, self.home)
         return d
 
-    def place(self, d, pose_deg: dict[int, float]) -> None:
+    def place(self, d, pose_deg: dict[int, float], model=None) -> None:
         """Set joint angles, keep the torso upright, and lower the body so the lowest sole touches the floor."""
-        mj, m = self.mj, self.model
+        mj, m = self.mj, model if model is not None else self.model
         mj.mj_resetDataKeyframe(m, d, self.home)
         for i, s in enumerate(self.sids):
             if pose_deg.get(s) is not None:
@@ -101,6 +126,55 @@ class World:
         d.qvel[:] = 0
         d.ctrl[self.act] = d.qpos[self.qadr]
         mj.mj_forward(m, d)
+
+    def _pair(self, g1: int, g2: int) -> str:
+        mj, m = self.mj, self.model
+        a = mj.mj_id2name(m, mj.mjtObj.mjOBJ_BODY, m.geom_bodyid[g1])
+        b = mj.mj_id2name(m, mj.mjtObj.mjOBJ_BODY, m.geom_bodyid[g2])
+        return " x ".join(sorted((a, b)))
+
+    def _model_excluding(self, pairs: frozenset[str]):
+        """The model with contacts between these body pairs ("a x b") turned off; same ids and sizes. Cached."""
+        if not pairs:
+            return self.model
+        cache = self.__dict__.setdefault("_excluded", {})
+        if pairs not in cache:
+            spec = self.mj.MjSpec.from_file(str(self.path))
+            for pair in sorted(pairs):
+                a, b = pair.split(" x ")
+                spec.add_exclude(bodyname1=a, bodyname2=b)
+            mj, m = self.mj, self.model
+            for p in list(spec.pairs):  # explicit <pair>s (the soles) ignore <exclude>
+                g1, g2 = (mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM, n) for n in (p.geomname1, p.geomname2))
+                if self._pair(g1, g2) in pairs:
+                    spec.delete(p)
+            if len(cache) > 32:
+                cache.clear()
+            cache[pairs] = spec.compile()
+        return cache[pairs]
+
+    def _pair_geoms(self, pair: str) -> list[tuple[int, int]]:
+        mj, m = self.mj, self.model
+        a, b = (mj.mj_name2id(m, mj.mjtObj.mjOBJ_BODY, n) for n in pair.split(" x "))
+        ga = [g for g in range(m.ngeom) if m.geom_bodyid[g] == a and (m.geom_contype[g] or m.geom_conaffinity[g])]
+        gb = [g for g in range(m.ngeom) if m.geom_bodyid[g] == b and (m.geom_contype[g] or m.geom_conaffinity[g])]
+        return [(x, y) for x in ga for y in gb
+                if (m.geom_contype[x] & m.geom_conaffinity[y]) or (m.geom_contype[y] & m.geom_conaffinity[x])]
+
+    def _min_distance(self, m, d, geoms: list[tuple[int, int]]) -> float:
+        fromto = np.zeros(6)
+        return min((self.mj.mj_geomDistance(m, d, x, y, 0.05, fromto) for x, y in geoms), default=0.0)
+
+    def _self_overlaps(self, d) -> dict[str, float]:
+        """Body pair -> deepest penetration (negative metres) among non-floor contacts right now."""
+        out: dict[str, float] = {}
+        for c in d.contact[:d.ncon]:
+            g1, g2 = int(c.geom1), int(c.geom2)
+            if self.floor in (g1, g2) or c.dist >= 0:
+                continue
+            pair = self._pair(g1, g2)
+            out[pair] = min(out.get(pair, 0.0), float(c.dist))
+        return out
 
     def _sole_corners(self, d, which=(0, 1)) -> np.ndarray:
         pts = []
@@ -132,9 +206,19 @@ class World:
 
     def evaluate(self, compiled: dict, settle_s: float = 1.0, render: bool = False, sample_hz: int = SAMPLE_HZ) -> dict:
         """Run compiled frames (moves.compile_move) from their start pose. Pure function of its inputs."""
-        mj, m = self.mj, self.model
-        d = self.new_data()
-        self.place(d, compiled["start_deg"])
+        mj = self.mj
+        probe = self.new_data()
+        self.place(probe, compiled["start_deg"])
+        # Overlaps already present in the start pose (usually a measured pose under a rough calibration: the model's
+        # collision capsules are fatter than the real parts) are a baseline, not something the move causes. Those
+        # body pairs get no contact forces in this run (else the sim shoves the legs apart and the hip servos
+        # saturate against a collision the real robot doesn't have); they count as a self-collision only if they
+        # press clearly deeper than at the start.
+        start_overlap = self._self_overlaps(probe)
+        m = self._model_excluding(frozenset(start_overlap))
+        watch = {pair: (self._pair_geoms(pair), dist) for pair, dist in start_overlap.items()}
+        d = mj.MjData(m)
+        self.place(d, compiled["start_deg"], model=m)
         dt = m.opt.timestep
         # Let the body come to rest on the floor holding the start pose.
         for _ in range(int(0.4 / dt)):
@@ -164,6 +248,9 @@ class World:
             tilt = self.tilt_deg(d)
             stats["max_tilt"] = max(stats["max_tilt"], tilt)
             stats["min_com_z"] = min(stats["min_com_z"], float(d.subtree_com[self.torso, 2]))
+            for pair, (geoms, base) in watch.items():
+                if self._min_distance(m, d, geoms) < base - OVERLAP_GROWTH_M:
+                    stats["self"].add(pair)
             feet = set()
             for c in d.contact[:d.ncon]:
                 g1, g2 = int(c.geom1), int(c.geom2)
@@ -174,9 +261,7 @@ class World:
                     else:
                         stats["ground"].add(mj.mj_id2name(m, mj.mjtObj.mjOBJ_GEOM, g))
                 elif c.dist < 0:
-                    a = mj.mj_id2name(m, mj.mjtObj.mjOBJ_BODY, m.geom_bodyid[g1])
-                    b = mj.mj_id2name(m, mj.mjtObj.mjOBJ_BODY, m.geom_bodyid[g2])
-                    stats["self"].add(" x ".join(sorted((a, b))))
+                    stats["self"].add(self._pair(g1, g2))
             if feet:
                 margin = self.support_margin(d, sorted(feet))
                 if stats["min_margin"] is None or margin < stats["min_margin"]:
@@ -241,6 +326,7 @@ class World:
             "max_tilt_deg": round(stats["max_tilt"], 2), "end_tilt_deg": round(self.tilt_deg(d), 2),
             "min_support_margin_mm": None if stats["min_margin"] is None else round(stats["min_margin"] * 1000, 1),
             "ground_contacts": sorted(stats["ground"]), "self_collisions": sorted(stats["self"]),
+            "start_overlaps": sorted(start_overlap),
             "torque_saturation_s": round(stats["sat_max_s"], 3), "saturated_joint": stats["sat_joint"],
             "peak_joint_speed_dps": round(math.degrees(stats["max_speed"]), 1), "fastest_joint": stats["speed_joint"],
             "keyframe_lag_deg": track,
@@ -312,6 +398,7 @@ class LiveSim:
         self.d = world.new_data()
         self.ghost = world.new_data()
         self.ghost_pose: dict[int, float] | None = None
+        self.head: tuple[float, float] | None = None  # tonyd's commanded head (deg); None = unknown since startup
         self.lock = threading.Lock()
         self.queue: list[tuple[float, np.ndarray]] = []  # (duration s, goal rad)
         self.replay: list[list[float]] | None = None
@@ -331,6 +418,8 @@ class LiveSim:
             self.queue.clear()
             self._seg, self.replay = None, None
             self.world.place(self.d, pose_deg or {s: 0.0 for s in JOINTS})
+            if self.head is not None:
+                self.world.set_head(self.d, *self.head)
             self._targets = self.d.qpos[self.world.qadr].copy()
             self.status = "idle"
 
@@ -348,6 +437,8 @@ class LiveSim:
         """Run a compiled move live, from its start pose."""
         with self.lock:
             self.world.place(self.d, compiled["start_deg"])
+            if self.head is not None:
+                self.world.set_head(self.d, *self.head)
             self._targets = self.d.qpos[self.world.qadr].copy()
             self.replay, self._seg = None, None
             self.queue = [(f["ms"] / 1000, np.radians([f["pose"][s] for s in self.world.sids]))
@@ -370,6 +461,19 @@ class LiveSim:
         with self.lock:
             self.world.place(self.ghost, pose_deg)
             self.ghost.qpos[0] += 0.25  # stand the ghost beside the simulated robot
+            if self.head is not None:
+                self.world.set_head(self.ghost, *self.head)
+
+    def set_head(self, head: tuple[float, float] | None) -> None:
+        """tonyd's commanded head angles (it has no head sensor) -> the simulated robot and the ghost."""
+        if head == self.head:
+            return
+        self.head = head
+        pan, tilt = head if head is not None else (0.0, 0.0)
+        with self.lock:
+            self.world.set_head(self.d, pan, tilt)
+            if self.ghost_pose is not None:
+                self.world.set_head(self.ghost, pan, tilt, ctrl=False)
 
     def joints_deg(self) -> dict[int, float]:
         with self.lock:
@@ -378,7 +482,9 @@ class LiveSim:
     def frame(self) -> dict:
         with self.lock:
             out = {"t": round(float(self.d.time), 3), "status": self.status, "tilt_deg": round(self.world.tilt_deg(self.d), 1),
-                   "poses": self.world.geom_poses(self.d), "joints": self.world.joints_deg(self.d)}
+                   "poses": self.world.geom_poses(self.d), "joints": self.world.joints_deg(self.d),
+                   "head": None if self.head is None else {"pan": self.head[0], "tilt": self.head[1],
+                                                           "source": "commanded (no head sensor)"}}
             if self.ghost_pose is not None:
                 out["ghost"] = self.world.geom_poses(self.ghost)
         return out

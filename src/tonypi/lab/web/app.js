@@ -103,6 +103,10 @@ function renderPills(e) {
     if (st.stop_latched) p.push(`<span class="pill bad">STOP latched</span>`);
     if (st.tether?.on) p.push(`<span class="pill">tether ${st.tether.walked ?? ""}/${st.tether.max_steps}</span>`);
     p.push(`<span class="pill">torque ${st.torque_on ?? "?"}</span>`);
+    const h = st.head || {};
+    p.push(h.head_pose_known && h.head_deg
+      ? `<span class="pill" title="PWM head servos have no sensor: this is the last commanded angle">head ${h.head_deg.pan}°/${h.head_deg.tilt}° (commanded)</span>`
+      : `<span class="pill warn" title="PWM head servos have no sensor; tonyd has not moved the head since it started">head unknown</span>`);
   }
   $("pills").innerHTML = p.join("");
 }
@@ -135,8 +139,8 @@ document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => {
 });
 
 // ---------------------------------------------------------------------------------------------------- header controls
-$("stop").onclick = () => api("/api/stop").then(() => toast("STOP sent (latched)")).catch((e) => toast(e.message, "error"));
-$("unlatch").onclick = () => api("/api/unlatch").then(() => toast("stop latch cleared")).catch((e) => toast(e.message, "error"));
+$("stop").onclick = () => api("/api/stop", {}).then(() => toast("STOP sent (latched)")).catch((e) => toast(e.message, "error"));
+$("unlatch").onclick = () => api("/api/unlatch", {}).then(() => toast("stop latch cleared")).catch((e) => toast(e.message, "error"));
 $("arm").onchange = (ev) => api("/api/arm", { armed: ev.target.checked }).catch((e) => toast(e.message, "error"));
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") $("stop").click(); });
 document.querySelectorAll("[data-reset]").forEach((b) => b.onclick = () =>
@@ -166,7 +170,7 @@ async function send(textOverride) {
 }
 $("send").onclick = () => send();
 $("chatInput").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); send(); } });
-$("chatReset").onclick = () => api("/api/chat/reset").then(() => ($("chatlog").innerHTML = ""));
+$("chatReset").onclick = () => api("/api/chat/reset", {}).then(() => ($("chatlog").innerHTML = ""));
 for (const id of ["model", "effort"]) $(id).onchange = () => api("/api/settings", { model: $("model").value, effort: $("effort").value });
 function attach(file) {
   const r = new FileReader();
@@ -234,7 +238,7 @@ function showReport(r) {
     ${checks ? `<table class="checks">${checks}</table>` : ""}
     ${(r.compile_errors || []).map((e) => `<div class="msg error">${e}</div>`).join("")}
     <div class="row small"><button id="rpReplay">replay</button>${r.passed ? '<button id="rpRun" class="warn">run this on the body</button>' : ""}</div>`;
-  $("rpReplay").onclick = () => api(`/api/reports/${r.report_id}/replay`);
+  $("rpReplay").onclick = () => api(`/api/reports/${r.report_id}/replay`, {});
   if (r.passed) $("rpRun").onclick = () => api("/api/run", { report_id: r.report_id }).then(showBody).catch((e) => toast(e.message, "error"));
 }
 function showBody(b) {
@@ -254,7 +258,7 @@ async function refreshReports() {
     `<div class="item"><span class="name">${r.move} <span class="meta">${r.t.slice(11)}</span></span>
      <span class="badge ${r.passed ? "ok" : "bad"}">${r.passed ? "pass" : "fail"}</span>${r.executed ? '<span class="badge">ran</span>' : ""}
      <button data-replay="${r.id}">replay</button></div>`).join("");
-  document.querySelectorAll("[data-replay]").forEach((b) => b.onclick = () => api(`/api/reports/${b.dataset.replay}/replay`));
+  document.querySelectorAll("[data-replay]").forEach((b) => b.onclick = () => api(`/api/reports/${b.dataset.replay}/replay`, {}));
 }
 
 // ---------------------------------------------------------------------------------------------------- pose sliders
@@ -302,7 +306,7 @@ $("learnStart").onclick = async () => {
   try { const r = await api("/api/learn", body); $("learnOut").textContent = `searching ${r.parameters} parameters…`; }
   catch (e) { $("learnOut").textContent = e.message; }
 };
-$("learnCancel").onclick = () => api("/api/learn/cancel");
+$("learnCancel").onclick = () => api("/api/learn/cancel", {});
 function learnProgress(e) {
   learnScores.push(e.best_score);
   $("learnOut").textContent = `iteration ${e.iteration}: best ${e.best_score} (${e.best.passed ? "passes" : "fails"} gate, tilt ${e.best.max_tilt_deg}°)`;
@@ -357,7 +361,7 @@ $("opRun").onclick = async () => { try { const args = $("opArgs").value.trim() ?
   catch (e) { $("opOut").textContent = e.message; } };
 $("skillRun").onclick = () => api("/api/skill", { skill: $("skill").value, count: +$("skillCount").value })
   .then((j) => toast(`skill ${j.state}`)).catch((e) => toast(e.message, "error"));
-$("relax").onclick = () => api("/api/relax").catch((e) => toast(e.message, "error"));
+$("relax").onclick = () => api("/api/relax", {}).catch((e) => toast(e.message, "error"));
 $("sayBtn").onclick = () => api("/api/say", { text: $("sayText").value }).catch((e) => toast(e.message, "error"));
 
 // ---------------------------------------------------------------------------------------------------- boot
