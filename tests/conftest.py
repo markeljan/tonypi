@@ -15,4 +15,7 @@ def _private_robot_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon, "ROBOT_LOCK", lock)
     monkeypatch.setattr(runner, "ROBOT_LOCK", lock)
     monkeypatch.setattr(autonomy, "ROBOT_LOCK", lock)
+    from tonypi.lab import robot as lab_robot
+
+    monkeypatch.setattr(lab_robot, "ROBOT_LOCK", lock)
     monkeypatch.setenv("TONYPI_LIVE_DIR", str(tmp_path / "live"))

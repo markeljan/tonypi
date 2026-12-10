@@ -12,8 +12,12 @@ hardware/service reference for Claude Code and for Tony when he needs a detail.
 - **One process owns `/dev/ttyAMA0`: `tonyd`** (`tonypi.hal.board.Board` opens it exclusively; a second open fails with EBUSY). Everything else goes through tonyd's socket or the MCP server. tonyd also owns the camera.
 - **Library motions first** (owner's direction, 2026-10-31): everyday agents choose validated named motions and
   composites through `move`, `posture`, `get_up`, `gesture`, `look`, `perceive`, `say`, `stop`, `status`, `run_skill`.
-  No joint-angle invention or silent fallback to shell/socket authoring. Missing capability is reported; the owner
+  No joint-angle invention outside the Motion Lab and no silent fallback to shell/socket authoring. The owner
   explicitly requests learning/practice/calibration before opening the separate `TONYPI_MCP_PROFILE=learning` server.
+- **Self-made moves only through the Motion Lab** (owner's direction, 2026-12-10; docs/MOTION_LAB.md): an LLM may
+  design, run and save its own joint-space moves, but every body run is simulated in MuJoCo from the measured pose
+  first and must pass the lab gate (tilt, ground/self contact, torque, speed, final pose, travel) plus the preflight
+  (latch, battery, temperature, posture, pose drift, calibration digest). Never send lab-designed frames any other way.
 - Fine control stays behind tonyd's reflexes. New candidates require calibrated servo-limit checks, simulation and
   exact-content library verification before everyday promotion. Model evidence and supervised hardware evidence
   remain separate. Source provenance does not establish real-world reliability.
@@ -154,6 +158,15 @@ GPT-Live or Codex missed.
 Logs: `~/.local/share/tonypi/live/conversation.jsonl`, `tasks.jsonl`, the brain journal. Typed: `{"op":"text"}` on
 voice.sock. Auth: Hermes stays installed only as the ChatGPT token refresher (`tools/share_chatgpt_login.py`); never
 `codex login/logout` in a tonypi CODEX_HOME.
+
+## Motion Lab (2026-12-10): sim-first self-made moves + dashboard
+`src/tonypi/lab/`, `tonypi-lab`, `tonypi-lab.service` (:8770 on the LAN, token in `~/.local/share/tonypi/lab/token`),
+docs/MOTION_LAB.md. Per-joint calibration (servo counts <-> MuJoCo degrees: zero capture, hand-recorded ranges,
+direction checks, speed, IMU-tilt fit in MuJoCo), a move format in simulator degrees, a MuJoCo gate, a guarded
+executor over tonyd `play`, a library of saved moves, a Claude chat agent (Opus 5.5 default) and a dashboard (3D sim
+stream with the measured robot as a ghost, chat by text/image/voice, moves, pose sliders, learning, calibration,
+console). Everyday MCP adds `lab_moves`, `lab_try`, `lab_save`, `lab_run` (body ones hidden in no-body sessions).
+The lab never clears a stop latch and holds the robot lock while a move runs.
 
 ## Cortex (experimental, 2026-12-09)
 `src/tonypi/cortex/`, `tonypi-cortex`: a brain-region harness (docs/CORTEX.md) that runs in its own simulator or on

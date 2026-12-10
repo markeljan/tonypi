@@ -1,0 +1,116 @@
+"""tonypi-lab: the Motion Lab from the shell.
+
+    tonypi-lab serve [--host 127.0.0.1] [--port 8770] [--no-robot]   dashboard (+ Claude chat)
+    tonypi-lab joints                                                joints, directions, calibrated limits
+    tonypi-lab sim FILE.json|NAME [--start home|auto|POSE]           simulate + gate report (no body)
+    tonypi-lab run FILE.json|NAME                                    simulate from the measured pose; run if it passes
+    tonypi-lab moves | save FILE.json | mirror NAME NEW              library
+    tonypi-lab calibration                                           calibration summary
+    tonypi-lab refine FILE.json|NAME --objective '{"type": "stability"}'
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def _move_arg(lab, value: str) -> dict:
+    p = Path(value)
+    if p.suffix == ".json" and p.exists():
+        return {"move": json.loads(p.read_text())}
+    return {"name": value}
+
+
+def build(no_robot: bool = False, sock: str | None = None, live: bool = False):
+    from .robot import NoRobot, RobotLink
+    from .service import Lab
+    from .sim import World
+
+    robot = NoRobot()
+    if not no_robot:
+        link = RobotLink(sock)
+        if link.ping():
+            robot = link
+        else:
+            print("tonyd not reachable: simulator-only mode", file=sys.stderr)
+    return Lab(World(), robot, live=live)
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(prog="tonypi-lab", description=__doc__.splitlines()[0])
+    ap.add_argument("--no-robot", action="store_true", help="simulator only, never connect to tonyd")
+    ap.add_argument("--tonyd", help="tonyd socket path (default /run/tonypi/tonyd.sock)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("serve")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8770)
+    s.add_argument("--model", default=None, help="claude-opus-5-5 (default) or claude-fable-5-2")
+    s.add_argument("--effort", default="medium")
+    sub.add_parser("joints")
+    for name in ("sim", "run"):
+        p = sub.add_parser(name)
+        p.add_argument("move")
+        p.add_argument("--start", default="auto")
+    sub.add_parser("moves")
+    p = sub.add_parser("save")
+    p.add_argument("file")
+    p = sub.add_parser("mirror")
+    p.add_argument("name")
+    p.add_argument("new_name")
+    sub.add_parser("calibration")
+    p = sub.add_parser("refine")
+    p.add_argument("move")
+    p.add_argument("--objective", default='{"type": "stability"}')
+    p.add_argument("--iterations", type=int, default=10)
+    args = ap.parse_args(argv)
+
+    from .sim import ensure_gl
+
+    ensure_gl()
+    if args.cmd == "serve":
+        import uvicorn
+
+        from .agent import MODEL, LabAgent
+        from .server import create_app, lab_token
+
+        lab = build(args.no_robot, args.tonyd, live=True)
+        agent = LabAgent(lab, model=args.model or MODEL, effort=args.effort)
+        loopback = args.host in ("127.0.0.1", "localhost", "::1")
+        token = os.environ.get("TONYPI_LAB_TOKEN") or (None if loopback else lab_token(lab.library.root))
+        url = f"http://{'127.0.0.1' if loopback else args.host}:{args.port}/" + (f"?token={token}" if token else "")
+        print(f"Motion Lab: {url}  (robot: {'connected' if lab.robot.available else 'simulator only'})", flush=True)
+        uvicorn.run(create_app(lab, agent, token), host=args.host, port=args.port, log_level="warning")
+        return
+    lab = build(args.no_robot or args.cmd in ("joints", "moves", "calibration", "mirror", "save", "refine"),
+                args.tonyd)
+    out = None
+    if args.cmd == "joints":
+        out = lab.joints()
+    elif args.cmd == "sim":
+        out = lab.simulate(**_move_arg(lab, args.move), start=args.start, show=False)
+    elif args.cmd == "run":
+        out = lab.try_move(**_move_arg(lab, args.move), execute=True)
+    elif args.cmd == "moves":
+        out = lab.library.list()
+    elif args.cmd == "save":
+        out = lab.save_move(json.loads(Path(args.file).read_text()), note="cli")
+    elif args.cmd == "mirror":
+        out = lab.mirror(args.name, args.new_name)
+    elif args.cmd == "calibration":
+        out = lab.cal.summary()
+    elif args.cmd == "refine":
+        from .learn import Refiner
+
+        src = _move_arg(lab, args.move)
+        move = src.get("move") or lab.library.get(src["name"])["move"]
+        out = Refiner(lab, move, json.loads(args.objective), iterations=args.iterations,
+                      on_progress=lambda p: print(json.dumps(p), file=sys.stderr)).run()
+    print(json.dumps(out, indent=1, default=str))
+
+
+if __name__ == "__main__":
+    main()

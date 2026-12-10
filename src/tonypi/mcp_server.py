@@ -46,8 +46,11 @@ mcp = MCPServer(
     lifespan=_lifespan,
     instructions=(
         "Tony's everyday interface uses a curated motion library. Use status for available names, move for bounded "
-        "steps, posture, get_up, gesture or run_skill for library composites. Unknown/unverified motions are refused. "
-        "tonyd owns guarded fall recovery; stop never waits for a model. Do not invent joint angles. "
+        "steps, posture, get_up, gesture or run_skill for library composites. Moves the library lacks (one arm up, "
+        "a new gesture) are designed as Motion Lab moves: lab_try simulates a joint-space move in MuJoCo from the "
+        "measured pose and runs it on the body only if the simulation gate passes; lab_save keeps it; lab_run runs "
+        "a saved one (simulated again first). Never send joint angles any other way. "
+        "tonyd owns guarded fall recovery; stop never waits for a model. "
         "Learning tools require a separately launched owner-requested learning profile. Model validation is not "
         "hardware validation. Walking distance has no measured calibration; inspect after short moves."
     ),
@@ -58,7 +61,9 @@ PROFILE = os.environ.get("TONYPI_MCP_PROFILE", "everyday")
 if PROFILE not in ("everyday", "learning"):
     raise ValueError("TONYPI_MCP_PROFILE must be everyday or learning")
 StepCount = Annotated[int, Field(strict=True, ge=1, le=5)]
-EVERYDAY_TOOLS = {"move", "posture", "get_up", "gesture", "look", "perceive", "say", "stop", "status", "run_skill"}
+EVERYDAY_TOOLS = {"move", "posture", "get_up", "gesture", "look", "perceive", "say", "stop", "status", "run_skill",
+                  # Motion Lab (owner, 2026-12-10): Tony designs his own moves; MuJoCo gates every body run.
+                  "lab_moves", "lab_run", "lab_try", "lab_save"}
 
 
 def _tool():
@@ -137,6 +142,74 @@ def status() -> dict:
         except TonydError:
             last = None
     return {"profile": PROFILE, "state": state, "last_job": last, "skills": catalog}
+
+
+_LAB = {"lab": None}
+
+
+def _motion_lab():
+    """The Motion Lab in this process (MuJoCo in-process; calibration reloaded when the dashboard changes it)."""
+    if _LAB["lab"] is None:
+        try:
+            from tonypi.lab.robot import RobotLink
+            from tonypi.lab.service import Lab
+            from tonypi.lab.sim import World
+        except ImportError as e:
+            raise ToolError(f"Motion Lab needs the lab extra (uv sync --extra lab): {e}") from e
+        try:
+            _LAB["lab"] = Lab(World(), RobotLink(), live=False)
+        except FileNotFoundError as e:
+            raise ToolError(str(e)) from e
+    return _LAB["lab"]
+
+
+@contextmanager
+def _lab_errors():
+    from tonypi.lab.moves import MoveError
+    from tonypi.lab.robot import RobotError
+
+    try:
+        yield
+    except (MoveError, RobotError, ValueError, TonydError, OSError) as e:
+        raise ToolError(str(e)) from e
+
+
+@_tool()
+def lab_moves() -> dict:
+    """Motion Lab: saved self-made moves (sim status, body trials) and the 16 joints with directions and calibrated
+    limits in degrees. Read this before designing a move."""
+    lab = _motion_lab()
+    with _lab_errors():
+        return {"moves": lab.library.list(), "joints": lab.joints(), "calibration_complete": lab.cal.summary()["complete"],
+                "format": "see lab_try"}
+
+
+@_tool()
+def lab_try(move: dict, execute: StrictBool = False) -> dict:
+    """Motion Lab: design a new move and simulate it in MuJoCo from Tony's measured pose. move = {"name",
+    "description", "keyframes": [{"ms", "pose": {"left_shoulder_pitch": -150, ...}, "ease": "smooth", "hold_ms"}],
+    "return_to_start": true, "symmetric": false, "limits": {"max_tilt_deg": 20}}; degrees, 0 = straight home pose.
+    execute=true runs it on the body only if the gate passes (tilt, balance, contacts, torque, speed). Fix failed
+    checks and try again. Not saved: use lab_save."""
+    lab = _motion_lab()
+    with _lab_errors():
+        return lab.try_move(move, execute=execute)
+
+
+@_tool()
+def lab_save(move: dict, note: str = "") -> dict:
+    """Motion Lab: save a move that passes the simulation from the home pose, so lab_run can use it by name."""
+    lab = _motion_lab()
+    with _lab_errors():
+        return lab.save_move(move, note=note)
+
+
+@_tool()
+def lab_run(name: str) -> dict:
+    """Motion Lab: run a saved move on the body (simulated again from the measured pose first; refused if it fails)."""
+    lab = _motion_lab()
+    with _lab_errors():
+        return lab.try_move(name=name, execute=True)
 
 
 @_tool()

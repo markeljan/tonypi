@@ -1833,6 +1833,14 @@ agent = [
 gemini = [
     { name = "google-genai" },
 ]
+lab = [
+    { name = "anthropic" },
+    { name = "mujoco" },
+    { name = "pillow" },
+    { name = "starlette" },
+    { name = "uvicorn" },
+    { name = "websockets" },
+]
 simulation = [
     { name = "mink" },
     { name = "mujoco" },
@@ -1859,6 +1867,7 @@ dev = [
 requires-dist = [
     { name = "aiortc", marker = "extra == 'voice'", specifier = ">=1.17.2" },
     { name = "anthropic", marker = "extra == 'agent'", specifier = ">=2.19" },
+    { name = "anthropic", marker = "extra == 'lab'", specifier = ">=2.19" },
     { name = "anthropic", marker = "extra == 'voice'", specifier = ">=2.19" },
     { name = "claude-agent-sdk", marker = "extra == 'agent'", specifier = ">=0.2.190" },
     { name = "google-genai", marker = "extra == 'agent'", specifier = ">=3.8.0" },
@@ -1866,18 +1875,23 @@ requires-dist = [
     { name = "google-genai", marker = "extra == 'voice'", specifier = ">=3.8.0" },
     { name = "mcp", marker = "extra == 'agent'", specifier = ">=2.3" },
     { name = "mink", marker = "extra == 'simulation'", specifier = ">=1.4.0" },
+    { name = "mujoco", marker = "extra == 'lab'", specifier = ">=4.1.0" },
     { name = "mujoco", marker = "extra == 'simulation'", specifier = ">=4.1.0" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "openai", marker = "extra == 'agent'", specifier = ">=3.66" },
     { name = "opencv-python-headless", marker = "extra == 'vision'", specifier = ">=5.1" },
+    { name = "pillow", marker = "extra == 'lab'", specifier = ">=13" },
     { name = "pillow", marker = "extra == 'voice'", specifier = ">=13" },
     { name = "piper-tts", marker = "extra == 'voice'", specifier = ">=1.9" },
     { name = "pyserial", specifier = ">=3.5" },
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "sentencepiece", marker = "extra == 'voice'", specifier = ">=0.2.3" },
     { name = "sherpa-onnx", marker = "extra == 'voice'", specifier = ">=2.0.4" },
+    { name = "starlette", marker = "extra == 'lab'", specifier = ">=1.10.0" },
+    { name = "uvicorn", marker = "extra == 'lab'", specifier = ">=0.56.0" },
+    { name = "websockets", marker = "extra == 'lab'", specifier = ">=17.4" },
 ]
-provides-extras = ["vision", "gemini", "agent", "simulation", "voice"]
+provides-extras = ["vision", "gemini", "agent", "simulation", "lab", "voice"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.2" }]

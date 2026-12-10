@@ -1,0 +1,21 @@
+[Unit]
+Description=TonyPi Motion Lab dashboard (MuJoCo sim-first moves, calibration, Claude chat) on :8770
+After=tonypi-tonyd.service
+Wants=tonypi-tonyd.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+User=pi
+Environment=PYTHONUNBUFFERED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+# API keys (ANTHROPIC_API_KEY for the chat; gitignored, chmod 600; see .env.example)
+EnvironmentFile=-/home/pi/tonypi/.env
+# LAN: every request needs the token in ~/.local/share/tonypi/lab/token (printed in the journal at start).
+ExecStart=/home/pi/tonypi/.venv/bin/tonypi-lab serve --host 0.0.0.0 --port 8770
+Restart=on-failure
+RestartSec=5
+# a dashboard: below tonyd/voice/MCP when memory runs out
+OOMScoreAdjust=0
+
+[Install]
+WantedBy=multi-user.target
