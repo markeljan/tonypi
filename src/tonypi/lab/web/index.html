@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tony · Motion Lab</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="importmap">
+{"imports": {"three": "/static/vendor/three.module.min.js"}}
+</script>
+</head>
+<body>
+<header>
+  <div class="brand">Tony <span>Motion Lab</span></div>
+  <div id="pills" class="pills"></div>
+  <label class="arm" title="Lets simulated-and-passed moves run on the body. Never skips the simulation gate.">
+    <input type="checkbox" id="arm"> <span>Body armed</span></label>
+  <button id="unlatch" class="ghost-btn" title="Clear tonyd's stop latch">Unlatch</button>
+  <button id="stop" class="stop">STOP</button>
+</header>
+
+<main>
+  <section id="viewer">
+    <canvas id="scene"></canvas>
+    <div class="overlay top-left">
+      <div id="simstatus">connecting…</div>
+      <div class="row small">
+        <label><input type="checkbox" id="showGhost" checked> real robot (blue)</label>
+        <label><input type="checkbox" id="follow" checked> follow</label>
+        <button data-reset="home">reset: home</button>
+        <button data-reset="auto">reset: body pose</button>
+      </div>
+    </div>
+    <div class="overlay bottom-right" id="camwrap">
+      <img id="cam" alt="head camera">
+      <button id="camToggle" class="small-btn">camera</button>
+    </div>
+  </section>
+
+  <aside>
+    <nav id="tabs">
+      <button data-tab="chat" class="active">Chat</button>
+      <button data-tab="moves">Moves</button>
+      <button data-tab="pose">Pose</button>
+      <button data-tab="learn">Learn</button>
+      <button data-tab="cal">Calibrate</button>
+      <button data-tab="console">Console</button>
+      <button data-tab="log">Log</button>
+    </nav>
+
+    <div class="tab active" id="tab-chat">
+      <div class="row small">
+        <select id="model"><option value="claude-opus-5-5">Opus 5.5</option><option value="claude-fable-5-2">Fable 5.2</option></select>
+        <select id="effort"><option>low</option><option selected>medium</option><option>high</option><option>xhigh</option><option>max</option></select>
+        <label><input type="checkbox" id="speakReplies"> read replies aloud</label>
+        <label><input type="checkbox" id="tonySpeaks"> Tony says them</label>
+        <button id="chatReset">new chat</button>
+      </div>
+      <div id="chatlog" class="log"></div>
+      <div id="attachments" class="row small"></div>
+      <div class="composer">
+        <textarea id="chatInput" rows="2" placeholder="Ask Tony to learn a move, e.g. 'raise only your left arm, then wave with it' (Enter sends, paste images)"></textarea>
+        <div class="col">
+          <button id="mic" title="Hold to talk (browser speech recognition)">🎤</button>
+          <label class="file-btn" title="Attach image">🖼<input type="file" id="imageInput" accept="image/*" multiple hidden></label>
+          <button id="send" class="primary">Send</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab" id="tab-moves">
+      <h3>Library</h3>
+      <div id="moveList" class="list"></div>
+      <h3>Editor</h3>
+      <div class="row small">
+        <select id="startPose"></select>
+        <button id="edSim">Simulate</button>
+        <button id="edTry" class="warn">Simulate → run on body</button>
+        <button id="edSave">Save</button>
+        <button id="edFormat">Format</button>
+      </div>
+      <textarea id="editor" rows="14" spellcheck="false"></textarea>
+      <div id="report"></div>
+      <h3>Recent simulations</h3>
+      <div id="reportList" class="list"></div>
+    </div>
+
+    <div class="tab" id="tab-pose">
+      <div class="row small">
+        <button id="poseFromBody">copy body pose</button>
+        <button id="poseFromSim">copy sim pose</button>
+        <button id="poseZero">home</button>
+        <button id="poseKey">add as keyframe</button>
+        <button id="poseBody" class="warn">send to body (gated)</button>
+        <input id="poseName" placeholder="pose name" size="10"><button id="poseSave">save pose</button>
+      </div>
+      <div id="sliders" class="sliders"></div>
+      <h3>Head</h3>
+      <div class="sliders">
+        <label>pan <input type="range" id="headPan" min="-60" max="60" value="0"></label>
+        <label>tilt <input type="range" id="headTilt" min="-40" max="25" value="0"></label>
+      </div>
+    </div>
+
+    <div class="tab" id="tab-learn">
+      <p class="hint">Tune a draft move numerically in MuJoCo (cross-entropy search over its keyframe angles). The
+        winner is simulated again and loaded into the editor; nothing runs on the body.</p>
+      <div class="form">
+        <label>move <select id="learnMove"><option value="">(editor)</option></select></label>
+        <label>objective <select id="objType">
+          <option>stability</option><option>reach</option><option>height</option><option>travel</option><option>turn</option></select></label>
+        <label>body <select id="objBody"><option>l_gripper</option><option>r_gripper</option><option>head_tilt</option><option>l_ankle_roll</option><option>r_ankle_roll</option></select></label>
+        <label>target x,y,z (m) <input id="objTarget" value="0.09,-0.15,0.30"></label>
+        <label>direction <select id="objDir"><option>forward</option><option>backward</option><option>left</option><option>right</option></select></label>
+        <label>turn deg <input id="objDeg" value="30" size="4"></label>
+        <label>iterations <input id="learnIters" value="10" size="3"></label>
+        <label><input type="checkbox" id="learnTiming"> tune timing</label>
+      </div>
+      <div class="row"><button id="learnStart" class="primary">Start</button><button id="learnCancel">Cancel</button></div>
+      <canvas id="learnChart" height="140"></canvas>
+      <pre id="learnOut" class="out"></pre>
+    </div>
+
+    <div class="tab" id="tab-cal">
+      <div id="calSummary" class="hint"></div>
+      <ol class="steps">
+        <li><b>Zero pose.</b> Hold Tony in the home pose the simulator shows (legs straight, feet flat, arms hanging),
+          then capture. Torque goes off so you can position him.
+          <div class="row small"><button id="calShowHome">show home in sim</button><button id="calTorqueOff">torque off</button>
+          <button id="calZero" class="primary">capture zero (all joints)</button></div></li>
+        <li><b>Ranges.</b> Torque off on a limb; move each joint gently through its full comfortable range by hand.
+          <div class="row small"><select id="calGroup"><option value="7,8,6">left arm</option><option value="15,16,14">right arm</option>
+            <option value="1,2,3,4,5">left leg</option><option value="9,10,11,12,13">right leg</option></select>
+            <button id="calRangeStart">start</button><button id="calRangeFinish" class="primary">finish &amp; save</button></div>
+          <pre id="calRange" class="out"></pre></li>
+        <li><b>Directions.</b> Body armed: each check turns one joint +15° in the simulator and on Tony. Say whether they matched.</li>
+        <li><b>Speed.</b> Measure how fast a joint really moves (bounds move timing).</li>
+        <li><b>MuJoCo fit.</b> Stand Tony in a few different leg poses; add a sample for each, then fit the leg zeros so the
+          simulator's settled tilt matches the IMU.
+          <div class="row small"><button id="calSample">add sample</button><button id="calFit">fit (preview)</button>
+          <button id="calFitSave" class="primary">fit &amp; save</button></div><pre id="calFitOut" class="out"></pre></li>
+        <li><b>Fence.</b> <button id="calPush">copy limits to tonyd's soft limits</button></li>
+      </ol>
+      <table id="calTable"></table>
+    </div>
+
+    <div class="tab" id="tab-console">
+      <h3>Skills (verified library, via tonyd)</h3>
+      <div class="row small"><select id="skill"></select><input id="skillCount" value="1" size="2">
+        <button id="skillRun" class="warn">run</button><button id="relax">relax (torque off)</button></div>
+      <h3>Say</h3>
+      <div class="row small"><input id="sayText" placeholder="Tony says…"><button id="sayBtn">say</button></div>
+      <h3>tonyd (read-only ops)</h3>
+      <div class="row small"><select id="op"><option>state</option><option>joints</option><option>skills</option><option>job</option>
+        <option>tether</option><option>motions</option><option>calibration</option><option>servo_calibration</option><option>ping</option></select>
+        <input id="opArgs" placeholder='{"fresh": true}'><button id="opRun">send</button></div>
+      <pre id="opOut" class="out"></pre>
+    </div>
+
+    <div class="tab" id="tab-log"><div id="eventLog" class="log mono"></div></div>
+  </aside>
+</main>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

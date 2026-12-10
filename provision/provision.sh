@@ -142,8 +142,10 @@ done
 
 # ---------------------------------------------------------------------------
 log "python env (agent, voice, vision, gemini>=3.2.0, mujoco>=4.0.1 + mink>=1.4.0)"
-as_user bash -c "cd '$REPO' && uv sync --extra agent --extra voice --extra vision --extra gemini --extra simulation" || \
+as_user bash -c "cd '$REPO' && uv sync --extra agent --extra voice --extra vision --extra gemini --extra simulation --extra lab" || \
   log "  uv sync failed (fix and re-run)"
+# MuJoCo model for the simulator and the Motion Lab (pinned PAB47/TonyPi checkout; refuses to touch a modified one)
+as_user bash -c "cd '$REPO' && .venv/bin/tonypi-sim install" || log "  tonypi-sim install failed (network?); the lab needs it"
 
 # Optional Gemini credentials directory (never store API keys in Git)
 install -d -m 0750 -o root -g "$USER_NAME" /etc/tonypi
@@ -174,7 +176,7 @@ systemctl daemon-reload
 ln -sf "$REPO/.venv/bin/tonypi-chat" /usr/local/bin/tonypi-chat
 # USB mic gain to max (default ~82%): the robot's mic is weak at a distance
 amixer -c 0 -q cset name='Mic Capture Volume' 496 && alsactl store || log "  could not set mic gain"
-for u in tonypi-tonyd.service tonypi-mcp.service tonypi-bootcheck.service; do
+for u in tonypi-tonyd.service tonypi-mcp.service tonypi-bootcheck.service tonypi-lab.service; do
   [[ -f /etc/systemd/system/$u ]] && systemctl enable --now "$u" || true
 done
 # local models (owner, 2026-12-09): off by default, so llama-server (~3 GB) runs only when they are allowed

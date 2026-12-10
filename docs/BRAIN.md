@@ -105,8 +105,10 @@ Codex native memories stay off (opaque, noisy ASR input); the brain dir is the s
 
 ## Motion tools and learning
 The everyday HTTP profile exposes exactly `move`, `posture`, `get_up`, `gesture`, `look`, `perceive`, `say`,
-`stop`, `status`, `run_skill`. Use `status` for available catalog names. The brain selects library actions and
-validated composites; it never invents joint frames for an ordinary request. Missing capability is reported.
+`stop`, `status`, `run_skill`, plus the Motion Lab's `lab_moves`, `lab_try`, `lab_save`, `lab_run` (2026-12-10).
+Use `status` for available catalog names. The brain prefers library actions and validated composites; a move the
+library lacks is designed as a lab move, simulated in MuJoCo and run only if the gate passes (docs/MOTION_LAB.md).
+It never sends joint frames any other way.
 `docs/MOTION_LAYER.md` defines the interface, evidence levels and later supervised acceptance.
 
 Fine control requires an explicit owner request to learn/practice/calibrate and a separate stdio server with

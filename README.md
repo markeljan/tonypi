@@ -50,6 +50,18 @@ When `GEMINI_API_KEY` is configured, TonyPi activates **Gemini 3.8 Live** (`gemi
 
 `tonypi-mcp.service` binds strictly to loopback (`http://127.0.0.1:8765/mcp`) with `TONYPI_MCP_PROFILE=learning` and `TONYPI_MCP_ALLOW_LOCAL_HTTP=1` so external harnesses such as **RoboHarness** can call `status`, `perceive`, `say`, `play_frames`, and `simulate_motion` locally or over an SSH tunnel (`ssh -L 8765:127.0.0.1:8765 pi@tonypi.local`). Non-loopback HTTP bindings always refuse the learning profile.
 
+### Motion Lab dashboard (sim-first self-made moves)
+
+```sh
+uv sync --extra lab --extra simulation && uv run tonypi-sim install
+uv run tonypi-lab serve            # http://127.0.0.1:8770; on the Pi: tonypi-lab.service, LAN + token
+```
+
+Calibrate every servo against MuJoCo, chat with Claude by text, image or voice, design moves in joint space,
+simulate them, run them on Tony only after the simulation gate passes, refine them numerically and save them.
+Tony's voice brain gets the same lab through MCP (`lab_try`, `lab_save`, `lab_run`). See
+[docs/MOTION_LAB.md](docs/MOTION_LAB.md).
+
 ### MuJoCo 4.0.1 + MuJoCo Studio simulation
 
 For local development or pre-hardware motion verification (macOS or Linux Pi 5):

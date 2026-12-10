@@ -1,0 +1,426 @@
+"""Motion Lab: calibration mapping, move compilation, the simulation gate, the body executor and the dashboard.
+
+MuJoCo tests run when the pinned PAB47 model is installed (tonypi-sim install) or TONYPI_LAB_MODEL points at it."""
+
+import json
+import math
+import time
+
+import pytest
+
+from tonypi.lab import gate
+from tonypi.lab.calibration import Calibration, MODEL_RANGE_DEG, RangeRecorder, capture_zero, confirm_sign
+from tonypi.lab.joints import JOINTS, mirror, resolve
+from tonypi.lab.moves import MoveError, compile_move, mirror_move, validate
+from tonypi.lab.robot import RobotError, RobotLink
+
+HOME = {s: 0.0 for s in JOINTS}
+ARM_UP = {"name": "left_arm_up", "keyframes": [{"ms": 1500, "pose": {"left_shoulder_pitch": -150}, "hold_ms": 400}],
+          "return_to_start": True}
+
+
+def _model():
+    try:
+        import mujoco  # noqa: F401
+
+        from tonypi.lab.sim import model_path
+    except ImportError:
+        return None
+    p = model_path()
+    return p if p.is_file() else None
+
+
+needs_model = pytest.mark.skipif(_model() is None, reason="MuJoCo or the PAB47 model is not installed")
+
+
+# ---- joints & calibration ----------------------------------------------------------------------------------------
+
+def test_joint_table_and_mirror():
+    assert resolve("left_shoulder_pitch").sid == 8 and resolve("r_knee").sid == 11 and resolve("16").sid == 16
+    assert mirror({8: -120, 7: 40, 3: 30}) == {16: -120, 15: -40, 11: 30}
+    with pytest.raises(ValueError):
+        resolve("left_wrist")
+
+
+def test_calibration_roundtrip_limits_and_digest(tmp_path):
+    cal = Calibration(path=tmp_path / "cal.json")
+    for sid in JOINTS:
+        for deg in (-30.0, 0.0, 45.0):
+            assert abs(cal.to_deg(sid, cal.to_pulse(sid, deg)) - deg) < 0.3
+        lo, hi = cal.limits_deg(sid)
+        assert lo < 0 < hi
+    d0 = cal.digest()
+    cal.set_joint("left_elbow", min_deg=-20, max_deg=30)
+    assert cal.limits_deg(6) == (-20, 30) and cal.digest() != d0
+    cal.save("test")
+    other = Calibration.load(tmp_path / "cal.json")
+    assert other.digest() == cal.digest()
+    cal.set_joint(6, zero=510)
+    time.sleep(0.01)
+    cal.save("again")
+    assert other.refresh() and other.digest() == cal.digest()
+    with pytest.raises(ValueError):
+        cal.set_joint(6, sign=2)
+
+
+class FakeRobot:
+    """Enough of RobotLink for the lab: raw joints, state, play (records raw frames)."""
+
+    available = True
+
+    def __init__(self, raw=None, **state):
+        self.raw = dict(raw or {})
+        self.played, self.torqued = [], []
+        self.state_ = {"busy": False, "stop_latched": False, "battery_mv": 11800, "hottest": [6, "elbow", 40],
+                       "tilt_deg": 2.0, "lying": False, "tether": {"on": True}} | state
+
+    def ping(self):
+        return True
+
+    def state(self, fresh=False):
+        return dict(self.state_)
+
+    def joints_raw(self):
+        return dict(self.raw)
+
+    def torque(self, ids, on, hold_s=0):
+        self.torqued.append((list(ids), on))
+
+    def play(self, frames, **kw):
+        self.played.append((frames, kw))
+        self.raw.update({int(k): v for k, v in frames[-1]["pos"].items()})
+        return {"id": 7, "state": "done", "max_tilt_deg": 3.0, "end_tilt_deg": 1.0, "lying_after": False}
+
+    def pose(self, raw, **kw):
+        return self.play([{"ms": kw.get("ms", 600), "pos": raw}], **kw)
+
+    def stop(self, latch=False):
+        self.state_["stop_latched"] = latch
+
+
+def test_capture_zero_range_and_sign(tmp_path):
+    cal = Calibration(path=tmp_path / "c.json")
+    robot = FakeRobot({s: 500 + s for s in JOINTS})
+    out = capture_zero(cal, robot)
+    assert cal.joint(8)["zero"] == 508 and cal.joint(8)["zero_measured"] and robot.torqued[0][1] is False
+    rec = RangeRecorder(cal, robot, ["left_elbow"])
+    rec.lo, rec.hi = {6: 400}, {6: 650}
+    got = rec.finish()
+    lo, hi = got[6]
+    assert lo < hi and cal.joint(6)["range_measured"]
+    sign = cal.joint(4)["sign"]
+    confirm_sign(cal, "left_hip_pitch", same_direction=False)
+    assert cal.joint(4)["sign"] == -sign and cal.joint(4)["sign_verified"]
+    assert out["changed_counts"][1] == 501 - 498
+
+
+# ---- moves -------------------------------------------------------------------------------------------------------
+
+def test_validate_and_compile_full_body_frames():
+    cal = Calibration()
+    c = compile_move(ARM_UP, cal, HOME)
+    assert not c["errors"]
+    assert all(set(f["pos"]) == set(JOINTS) for f in c["raw_frames"])  # all 16 joints, every frame
+    assert c["frames_deg"][-1]["pose"][8] == 0.0  # returned to start
+    assert any(abs(f["pose"][8] + 150) < 1e-6 for f in c["frames_deg"])
+    assert c["duration_ms"] == 1500 + 400 + 900
+    with pytest.raises(MoveError, match="unknown joint"):
+        validate({"name": "x", "keyframes": [{"ms": 500, "pose": {"left_wrist": 3}}]})
+    with pytest.raises(MoveError, match="ms"):
+        validate({"name": "x", "keyframes": [{"ms": 5, "pose": {"left_elbow": 3}}]})
+
+
+def test_compile_reports_instead_of_clamping():
+    cal = Calibration()
+    c = compile_move({"name": "too_far", "keyframes": [{"ms": 3000, "pose": {"left_shoulder_pitch": -172}}]}, cal, HOME)
+    assert any("outside its calibrated range" in e for e in c["errors"])
+    fast = compile_move({"name": "fast", "keyframes": [{"ms": 100, "pose": {"left_shoulder_pitch": -120},
+                                                         "ease": "linear"}]}, cal, HOME)
+    assert any("deg/s" in e for e in fast["errors"])
+
+
+def test_symmetric_relative_and_mirror():
+    cal = Calibration()
+    sym = compile_move({"name": "both", "symmetric": True, "keyframes": [{"ms": 1200, "pose": {"left_shoulder_roll": 40}}]},
+                       cal, HOME)
+    end = sym["frames_deg"][-1]["pose"]
+    assert end[7] == 40 and end[15] == -40
+    start = HOME | {8: -10.0}
+    rel = compile_move({"name": "rel", "relative": True, "keyframes": [{"ms": 800, "pose": {"left_shoulder_pitch": -20}}]},
+                       cal, start)
+    assert rel["frames_deg"][-1]["pose"][8] == -30
+    m = mirror_move(ARM_UP, "right_arm_up")
+    assert m["keyframes"][0]["pose"] == {"right_shoulder_pitch": -150}
+
+
+# ---- gate --------------------------------------------------------------------------------------------------------
+
+PHYS_OK = {"finite": True, "max_tilt_deg": 3, "end_tilt_deg": 1, "ground_contacts": [], "self_collisions": [],
+           "feet_on_ground_at_end": 2, "torque_saturation_s": 0.0, "saturated_joint": None,
+           "end_tracking_error_deg": 0.5, "airborne_s": 0, "displacement_m": 0.0, "yaw_deg": 0.0,
+           "min_support_margin_mm": 40, "keyframe_lag_deg": [3], "end_joints_deg": {}}
+
+
+def test_gate_checks():
+    c = compile_move(ARM_UP, Calibration(), HOME)
+    assert gate.verdict(gate.checks(c, PHYS_OK))["passed"]
+    for bad in ({"max_tilt_deg": 30}, {"ground_contacts": ["torso_col"]}, {"self_collisions": ["torso x l_elbow"]},
+                {"torque_saturation_s": 1.0}, {"displacement_m": 0.2}, {"finite": False}):
+        v = gate.verdict(gate.checks(c, PHYS_OK | bad))
+        assert not v["passed"], bad
+    v = gate.verdict(gate.checks(c, PHYS_OK | {"min_support_margin_mm": -3}))
+    assert v["passed"] and "support margin" in v["warnings"]
+
+
+def _passed(c):
+    return {"verdict": {"passed": True}, "digest": c["digest"], "physics": PHYS_OK}
+
+
+def test_executor_refuses_and_runs():
+    cal = Calibration()
+    start_raw = {s: cal.to_pulse(s, 0.0) for s in JOINTS}
+    c = compile_move(ARM_UP, cal, HOME)
+    robot = FakeRobot(start_raw)
+    with pytest.raises(RobotError, match="did not pass"):
+        gate.run_on_body(robot, c, {"verdict": {"passed": False}}, cal)
+    with pytest.raises(RobotError, match="changed"):
+        gate.run_on_body(robot, c, {"verdict": {"passed": True}, "digest": "other"}, cal)
+    for state, match in (({"stop_latched": True}, "latch"), ({"battery_mv": 10500}, "battery"),
+                         ({"hottest": [6, "elbow", 75]}, "75"), ({"lying": True}, "upright")):
+        with pytest.raises(RobotError, match=match):
+            gate.run_on_body(FakeRobot(start_raw, **state), c, _passed(c), cal)
+    drifted = FakeRobot(start_raw | {8: start_raw[8] + 60})
+    with pytest.raises(RobotError, match="moved since the simulation"):
+        gate.run_on_body(drifted, c, _passed(c), cal)
+    loco = compile_move(ARM_UP | {"limits": {"locomotion": True}}, cal, HOME)
+    with pytest.raises(RobotError, match="tether"):
+        gate.run_on_body(FakeRobot(start_raw), loco, _passed(loco), cal)
+    trial = gate.run_on_body(robot, c, _passed(c), cal)
+    assert trial["ok"] and robot.played[0][0] == c["raw_frames"]
+    assert robot.played[0][1]["guard_tilt_deg"] == 30
+
+
+def test_robotlink_subtracts_trim_and_refuses_tonyd_clamp():
+    class Client:
+        def __init__(self):
+            self.sent = None
+
+        def call(self, op, **kw):
+            assert op == "calibration"
+            return {"calibration": {"trim": {"8": 5}, "limits": {"8": [100, 900]}}}
+
+        def play(self, frames, **kw):
+            self.sent = frames
+            return {"state": "done"}
+
+    link = RobotLink.__new__(RobotLink)
+    link.client = Client()
+    link.play([{"ms": 500, "pos": {8: 600}}])
+    assert link.client.sent == [{"ms": 500, "pos": {"8": 595}}]
+    with pytest.raises(RobotError, match="soft limits"):
+        link.play([{"ms": 500, "pos": {8: 950}}])
+
+
+# ---- MuJoCo --------------------------------------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def world():
+    if _model() is None:
+        pytest.skip("no model")
+    from tonypi.lab.sim import World
+
+    return World()
+
+
+@needs_model
+def test_model_matches_joint_table(world):
+    import numpy as np
+
+    m, mj = world.model, world.mj
+    for sid, j in JOINTS.items():
+        jid = mj.mj_name2id(m, mj.mjtObj.mjOBJ_JOINT, j.sim)
+        lo, hi = np.degrees(m.jnt_range[jid])
+        r = MODEL_RANGE_DEG[j.part]
+        exp = r[j.sim[0]] if isinstance(r, dict) else r
+        assert abs(lo - exp[0]) < 0.2 and abs(hi - exp[1]) < 0.2, j.name
+        if j.side == "left":  # mirror sign follows from reflecting the axis across the sagittal (x) plane
+            other = JOINTS[j.mirror_sid]
+            a = m.jnt_axis[jid]
+            b = m.jnt_axis[mj.mj_name2id(m, mj.mjtObj.mjOBJ_JOINT, other.sim)]
+            reflected = np.array([a[0], -a[1], -a[2]])
+            assert np.allclose(reflected * j.mirror_sign, b), j.name
+
+
+@needs_model
+def test_gate_passes_slow_arm_and_fails_fast_kick(world):
+    cal = Calibration()
+    arm = world.evaluate(compile_move(ARM_UP, cal, HOME))
+    c = compile_move(ARM_UP, cal, HOME)
+    assert gate.verdict(gate.checks(c, arm))["passed"]
+    assert arm["trajectory"] and len(arm["trajectory"][0]) == 1 + 7 + 16
+    kick = {"name": "kick", "keyframes": [{"ms": 300, "pose": {"left_hip_pitch": -60}, "ease": "linear"}],
+            "return_to_start": True}
+    kc = compile_move(kick, cal, HOME)
+    assert not gate.verdict(gate.checks(kc, world.evaluate(kc)))["passed"]
+    # deterministic
+    assert world.evaluate(c)["max_tilt_deg"] == arm["max_tilt_deg"]
+
+
+@needs_model
+def test_self_collision_is_caught(world):
+    cal = Calibration()
+    hug = {"name": "hug", "keyframes": [{"ms": 1500, "pose": {"left_elbow": -90}}]}  # forearm into the leg
+    c = compile_move(hug, cal, HOME)
+    if c["errors"]:
+        pytest.skip(c["errors"][0])
+    physics = world.evaluate(c)
+    assert physics["self_collisions"] and not gate.verdict(gate.checks(c, physics))["passed"]
+
+
+@needs_model
+def test_lab_end_to_end_with_fake_body(tmp_path, world):
+    from tonypi.lab.service import Lab
+
+    cal = Calibration(path=tmp_path / "calibration.json")
+    robot = FakeRobot({s: cal.to_pulse(s, 0.0) for s in JOINTS})
+    lab = Lab(world, robot, cal, root=tmp_path, live=False)
+    out = lab.try_move(ARM_UP, execute=True)
+    assert out["executed"] and out["body"]["ok"] and out["simulation"]["start"] == "measured body pose"
+    assert lab.library.trials()[-1]["move"] == "left_arm_up"
+    bad = lab.try_move({"name": "kick", "keyframes": [{"ms": 300, "pose": {"left_hip_pitch": -60}, "ease": "linear"}]},
+                       execute=True)
+    assert not bad["executed"] and len(robot.played) == 1
+    lab.save_move(ARM_UP)
+    lab.mirror("left_arm_up", "right_arm_up")
+    names = {m["name"] for m in lab.library.list()}
+    assert {"left_arm_up", "right_arm_up", "left_arm_wave", "squat_small"} <= names  # starters + saved
+    with pytest.raises(ValueError, match="not saved"):
+        lab.save_move({"name": "kick", "keyframes": [{"ms": 300, "pose": {"left_hip_pitch": -60}, "ease": "linear"}]})
+
+
+@needs_model
+def test_refiner_improves_objective(tmp_path, world):
+    from tonypi.lab.learn import Refiner
+    from tonypi.lab.service import Lab
+
+    lab = Lab(world, None, Calibration(), root=tmp_path, live=False)
+    move = {"name": "reach_up", "keyframes": [{"ms": 1500, "pose": {"left_shoulder_pitch": -60}}]}
+    r = Refiner(lab, move, {"type": "height", "body": "l_gripper"}, iterations=3, population=6).run()
+    assert r["score_after"] >= r["score_before"]
+
+
+@needs_model
+def test_live_sim_and_mesh_payload(world):
+    from tonypi.lab.sim import LiveSim
+
+    live = LiveSim(world)
+    live.viewers = 1
+    try:
+        live.show_pose({8: -90}, 0.2)
+        time.sleep(0.6)
+        f = live.frame()
+        assert len(f["poses"]) == 7 * len(world.visual) and f["joints"][8] < -60
+        live.set_ghost(HOME)
+        assert "ghost" in live.frame()
+    finally:
+        live.running = False
+    payload = world.mesh_payload()
+    assert payload["geoms"] and payload["meshes"]
+
+
+# ---- agent & dashboard -------------------------------------------------------------------------------------------
+
+class _Block:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+class _Resp:
+    def __init__(self, content, stop):
+        self.content, self.stop_reason = content, stop
+
+
+class FakeClaude:
+    def __init__(self, script):
+        self.script = list(script)
+        self.requests = []
+        self.beta = self
+        self.messages = self
+
+    def create(self, **kw):
+        self.requests.append(kw | {"messages": list(kw["messages"])})
+        return self.script.pop(0)
+
+
+@needs_model
+def test_agent_tool_loop_and_body_arming(tmp_path, world):
+    from tonypi.lab.agent import LabAgent
+    from tonypi.lab.service import Lab
+
+    cal = Calibration()
+    robot = FakeRobot({s: cal.to_pulse(s, 0.0) for s in JOINTS})
+    lab = Lab(world, robot, cal, root=tmp_path, live=False)
+    script = [_Resp([_Block(type="text", text="Simulating."),
+                     _Block(type="tool_use", id="t1", name="simulate_move", input={"move": ARM_UP}),
+                     _Block(type="tool_use", id="t2", name="try_move", input={"move": ARM_UP, "execute": True})], "tool_use"),
+              _Resp([_Block(type="text", text="It passed; arm the body to run it.")], "end_turn")]
+    client = FakeClaude(script)
+    agent = LabAgent(lab, client=client)
+    events = []
+    reply = agent.chat("raise your left arm", on_event=events.append)
+    assert reply.startswith("It passed")
+    results = client.requests[1]["messages"][-1]["content"]
+    assert not results[0].get("is_error") and json.loads(results[0]["content"][0]["text"])["passed"]
+    assert results[1]["is_error"] and "not armed" in results[1]["content"]
+    assert not robot.played
+    assert client.requests[0]["model"] == "claude-opus-5-5" and client.requests[0]["fallbacks"] == "default"
+
+
+@needs_model
+def test_dashboard_api(tmp_path, world):
+    from starlette.testclient import TestClient
+
+    from tonypi.lab.agent import LabAgent
+    from tonypi.lab.server import create_app
+    from tonypi.lab.service import Lab
+
+    lab = Lab(world, None, Calibration(), root=tmp_path, live=True)
+    try:
+        agent = LabAgent(lab, client=FakeClaude([]))
+        app = create_app(lab, agent)
+        c = TestClient(app)
+        assert c.get("/").status_code == 200 and c.get("/static/vendor/three.module.min.js").status_code == 200
+        r = c.post("/api/simulate", json={"move": ARM_UP, "start": "home"}).json()
+        assert r["passed"]
+        assert "arm the body" in c.post("/api/run", json={"report_id": r["report_id"]}).json()["error"]
+        assert "console ops" in c.post("/api/console", json={"op": "play"}).json()["error"]
+        assert c.post("/api/moves", json={"move": ARM_UP}).json()["saved"] == "left_arm_up"
+        rows = {m["name"]: m for m in c.get("/api/moves").json()["moves"]}
+        assert rows["left_arm_up"]["last_sim"]["passed"]
+        with c.websocket_connect("/ws") as ws:
+            assert json.loads(ws.receive_text())["event"] in ("frame", "sim", "library")
+        locked = TestClient(create_app(lab, agent, token="secret"))
+        assert locked.get("/api/status").status_code == 401
+        assert locked.get("/api/joints?token=secret").status_code == 200
+    finally:
+        lab.live.running = False
+
+
+@needs_model
+def test_everyday_mcp_lab_tools(tmp_path, world, monkeypatch):
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from tonypi import mcp_server as server
+    from tonypi.lab.service import Lab
+
+    cal = Calibration()
+    robot = FakeRobot({s: cal.to_pulse(s, 0.0) for s in JOINTS})
+    monkeypatch.setitem(server._LAB, "lab", Lab(world, robot, cal, root=tmp_path, live=False))
+    assert any(m["name"] == "left_arm_up" for m in server.lab_moves()["moves"])
+    out = server.lab_try(ARM_UP, execute=True)
+    assert out["executed"] and robot.played
+    with pytest.raises(ToolError, match="outside its calibrated range"):
+        server.lab_save({"name": "bad", "keyframes": [{"ms": 3000, "pose": {"left_shoulder_pitch": -172}}]})
+    robot.state_["stop_latched"] = True
+    with pytest.raises(ToolError, match="latch"):
+        server.lab_run("left_arm_up")

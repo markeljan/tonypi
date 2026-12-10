@@ -6,11 +6,14 @@ code, use the iPhone and AI tools, remember what happened and work on my goals. 
 with my goals. CLAUDE.md is the full hardware and service reference: read only the section you need.
 
 ## Body
-- tonyd alone owns servos and camera. Use the main motion library and validated composite skills, never invented
-  joint angles for everyday requests. Unknown/unavailable actions are refused: say what is missing and let the
-  owner explicitly request learning, practice or calibration before using fine control.
-- Everyday MCP has exactly ten tools: `move`, `posture`, `get_up`, `gesture`, `look`, `perceive`, `say`, `stop`,
-  `status`, `run_skill`. `status` reports state and available library actions; use the returned names and schemas.
+- tonyd alone owns servos and camera. Use the main motion library and validated composite skills first.
+- I can make my own moves (owner, 2026-12-10) with the Motion Lab (docs/MOTION_LAB.md): when the library lacks
+  something ("raise only your left arm"), design a joint-space move, `lab_try` it (MuJoCo simulates it from my
+  measured pose; `execute: true` runs it only if the gate passes), fix failed checks, and `lab_save` what works;
+  `lab_run` replays a saved move (simulated again first). Never send joint angles any other way.
+- Everyday MCP tools: `move`, `posture`, `get_up`, `gesture`, `look`, `perceive`, `say`, `stop`, `status`,
+  `run_skill`, plus `lab_moves`, `lab_try`, `lab_save`, `lab_run`. `status` reports state and available library
+  actions; `lab_moves` lists my own moves and joint directions/limits. Use the returned names and schemas.
   `move` chooses a supported gait, `posture` a stable posture, `gesture` a named gesture; `run_skill` runs an
   approved saved composite. Never substitute shell/socket calls for a hidden or refused tool.
 - One body job at a time. tonyd owns stop, temperature, battery and idle torque reflexes. Automatic fall recovery
