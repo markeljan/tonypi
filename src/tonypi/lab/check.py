@@ -28,7 +28,7 @@ from .worlds import sample
 
 WORLDS = 64
 EVERYDAY, STANDS_UP = 0.9, 0.95  # shares that have to work out
-START_NOISE_DEG = 1.5  # he never stands exactly the same way
+START_NOISE_DEG = 1.0  # he never stands exactly the same way; joints that are off are part of the worlds
 STEPS = 3  # how often the "*" part of a sequence is repeated
 
 

@@ -8,6 +8,7 @@ counts into them. All the physics runs in physics.py.
 from __future__ import annotations
 
 import base64
+import dataclasses
 import io
 import math
 import os
@@ -101,7 +102,13 @@ class World:
             p.place(probe, q + np.radians(w.offsets), up)
             overlaps.append(self._overlaps(probe))
         with self._lock:
-            models = [p.variant(w, self._without(frozenset(o))) for w, o in zip(worlds, overlaps)]
+            made: dict = {}  # copying a model takes longer than a second of its life: runs in the same world share it
+            models = []
+            for w, o in zip(worlds, overlaps):
+                key = (dataclasses.replace(w, offsets=()), frozenset(o))
+                if key not in made:
+                    made[key] = p.variant(w, self._without(key[1]))
+                models.append(made[key])
             up = None if all(u is None for u in ups) else [(0, 0, 1) if u is None else u for u in ups]
             begin = p.settle(starts, worlds, models, up)
             trace = p.run(begin, [Program.of(c["frames_deg"], p.dt) for c in compiled], worlds, models, settle_s)

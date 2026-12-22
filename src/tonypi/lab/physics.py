@@ -69,6 +69,7 @@ def build(path: Path):
     for s in SIDS:
         add(f"force{s}", sens.mjSENS_ACTUATORFRC, obj.mjOBJ_ACTUATOR, JOINTS[s].sim)
     for side in "lr":
+        add(f"{side}_hand", sens.mjSENS_FRAMEPOS, obj.mjOBJ_XBODY, f"{side}_gripper", reftype=obj.mjOBJ_XBODY, refname="torso")
         site = f"{side}_ankle_roll_site"
         add(f"{side}_pos", sens.mjSENS_FRAMEPOS, obj.mjOBJ_SITE, site)
         add(f"{side}_x", sens.mjSENS_FRAMEXAXIS, obj.mjOBJ_SITE, site)
