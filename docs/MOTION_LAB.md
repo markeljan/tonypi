@@ -124,7 +124,7 @@ MuJoCo world in 3D (three.js, vendored for offline LANs), the real robot as a bl
 head camera (MJPEG). Tabs: **Chat** (text, pasted/attached images, voice via the browser's speech recognition, read
 replies aloud or have Tony say them), **Moves** (library, editor, simulate / simulate→run / save, verdict and
 checks, replay, recent simulations), **Dreams** (what he thinks about right now, the moves he made up, what he expected of
-real moves beside what happened, what he believes about his weight and the floor; his dreams play in the picture while
+real moves beside what happened, what he believes about his servos and the floor; his dreams play in the picture while
 nobody else uses it), **Pose** (16 sliders driving the simulator, copy body pose, add keyframe, send
 to body through the gate, head pan/tilt), **Learn**, **Calibrate**, **Console** (library skills via tonyd's
 everyday `execute`, say, read-only tonyd ops), **Log**.
@@ -133,6 +133,8 @@ everyday `execute`, say, read-only tonyd ops), **Log**.
 
 The MuJoCo model is PAB47's TonyPi Pro (masses, friction, servo gains estimated, not fit to Tony). A pass is a
 model prediction, not proof; the lab records the sim-to-real gap of every body run, and `belief.json` moves toward the
-worlds that predicted his real moves best.
+worlds that predicted his real moves best (`twin.py`). How stiffly his servos hold is the biggest unknown: the first guess
+covers 0.8 to 3.4 times the model's 12 N·m/rad. `tools/measure_body.py` measures it in a minute, and a few everyday moves
+narrow it down too; the two should agree.
 Simulated servos lag more than real LX servos on fast moves (the "simulated lag" warning). Head and gripper
 channels are not part of moves yet.

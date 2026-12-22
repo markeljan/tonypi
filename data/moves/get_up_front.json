@@ -185,13 +185,13 @@
   "worlds": 64,
   "passed": 64,
   "up_after_tries": [
-   63,
+   62,
    64,
    64,
    64
   ],
-  "tries": 35,
-  "tries_that_worked": 35,
+  "tries": 34,
+  "tries_that_worked": 34,
   "t": "2026-12-22"
  }
 }

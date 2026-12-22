@@ -11,11 +11,13 @@ import numpy as np
 
 from .physics import SIDS, Variant
 
-# What stays the same from move to move: (typical, spread) before anything was measured.
-FIELDS = {"friction": (0.95, 0.2), "mass": (1.02, 0.04), "strength": (0.9, 0.07), "stiffness": (0.95, 0.1),
+# What stays the same from move to move: (typical, spread) before anything was measured. Nobody has measured how stiffly
+# Tony's servos hold (stiffness 1 = 12 N m/rad): the model may be off by a factor of three.
+FIELDS = {"friction": (0.95, 0.2), "mass": (1.02, 0.04), "strength": (0.9, 0.07), "stiffness": (1.7, 0.6),
           "lean": (0.0, 1.5), "roll": (0.0, 1.0)}  # lean, roll: degrees both ankles are off, forward and sideways
-LOW = np.array([0.4, 0.9, 0.7, 0.6, -5, -4])
-HIGH = np.array([1.5, 1.2, 1.1, 1.3, 5, 4])
+LOW = np.array([0.4, 0.9, 0.7, 0.8, -5, -4])
+HIGH = np.array([1.5, 1.2, 1.1, 3.4, 5, 4])
+FRESH = 0.15  # share of new guesses whenever the candidates are renewed: floors change and batteries run down
 JOINT_ERROR_DEG = 1.2  # each joint, different every time (play in the gears, a rough zero)
 SLOPE_DEG = 1.5  # the floor under him
 
@@ -45,9 +47,9 @@ def sample(n: int, seed: int = 0) -> list[Variant]:
 
 
 class Belief:
-    """A few hundred candidate worlds, each as likely as his real moves make it (a particle filter)."""
+    """A few dozen candidate worlds, each as likely as his real moves make it (a particle filter)."""
 
-    def __init__(self, path: Path | None = None, n: int = 256, seed: int = 0) -> None:
+    def __init__(self, path: Path | None = None, n: int = 64, seed: int = 0) -> None:
         self.path, self.rng = path, np.random.default_rng(seed)
         self.rows, self.seen = prior(n, self.rng), 0
         self.weights = np.full(n, 1 / n)
@@ -90,10 +92,11 @@ class Belief:
         self.weights /= self.weights.sum()
         self.seen += 1
         if 1 / (self.weights ** 2).sum() < len(self.rows) / 2:  # few are left: more of the likely ones, slightly varied
-            spread = np.array([s for _, s in FIELDS.values()])
-            self.rows = np.clip(self.rows[self._draw(len(self.rows), self.rng)]
-                                + 0.15 * spread * self.rng.standard_normal(self.rows.shape), LOW, HIGH)
-            self.weights[:] = 1 / len(self.rows)
+            n, spread = len(self.rows), np.array([s for _, s in FIELDS.values()])
+            fresh = round(FRESH * n)
+            kept = self.rows[self._draw(n - fresh, self.rng)]
+            kept = np.clip(kept + 0.15 * spread * self.rng.standard_normal(kept.shape), LOW, HIGH)
+            self.rows, self.weights = np.concatenate([kept, prior(fresh, self.rng)]), np.full(n, 1 / n)
         self.save()
 
     def save(self) -> None:

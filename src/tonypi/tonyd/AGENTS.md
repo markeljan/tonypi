@@ -14,9 +14,12 @@ body samples, camera frames and events are in shared memory (docs/CORE.md). Acti
   the last job; the 20 s idle watchdog; the tether step budget; a silent IMU ends a guarded move.
 - Falling: when the tilt is heading past the guard the move is given up and the servos let go. One recovery per
   everyday job (up to four tries of the get-up that fits how he lies), then the interrupted part once more. Never after a
-  cancellation, a latch, heat or an empty battery. After a fall outside a job he gets up by himself, twice in ten minutes at
-  most and never while latched (`TONYPI_SELF_RIGHT=0` turns this off). Still and leaning 20 to 60 degrees counts as lying,
-  unless somebody holds him. Raw learning jobs have the opt-in `guard_tilt_deg` and no recovery.
+  cancellation, a latch, heat, an empty battery or while somebody moves him. Still and leaning 20 to 60 degrees counts as
+  lying, unless somebody holds him. Raw learning jobs have the opt-in `guard_tilt_deg` and no recovery.
+- After a fall outside a job he gets up by himself, twice in ten minutes at most (`TONYPI_SELF_RIGHT=0` turns this off):
+  only after a fast fall with a hit that ends within 3 s, never in somebody's hands, and never after any `stop` or `torque`
+  request until somebody asks for a move (`stay_down`). Every other request overtakes it. When he can't, `warn` says why.
+- A failed job always carries its reason in `error`.
 - Everyday moves come from `data/moves` and the owner's library, only with a `verified` digest of exactly this content
   (`movebook.py`), and begin in the stand. What he made up himself comes through the Motion Lab as a `play` job.
 - The head: the pan servo is off unless `TONYPI_PAN=1` (it broke). Every look goes in small steps that the camera checks
