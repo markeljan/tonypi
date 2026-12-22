@@ -1,0 +1,54 @@
+"""The simulated board speaks the real protocol: the real driver on it behaves like on Tony."""
+
+import time
+
+import pytest
+
+from tonypi.hal.board import Board
+from tonypi.hal.emulator import Emulator, Puppet
+from tonypi.hal.proto import BusCmd
+
+
+@pytest.fixture
+def wired():
+    with Emulator(Puppet(), battery_mv=11_640) as e, Board(e.device) as b:
+        yield e, b
+
+
+def test_samples_arrive_at_the_real_rate(wired):
+    _, b = wired
+    time.sleep(0.1)
+    before = b.imu_count
+    time.sleep(0.5)
+    assert 40 <= b.imu_count - before <= 60 and b._decoder.crc_errors == 0
+    assert b.imu.accel[0] == pytest.approx(-1) and b.battery_mv == 11_640
+
+
+def test_a_servo_takes_its_time_and_stop_freezes_it(wired):
+    e, b = wired
+    b.move(400, {8: 700})
+    time.sleep(0.2)
+    b.stop([8])
+    time.sleep(0.05)
+    halfway = b.read_position(8)
+    time.sleep(0.2)
+    assert 560 < halfway < 660 and b.read_position(8) == halfway
+    assert b.bus_read(8, BusCmd.READ_TORQUE) == 1 and b.bus_read(7, BusCmd.READ_TORQUE) == 0
+    b.torque([8], on=False)
+    assert b.bus_read(8, BusCmd.READ_TORQUE) == 0
+
+
+def test_reads_take_as_long_as_on_the_servo_bus_and_a_dead_servo_stays_silent(wired):
+    e, b = wired
+    t = time.monotonic()
+    assert set(b.read_positions(range(1, 17)).values()) == {500}
+    assert 0.028 < time.monotonic() - t < 0.12
+    e.mute.add(3)
+    assert b.bus_read(3, BusCmd.READ_POSITION, timeout=0.01, retries=1) is None
+
+
+def test_falling_over_shows_in_the_imu(wired):
+    e, b = wired
+    e.body.tip(-90, 0.2)
+    time.sleep(0.3)
+    assert b.imu.accel[2] == pytest.approx(1, abs=0.01)  # face down: +Z
