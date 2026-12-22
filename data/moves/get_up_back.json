@@ -143,8 +143,8 @@
   "worlds": 64,
   "passed": 64,
   "up_after_tries": [
-   62,
    63,
+   64,
    64,
    64
   ],

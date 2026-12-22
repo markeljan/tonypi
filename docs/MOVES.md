@@ -10,7 +10,7 @@ still has to confirm.
 | `rest` | `data/moves/` | Down into a low squat that stays up with the motors off; `stand` brings him back up |
 | `get_up_front`, `get_up_back` | `data/moves/`, chosen by `motion/recovery.py` | Hiwonder's moves, tuned in thousands of simulated falls |
 | `walk_forward`, `walk_backward`, `step_left`, `step_right`, `step_in_place`, `turn_left`, `turn_right` | `data/moves/`, steered by `motion/gait.py` `Walk` | A formula that watches the IMU 20 times a second |
-| 34 gestures | `data/moves/` | Designed for this body: arms, waving, pointing, bowing, crouching |
+| 35 gestures | `data/moves/` | Designed for this body: arms, waving, pointing, bowing, crouching |
 | Look around | `motion/neck.py` `Neck` | Small steps, each checked with the camera |
 | Hiwonder's 116 originals | `data/original/`, results in `data/original_moves.json` | Recorded by the manufacturer |
 
@@ -33,9 +33,21 @@ Two traps for anyone who writes a test with it:
 
 - The soles and the floor have the same contact priority, and MuJoCo then uses the larger friction. Change **both**, or
   a slippery floor is not slippery.
-- A timed servo move starts where the joint **is**, not where it was told to be. Frames shorter than their move time
-  (a new target before the last one is reached) therefore lose part of every step: send a walk's frames with the frame
-  time as the move time.
+- A timed servo move starts where the joint **is**, and under load a joint hangs a little below its target. See below.
+
+### How a frame reaches the servos
+
+A stream of frames that each last until the next one keeps every joint setting out from below, and so does a pause that
+is sent as a frame: on average the joint is held only half as stiffly. In the simulated daemon he rocked back by 11
+degrees at every pause, and walked 38 mm/s when asked for 60. `motion/library.py` now has one rule for tonyd and for
+the simulator:
+
+- In a stream (frames up to 100 ms) the servos get the share `ARRIVE` = 40 % of the time to get there.
+- A target that did not change is not sent again, unless the joint is more than 10 degrees away from it (a lost frame).
+
+If a real servo should continue from its last target instead of from where it is, the walks come out almost the same,
+so this no longer matters. What only the robot can tell: arriving early means 20 small starts and stops a second. Compare
+`ARRIVE = 1.0` for heat and for shaking in the IMU.
 
 "Random worlds" below are copies of Tony with other servo gains (10 to 40 N·m/rad), torque (1.25 to 1.9 N·m; "weak":
 down to 1.0), damping, weights (±8 %), balance point (±8 mm), joint zeros (±2 degrees each), command delay (up to
@@ -43,9 +55,8 @@ down to 1.0), damping, weights (±8 %), balance point (±8 mm), joint zeros (±2
 
 ## Walking
 
-`Walk(forward, side, turn, heading, seconds)` in mm/s and degrees. It gives one pose per frame, 20 frames a second, and
-the move time of a frame has to be the frame time. `steer()` changes the walk while it runs, `finish()` ends it in the
-stand. Every walk starts and ends in `stand()`.
+`Walk(forward, side, turn, heading, seconds)` in mm/s and degrees. It gives one pose per frame, 20 frames a second.
+`steer()` changes the walk while it runs, `finish()` ends it in the stand. Every walk starts and ends in `stand()`.
 
 - He sways over one foot, then the other, and leans against what the IMU feels. Without an IMU he still walks.
 - Before the first step he stands still for a moment (0.15 s, 0.8 s at most) and feels how far he leans: a sloping
@@ -54,24 +65,24 @@ stand. Every walk starts and ends in `stand()`.
 - He has no joint that turns the leg, so he turns by sliding both soles while both are on the floor. A turn to a
   heading measures itself with the gyro and corrects up to three times.
 
-`tonypi-lab check` lets every random world steer its own walk, three counts each. Of 128 worlds he stays up and clean in
-127 (`walk_forward`, `step_in_place`, `step_right`), 126 (`walk_backward`, `step_left`) and 125 (both turns).
+`tonypi-lab check` lets every random world steer its own walk, three counts each. Of 64 worlds he stays up and clean in
+63 (`turn_left`: 61).
 
-A second set of 48 worlds has stiffer servos, a third of them are weak and stand on slopes up to 3 degrees, and he is
-pushed twice with 0.15 m/s:
+A second set of 48 worlds has servos from 10 to 40 N·m/rad, a third of them are weak and stand on slopes up to 3 degrees,
+and he is pushed twice with 0.15 m/s:
 
 | Asked | Still up | Median result |
 |---|---|---|
-| forward 60 mm/s | 47 of 48 | 49 mm/s |
-| forward 80 mm/s | 47 of 48 | 70 mm/s |
-| backward 45 mm/s | 46 of 48 | 40 mm/s |
-| left 25 mm/s, right 25 mm/s | 48 and 47 of 48 | 25 and 30 mm/s |
-| forward 50 mm/s, curving left or right 8 degrees/s | 48 and 47 of 48 | 7 and 8 degrees/s |
-| turn 45 degrees on the spot (no push) | 48 left, 47 right of 48 | 44 and 42 degrees in 5 s |
-| turn 90 degrees (no push) | 48 of 48 | 88 degrees in 7 s |
+| forward 60 mm/s | 46 of 48 | 55 mm/s |
+| forward 80 mm/s | 45 of 48 | 77 mm/s |
+| backward 45 mm/s | 46 of 48 | 45 mm/s |
+| left 25 mm/s, right 25 mm/s | 47 and 47 of 48 | 26 and 23 mm/s |
+| forward 50 mm/s, curving left or right 8 degrees/s | 46 and 45 of 48 | 9 and 8 degrees/s |
+| turn 45 degrees on the spot (no push) | 48 left, 46 right of 48 | 44 degrees in 4 s |
+| turn 90 degrees (no push) | 48 left, 46 right of 48 | 91 and 84 degrees in 7 s |
 
-How stiff the servos hold decides the speed more than anything else: with 12 N·m/rad (the model's value) forward 60
-gives 38 mm/s and backward 45 hardly moves him, with 40 N·m/rad they give 55 and 52. We do not know Tony's value yet.
+How stiff the servos hold hardly matters any more: asked for 60 he makes 57 mm/s with soft servos (below 20 N·m/rad) and
+55 with stiff ones.
 
 ## Gestures
 
@@ -82,14 +93,15 @@ Any new move should end in `stand()` too.
 ## Getting up
 
 `recovery.py` looks at which side is down and picks the move. In 256 simulated falls (other floors, weaker servos,
-joints a degree off) he always ended on his feet within four tries, 98 % after the first. With much stiffer servos
-(30 N·m/rad): 99 %. Both moves end in `stand`.
+joints a degree off) he was on his feet after the first try in 95 % and after the second in all but one. With much
+stiffer servos (30 N·m/rad) it was the same. The first step waits until every joint can be there, so he also gets up when
+he fell with his arms in the air. Both moves end in `stand`.
 
 ## Motors off
 
-`stand` with the motors off needs a lot of friction in the gears to stay up: with 0.45 N·m 60 of 64 random worlds stay
-standing, with 0.3 only 16. `rest` is safe with less than half of that (0.2 N·m: 64 of 64). So for a longer pause he
-should go to `rest` first; `stand` brings him back up from there.
+`stand` with the motors off needs friction in the gears to stay up: with 0.4 N·m 62 of 64 random worlds stay standing,
+with 0.3 half of them. `rest` is safe with half of that (0.2 N·m: 64 of 64). So for a longer pause he should go to `rest`
+first; `stand` brings him back up from there.
 
 ## The neck
 
@@ -109,6 +121,8 @@ Each one was played 12 times in random worlds:
 - 86 always end on his feet, 30 sometimes, 4 never: `climb_stairs_1` and `down_floor_1` (made for stairs), `stand_up_back`, and
   `lie_down`, which is supposed to end lying.
 - `stand_up_back` never gets him up (0 of 200 falls). The last 8 frames of `sit_ups` do, and `get_up_back` started there.
+- Through the daemon with a simulated Tony, each from a proper stand, 83 of the 84 that are safe worked
+  (`put_down_object` fell).
 - `stand_up_front` bends the knees backwards (-59 degrees). That is right for this robot.
 - Both original get-ups together: 36 % of falls end standing after three tries.
 - `go_forward` walks 45 mm/s, the fast one about 70. `back` hardly moves back.
@@ -119,8 +133,10 @@ Each one was played 12 times in random worlds:
 
 Nothing on this page has run on Tony yet (22 December 2026). First, with the gentlest move first:
 
-1. Motors off while he stands and while he rests: does he stay up?
-2. Servo stiffness: joint error against load in a crouch.
+1. `tools/measure_body.py`, one minute: does he stay up with the motors off, standing and resting? How stiff do the
+   servos hold? (`knee_bends`: joint error against load at three depths. On simulated Tonys with 12 and 30 N·m/rad it
+   measured 12.1 and 30.1.)
+2. How frames reach the servos: `ARRIVE` 0.4 against 1.0, see above.
 3. Joint zeros and directions against the calibration (the model's own values are in use).
 4. `stand`, the gestures, the get-ups, then walking and turning.
 5. The original moves that end on his feet in simulation.

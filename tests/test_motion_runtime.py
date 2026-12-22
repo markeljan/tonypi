@@ -409,6 +409,34 @@ def test_a_lean_past_the_guard_must_last_but_a_fall_is_seen_coming(everyday):
     assert robot.abort_reason == "tilt" and told == ["falling", "falling"]
 
 
+def test_a_servo_is_told_only_what_is_new_and_early_in_a_stream():
+    from tonypi.tonyd.motor import FAR_COUNTS, Motor
+
+    sent, at = [], {1: 500, 2: 500}
+    board = SimpleNamespace(move=lambda ms, pos: sent.append((ms, dict(pos))), stop=lambda ids: None,
+                            torque=lambda ids, on: None)
+    motor = Motor(board, SimpleNamespace(raw=at, moving=False))
+
+    def told(ms, one, two):
+        sent.clear()
+        assert motor.send(ms, {1: one, 2: two})
+        return list(sent)
+
+    assert told(400, 500, 510) == [(400, {1: 500, 2: 510})]
+    assert told(50, 500, 520) == [(20, {2: 520})]  # joint 1 holds on by itself; joint 2 gets 40 % of a short frame
+    assert told(900, 500, 520) == []  # a pause
+    at[2] = 520 - FAR_COUNTS - 1  # that frame got lost, or something is in the way
+    assert told(900, 500, 520) == [(900, {2: 520})]
+    at[2] = 520
+    motor.halt()  # the servos now hold where they were stopped
+    motor.ready()
+    assert told(400, 500, 520) == [(400, {1: 500, 2: 520})]
+    motor.torque([1], False)
+    assert told(400, 500, 520) == [(400, {1: 500})]
+    motor.limp()
+    assert told(400, 500, 520) == [(400, {1: 500, 2: 520})]
+
+
 def test_a_lost_sense_of_balance_ends_guarded_moves(everyday):
     robot, _ = everyday
     robot.senses.age = 0.4

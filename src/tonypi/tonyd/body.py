@@ -206,7 +206,7 @@ class Body:
         self.motor.limp()
 
     def torque(self, ids, on: bool) -> None:
-        self.board.torque([i for i in ids if 1 <= int(i) <= 16], on=on)
+        self.motor.torque([int(i) for i in ids if 1 <= int(i) <= 16], on)
 
     def _sleep(self, s: float) -> bool:
         return not self.cancelled.wait(s)

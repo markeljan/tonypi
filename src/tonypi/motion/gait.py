@@ -6,7 +6,7 @@ and at any speed, so the core can steer it as it goes:
     walk = Walk(forward=60)               # mm/s, keeps its heading; negative = backward
     walk = Walk(heading=45)               # turns 45 degrees to the left on the spot and stops
     pose = walk.start(state)              # joint name -> degrees (lab frame)
-    pose = walk.step(state, dt)           # call every `FRAME_S`, give the servos that long to get there
+    pose = walk.step(state, dt)           # call every `FRAME_S`
     walk.steer(forward=0, side=20)        # new speeds at any time; heading=... for another direction
     walk.finish()                         # puts the feet together; then `walk.done` is True
 
@@ -101,12 +101,12 @@ class Gait:
 # Tuned on the corrected body in random worlds with pushes (docs/MOVES.md): forward, back, sideways and curves ...
 WALK = Gait(period=0.9, height=197.0, out=48.0, ahead=3.0, lean=5.9, lean_speed=-2.5, sway=20.0, sway_lead=-0.05,
             dwell=1.49, lift=12.0, swing=0.37, hip_out=2.6, ankle_out=-1.5, arms=12.0, turn_wide=3.0, roll_p=0.2,
-            roll_d=0.03, pitch_p=0.16, pitch_d=0.02, ankle_share=0.82, upright=0.5, max_turn=8.0, slip=0.81,
-            back_slip=0.76, side_slip=0.6, turn_slip=0.2, creep=9.6, side_wide=10.0, level=2.0, level_share=1.0,
+            roll_d=0.03, pitch_p=0.16, pitch_d=0.02, ankle_share=0.82, upright=0.5, max_turn=8.0, slip=0.7,
+            back_slip=0.85, side_slip=0.78, turn_slip=0.2, creep=13.0, side_wide=10.0, level=2.0, level_share=1.0,
             level_rate=0.5)
 # ... and turning on the spot: slower steps with more time on both feet, because that is when he turns.
-SPIN = Gait(period=1.19, height=190.0, out=48.0, ahead=-3.0, lean=7.0, lean_speed=-2.5, sway=23.0, sway_lead=-0.035,
-            dwell=1.62, lift=16.0, swing=0.25, hip_out=2.8, ankle_out=-2.8, arms=12.0, turn_wide=9.0, roll_p=0.38,
+SPIN = Gait(period=1.19, height=190.0, out=48.0, ahead=-3.0, lean=7.0, lean_speed=-2.5, sway=19.0, sway_lead=-0.035,
+            dwell=1.62, lift=16.0, swing=0.25, hip_out=2.8, ankle_out=-2.8, arms=12.0, turn_wide=5.0, roll_p=0.38,
             roll_d=0.03, pitch_p=0.18, pitch_d=0.04, ankle_share=0.56, max_turn=15.0, slip=0.83, back_slip=0.87,
             side_slip=0.55, turn_slip=0.34, creep=11.2, side_wide=10.0, level=2.0, level_share=1.0)
 # Both feet flat, the centre of mass over the middle of the soles (it is 25 mm behind it in the OEM stand).

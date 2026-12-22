@@ -11,9 +11,10 @@ import threading
 import time
 from collections.abc import Callable
 
-from tonypi.motion.library import Motion
+from tonypi.motion.library import Motion, move_ms
 
 IDS = tuple(range(1, 17))
+FAR_COUNTS = 40  # a joint this far (10 degrees) from what it was told is told again: a frame was lost, or it is blocked
 
 
 class Motor:
@@ -21,6 +22,7 @@ class Motor:
         self.board, self.senses = board, senses
         self.playing: str | None = None
         self.goals: dict[int, int] = {}  # where each joint was last told to go, motion space; empty = limp
+        self._holding: dict[int, int] = {}  # what each servo itself still goes to or holds on to, raw counts
         self.transform: Callable[[dict[int, int]], dict[int, int]] = lambda targets: targets  # trim + soft limits
         self.tick: Callable[[], None] = lambda: None  # called at least 10 times a second while something plays
         self._halted = threading.Event()
@@ -41,18 +43,34 @@ class Motor:
         with self._lock:
             if freeze and self.goals:
                 self.board.stop(IDS)
+                self._holding = {}
 
     def limp(self) -> None:
         """All torque off. Safe in any pose: nothing is carried, and the next move turns it back on."""
         with self._lock:
             self.board.torque(IDS, on=False)
-            self.goals = {}
+            self.goals, self._holding = {}, {}
+
+    def torque(self, ids, on: bool) -> None:
+        """For some joints only. Whatever they held on to is forgotten."""
+        with self._lock:
+            self.board.torque(ids, on=on)
+            self._holding = {i: p for i, p in self._holding.items() if i not in ids}
+
+    def _news(self, raw: dict[int, int]) -> dict[int, int]:
+        """The targets that a servo does not hold on to already."""
+        at = self.senses.raw if self.senses is not None else {}
+        return {i: p for i, p in raw.items()
+                if self._holding.get(i) != p or at.get(i) is None or abs(at[i] - p) > FAR_COUNTS}
 
     def send(self, ms: int, targets: dict[int, int]) -> bool:
         with self._lock:
             if self._halted.is_set():
                 return False
-            self.board.move(ms, self.transform(targets))
+            raw = self.transform(targets)
+            if news := self._news(raw):
+                self.board.move(move_ms(ms), news)
+            self._holding |= raw
             self.goals = {**self.goals, **targets}
         return True
 
@@ -85,9 +103,8 @@ class Motor:
             self._begin(None)
 
     def control(self, name: str, step: Callable[[float], dict[int, int] | None], hz: float = 20.0) -> bool:
-        """Closed loop: step(dt) gives the next targets (servo id -> counts), or None when it is done. Each frame takes
-        exactly until the next one: that kept the walk's speed best (64 mm/s of 60 asked; 41 with half as much again).
-        One frame for all 16 servos takes 14 ms on their bus, so 50 Hz is about as fast as it goes."""
+        """Closed loop: step(dt) gives the next targets (servo id -> counts), or None when it is done. One frame for all
+        16 servos takes 14 ms on their bus, so 50 Hz is about as fast as it goes."""
         self._begin(name)
         now = due = time.monotonic()
         dt = 1 / hz
