@@ -319,7 +319,7 @@ class Tonyd:
 
     def _play(self, job: Job) -> str:
         body, s = self.body, self.body.senses
-        job.state, job.started, job.t_start = "running", time.monotonic(), round(time.time(), 3)
+        job.state, job.started, job.t_start, body.job = "running", time.monotonic(), round(time.time(), 3), job.id
         hot = body.hottest()
         job.hottest_before = None if hot is None else list(hot)
         cal = body.studio.calibration()
@@ -754,9 +754,10 @@ class Tonyd:
         return self.body.studio.delete_skill(msg.get("name", ""))
 
     def _op_calibration(self, msg):
+        if msg.get("trim") is None and msg.get("limits") is None:
+            return {"calibration": self.body.studio.calibration()}  # reading never waits for a move to end
         with self.body_lock:
-            if msg.get("trim") is not None or msg.get("limits") is not None:
-                self.body.studio.set_calibration(msg.get("trim"), msg.get("limits"))
+            self.body.studio.set_calibration(msg.get("trim"), msg.get("limits"))
             return {"calibration": self.body.reload_calibration()}
 
     def _op_servo_calibration(self, msg):

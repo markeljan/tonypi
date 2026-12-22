@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 
+from tonypi.core import bus
 from tonypi.core.feed import BodyFeed
 
 from . import calibration as calib
@@ -71,17 +72,19 @@ class Lab:
         return {s: self.cal.to_deg(s, raw[s]) for s in JOINTS}
 
     def body(self) -> dict | None:
-        """The real robot right now: pose (degrees per servo), up (torso frame, None = standing), heading, head."""
+        """The real robot right now: pose (degrees per servo), held (the same, but what joints under power are told to
+        hold), up (torso frame, None = standing), heading, head."""
         try:
-            pose = self.body_pose()
+            pose, held = self.body_pose(), self.robot.joints_held() if self.robot.available else None
         except (RobotError, RuntimeError, OSError):
             return None
-        if pose is None:
+        if pose is None or None in held.values():
             return None
+        held = {s: self.cal.to_deg(s, held[s]) for s in JOINTS}
         s = self.feed.latest(max_age=1.0)
         if s is None:
-            return {"pose": pose, "up": None, "heading": 0.0, "head": None}
-        return {"pose": pose, "up": torso_up(s.up) if s.tilt > gate.UPRIGHT_DEG else None, "heading": s.heading,
+            return {"pose": pose, "held": held, "up": None, "heading": 0.0, "head": None}
+        return {"pose": pose, "held": held, "up": torso_up(s.up) if s.tilt > gate.UPRIGHT_DEG else None, "heading": s.heading,
                 "head": None if any(x != x for x in s.head) else s.head}
 
     def status(self) -> dict:
@@ -111,7 +114,7 @@ class Lab:
         if start in (None, "auto", "current"):
             real = self.body() if self.robot.available and self.robot.ping() else None
             if real is not None:
-                return real["pose"], real["up"], "measured body pose"
+                return real["held"], real["up"], "measured body pose"
             if start == "current":
                 raise LabError("no measured body pose (robot not connected or a servo did not answer)")
             start = "home"
@@ -177,6 +180,14 @@ class Lab:
                 "metrics": {k: p.get(k) for k in keys},
                 "failed_checks": [r for r in report["checks"] if not r["ok"]],
                 "compile_errors": report["compiled"]["errors"]}
+
+    def dreams(self) -> dict:
+        """What he does in his head, and what came of it."""
+        last = bus.recent("dreaming", n=1)
+        rows = [r for r in self.library.list() if r["author"] == "dream"]
+        return {"now": last[0].data | {"age_s": round(last[0].age())} if last else None,
+                "moves": [{"name": r["name"], "description": r["description"], "trials": r["trials"], "updated": r["updated"]}
+                          for r in sorted(rows, key=lambda r: r["updated"], reverse=True)]}
 
     # ---- body -------------------------------------------------------------------------------------------------------
 

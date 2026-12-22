@@ -100,7 +100,7 @@ def preflight(robot, compiled: dict) -> dict:
         raise RobotError(f"Tony is not upright (tilt {st.get('tilt_deg')}); get_up first")
     if lim["locomotion"] and st.get("tether", {}).get("on", True):
         raise RobotError("locomotion moves are refused while the tether is on (tonyd tether accounting)")
-    raw = robot.joints_raw()
+    raw = robot.joints_held()
     drift = {s: (None if raw.get(s) is None else raw[s] - compiled["start_raw"][s]) for s in JOINTS}
     bad = {JOINTS[s].name: d for s, d in drift.items() if d is None or abs(d) > POSE_DRIFT_COUNTS}
     if bad:

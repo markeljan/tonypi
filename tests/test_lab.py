@@ -84,6 +84,8 @@ class FakeRobot:
     def joints_raw(self):
         return dict(self.raw)
 
+    joints_held = joints_raw
+
     def torque(self, ids, on, hold_s=0):
         self.torqued.append((list(ids), on))
 

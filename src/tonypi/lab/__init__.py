@@ -12,3 +12,12 @@ Modules:
 - agent / learn: Claude chat with motion tools; learning loops that author and refine moves in simulation
 - server / cli: the dashboard (`tonypi-lab serve`) and command line
 """
+
+from pathlib import Path
+
+from tonypi.core.paths import run_dir
+
+
+def lab_sock() -> Path:
+    """The brains' door to the running lab (server.brain_app)."""
+    return run_dir() / "lab.sock"

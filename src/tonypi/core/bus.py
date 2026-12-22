@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 
 MAX_BYTES = 180_000  # one datagram; events are small, pictures and audio go through feed.py
 HISTORY_BYTES = 2_000_000
+REMEMBER_BYTES = 4_000  # longer ones (the servo frames in `moving`) are for whoever listens now
 
 
 @dataclass(slots=True)
@@ -94,7 +95,8 @@ def publish(topic: str, data: dict | None = None, src: str = "") -> Event:
                         len(raw), MAX_BYTES)
             return ev
         with _lock:
-            _remember(raw)
+            if len(raw) < REMEMBER_BYTES:
+                _remember(raw)
             _send(raw)
     except Exception:  # an event must never break the code that reports it
         log.exception("event %s not published", topic)
