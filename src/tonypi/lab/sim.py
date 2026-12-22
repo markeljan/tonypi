@@ -216,7 +216,7 @@ class World:
         return out
 
     def _names(self, trace: Trace, i: int) -> tuple[set[str], set[str]]:
-        """(parts that touched the floor besides the soles, pairs that pressed on each other). The sensors only say that
+        """(parts that touched the floor besides the feet, pairs that pressed on each other). The sensors only say that
         it happened; the contacts are computed again at up to 80 of those moments to name them."""
         ground = trace["floor_any"][i, :, 0] > trace["l_foot"][i, :, 0] + trace["r_foot"][i, :, 0]
         presses = trace.presses()[i]
@@ -230,7 +230,7 @@ class World:
                 g1, g2 = int(c.geom1), int(c.geom2)
                 if self.physics.floor in (g1, g2):
                     g = g2 if g1 == self.physics.floor else g1
-                    if g not in self.physics.soles:
+                    if g not in self.physics.foot_geoms:
                         out[0].add(mj.mj_id2name(m, mj.mjtObj.mjOBJ_BODY, m.geom_bodyid[g]))
                 elif c.dist < 0 and presses[k]:
                     out[1].add(self._pair(g1, g2))

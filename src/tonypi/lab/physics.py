@@ -19,6 +19,7 @@ import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -74,7 +75,9 @@ def build(path: Path):
         add(f"{side}_pos", sens.mjSENS_FRAMEPOS, obj.mjOBJ_SITE, site)
         add(f"{side}_x", sens.mjSENS_FRAMEXAXIS, obj.mjOBJ_SITE, site)
         add(f"{side}_y", sens.mjSENS_FRAMEYAXIS, obj.mjOBJ_SITE, site)
-        touching(f"{side}_foot", obj.mjOBJ_GEOM, "floor", obj.mjOBJ_GEOM, f"{side}_ankle_roll_sole")
+        touching(f"{side}_sole", obj.mjOBJ_GEOM, "floor", obj.mjOBJ_GEOM, f"{side}_ankle_roll_sole")
+        # The ankle's servo sits on the foot plate. In the model it can reach the floor through a tilted plate.
+        touching(f"{side}_foot", obj.mjOBJ_GEOM, "floor", obj.mjOBJ_XBODY, f"{side}_ankle_pitch")
     touching("floor_any", obj.mjOBJ_GEOM, "floor", obj.mjOBJ_XBODY, "torso")
     touching("self", obj.mjOBJ_XBODY, "torso", obj.mjOBJ_XBODY, "torso", (3, 2, 1))  # how many, and the hardest one
     return spec
@@ -116,7 +119,8 @@ class Physics:
         self.torque_limit = m.actuator_forcerange[self.act, 1].copy()
         self.torso = name(mj.mjtObj.mjOBJ_BODY, "torso")
         self.floor = name(mj.mjtObj.mjOBJ_GEOM, "floor")
-        self.soles = [name(mj.mjtObj.mjOBJ_GEOM, f"{s}_ankle_roll_sole") for s in "lr"]
+        foot = {name(mj.mjtObj.mjOBJ_BODY, f"{s}_ankle_{part}") for s in "lr" for part in ("pitch", "roll")}
+        self.foot_geoms = {g for g in range(m.ngeom) if m.geom_bodyid[g] in foot}
         self.sole_half = m.site_size[name(mj.mjtObj.mjOBJ_SITE, "l_ankle_roll_site")].copy()
         self.home = name(mj.mjtObj.mjOBJ_KEY, "home")
         self._spec = int(mj.mjtState.mjSTATE_FULLPHYSICS)
@@ -282,6 +286,34 @@ class Physics:
         return Trace(self, programs, worlds, np.array(starts, dtype=float), np.concatenate(states, 1),
                      np.concatenate(sensors, 1), goals[rows, last])
 
+    def steer(self, starts: np.ndarray, steps: list, worlds: list[Variant], models: list, frame_s: float = 0.05,
+              most_s: float = 30.0, settle_s: float = 1.0) -> Trace:
+        """Closed loop, as tonyd runs a gait: every frame steps[i](senses, dt) looks at the balance sensor of its own
+        world and gives the joint angles (radians [16]) for the next one, or None when it is done."""
+        n, end = len(steps), np.array([round(frame_s / self.dt)])
+        state, goal, busy, blocks = np.array(starts, dtype=float), None, [True] * n, []
+        goals = [[] for _ in range(n)]
+        while any(busy) and len(blocks) * frame_s < most_s:
+            for i in np.flatnonzero(busy):
+                got = steps[i](_senses(state[i, self.q0:self.v0], state[i, self.v0:]), frame_s)
+                busy[i] = got is not None
+                if got is not None:
+                    goals[i].append(got)
+            blocks.append(self.run(state, [Program(end, g[-1][None]) for g in goals], worlds, models, settle_s=0))
+            state = blocks[-1].state[:, -1]
+        blocks.append(self.run(state, [Program(end, g[-1][None]) for g in goals], worlds, models, settle_s))
+        programs = [Program(end[0] * np.arange(1, len(g) + 1), np.array(g)) for g in goals]
+        return Trace(self, programs, worlds, np.array(starts, dtype=float), np.concatenate([b.state for b in blocks], 1),
+                     np.concatenate([b.sensors for b in blocks], 1), blocks[-1].final_goal)
+
+
+def _senses(q: np.ndarray, v: np.ndarray) -> SimpleNamespace:
+    """What tonyd's senses would say: up and gyro (degrees/s) in board axes, heading (degrees, + = left)."""
+    w, x, y, z = (float(c) for c in q[3:7])
+    gx, gy, gz = (math.degrees(c) for c in v[3:6])  # already in the body's own axes
+    return SimpleNamespace(up=(-(1 - 2 * (x * x + y * y)), -2 * (x * z - w * y), 2 * (y * z + w * x)), gyro=(-gz, -gx, gy),
+                           heading=math.degrees(math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))))
+
 
 class Trace:
     """What happened in every world, step by step, and the numbers the gate judges (arrays over the N runs)."""
@@ -311,7 +343,7 @@ class Trace:
         return np.degrees(np.arccos(np.clip(self["up"][..., 2], -1, 1)))
 
     def feet(self) -> np.ndarray:
-        """[run, step, 2] is the left / right sole on the floor."""
+        """[run, step, 2] is the left / right foot on the floor."""
         return np.concatenate([self["l_foot"], self["r_foot"]], -1) > 0
 
     def yaw(self) -> np.ndarray:
@@ -323,7 +355,8 @@ class Trace:
     def margin(self, every: int = 4) -> np.ndarray:
         """Smallest distance (m) from the centre of mass to the edge of the support area, + = inside [run]."""
         s = slice(None, None, every)
-        feet, com, pts, on = self.feet()[:, s], self["com"][:, s, :2], [], []
+        soles = np.concatenate([self["l_sole"], self["r_sole"]], -1) > 0
+        feet, com, pts, on = soles[:, s], self["com"][:, s, :2], [], []
         hx, hy, _ = self.p.sole_half
         for k, side in enumerate("lr"):
             c, x, y = self[f"{side}_pos"][:, s, :2], self[f"{side}_x"][:, s, :2], self[f"{side}_y"][:, s, :2]
