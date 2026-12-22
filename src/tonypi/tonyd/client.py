@@ -12,7 +12,7 @@ from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Callable
 
-from tonypi.tonyd import SOCK
+from tonypi.tonyd import sock_path
 
 log = logging.getLogger(__name__)
 
@@ -22,8 +22,8 @@ class TonydError(RuntimeError):
 
 
 class TonydClient:
-    def __init__(self, path: str = SOCK, on_event: Callable[[dict], None] | None = None) -> None:
-        self.path = path
+    def __init__(self, path: str | None = None, on_event: Callable[[dict], None] | None = None) -> None:
+        self.path = path or sock_path()
         self.on_event = on_event
         self._sock: socket.socket | None = None
         self._lock = threading.Lock()  # connect + send

@@ -4,4 +4,6 @@ import os
 
 from tonypi.core.paths import run_dir
 
-SOCK = os.environ.get("TONYD_SOCK") or str(run_dir() / "tonyd.sock")
+
+def sock_path() -> str:
+    return os.environ.get("TONYD_SOCK") or str(run_dir() / "tonyd.sock")

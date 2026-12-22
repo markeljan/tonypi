@@ -79,11 +79,15 @@ class MoveBook:
     # ---- Tony's own basic moves -------------------------------------------------------------------------------------
 
     def _own(self, name: str) -> dict | None:
-        """The file of an own move: {"move": {...}, "verified": {"digest": ...}, "ends": "standing" | "lying"}, or
-        {"sequence": ["walk_start", "*walk_step", "walk_stop"], ...}, "*" = repeated by count."""
+        """The file of an own move: a Motion Lab move with "verified": {"digest": ...} and maybe "ends": "lying" beside
+        it, or {"sequence": ["walk_start", "*walk_step", "walk_stop"], ...}, "*" = repeated by count."""
         if not name.replace("_", "").isalnum():
             return None
-        return next((row for folder in self.own if (row := read(folder / f"{name}.json")) is not None), None)
+        for folder in self.own:
+            if (row := read(folder / f"{name}.json")) is not None:
+                return row if "move" in row or "sequence" in row else {"move": row, **{
+                    k: row[k] for k in ("verified", "ends", "description") if k in row}}
+        return None
 
     @staticmethod
     def _checked(row: dict) -> bool:

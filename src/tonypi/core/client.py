@@ -1,0 +1,174 @@
+"""One door to Tony's body, for any brain.
+
+    body = BodyClient()
+    body.act("wave")                         # under way within 5 ms; returns its job
+    body.act("walk_forward", 2, wait=True)   # returns when it is over
+    body.look(tilt=-20)
+    body.stop()
+    body.now()                               # BodyState from shared memory, no request
+    body.context()                           # the body in a few words, for a model's prompt
+    body.picture("head")                     # JPEG of the newest frame
+
+A live voice model gets `body.tool_schemas("gemini")` (or "openai", "anthropic") and each of its calls is answered by
+`body.call_tool(name, args)`, which returns a small dict and never raises. What the body does later (it fell, somebody
+lifted it, the move ended) arrives as events: `bus.subscribe("moved", "fell", "felt")`.
+
+Every guard stays in tonyd: a move this client asks for can still be refused, stopped or overruled there.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from tonypi.core import bus
+from tonypi.core.feed import BodyFeed, BodyState, Eye
+from tonypi.tonyd.client import TonydClient, TonydError
+
+BodyError = TonydError
+MOVES_S = 30.0  # the list of moves is asked again after this long, or when a move was saved
+LOOKS = {"ahead": (0, 0), "up": (None, 20), "down": (None, -30), "left": (30, None), "right": (-30, None)}
+POWER = ((12_200, "full"), (11_500, "good"), (11_100, "getting low"), (10_900, "low"), (1, "too low to move"))
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    properties: dict
+    required: tuple[str, ...]
+    run: Callable[..., dict]
+
+    @property
+    def schema(self) -> dict:
+        return {"type": "object", "properties": self.properties, "required": list(self.required)}
+
+
+class BodyClient:
+    def __init__(self, sock: str | None = None) -> None:
+        self.tonyd = TonydClient(sock)
+        self.feed = BodyFeed()
+        self._moves: tuple[float, list[dict]] = (-1e9, [])
+
+    def close(self) -> None:
+        self.tonyd.close()
+
+    # ---- acting -----------------------------------------------------------------------------------------------------
+
+    def act(self, move: str, count: int = 1, wait: bool = False, timeout: float = 120.0, label: str | None = None) -> dict:
+        """Do a move by name; it takes over from a running one. BodyError says why it may not."""
+        return self.tonyd.call("act", timeout=timeout + 5 if wait else 5, move=move, count=count, wait=wait,
+                               wait_s=timeout, label=label)["job"]
+
+    def stop(self, latch: bool = False) -> None:
+        """Stand still now. latch: and refuse to move until `unlatch` (the human said stop)."""
+        self.tonyd.stop(latch=latch)
+
+    def unlatch(self) -> None:
+        """Only when the human asks for a move again."""
+        self.tonyd.unlatch()
+
+    def look(self, pan: float | None = None, tilt: float | None = None) -> dict:
+        """Turn the head there in careful small steps; None leaves an axis alone. Returns the angles it goes to."""
+        return self.tonyd.call("head", pan_deg=pan, tilt_deg=tilt)["head_deg"]
+
+    # ---- knowing ----------------------------------------------------------------------------------------------------
+
+    def now(self) -> BodyState | None:
+        """The newest body sample (at most 10 ms old), or None when tonyd is not running."""
+        return self.feed.latest(max_age=1.0)
+
+    def moves(self) -> list[dict]:
+        """Every move he knows: name, description, ok, and why not when it is not ok."""
+        asked, rows = self._moves
+        if time.monotonic() - asked > MOVES_S or bus.recent("skill_saved", n=1, max_age_s=time.monotonic() - asked):
+            rows = self.tonyd.call("moves")["moves"]
+            self._moves = (time.monotonic(), rows)
+        return rows
+
+    def picture(self, eye: str = "head", max_side: int | None = None) -> bytes | None:
+        """The newest frame of an eye as JPEG, or None when there is none from the last 2 seconds."""
+        frame = Eye(eye).latest()
+        return None if frame is None else frame.jpeg(max_side=max_side)
+
+    def context(self) -> str:
+        """The body in two or three short sentences."""
+        s = self.now()
+        if s is None:
+            return "Your body does not answer right now."
+        pose = "lying down" if s.lying else "standing" if s.tilt < 20 else f"leaning over by {s.tilt:.0f} degrees"
+        doing = f"doing {s.move}" if s.busy else "being handled by someone" if s.held else "still"
+        power = next((word for mv, word in POWER if s.battery_mv >= mv), "unknown")
+        out = [f"You are {pose}, {doing}{', and you were told to stop' if s.latched else ''}.",
+               f"Battery {s.battery_mv / 1000:.1f} V ({power})" + (f", hottest joint {hot} C." if (hot := max(s.temps)) else ".")]
+        if last := bus.recent("moved", "fell", "felt", n=1, max_age_s=60):
+            ev = last[0]
+            what = ev.data.get("text") or ("You fell over." if ev.topic == "fell" else
+                                           f"Your last move, {ev.data.get('move')}, ended: {ev.data.get('result')}"
+                                           + (f" ({ev.data['error']})" if ev.data.get("error") else "") + ".")
+            out.append(f"{ev.age():.0f} s ago: {what}")
+        return " ".join(out)
+
+    # ---- for models that call functions -----------------------------------------------------------------------------
+
+    def tools(self) -> dict[str, Tool]:
+        can = {m["name"]: m.get("description", "") for m in self.moves() if m.get("ok")}
+        known = "; ".join(f"{name}: {text}" if text else name for name, text in can.items())
+        return {t.name: t for t in (
+            Tool("act", "Do something with your body, now. It starts at once and takes over from what you were doing. "
+                 f"Your moves: {known}", {
+                     "move": {"type": "string", "enum": sorted(can) or ["none"]},
+                     "count": {"type": "integer", "minimum": 1, "maximum": 5,
+                               "description": "Steps or repeats of walking and turning moves."}}, ("move",), self._act),
+            Tool("stop", "Stand still at once and do not move again until your human asks you to.", {}, (), self._stop),
+            Tool("look", "Turn your head.", {"to": {"type": "string", "enum": list(LOOKS)}}, ("to",), self._look),
+            Tool("see", "Take a look: the newest picture from one of your eyes.", {
+                "eye": {"type": "string", "enum": ["head", "desk"],
+                        "description": "head: what is in front of you. desk: yourself, seen from the desk camera."}},
+                 (), self._see),
+            Tool("feel", "How your body is: posture, battery, heat, what just happened to it.", {}, (),
+                 lambda: {"body": self.context()}))}
+
+    def tool_schemas(self, style: str = "openai") -> list[dict]:
+        """Function definitions in the shape of "openai" (Realtime and Responses), "gemini" or "anthropic"."""
+        out = []
+        for t in self.tools().values():
+            if style == "openai":
+                out.append({"type": "function", "name": t.name, "description": t.description, "parameters": t.schema})
+            elif style == "gemini":
+                out.append({"name": t.name, "description": t.description, "parameters_json_schema": t.schema})
+            elif style == "anthropic":
+                out.append({"name": t.name, "description": t.description, "input_schema": t.schema})
+            else:
+                raise ValueError("style: openai, gemini or anthropic")
+        return out
+
+    def call_tool(self, name: str, args: dict | None = None) -> dict:
+        """Answer a model's function call: {"ok": true, ...} or {"ok": false, "why": ...}. `see` puts JPEG bytes in
+        "jpeg"; how a picture is handed over differs per model, so that is up to the caller."""
+        try:
+            tool = self.tools().get(name)
+            if tool is None:
+                raise ValueError(f"there is no tool {name}")
+            return {"ok": True, **tool.run(**(args or {}))}
+        except (BodyError, OSError, ValueError, TypeError) as e:
+            return {"ok": False, "why": str(e)}
+
+    def _act(self, move: str, count: int = 1) -> dict:
+        job = self.act(move, int(count))
+        ms = next((m.get("ms") for m in self.moves() if m["name"] == move), None)
+        return {"doing": move, "job": job.get("id"), **({"takes_about_s": round(ms / 1000, 1)} if ms else {})}
+
+    def _stop(self) -> dict:
+        self.stop(latch=True)
+        return {"stopped": True}
+
+    def _look(self, to: str) -> dict:
+        return {"head_deg": self.look(*LOOKS[to])}
+
+    def _see(self, eye: str = "head") -> dict:
+        frame = Eye(eye).latest(max_age=10.0)
+        if frame is None:
+            raise ValueError(f"no picture from the {eye} camera right now")
+        return {"eye": eye, "age_s": round(frame.age(), 1), "jpeg": frame.jpeg()}

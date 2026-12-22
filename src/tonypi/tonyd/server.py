@@ -45,6 +45,7 @@ from tonypi.core.paths import run_dir
 from tonypi.motion import neck
 from tonypi.motion.catalog import is_promoted
 from tonypi.simulation.catalog import digest
+from tonypi.tonyd import sock_path
 from tonypi.tonyd.body import LOW_BATTERY_MV, LYING_DEG, UPRIGHT_DEG, Body
 from tonypi.tonyd.camera import Camera
 from tonypi.tonyd.head import GESTURES, Head
@@ -831,7 +832,7 @@ class Tonyd:
             conn.close()
 
     def serve(self, path: str | Path | None = None) -> None:
-        p = Path(path or os.environ.get("TONYD_SOCK") or self.run_dir / "tonyd.sock")
+        p = Path(path or sock_path())
         p.parent.mkdir(parents=True, exist_ok=True)
         p.unlink(missing_ok=True)
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

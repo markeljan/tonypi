@@ -23,10 +23,9 @@ class RobotLink:
     available = True
 
     def __init__(self, sock: str | None = None, on_event=None) -> None:
-        from tonypi.tonyd import SOCK
         from tonypi.tonyd.client import TonydClient
 
-        self.client = TonydClient(sock or SOCK, on_event=on_event)
+        self.client = TonydClient(sock, on_event=on_event)
 
     # ---- reading -----------------------------------------------------------------------------------------------
 
