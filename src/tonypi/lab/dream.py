@@ -337,17 +337,13 @@ def limits_for(effect: Effect | None) -> dict:
     return {"max_tilt_deg": tilt, "allow_ground_contact": False, "locomotion": effect is None or effect.travels}
 
 
-def moves_he_knows(library: Library, folders: list[Path]) -> list[dict]:
-    """Keyframe moves to start from: the everyday ones and the lab's, without his own dreams."""
-    out = {}
-    for path in [p for folder in folders for p in sorted(folder.glob("*.json"))]:
-        row = read_file(path)
-        if "move" in row and row.get("ends") != "lying" and (row["move"].get("limits") or {}).get("objective") != "recover":
-            out[path.stem] = row["move"]
-    for row in library.list():
-        if row["author"] != "dream":
-            out[row["name"]] = library.get(row["name"])["move"]
-    return list(out.values())
+def moves_he_knows(library: Library, checked: Path) -> list[dict]:
+    """Keyframe moves to start from: the basic ones, this robot's own checked ones (a folder) and those made up in the
+    lab, without his own dreams."""
+    names = [r["name"] for r in library.list() if r["author"] != "dream"]
+    rows = [library.get(n) for n in names] + [read_file(p) for p in sorted(checked.glob("*.json"))]
+    return [r["move"] for r in rows if "move" in r and r.get("ends") != "lying"
+            and (r["move"].get("limits") or {}).get("objective") != "recover"]
 
 
 class Dreamer:
@@ -356,7 +352,7 @@ class Dreamer:
     HARVEST = 8  # rounds between looks at what is worth keeping
     RIPE = 4  # rounds a discovery has to stand before it is saved: early ones are replaced quickly
 
-    def __init__(self, root: Path, checked: Path, threads: int = 2, world=None, seed: int | None = None) -> None:
+    def __init__(self, root: Path, threads: int = 2, world=None, seed: int | None = None) -> None:
         from .sim import World
 
         self.library, self.path = Library(root), root / "dreams.json"
@@ -367,7 +363,7 @@ class Dreamer:
             self.mind.recall(json.loads(self.path.read_text()))
         except (OSError, ValueError, KeyError, TypeError):
             pass  # nothing dreamed yet
-        for move in moves_he_knows(self.library, [checked, root.parent / "moves"]):
+        for move in moves_he_knows(self.library, root.parent / "moves"):
             try:
                 self.mind.ideas.append(self.mind.idea_of(move))
             except MoveError as e:

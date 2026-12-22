@@ -51,7 +51,7 @@ def score(objective: dict, physics: dict, passed: bool) -> float:
 
 class Refiner:
     def __init__(self, lab, move: dict, objective: dict, iterations: int = 12, population: int = 12,
-                 sigma_deg: float = 8.0, start="home", tune_timing: bool = False, on_progress=None, seed: int = 0):
+                 sigma_deg: float = 8.0, start="stand", tune_timing: bool = False, on_progress=None, seed: int = 0):
         self.lab, self.objective = lab, objective
         self.move = validate(move)
         self.iterations, self.population, self.sigma0 = int(iterations), int(population), float(sigma_deg)

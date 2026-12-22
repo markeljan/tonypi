@@ -16,8 +16,8 @@ from tonypi.lab.robot import RobotError, RobotLink
 from tonypi.motion.body_model import range_deg
 
 HOME = {s: 0.0 for s in JOINTS}
-ARM_UP = {"name": "left_arm_up", "keyframes": [{"ms": 1500, "pose": {"left_shoulder_pitch": -150}, "hold_ms": 400}],
-          "return_to_start": True}
+ARM_UP = {"name": "salute_low", "keyframes": [{"ms": 1500, "pose": {"left_shoulder_pitch": -150}, "hold_ms": 400}],
+          "return_to_start": True, "return_ms": 1500}
 
 
 def _model():
@@ -126,7 +126,7 @@ def test_validate_and_compile_full_body_frames():
     assert all(set(f["pos"]) == set(JOINTS) for f in c["raw_frames"])  # all 16 joints, every frame
     assert c["frames_deg"][-1]["pose"][8] == 0.0  # returned to start
     assert any(abs(f["pose"][8] + 150) < 1e-6 for f in c["frames_deg"])
-    assert c["duration_ms"] == 1500 + 400 + 900
+    assert c["duration_ms"] == 1500 + 400 + 1500
     with pytest.raises(MoveError, match="unknown joint"):
         validate({"name": "x", "keyframes": [{"ms": 500, "pose": {"left_wrist": 3}}]})
     with pytest.raises(MoveError, match="ms"):
@@ -288,14 +288,16 @@ def test_lab_end_to_end_with_fake_body(tmp_path, world):
     lab = Lab(world, robot, cal, root=tmp_path, live=False)
     out = lab.try_move(ARM_UP, execute=True)
     assert out["executed"] and out["body"]["ok"] and out["simulation"]["start"] == "measured body pose"
-    assert lab.library.trials()[-1]["move"] == "left_arm_up"
+    assert lab.library.trials()[-1]["move"] == "salute_low"
     bad = lab.try_move({"name": "kick", "keyframes": [{"ms": 300, "pose": {"left_hip_pitch": -60}, "ease": "linear"}]},
                        execute=True)
     assert not bad["executed"] and len(robot.played) == 1
     lab.save_move(ARM_UP)
-    lab.mirror("left_arm_up", "right_arm_up")
-    names = {m["name"] for m in lab.library.list()}
-    assert {"left_arm_up", "right_arm_up", "left_arm_wave", "squat_small"} <= names  # starters + saved
+    lab.mirror("salute_low", "salute_low_right")
+    assert [m["name"] for m in lab.library.own()] == ["salute_low", "salute_low_right"]
+    assert {"salute_low", "bow", "wave_left"} <= {m["name"] for m in lab.library.list()}  # with the basic moves
+    with pytest.raises(ValueError, match="basic move"):
+        lab.save_move(ARM_UP | {"name": "bow"})
     with pytest.raises(ValueError, match="not saved"):
         lab.save_move({"name": "kick", "keyframes": [{"ms": 300, "pose": {"left_hip_pitch": -60}, "ease": "linear"}]})
 
@@ -442,9 +444,9 @@ def test_dashboard_api(tmp_path, world):
         assert r["passed"]
         assert "arm the body" in c.post("/api/run", json={"report_id": r["report_id"]}).json()["error"]
         assert "console ops" in c.post("/api/console", json={"op": "play"}).json()["error"]
-        assert c.post("/api/moves", json={"move": ARM_UP}).json()["saved"] == "left_arm_up"
+        assert c.post("/api/moves", json={"move": ARM_UP}).json()["saved"] == "salute_low"
         rows = {m["name"]: m for m in c.get("/api/moves").json()["moves"]}
-        assert rows["left_arm_up"]["last_sim"]["passed"]
+        assert rows["salute_low"]["last_sim"]["passed"]
         with c.websocket_connect("/ws") as ws:
             assert json.loads(ws.receive_text())["event"] in ("frame", "sim", "library")
         locked = TestClient(create_app(lab, agent, token="secret"))
@@ -455,20 +457,28 @@ def test_dashboard_api(tmp_path, world):
 
 
 @needs_model
-def test_everyday_mcp_lab_tools(tmp_path, world, monkeypatch):
+def test_everyday_mcp_lab_tools(tmp_path, world):
     from mcp.server.mcpserver.exceptions import ToolError
 
     from tonypi import mcp_server as server
+    from tonypi.lab.server import open_door
     from tonypi.lab.service import Lab
 
     cal = Calibration()
     robot = FakeRobot({s: cal.to_pulse(s, 0.0) for s in JOINTS})
-    monkeypatch.setitem(server._LAB, "lab", Lab(world, robot, cal, root=tmp_path, live=False))
-    assert any(m["name"] == "left_arm_up" for m in server.lab_moves()["moves"])
-    out = server.lab_try(ARM_UP, execute=True)
-    assert out["executed"] and robot.played
-    with pytest.raises(ToolError, match="outside its calibrated range"):
-        server.lab_save({"name": "bad", "keyframes": [{"ms": 3000, "pose": {"left_shoulder_pitch": -172}}]})
-    robot.state_["stop_latched"] = True
-    with pytest.raises(ToolError, match="latch"):
-        server.lab_run("left_arm_up")
+    with pytest.raises(ToolError, match="does not answer"):
+        server.lab_moves()
+    door = open_door(Lab(world, robot, cal, root=tmp_path, live=False))
+    try:
+        assert server.lab_moves()["moves"] == [] and "left_knee" in server.lab_moves()["stand"]
+        assert server.lab_save(ARM_UP)["saved"] == "salute_low"
+        out = server.lab_try(ARM_UP, execute=True)
+        assert out["executed"] and robot.played
+        with pytest.raises(ToolError, match="outside its calibrated range"):
+            server.lab_save({"name": "bad", "keyframes": [{"ms": 3000, "pose": {"left_shoulder_pitch": -172}}]})
+        assert "crouch" in server.lab_dream()["about"]
+        robot.state_["stop_latched"] = True
+        with pytest.raises(ToolError, match="latch"):
+            server.lab_run("salute_low")
+    finally:
+        door.should_exit = True

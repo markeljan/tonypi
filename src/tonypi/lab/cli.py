@@ -98,7 +98,7 @@ def main(argv=None) -> None:
 
         logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
         lowest_priority()
-        dreamer = Dreamer(user_dir() / "lab", Path(__file__).resolve().parents[3] / "data" / "moves", args.threads)
+        dreamer = Dreamer(user_dir() / "lab", args.threads)
         dreamer.about = args.about
         dreamer.run(args.seconds)
         return

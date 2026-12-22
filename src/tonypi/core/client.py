@@ -82,6 +82,10 @@ class LabClient:
         other likely worlds. run: and on the body right after, when it holds up."""
         return self.call("try", timeout=90, run=run, **({"name": move} if isinstance(move, str) else {"move": move}))
 
+    def run(self, name: str, wait: bool = True) -> dict:
+        """A saved move on the body, if it holds up in the simulator from where he is now."""
+        return self.call("run", timeout=90, name=name, wait=wait)
+
     def save(self, move: dict, note: str = "") -> dict:
         return self.call("save", move=move, note=note)
 
@@ -99,6 +103,7 @@ class BodyClient:
         self.lab = LabClient()
         self.feed = BodyFeed()
         self._moves: tuple[float, list[dict]] = (-1e9, [])
+        self._about: dict[str, str] = {}  # what he can dream about; empty while the lab is not running
 
     def close(self) -> None:
         self.tonyd.close()
@@ -106,7 +111,13 @@ class BodyClient:
     # ---- acting -----------------------------------------------------------------------------------------------------
 
     def act(self, move: str, count: int = 1, wait: bool = False, timeout: float = 120.0, label: str | None = None) -> dict:
-        """Do a move by name; it takes over from a running one. BodyError says why it may not."""
+        """Do a move by name; it takes over from a running one. BodyError says why it may not. A move he made up is
+        simulated first, from where he is now (about 0.3 s)."""
+        if any(m["name"] == move and m["source"] == "self-made" for m in self.moves()):
+            got = self.lab.run(move, wait=wait)
+            if not got["executed"]:
+                raise BodyError(f"{move} would not work from here: {got['simulation']['verdict']}")
+            return got["body"]["job"] if wait else {"id": None, "skill": move, "state": "running"}
         return self.tonyd.call("act", timeout=timeout + 5 if wait else 5, move=move, count=count, wait=wait,
                                wait_s=timeout, label=label)["job"]
 
@@ -129,10 +140,17 @@ class BodyClient:
         return self.feed.latest(max_age=1.0)
 
     def moves(self) -> list[dict]:
-        """Every move he knows: name, description, ok, and why not when it is not ok."""
+        """Every move he knows, with those he made up himself: name, description, ok, and why not when it is not ok."""
         asked, rows = self._moves
         if time.monotonic() - asked > MOVES_S or bus.recent("skill_saved", n=1, max_age_s=time.monotonic() - asked):
             rows = self.tonyd.call("moves")["moves"]
+            try:
+                own, known, self._about = self.lab.moves(), {m["name"] for m in rows}, self.lab.dreams()["about"]
+            except BodyError:
+                own, self._about = [], {}
+            rows += [{"name": m["name"], "description": m["description"], "ok": m["ok"], "ms": m["duration_ms"],
+                      "source": "self-made", **({} if m["ok"] else {"why": "it did not hold up in the simulator"})}
+                     for m in own if m["name"] not in known]
             self._moves = (time.monotonic(), rows)
         return rows
 
@@ -164,7 +182,12 @@ class BodyClient:
     def tools(self) -> dict[str, Tool]:
         can = {m["name"]: m.get("description", "") for m in self.moves() if m.get("ok")}
         known = "; ".join(f"{name}: {text}" if text else name for name, text in can.items())
+        kinds = "; ".join(f"{name}: {text}" for name, text in self._about.items())
+        dream = Tool("daydream", "Work on a new move in your head while your body rests: you imagine thousands of ways, and "
+                     f"one that works becomes a move of yours. You can think about: {kinds}", {
+                         "about": {"type": "string", "enum": sorted(self._about)}}, ("about",), self._daydream)
         return {t.name: t for t in (
+            *([dream] if self._about else []),
             Tool("act", "Do something with your body, now. It starts at once and takes over from what you were doing. "
                  f"Your moves: {known}", {
                      "move": {"type": "string", "enum": sorted(can) or ["none"]},
@@ -208,6 +231,10 @@ class BodyClient:
         job = self.act(move, int(count))
         ms = next((m.get("ms") for m in self.moves() if m["name"] == move), None)
         return {"doing": move, "job": job.get("id"), **({"takes_about_s": round(ms / 1000, 1)} if ms else {})}
+
+    def _daydream(self, about: str) -> dict:
+        self.lab.dream(about)
+        return {"thinking_about": about, "for_about_s": 60}
 
     def _stop(self) -> dict:
         self.stop(latch=True)

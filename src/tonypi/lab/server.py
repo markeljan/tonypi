@@ -27,12 +27,9 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from tonypi.core import bus
-
 from . import lab_sock
-from .dream import EFFECTS
-from .moves import validate
-from .service import LabError
+from .joints import JOINTS
+from .moves import standing
 
 WEB = Path(__file__).parent / "web"
 CONSOLE_OPS = {"ping", "state", "skills", "catalog", "job", "joints", "tether", "motions", "calibration",
@@ -168,7 +165,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         b = await body(request)
 
         def reset():
-            pose, up, source = lab.start_pose(b.get("start", "home"))
+            pose, up, source = lab.start_pose(b.get("start", "stand"))
             lab.live.reset(pose, up)
             return {"reset": source}
         return await call(reset)
@@ -289,7 +286,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
             move = b.get("move") or lab.library.get(b["name"])["move"]
             r = Refiner(lab, move, b.get("objective") or {"type": "stability"},
                         iterations=min(30, int(b.get("iterations", 10))), tune_timing=bool(b.get("tune_timing")),
-                        start=b.get("start", "home"), on_progress=lambda p: lab.emit("learn", **p))
+                        start=b.get("start", "stand"), on_progress=lambda p: lab.emit("learn", **p))
         except Exception as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         learn_state["refiner"] = r
@@ -297,7 +294,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         def work():
             try:
                 result = r.run()
-                sim = lab.simulate(result["move"], start="home")
+                sim = lab.simulate(result["move"], start="stand")
                 lab.emit("learn_done", result=result, simulation=sim)
             except Exception as e:
                 lab.emit("learn_done", error=str(e))
@@ -436,30 +433,17 @@ def brain_app(lab) -> Starlette:
     open that socket may move the body, as with tonyd's: the gate and the preflight decide, not an armed switch."""
 
     def moves(b):
-        return {"moves": [{k: r[k] for k in ("name", "description", "tags", "trials", "author")} for r in lab.library.list()],
-                "joints": lab.joints(), "calibration_complete": lab.cal.summary()["complete"]}
-
-    def dream(b):
-        ask = {"about": b.get("about"), "seconds": b.get("seconds", 60), "idea": b.get("idea")}
-        if ask["about"] is not None and ask["about"] not in EFFECTS:
-            raise LabError(f"he can dream about: {', '.join(EFFECTS)}")
-        if ask["idea"] is not None:
-            validate(ask["idea"])
-        answer = bus.subscribe("dreaming")
-        try:
-            bus.publish("dream.ask", ask)
-            if answer.get(2.0) is None:
-                raise LabError("the dreamer is not running (tonypi-dream.service)")
-        finally:
-            answer.close()
-        return {"asked": True, "seconds": ask["seconds"], "about": ask["about"], "then": "new moves appear in moves and dreams"}
+        rows = [{k: r[k] for k in ("name", "description", "tags", "trials", "author", "duration_ms")}
+                | {"ok": (r["last_sim"] or {"passed": True})["passed"]} for r in lab.library.own()]
+        return {"moves": rows, "joints": lab.joints(), "stand": {JOINTS[s].name: deg for s, deg in standing().items()},
+                "calibration_complete": lab.cal.summary()["complete"]}
 
     ops = {
-        "moves": moves, "dream": dream,
+        "moves": moves, "dreams": lambda b: lab.dreams(), "world": lambda b: lab.belief.summary(),
         "try": lambda b: lab.try_move(b.get("move"), b.get("name"), execute=b.get("run") is True),
-        "run": lambda b: lab.try_move(name=b["name"], execute=True),
+        "run": lambda b: lab.run_move(b["name"], b.get("wait") is not False),
         "save": lambda b: lab.save_move(b["move"], note=str(b.get("note", ""))),
-        "dreams": lambda b: lab.dreams(), "world": lambda b: lab.belief.summary(),
+        "dream": lambda b: lab.dream(b.get("about"), b.get("seconds", 60), b.get("idea")),
     }
 
     async def do(request: Request) -> JSONResponse:

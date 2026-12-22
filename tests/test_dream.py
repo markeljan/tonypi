@@ -9,7 +9,7 @@ pytest.importorskip("mujoco")
 from conftest import until
 
 from tonypi.core import bus
-from tonypi.core.client import BodyError, LabClient
+from tonypi.core.client import BodyClient, BodyError, LabClient
 from tonypi.lab.moves import read_file, standing
 from tonypi.lab.robot import RobotLink
 from tonypi.lab.service import Lab
@@ -17,8 +17,6 @@ from tonypi.lab.sim import World, model_path
 
 if not Path(model_path()).exists():
     pytest.skip("no MuJoCo model of Tony here (tools/fetch_model.py)", allow_module_level=True)
-
-CHECKED = Path(__file__).resolve().parents[1] / "data" / "moves"
 
 
 @pytest.fixture(scope="module")
@@ -29,7 +27,7 @@ def world():
 def test_what_holds_up_in_a_dream_is_kept(world, tmp_path):
     from tonypi.lab.dream import EFFECTS, Dreamer
 
-    dreamer = Dreamer(tmp_path / "lab", CHECKED, world=world, seed=1)
+    dreamer = Dreamer(tmp_path / "lab", world=world, seed=1)
     heard = bus.subscribe("dreamed", "skill_saved")
     dreamer.about = "crouch"
     dreamer.mind.round("crouch", kids=24)
@@ -41,7 +39,7 @@ def test_what_holds_up_in_a_dream_is_kept(world, tmp_path):
         effect = next(e for e in EFFECTS if name.startswith(e))
         assert "dreamed" in saved["tags"] and effect in saved["tags"] and saved["description"]
     assert {e.topic for e in (heard.get(1.0), heard.get(1.0))} == {"dreamed", "skill_saved"}
-    again = Dreamer(tmp_path / "lab", CHECKED, world=world, seed=2)  # he remembers after a restart
+    again = Dreamer(tmp_path / "lab", world=world, seed=2)  # he remembers after a restart
     again.close()
     assert again.mind.elites.keys() == dreamer.mind.elites.keys() and again.mind.tried == dreamer.mind.tried
 
@@ -70,6 +68,13 @@ def test_the_twin_warns_of_a_fall_and_is_surprised_when_there_is_none(lab, tony)
     twin.close()
 
 
+def _answers(client: LabClient) -> bool:
+    try:
+        return bool(client.moves())
+    except BodyError:
+        return False
+
+
 def test_brains_use_the_running_lab(lab):
     from tonypi.lab.server import open_door
 
@@ -82,5 +87,13 @@ def test_brains_use_the_running_lab(lab):
         client.dream("flying")
     with pytest.raises(BodyError, match="dreamer is not running"):
         client.dream("crouch")
-    assert {m["name"] for m in client.moves()} >= {"squat_small"} and client.dreams()["moves"] == []
+    client.save({"name": "nod_arms", "keyframes": [{"ms": 700, "pose": {"left_shoulder_pitch": -10}}], "return_to_start": True})
+    assert [m["name"] for m in client.moves()] == ["nod_arms"] and client.dreams()["moves"] == []
+    body = BodyClient()
+    assert next(m for m in body.moves() if m["name"] == "nod_arms")["source"] == "self-made"
+    assert body.act("nod_arms", wait=True)["state"] == "done"
+    assert "crouch" in body.tools()["daydream"].schema["properties"]["about"]["enum"]
+    assert "dreamer is not running" in body.call_tool("daydream", {"about": "crouch"})["why"]
     door.should_exit = True
+    until(lambda: not _answers(client))
+    assert BodyClient().act("bow")["skill"] == "bow" and "daydream" not in BodyClient().tools()

@@ -11,7 +11,8 @@ import threading
 import time
 from pathlib import Path
 
-from .joints import MEANING
+from .joints import JOINTS, MEANING
+from .moves import standing
 
 MODEL = os.environ.get("TONYPI_LAB_MODEL_ID", "claude-opus-5-5")  # Mark's default; fable-5-2 if necessary
 MAX_TOOL_ROUNDS = 40
@@ -25,6 +26,7 @@ How bodies move here
   "hold_ms"}], "relative", "symmetric", "return_to_start", "return_ms", "limits": {"max_tilt_deg",
   "allow_ground_contact", "locomotion"}, "tags"}. Angles are simulator degrees, 0 = straight home pose (legs straight,
   arms hanging). Unnamed joints keep their previous targets. Every frame drives all 16 joints.
+- He stands with bent knees, and every move begins there: {stand}
 - Joint directions (verified on the model):
 {meaning}
 - Joint limits come from Tony's calibration (list_joints). Never exceed them; compile errors tell you exactly what
@@ -39,8 +41,9 @@ The rule that keeps Tony safe
    from Tony's measured pose and runs only on a pass). If the body is not armed, say so and stop at the simulation:
    Mark arms the body from the dashboard. Never claim a move ran if it did not.
 3. stop is always available and always wins. You never clear a stop latch.
-4. Save moves that work (save_move re-simulates from home; mirror_move makes the other side). Use refine_move to
-   tune a draft numerically toward an objective (reach, height, stability, travel, turn).
+4. Save moves that work (save_move simulates again, standing; mirror_move makes the other side). Use refine_move to
+   tune a draft numerically toward an objective (reach, height, stability, travel, turn), and dream to let him look
+   for something himself: he varies moves in many simulated worlds and saves what holds up.
 
 Be concise. When you show results, give the verdict and the one or two numbers that matter. Mark may describe a
 move loosely ("wave with the left hand", "do a little dance"); design it, simulate it, fix it, and report.
@@ -56,7 +59,7 @@ TOOLS = [
     {"name": "get_move", "description": "A saved move's JSON.", "input_schema": {
         "type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
     {"name": "simulate_move", "description": "Run a move in MuJoCo and judge it with the gate. Give `move` (JSON) or "
-     "`name` (saved). start: auto (measured body pose if connected, else home) | home | current | a saved pose name. "
+     "`name` (saved). start: auto (measured body pose if connected, else stand) | stand | current | home (all joints at 0) | a saved pose. "
      "render=true returns pictures of the simulation. The dashboard replays it in 3D.",
      "input_schema": {"type": "object", "properties": {
          "move": {"type": "object"}, "name": {"type": "string"}, "start": {"type": "string"},
@@ -68,7 +71,7 @@ TOOLS = [
      "body is armed and the simulation passes, run it immediately. Not saved.",
      "input_schema": {"type": "object", "properties": {"move": {"type": "object"}, "name": {"type": "string"},
                                                        "execute": {"type": "boolean"}}}},
-    {"name": "save_move", "description": "Save a move to the library (it must pass the simulation from home).",
+    {"name": "save_move", "description": "Save a move to the library (it must pass the simulation, standing).",
      "input_schema": {"type": "object", "properties": {"move": {"type": "object"}, "note": {"type": "string"}},
                       "required": ["move"]}},
     {"name": "mirror_move", "description": "Save the left/right mirror of a saved move under a new name.",
@@ -81,6 +84,11 @@ TOOLS = [
      "improved move (not saved).", "input_schema": {"type": "object", "properties": {
          "move": {"type": "object"}, "objective": {"type": "object"}, "iterations": {"type": "integer"},
          "tune_timing": {"type": "boolean"}}, "required": ["move", "objective"]}},
+    {"name": "dream", "description": "Let Tony search in the background: thousands of variations of what he knows, in "
+     "random worlds; what does something new and holds up is saved as a move. about: one of the kinds in list_dreams.",
+     "input_schema": {"type": "object", "properties": {"about": {"type": "string"}, "seconds": {"type": "integer"}}}},
+    {"name": "list_dreams", "description": "What he is dreaming about, what he found, and what he can dream about.",
+     "input_schema": {"type": "object", "properties": {}}},
     {"name": "look", "description": "A photo from Tony's head camera.", "input_schema": {"type": "object", "properties": {}}},
     {"name": "say", "description": "Speak through Tony's speaker.", "input_schema": {
         "type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
@@ -114,7 +122,8 @@ class LabAgent:
 
     def system(self) -> str:
         meaning = "\n".join(f"  - {part}: {text}" for part, text in MEANING.items())
-        return SYSTEM.replace("{meaning}", meaning)
+        stand = ", ".join(f"{JOINTS[s].name} {deg:.0f}" for s, deg in standing().items() if JOINTS[s].side == "left")
+        return SYSTEM.replace("{meaning}", meaning).replace("{stand}", stand + " (the right side mirrored)")
 
     # ---- tools ------------------------------------------------------------------------------------------------------
 
@@ -157,8 +166,12 @@ class LabAgent:
                         on_progress=lambda p: lab.emit("learn", **p))
             self.refine_cancel = r.cancelled
             result = r.run()
-            sim = lab.simulate(result["move"], start="home")  # replay the winner in the viewer
+            sim = lab.simulate(result["move"], start="stand")  # replay the winner in the viewer
             return _text(result | {"final_simulation": sim})
+        if name == "dream":
+            return _text(lab.dream(args.get("about"), args.get("seconds", 60)))
+        if name == "list_dreams":
+            return _text(lab.dreams())
         if name == "look":
             self._need_robot()
             shot = lab.robot.snapshot()
