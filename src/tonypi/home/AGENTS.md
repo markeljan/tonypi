@@ -1,0 +1,21 @@
+# Home: the desk camera and the home's devices
+
+`docs/HOME.md` has the setup, Blink's limits, the requests, events and settings. This is for changing the code.
+
+## Files
+- `service.py` `tonypi-home`: the only process that opens cameras and talks to Homebridge; HTTP on 127.0.0.1:8771.
+- `eye.py` one shared live view per camera: watches, sessions, the last minutes, clips, the daily limit.
+- `hap.py` opens a stream as a HomeKit controller, `rtp.py` receives it (SRTP, H.264, AAC-ELD, Opus), `media.py`
+  decodes.
+- `sync.py` measures how far the picture runs behind. `moves.py` cuts out and scores finished moves.
+- `homebridge.py` Homebridge's REST API and live page; `scan.py` what is on the network.
+- `tools.py` the agent's tools (`register(mcp)`); `desk.py` the client for other processes; `cli.py` the terminal.
+- `owner.py` setup, and the sign-ins only the owner types.
+
+## Rules
+- It only watches. No import of anything that can move Tony, and no reading of the desk picture in a control loop.
+- One session per camera, opened only while somebody holds a watch. Never poll a camera, never add a retry without a
+  growing pause, never sign in again from code: Blink limits and suspends accounts for that.
+- Never pass on a picture that may be old as live. `still`, `lag.source` and `no_verdict` exist for this.
+- Never print, log, store or ask for passwords, account names or codes; they pass only through `owner.py`.
+- Tests use `tests/home_fakes.py` (a HomeKit camera with real SRTP); they never touch the network.

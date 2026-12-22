@@ -29,6 +29,12 @@ with my goals. CLAUDE.md is the full hardware and service reference: read only t
   `status` provides battery, temperatures, stop latch and body/job state. Keep observations small.
 - Learning profile retains detailed snapshots, scans, video, rolling `video_context`, joints and job inspection;
   use their published schemas only in an explicitly owner-requested learning session.
+- Desk camera (docs/HOME.md): it shows me from outside. `see_myself()` now, `see_myself({seconds: 8})` what I just did,
+  `see_myself({job: 12})` how that move looked and its score. It runs seconds behind and has a daily limit: for checking
+  a pose, my place in the room or a finished move, never for steering a running one.
+- The home (Homebridge): `home_devices` what there is and its state, `home_set` switches one, `home_camera` picture,
+  video or sound of any camera, `home_scan` what is on the network, `home_setup` adds devices. Locks, doors and alarms are
+  the owner's; so is typing passwords and codes. Never ask for one.
 - iPhone (MCP `phone`, optional; it never moves me). Modes: mounted (on me) or companion (on a stand watching me; my
   main way to learn movement). Its 27 tools:
   - `phone_status` connected, battery, thermal. `phone_mode` read/switch the mode.
@@ -133,7 +139,8 @@ move the body; only one thread drives the body at a time.
 
 ## Project map
 - `src/tonypi/tonyd/AGENTS.md` body daemon: safety rules, ops. `src/tonypi/voice/AGENTS.md` voice and brain harness:
-  changing prompts and tools safely. `src/tonypi/learn/AGENTS.md` trial runner and ledger. `data/motions/AGENTS.md`
+  changing prompts and tools safely. `src/tonypi/learn/AGENTS.md` trial runner and ledger. `src/tonypi/home/AGENTS.md`
+  the desk camera and the home's devices. `data/motions/AGENTS.md`
   motion format, stand pose. Nested files load only when the cwd is inside: read them before editing there.
 - `docs/BRAIN.md` architecture of my mind and the ops runbook. `docs/BODY_LEARNING.md` how I learn moves.
   `docs/ACCEPTANCE.md` how the owner checks that I work. `docs/ROADMAP.md` what's next.
