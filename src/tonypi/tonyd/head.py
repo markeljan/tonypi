@@ -1,0 +1,179 @@
+"""The head's own thread. Asking returns at once; `motion/neck.py` then walks there in small steps, each one checked
+with the camera, because the neck reports nothing back and its pan servo breaks when it is driven far one way.
+
+The pan servo failed on 2026-12-09 and runs to its end stop on any pulse. Until it is replaced pan stays off and
+channel 2 never gets a pulse: TONYPI_PAN=1 turns it on again.
+
+`epoch` counts everything that overrules a movement in progress: a newer request or a stop. Whatever the head is doing
+belongs to one epoch, and no pulse leaves after that epoch has passed or while the stop latch is on.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from tonypi.hal.proto import PwmCmd
+from tonypi.motion.neck import CENTRE_US, CHANNEL, RANGE, US_PER_DEG, Look, Neck
+
+log = logging.getLogger(__name__)
+AXIS = {ch: axis for axis, ch in CHANNEL.items()}
+GESTURES = {"look_left": (30, None), "look_right": (-30, None), "look_up": (None, 22), "look_down": (None, -32),
+            "look_center": (0, 0), "nod": "tilt", "shake_head": "pan"}  # (pan, tilt) to look at, or the axis to swing
+
+
+class HeadBusy(ValueError):
+    """Overruled by a stop or a newer head command."""
+
+
+class Head:
+    def __init__(self, board, eye: Callable = lambda: None, attitude: Callable = lambda t: None,
+                 state_file: Path | None = None, pan: bool | None = None) -> None:
+        self.board = board
+        self.pan_ok = os.environ.get("TONYPI_PAN") == "1" if pan is None else pan
+        self.epoch = self._running = 0
+        self.revision = 0  # counts the pulses sent; a picture carries the one it was taken under
+        self.settled_at = 0.0
+        self.blocked = False  # the stop latch
+        self.stuck: str | None = None
+        self.running = True
+        self.on_stuck: Callable[[str], None] = lambda why: None
+        self._cond = threading.Condition()  # sending and overruling only; never held while anything moves
+        self._todo: tuple[int, Callable[[Callable[[], bool]], object]] | None = None
+        self._sent = {axis: self._asked_before(axis) for axis in CHANNEL}
+        self.goal = dict(self._sent)
+        self.neck = Neck(self._send, eye, pan=self.pan_ok, body=attitude, at=(self._sent["pan"], self._sent["tilt"]),
+                         state_file=state_file)
+        threading.Thread(target=self._loop, name="neck", daemon=True).start()
+
+    def _asked_before(self, axis: str) -> float:
+        """Where the board last sent this servo (it remembers across our restarts)."""
+        try:
+            pulse = self.board.pwm_read(CHANNEL[axis], PwmCmd.READ_POSITION)
+        except Exception:
+            pulse = None
+        return 0.0 if not pulse else (pulse - CENTRE_US[axis]) / US_PER_DEG
+
+    # ---- the wire ---------------------------------------------------------------------------------------------------
+
+    def _send(self, ms: int, pulses: dict[int, int]) -> None:
+        with self._cond:
+            if self.blocked or self.epoch != self._running:
+                for ch in pulses:
+                    self.neck.command[AXIS[ch]] = self._sent[AXIS[ch]]  # it was not carried out
+                raise HeadBusy("cancelled by stop or a newer head command")
+            self.board.head(ms, pulses)
+            self._sent |= {AXIS[ch]: (p - CENTRE_US[AXIS[ch]]) / US_PER_DEG for ch, p in pulses.items()}
+            self.revision += 1
+            self.settled_at = time.monotonic() + ms / 1000 + 0.1
+
+    def close(self) -> None:
+        self.running = False
+        self.overrule()
+
+    def _loop(self) -> None:
+        while self.running:
+            with self._cond:
+                self._cond.wait_for(lambda: self._todo is not None, 1.0)
+                todo, self._todo = self._todo, None
+                if todo is None and not self.blocked:  # nothing asked: bring a head back that stayed far to one side
+                    todo = (self.epoch, lambda cancelled: self.neck.rest(cancelled))
+                if todo is None or todo[0] != self.epoch:
+                    continue
+                self._running = todo[0]
+            try:
+                todo[1](lambda: self.epoch != todo[0])
+            except HeadBusy:
+                pass
+            except Exception:
+                log.exception("neck")
+            why = "; ".join(f"{k}: {v}" for k, v in self.neck.locked.items())
+            if why and why != self.stuck:
+                self.on_stuck(why)
+            self.stuck = why or None
+
+    # ---- asking -----------------------------------------------------------------------------------------------------
+
+    def _start(self, fn: Callable[[Callable[[], bool]], object], asked_at: int | None = None) -> int:
+        """Hand `fn(cancelled)` to the neck thread; it overrules whatever runs. asked_at: the epoch when this was
+        asked for; refused when something else came in between."""
+        with self._cond:
+            if self.blocked:
+                raise HeadBusy("stop latch: head motion refused")
+            if asked_at is not None and asked_at != self.epoch:
+                raise HeadBusy("cancelled before start by stop or a newer command")
+            self.epoch += 1
+            self._todo = (self.epoch, fn)
+            self._cond.notify_all()
+            return self.epoch
+
+    def aim(self, pan: float | None = None, tilt: float | None = None, ms: int = 400,
+            done: Callable[[Look], None] = lambda look: None) -> dict:
+        """Look there; None leaves an axis alone. Returns the angles it is going to (within the neck's range). `done`
+        gets the outcome: where the camera says it ended, and how far the body has to turn for the rest."""
+        if not all(math.isfinite(float(v)) for v in (pan or 0, tilt or 0, ms)):
+            raise ValueError("head angles/duration must be finite")
+        if pan and not self.pan_ok:
+            raise ValueError("my neck cannot turn: the pan servo is off (TONYPI_PAN). Turn the body instead")
+        asked = {"pan": self.goal["pan"] if pan is None else float(pan), "tilt": self.goal["tilt"] if tilt is None else float(tilt)}
+        ms = max(100, min(3000, int(ms)))
+        self._start(lambda cancelled: done(self.neck.aim(asked["pan"], asked["tilt"], ms, cancelled)))
+        self.goal = {k: min(RANGE[k][1], max(RANGE[k][0], v)) for k, v in asked.items()}
+        return dict(self.goal)
+
+    def gesture(self, name: str, asked_at: int | None = None, done: Callable[[Look], None] = lambda look: None) -> None:
+        """look_left, nod, ... Returns at once."""
+        what = GESTURES[name]
+        if what == "pan" or (what != "tilt" and what[0]):
+            if not self.pan_ok:
+                raise ValueError("my neck cannot turn: the pan servo is off (TONYPI_PAN)")
+        if isinstance(what, str):
+            self._start(lambda cancelled: done(self.neck.swing(what, cancelled=cancelled)), asked_at)
+        else:
+            self.aim(*what, done=done)
+
+    def through(self, positions: list[tuple[float, float]], at_each: Callable[[int], None], asked_at: int | None = None) -> None:
+        """Visit positions one by one (blocking), call at_each(k) at each, then go back. HeadBusy when overruled."""
+        back, over, failed = dict(self.neck.angle), threading.Event(), []
+
+        def walk(cancelled) -> None:
+            try:
+                for k, (pan, tilt) in enumerate(positions):
+                    look = self.neck.aim(pan, tilt, 350, cancelled)
+                    if cancelled():
+                        raise HeadBusy("cancelled by stop or a newer head command")
+                    if not look.ok:
+                        raise ValueError(f"the head did not get to pan {pan:.0f}, tilt {tilt:.0f}: {look.why}")
+                    at_each(k)
+                self.neck.aim(back["pan"], back["tilt"], 350, cancelled)
+            except Exception as e:
+                failed.append(e)
+            finally:
+                over.set()
+
+        epoch = self._start(walk, asked_at)
+        while not over.wait(0.05):
+            if self.epoch != epoch and self._running != epoch:  # overruled before it started
+                raise HeadBusy("cancelled by stop or a newer head command")
+        if failed:
+            raise failed[0]
+
+    def overrule(self, blocked: bool | None = None) -> None:
+        """A stop: whatever the head was doing ends here. blocked: set or lift the stop latch."""
+        with self._cond:
+            if blocked is not None:
+                self.blocked = blocked
+            self.epoch += 1
+            self._todo = None
+            self._cond.notify_all()
+
+    def state(self) -> dict:
+        s = self.neck.state()
+        return {**s, "goal_deg": {k: round(v, 1) for k, v in self.goal.items()}, "head_pose_known": self.revision > 0,
+                "head_revision": self.revision, "head_moving": s["moving"] or time.monotonic() < self.settled_at,
+                "head_settled_at": self.settled_at, "pan_ok": self.pan_ok}

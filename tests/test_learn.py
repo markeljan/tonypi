@@ -130,20 +130,8 @@ def test_mirror_turns_turn_left_into_turn_right():
     assert gait.mirror(gait.mirror(left))["frames"] == gait.apply(left, None)["frames"]
 
 
-def test_digest_matches_tonyds_job_hash(tmp_path, monkeypatch):
-    from tonypi.tonyd import server
-
-    class Studio:
-        user_dir = tmp_path
-
-    class Body:
-        studio = Studio()
-
-        def cancel(self):
-            pass
-
-    monkeypatch.setattr(server, "JOBS_LOG", tmp_path / "jobs.jsonl")
-    job = server.Tonyd(Body()).submit("", frames=TURN["frames"])
+def test_digest_matches_tonyds_job_hash(tony):
+    job = tony.d.submit("", frames=TURN["frames"])
     assert job.params["hash"] == gait.digest(TURN)
 
 

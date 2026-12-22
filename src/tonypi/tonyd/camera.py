@@ -1,4 +1,5 @@
-"""Always-on camera: keeps the latest frame so any snapshot is instant. Survives the camera being unplugged."""
+"""Always-on camera: every frame goes to shared memory (`core.feed.Eye("head")`), the newest stays here so a snapshot is
+instant. Survives the camera being unplugged."""
 
 from __future__ import annotations
 
@@ -8,7 +9,10 @@ import os
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable
+
+from tonypi.core.feed import EyeWriter
 
 log = logging.getLogger(__name__)
 
@@ -24,8 +28,9 @@ def find_device() -> str | None:
 
 
 class Camera:
-    def __init__(self, width: int = 640, height: int = 480, fps: int = 15) -> None:
-        self.width, self.height, self.fps = width, height, fps
+    def __init__(self, width: int = 640, height: int = 480, fps: int | None = None) -> None:
+        self.width, self.height, self.fps = width, height, fps or int(os.environ.get("TONYPI_CAMERA_FPS", 30))
+        self.eye: EyeWriter | None = None
         self.device: str | None = None
         self._frame = None
         self._t = 0.0
@@ -49,6 +54,7 @@ class Camera:
 
     def start(self) -> "Camera":
         self._running = True
+        self.eye = EyeWriter("head", self.width, self.height)
         threading.Thread(target=self._loop, name="camera", daemon=True).start()
         return self
 
@@ -123,15 +129,17 @@ class Camera:
             with self._lock:
                 self._frame, self._t, self._metadata = frame, captured, metadata
             self.frames += 1
+            if self.eye is not None:
+                self.eye.write(frame, epoch, metadata)
         if cap is not None:
             cap.release()
 
-    def latest(self, max_age: float = 2.0):
-        """(frame, monotonic time) or None if there is no frame younger than max_age."""
+    def newest(self, max_age: float = 1.0) -> SimpleNamespace | None:
+        """The newest frame (.bgr, .mono = when it was captured), or None when there is none that young."""
         with self._lock:
             if self._frame is None or time.monotonic() - self._t > max_age:
                 return None
-            return self._frame, self._t
+            return SimpleNamespace(bgr=self._frame, mono=self._t)
 
     def jpeg(self, quality: int = 85, max_age: float = 2.0,
              newer_than: float | None = None) -> tuple[bytes, dict] | None:

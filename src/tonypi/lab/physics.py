@@ -14,6 +14,7 @@ gives each of them other floors, weights and servo strengths, so what it finds d
 from __future__ import annotations
 
 import copy
+import functools
 import math
 import os
 from dataclasses import dataclass, field
@@ -41,19 +42,12 @@ class Variant:
 
 
 def build(path: Path):
-    """Tony's body (motion/body_model.py when it is there, else the pinned model as it is) plus the sensors the judge
-    reads, minus what Tony does not have (gripper servos)."""
+    """Tony's body (motion/body_model.py) plus the sensors the judge reads."""
     import mujoco as mj
 
-    try:
-        from tonypi.motion.body_model import load_spec
-    except ImportError:
-        spec = mj.MjSpec.from_file(str(path))
-    else:
-        spec = load_spec(path)
-    for name in ("l_gripper_servo", "r_gripper_servo"):  # ids 17/18: only on the Pro
-        if (g := spec.geom(name)) is not None:
-            g.mass = 1e-4
+    from tonypi.motion.body_model import load_spec
+
+    spec = load_spec(path)
     for s in list(spec.sensors):
         spec.delete(s)
     obj, sens = mj.mjtObj, mj.mjtSensor
@@ -176,8 +170,20 @@ class Physics:
         d.ctrl[self.act] = joints_rad
         mj.mj_forward(m, d)
 
+    @functools.cached_property
+    def _hulls(self) -> dict[int, np.ndarray]:
+        """Corners of each mesh's convex hull: that is what MuJoCo collides (layout of mesh_graph: MuJoCo's docs)."""
+        m, out = self.model, {}
+        for i in range(m.nmesh):
+            verts, at = m.mesh_vert[m.mesh_vertadr[i]:][:m.mesh_vertnum[i]], m.mesh_graphadr[i]
+            if at >= 0:
+                n = m.mesh_graph[at]
+                verts = verts[m.mesh_graph[at + 2 + n:][:n]]
+            out[i] = verts.astype(float)
+        return out
+
     def _lowest(self, m, d) -> float:
-        """Height of the lowest point of the robot's colliding parts (their boxes and capsules)."""
+        """Height of the lowest point of the robot's colliding parts."""
         low = math.inf
         kinds = self.mj.mjtGeom
         for g in range(m.ngeom):
@@ -188,6 +194,8 @@ class Physics:
                 low = min(low, z - np.abs(R * size).sum())
             elif kind == kinds.mjGEOM_CAPSULE:
                 low = min(low, z - abs(R[2]) * size[1] - size[0])
+            elif kind == kinds.mjGEOM_MESH:
+                low = min(low, z + (self._hulls[int(m.geom_dataid[g])] @ R).min())
             else:
                 low = min(low, z - m.geom_rbound[g])
         return low

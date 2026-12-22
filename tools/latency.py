@@ -83,6 +83,17 @@ def still_since(e: Emulator, after: float) -> float | None:
     return max([after, *ends]) if all(t <= time.monotonic() for t in ends) else None
 
 
+def gave_up(e: Emulator, after: float) -> float:
+    """The last moment any servo was still driving somewhere."""
+    s, last = e.body.servos, after
+    while time.monotonic() - last < 0.15:
+        now = time.monotonic()
+        if any(s.on[i] and now < s.t0[i] + s.dur[i] for i in s.goal):
+            last = now
+        time.sleep(0.001)
+    return last
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--src", default=str(ROOT / "src"), help="the src directory of the version to time")
@@ -114,15 +125,14 @@ def main() -> None:
                     t = time.monotonic()
                     fn()
                     out.setdefault(name, []).append(time.monotonic() - t)
-            for _ in range(max(3, args.n // 3)):
+            for _ in range(3):
                 c.call("execute", skill="bench_wave")
                 time.sleep(0.2)
                 t = time.monotonic()
                 e.body.tip(-90, 0.6)
-                wait(lambda: None if c.state()["busy"] else True)
-                out.setdefault("fall (0.6 s to the floor): start to move given up", []).append(time.monotonic() - t)
+                out.setdefault("fall (0.6 s to the floor): start to servos letting go", []).append(gave_up(e, t) - t)
                 e.body.tip(0, 0.01)
-                time.sleep(3.0)
+                time.sleep(2.0)
         finally:
             proc.terminate()
             proc.wait(5)

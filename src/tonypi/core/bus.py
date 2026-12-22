@@ -70,6 +70,7 @@ def _decode(raw: bytes | str) -> Event | None:
 
 _lock = threading.Lock()
 _out: tuple[int, socket.socket] | None = None  # (pid, socket): a forked child makes its own
+_stuck: dict[str, float] = {}  # subscribers that do not read -> when to wait for them again
 
 
 def _socket() -> socket.socket:
@@ -83,7 +84,7 @@ def _socket() -> socket.socket:
 
 
 def publish(topic: str, data: dict | None = None, src: str = "") -> Event:
-    """Send one event to every subscriber on this machine. Never blocks, never raises."""
+    """Send one event to every subscriber on this machine. Never raises, and takes a few ms at most."""
     ev = Event(topic, data or {}, src, time.time(), time.monotonic())
     try:
         raw = json.dumps({"topic": topic, "t": round(ev.t, 4), "mono": round(ev.mono, 6), "src": src, "data": ev.data},
@@ -113,9 +114,27 @@ def _send(raw: bytes) -> None:
             s.sendto(raw, path)
         except (ConnectionRefusedError, FileNotFoundError):  # its process is gone
             Path(path).unlink(missing_ok=True)
-        except OSError as e:  # its queue is full: it is not reading; the others still get theirs
-            if e.errno not in (errno.EAGAIN, errno.ENOBUFS):
+        except OSError as e:
+            if e.errno in (errno.EAGAIN, errno.ENOBUFS):
+                _wait_for(s, raw, path)
+            else:
                 log.debug("event to %s: %s", name, e)
+
+
+def _wait_for(s: socket.socket, raw: bytes, path: str) -> None:
+    """Its queue is full (Linux keeps 10 to 512 datagrams). A reader that is only late gets 3 ms to catch up; one
+    that does not read at all costs that once a second, and loses its own events."""
+    now = time.monotonic()
+    if _stuck.get(path, 0.0) > now:
+        return
+    for _ in range(3):
+        time.sleep(0.001)
+        try:
+            s.sendto(raw, path)
+            return
+        except OSError:
+            continue
+    _stuck[path] = now + 1.0
 
 
 def _remember(raw: bytes) -> None:

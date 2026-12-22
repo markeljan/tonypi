@@ -1,120 +1,196 @@
-"""Camera/head concurrency uses fake hardware and synchronization, never the robot."""
+"""Looking and stopping never wait for each other. The board is simulated and the camera is a fake that keeps time."""
+
 import threading
 import time
 
 import cv2
 import numpy as np
 import pytest
+from conftest import until
+from test_neck import view
 
+from tonypi.hal.emulator import Emulator, Puppet
+from tonypi.motion.neck import CENTRE_US, US_PER_DEG
+from tonypi.tonyd import look as look_module
+from tonypi.tonyd.body import Body
 from tonypi.tonyd.camera import Camera
 from tonypi.tonyd.client import TonydError
-from tonypi.tonyd.server import Tonyd
-from test_tonyd import _Body, robot, _private_job_log
+from tonypi.tonyd.head import Head, HeadBusy
+from tonypi.tonyd.look import Look
 
 
-@pytest.mark.parametrize('operation', ['burst', 'scan', 'snapshot'])
-@pytest.mark.parametrize('command', ['head', 'stop'])
-def test_camera_request_does_not_queue_head_or_stop_on_same_socket(robot, command, operation):
-    d, c = robot
+class FakeCamera(Camera):
+    """What the head of the simulated board would see of a painted room."""
+
+    def __init__(self, board, fps=30):
+        super().__init__(fps=fps)
+        self.board = board
+
+    def _open(self):
+        cam, seen = self, {}
+
+        class Capture:
+            def read(self):
+                time.sleep(1 / cam.fps)
+                at = tuple((cam.board.head.get(ch, CENTRE_US[a]) - CENTRE_US[a]) / US_PER_DEG for a, ch in (("pan", 2), ("tilt", 1)))
+                if at not in seen:
+                    seen[at] = cv2.cvtColor(view(*at), cv2.COLOR_GRAY2BGR)
+                return True, seen[at]
+
+            def release(self):
+                pass
+
+        return Capture()
+
+
+@pytest.fixture
+def watching(tony, monkeypatch):
+    """The daemon with a camera and a neck that may turn."""
+    d = tony.d
+    cam = FakeCamera(tony.board)
+    cam.head_state = d.head.state
+    d.camera = d.look.camera = cam
+    d.head.neck._eye = cam.newest
+    d.head.pan_ok = True
+    d.head.neck.off.clear()
+    cam.start()
+    until(lambda: cam.newest() is not None)
+    yield tony
+    cam.stop()
+
+
+def heads(tony):
+    """Pulses that reached the head servos: {channel: us}."""
+    return [v for _, kind, v in list(tony.board.log) if kind == "head"]
+
+
+@pytest.mark.parametrize("operation", ["burst", "scan", "snapshot"])
+@pytest.mark.parametrize("command", ["head", "stop"])
+def test_camera_request_does_not_queue_head_or_stop_on_same_socket(tony, command, operation):
+    d, c = tony.d, tony.c
     entered, release = threading.Event(), threading.Event()
-    def burst(*args, **kwargs):
+
+    def slow(*args, **kwargs):
         entered.set()
         assert release.wait(5)
-        return {'frames': []}
-    setattr(d, operation, burst)
+        return {"frames": []}
+
+    setattr(d.look, operation, slow)
     result = []
     thread = threading.Thread(target=lambda: result.append(c.call(operation)))
     thread.start()
     try:
         assert entered.wait(1)
         started = time.monotonic()
-        if command == 'head':
-            assert c.call('head', timeout=0.5, pan_deg=5)['head_deg']['pan'] == 5
+        if command == "head":
+            assert c.call("head", timeout=0.5, tilt_deg=5)["head_deg"]["tilt"] == 5
         else:
-            assert c.call('stop', timeout=0.5, latch=True)['latched']
+            assert c.call("stop", timeout=0.5, latch=True)["latched"]
         assert time.monotonic() - started < 0.5
-        assert not d.state()['busy'] and not d.recent
+        assert not d.state()["busy"] and not d.recent
     finally:
         release.set()
         thread.join(2)
-    assert result == [{'frames': []}]
+    assert result == [{"frames": []}]
 
 
-def test_freshness_filter_never_waits_or_returns_old_frame():
-    cam = Camera()
-    cam._frame = np.zeros((10, 10, 3), np.uint8)
-    cam._t = time.monotonic()
+def test_freshness_filter_never_waits_or_returns_old_frame(tmp_path):
+    cam = FakeCamera(Emulator(Puppet()))
+    cam.start()
+    until(lambda: cam.newest() is not None)
     started = time.monotonic()
-    assert cam.jpeg(newer_than=started + 10) is None
+    assert cam.snapshot(tmp_path / "x.jpg", newer_than=started + 10) is None
     assert time.monotonic() - started < 0.1
+    cam.stop()
 
 
-def test_head_obeys_stop_latch(robot):
-    d, c = robot
-    c.stop(latch=True)
-    with pytest.raises(TonydError, match='stop latch'):
-        c.head(5, 0)
-    assert not d.body.board.heads
+def test_head_obeys_stop_latch(tony):
+    tony.c.stop(latch=True)
+    with pytest.raises(TonydError, match="stop latch"):
+        tony.c.head(0, 5)
+    time.sleep(0.05)
+    assert not heads(tony)
+    tony.c.unlatch()
+    assert tony.c.head(0, 5)["tilt"] == 5
+    until(lambda: heads(tony))
 
 
-def test_exposure_never_blocks_head_and_snapshot_keeps_capture_pose(monkeypatch, tmp_path):
-    from tonypi.tonyd import server
+def test_the_neck_turns_only_when_it_is_switched_on(tony):
+    with pytest.raises(TonydError, match="pan servo"):
+        tony.c.head(5, 0)
+    job = tony.c.run("look_left")
+    assert job["state"] == "failed" and "pan servo" in job["error"]
+    tony.c.head(0, -20)
+    until(lambda: heads(tony))
+    time.sleep(0.6)
+    assert all(set(ch) == {1} for ch in heads(tony))  # channel 2 never got a pulse
+
+
+def test_exposure_never_blocks_head_and_a_picture_keeps_its_pose(tmp_path, monkeypatch):
     entered, release = threading.Event(), threading.Event()
+    board = Emulator(Puppet())
+    body = Body(board.device)
     cam = Camera()
-    d = Tonyd(_Body(), cam)
+    head = Head(body.board, cam.newest, pan=True)
+    cam.head_state = head.state
+    looking = Look(head, cam, tmp_path)
+
     class Capture:
         def read(self):
             entered.set()
             assert release.wait(2)
             cam.stop()
-            return True, np.zeros((10, 10, 3), np.uint8)
+            return True, np.zeros((48, 64, 3), np.uint8)
+
         def release(self):
             pass
-    monkeypatch.setattr(cam, '_open', lambda: Capture())
-    monkeypatch.setattr(server, 'SNAP_DIR', tmp_path)
-    cam._running = True
-    thread = threading.Thread(target=cam._loop)
-    thread.start()
+
+    monkeypatch.setattr(cam, "_open", lambda: Capture())
+    cam.start()
     try:
         assert entered.wait(1)
-        d.head(5, -2, ms=100)  # succeeds while cap.read is stalled
-        assert not d.state()['busy'] and not d.recent
+        t = time.monotonic()
+        head.aim(0, -2, ms=100)  # succeeds while the camera is exposing
+        assert time.monotonic() - t < 0.05
+        until(lambda: head.revision)
     finally:
         release.set()
-        thread.join(2)
-    first = d.snapshot()
-    assert first['head_moving'] and first['head_deg'] == {'pan': 5, 'tilt': -2}
-    assert first['captured_monotonic_s'] >= first['capture_started_monotonic_s']
-    assert abs(first['captured_epoch_s'] - time.time()) < 1
-    assert first['head_pose_known']
+    until(lambda: cam.newest() is not None)
+    first = looking.snapshot()
+    assert first["head_revision"] == 1 and first["captured_monotonic_s"] >= first["capture_started_monotonic_s"]
+    assert abs(first["captured_epoch_s"] - time.time()) < 1 and first["head_pose_known"]
     encode = cv2.imencode
+
     def encode_during_turn(*args):
-        d.head(-5, 2, ms=100)
+        head.aim(0, 2, ms=100)
+        until(lambda: head.revision > 1)
         return encode(*args)
-    monkeypatch.setattr(cv2, 'imencode', encode_during_turn)
-    later = d.snapshot()
-    assert d.head_deg == {'pan': -5, 'tilt': 2}
-    assert later['head_deg'] == first['head_deg']
-    assert later['captured_monotonic_s'] == first['captured_monotonic_s']
-    assert later['captured_epoch_s'] == first['captured_epoch_s']
+
+    monkeypatch.setattr(cv2, "imencode", encode_during_turn)
+    later = looking.snapshot()
+    for k in ("head_deg", "head_revision", "captured_monotonic_s", "captured_epoch_s"):
+        assert later[k] == first[k]
+    head.close(), body.close(), board.close()
 
 
-def test_camera_capacity_is_bounded_but_head_and_stop_still_work(robot):
-    d, c = robot
+def test_camera_capacity_is_bounded_but_head_and_stop_still_work(tony):
+    d, c = tony.d, tony.c
     entered, release = threading.Semaphore(0), threading.Event()
+
     def burst(*args, **kwargs):
         entered.release()
         release.wait(3)
-        return {'frames': []}
-    d.burst = burst
+        return {"frames": []}
+
+    d.look.burst = burst
     threads = [threading.Thread(target=c.burst) for _ in range(2)]
     for thread in threads:
         thread.start()
     try:
         assert entered.acquire(timeout=1) and entered.acquire(timeout=1)
-        with pytest.raises(TonydError, match='capacity'):
+        with pytest.raises(TonydError, match="capacity"):
             c.snapshot()
-        assert c.head(1, 1)['pan'] == 1
+        assert c.head(0, 1)["tilt"] == 1
         c.stop(latch=True)
     finally:
         release.set()
@@ -122,124 +198,161 @@ def test_camera_capacity_is_bounded_but_head_and_stop_still_work(robot):
             thread.join(2)
 
 
-@pytest.mark.parametrize('command', ['head', 'stop'])
-def test_scan_is_cancelled_without_restoring_over_stop_or_new_head(robot, command):
-    d, c = robot
-    d.camera = Camera()
-    c.head(0, 0)
-    entered = threading.Event()
-    send = d.body.board.head
-    def head(ms, pulses):
-        send(ms, pulses)
-        entered.set()
-    d.body.board.head = head
+def test_scan_looks_around_and_comes_back(watching):
+    before = watching.d.head.neck.angle["pan"]
+    got = watching.c.scan([10, 0, -10], 0)
+    assert [v["pan_deg"] for v in got["views"]] == pytest.approx([10, 0, -10], abs=1)
+    assert all(not v["head_moving"] for v in got["views"]) and got["heading_deg"] is not None
+    assert watching.d.head.neck.angle["pan"] == pytest.approx(before, abs=1)
+
+
+@pytest.mark.parametrize("command", ["head", "stop"])
+def test_scan_is_cancelled_without_restoring_over_stop_or_new_head(watching, command):
+    d, c = watching.d, watching.c
     errors = []
+
     def scan():
         try:
             c.scan([10, -10])
         except TonydError as exc:
             errors.append(str(exc))
+
     thread = threading.Thread(target=scan)
     thread.start()
-    try:
-        assert entered.wait(1)
-        if command == 'head':
-            c.head(3, 0)
-        else:
-            c.stop(latch=True)
-        thread.join(1)
-        assert not thread.is_alive()
-        assert errors and 'cancelled' in errors[0]
-        assert len(d.body.board.heads) == (3 if command == 'head' else 2)
-    finally:
-        thread.join(2)
+    until(lambda: heads(watching))
+    if command == "head":
+        c.head(3, 0)
+    else:
+        c.stop(latch=True)
+    thread.join(2)
+    assert not thread.is_alive() and errors and "cancelled" in errors[0]
+    sent = len(heads(watching))
+    time.sleep(0.8)
+    if command == "stop":
+        assert len(heads(watching)) == sent  # nothing moves it any more, not even back
+    else:
+        assert d.head.neck.angle["pan"] == pytest.approx(3, abs=1)
 
 
-def test_legacy_head_gestures_use_capture_timeline():
-    d = Tonyd(_Body())
-    d.body.head_command(100, {2: 1466, 1: 1500})
-    state = d.head_state()
-    assert state['head_revision'] == 1 and state['head_moving']
-    assert state['head_deg'] == {'pan': 0, 'tilt': 0}
-
-
-@pytest.mark.parametrize('command', ['stop', 'head'])
-def test_delayed_scan_cannot_start_after_newer_stop_or_head(robot, command):
-    d, c = robot
-    d.camera = Camera()
+@pytest.mark.parametrize("command", ["stop", "head"])
+def test_delayed_scan_cannot_start_after_newer_stop_or_head(watching, command):
+    d, c = watching.d, watching.c
     entered, release = threading.Event(), threading.Event()
-    original = d.scan
+    original = d.look.scan
+
     def delayed(*args, **kwargs):
         entered.set()
         assert release.wait(2)
         return original(*args, **kwargs)
-    d.scan = delayed
+
+    d.look.scan = delayed
     errors = []
+
     def request():
         try:
             c.scan([5])
         except TonydError as exc:
             errors.append(str(exc))
+
     thread = threading.Thread(target=request)
     thread.start()
+    assert entered.wait(1)
+    c.stop(latch=False) if command == "stop" else c.head(0, 1)
+    time.sleep(0.1)
+    before = len(heads(watching))
+    release.set()
+    thread.join(2)
+    assert errors and "cancelled before start" in errors[0]
+    if command == "stop":
+        assert len(heads(watching)) == before
+
+
+def test_a_picture_is_taken_only_after_the_head_settled(watching):
+    d, c = watching.d, watching.c
+    settled, aim = [], d.head.neck.aim
+
+    def aimed(*args):
+        out = aim(*args)
+        settled.append(d.head.settled_at)
+        return out
+
+    d.head.neck.aim = aimed
+    got = c.scan([12, -12])
+    for v, t in zip(got["views"], settled):
+        assert v["capture_started_monotonic_s"] >= t and not v["head_moving"]
+
+
+def test_a_stop_ends_a_head_movement_between_its_small_steps(watching):
+    d, c = watching.d, watching.c
+    c.head(30, 0)
+    until(lambda: heads(watching))
+    c.stop()
+    time.sleep(0.05)
+    sent = len(heads(watching))
+    time.sleep(0.5)
+    assert len(heads(watching)) == sent and d.head.neck.angle["pan"] < 25
+
+
+def test_only_the_asked_axis_moves_in_small_steps(watching):
+    done = []
+    watching.d.head.gesture("look_down", done=done.append)
+    until(lambda: done, 8)
+    assert done[0].ok and done[0].seen and done[0].tilt == pytest.approx(-32, abs=1.5)
+    sent = [CENTRE_US["tilt"], *(ch.pop(1) for ch in heads(watching))]
+    assert max(abs(np.diff(sent))) <= 4.1 * US_PER_DEG and not any(heads(watching)[-1].keys() - {1})
+
+
+def test_a_newer_command_overrules_an_older_one(watching):
+    head = watching.d.head
+    head.aim(20, 0)
+    epoch = head.epoch
+    head.aim(0, 5)
+    with pytest.raises(HeadBusy):
+        head.gesture("nod", asked_at=epoch)
+
+
+def test_latched_stop_survives_daemon_restart_without_accepting_head(tony, tmp_path):
+    from tonypi.tonyd.server import Tonyd
+
+    tony.c.stop(latch=True)
+    tony.d.close()
+    board = Emulator(Puppet())
+    again = Tonyd(Body(board.device)).start()
     try:
-        assert entered.wait(1)
-        if command == 'stop':
-            c.stop(latch=False)
-        else:
-            c.head(2, 1)
-        before = len(d.body.board.heads)
+        assert again.stop_latched
+        with pytest.raises(ValueError, match="stop latch"):
+            again.head.aim(0, 5)
+        time.sleep(0.05)
+        assert not [v for _, kind, v in board.log if kind == "head"]
+        again.unlatch()
+        assert not again.latch_file.exists() and again.head.aim(0, 5)["tilt"] == 5
     finally:
-        release.set()
-        thread.join(2)
-    assert errors and 'cancelled before start' in errors[0]
-    assert len(d.body.board.heads) == before
+        again.close()
+        board.close()
 
 
-def test_legacy_one_axis_write_does_not_move_unknown_other_axis():
-    d = Tonyd(_Body())
-    d.body.head_command(100, {1: 1550})
-    assert d.body.board.heads == [{1: 1550}]
-    assert not d.head_state()['head_pose_known']
-    d.stop(latch=False)
-    with pytest.raises(ValueError, match='cancelled'):
-        d.body.head_command(100, {1: 1500})
-    assert len(d.body.board.heads) == 1
-
-
-def test_latched_stop_survives_daemon_restart_without_accepting_head():
-    first = Tonyd(_Body())
-    first.stop(latch=True)
-    restarted = Tonyd(_Body())
-    assert restarted.stop_latched
-    with pytest.raises(ValueError, match='stop latch'):
-        restarted.head(5, 0)
-    assert not restarted.body.board.heads
-    restarted.unlatch()
-    assert not Tonyd(_Body()).stop_latched
-
-
-def test_snapshot_files_stay_bounded_when_encoders_finish_out_of_order(monkeypatch, tmp_path):
-    from tonypi.tonyd import server
+def test_snapshot_files_stay_bounded_when_encoders_finish_out_of_order(tmp_path):
     entered, release = threading.Event(), threading.Event()
+
     class Cam:
         width, height = 640, 480
+
         def snapshot(self, path, **kwargs):
-            if path.name == 'snap-000001.jpg':
+            if path.name == "snap-000001.jpg":
                 entered.set()
                 assert release.wait(3)
-            path.write_bytes(b'jpeg')
-            return {'frame_age_s': 0.01}
-    monkeypatch.setattr(server, 'SNAP_DIR', tmp_path)
-    d = Tonyd(_Body(), Cam())
-    thread = threading.Thread(target=d.snapshot)
+            path.write_bytes(b"jpeg")
+            return {"frame_age_s": 0.01}
+
+    looking = Look(None, Cam(), tmp_path)
+    thread = threading.Thread(target=looking.snapshot)
     thread.start()
     try:
         assert entered.wait(1)
         for _ in range(50):
-            d.snapshot()
+            looking.snapshot()
     finally:
         release.set()
         thread.join(2)
-    assert len(list(tmp_path.glob('snap-*.jpg'))) == server.KEEP_SNAPSHOTS
-    assert (tmp_path / 'snap-000001.jpg').exists()
+    assert len(list(tmp_path.glob("snap-*.jpg"))) == look_module.KEEP_SNAPSHOTS
+    assert (tmp_path / "snap-000001.jpg").exists()

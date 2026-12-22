@@ -97,6 +97,14 @@ def validate(move: dict) -> dict:
             "author": str(move.get("author", ""))[:80]}
 
 
+def move_digest(move: dict) -> str:
+    """Identifies what a move does (not its name or description): `verified.digest` in a move file says which exact
+    move was checked."""
+    m = validate(move)
+    what = {k: m[k] for k in ("keyframes", "relative", "symmetric", "return_to_start", "return_ms", "limits")}
+    return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:20]
+
+
 def mirror_move(move: dict, name: str) -> dict:
     m = validate(move)
     out = json.loads(json.dumps(m))

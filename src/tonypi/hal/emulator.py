@@ -76,8 +76,10 @@ class Puppet:
         self.servos = Servos(self.pos)
         self.temps = dict.fromkeys(IDS, 35.0)
         self._t = time.monotonic()
-        self._tip: tuple[float, float, float] | None = None  # (start, seconds, degrees); + = onto his back
+        self._tip: tuple[float, float, float, float] | None = None  # (start, seconds, from, to); + = onto his back
         self.tilt = 0.0
+        self.hit = 1.0  # g felt for a moment when a tip ends (1 = laid down gently)
+        self._hit_until = 0.0
 
     def advance(self, t: float) -> None:
         dt, self._t = max(0.0, t - self._t), t
@@ -87,21 +89,21 @@ class Puppet:
                 self.pos[i] += max(-MAX_SPEED * dt, min(MAX_SPEED * dt, step))
 
     def tip(self, deg: float, seconds: float = 0.6) -> None:
-        """Fall over to `deg` from upright like a falling stick (slow at first)."""
-        self._tip = (time.monotonic(), seconds, deg)
+        """Go over to `deg` like a falling stick, slow at first (0 = back on his feet)."""
+        self._tip = (time.monotonic(), seconds, self.tilt, deg)
 
     def imu(self, t: float) -> tuple[list[float], list[float]]:
         """accel (g), gyro (deg/s) in board axes: -X up, +Z toward his back, +Y toward his right."""
         rate = 0.0
         if self._tip is not None:
-            t0, seconds, deg = self._tip
+            t0, seconds, start, deg = self._tip
             f = (t - t0) / seconds
             if 0 <= f < 1:
-                self.tilt, rate = deg * f ** 3, 3 * deg * f * f / seconds
+                self.tilt, rate = start + (deg - start) * f ** 3, 3 * (deg - start) * f * f / seconds
             elif f >= 1:
-                self.tilt, self._tip = deg, None
-        a = math.radians(self.tilt)
-        return [-math.cos(a), 0.0, -math.sin(a)], [0.0, rate, 0.0]
+                self.tilt, self._tip, self._hit_until = deg, None, t + 0.03
+        a, g = math.radians(self.tilt), self.hit if t < self._hit_until else 1.0
+        return [-g * math.cos(a), 0.0, -g * math.sin(a)], [0.0, rate, 0.0]
 
     def truth(self) -> dict:
         return {"tilt_deg": round(self.tilt, 1)}
