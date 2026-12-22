@@ -52,9 +52,10 @@ class Motor:
             self.goals, self._holding = {}, {}
 
     def torque(self, ids, on: bool) -> None:
-        """For some joints only. Whatever they held on to is forgotten."""
+        """For some joints only: limp, or holding where they are now. Whatever they were told before is forgotten."""
         with self._lock:
             self.board.torque(ids, on=on)
+            self.goals = {i: p for i, p in self.goals.items() if i not in ids}
             self._holding = {i: p for i, p in self._holding.items() if i not in ids}
 
     def _news(self, raw: dict[int, int]) -> dict[int, int]:

@@ -70,6 +70,8 @@ TRACE_DIR = JOBS_LOG.parent / "traces"
 TRACE_HZ, KEEP_TRACES = 50, 300
 RESTING_S = 300  # nothing happened this long: "resting", the time to dream and tidy up
 SELF_RIGHT = os.environ.get("TONYPI_SELF_RIGHT", "1") == "1"  # get up after a fall that happened outside a job
+REFLEX = "reflex"  # the label of that job
+REST_AFTER_FALL_S = 3.0  # a fall is over this soon; when he comes to rest later, somebody has picked him up
 
 
 def is_walking(skill: str) -> bool:
@@ -103,6 +105,7 @@ class Job:
     battery_mv: int | None = None
     trace: str | None = None  # path of the IMU trace when asked for (trace: true)
     everyday: bool = False  # verified library moves with bounded recovery
+    in_hands: bool = field(default=False, repr=False)  # somebody was handling him when it was asked for
     frames: list | None = field(default=None, repr=False)  # a brain's own keyframes ("_play")
     finished: threading.Event = field(default_factory=threading.Event, repr=False)
     generation: int = field(default=0, repr=False)
@@ -137,6 +140,7 @@ class Tonyd:
         self.head.overrule(blocked=self.stop_latched)
         self.walked = 0  # walking steps since the tether was set / reset
         self.torque_maybe_on = True
+        self.stay_down = False  # after a stop, or motors switched off by hand: he gets up only when asked for a move
         self.hold_s = 0.0  # the last job asked to hold its pose this long
         now = time.monotonic()
         self.last_end = now  # of a job
@@ -155,7 +159,8 @@ class Tonyd:
         self.camera_slots = threading.BoundedSemaphore(2)  # no unbounded request/thread queue
         self.feed = BodyFeedWriter()
         self.running = True
-        body.notify, body.in_hands = self.publish, lambda: self.touch.held
+        body.notify = self.publish
+        body.in_hands = lambda: self.current is not None and self.current.in_hands
         body.senses.on_sample.append(self._sample)
         if camera is not None:
             camera.on_change = self._camera_changed
@@ -229,8 +234,9 @@ class Tonyd:
         return {**t, "walked": self.walked}
 
     def submit(self, skill: str, count: int = 1, frames=None, hold_s: float = 0.0, guard_tilt_deg: float | None = None,
-               label: str | None = None, trace: bool = False, everyday: bool = False) -> Job:
-        """Queue a job; it starts within a millisecond and takes over from a running one. ValueError = refused."""
+               label: str | None = None, trace: bool = False, everyday: bool = False, since: int | None = None) -> Job:
+        """Queue a job; it starts within a millisecond and takes over from a running one. ValueError = refused.
+        since: the `generation` it was decided at; refused when a stop or another job came in between."""
         params = None
         if everyday:
             if type(count) is not int or not 1 <= count <= MAX_COUNT:
@@ -261,8 +267,12 @@ class Tonyd:
                 self.walked += cost
         job = Job(next(self.ids), skill, steps, hold_s=max(0.0, min(120.0, float(hold_s or 0))), frames=frames,
                   guard_tilt_deg=None if guard_tilt_deg is None else max(5.0, min(120.0, float(guard_tilt_deg))),
-                  label=None if label is None else str(label)[:80], params=params, want_trace=bool(trace), everyday=everyday)
+                  label=None if label is None else str(label)[:80], params=params, want_trace=bool(trace),
+                  everyday=everyday, in_hands=self.touch.held)
         with self.command_lock:
+            if since not in (None, self.generation):
+                raise ValueError("overtaken by a stop or a newer command")
+            self.stay_down = self.stay_down and skill in GESTURES
             self.generation += 1
             job.generation = self.generation
             self.body.cancel()
@@ -276,6 +286,7 @@ class Tonyd:
         again), so no brain carries on moving after a spoken stop."""
         with self.command_lock:
             self.generation += 1
+            self.stay_down = True
             self.stop_latched = self.stop_latched or latch
             self.body.stop()  # first the servos ...
             self.head.overrule(blocked=self.stop_latched)
@@ -318,6 +329,10 @@ class Tonyd:
                     error = f"{type(e).__name__}: {e}"
                 if error and body.cancelled.is_set():
                     state = "cancelled"
+                elif state == "failed":
+                    error = error or (job.said[-1] if job.said else None)
+                    if job.label == REFLEX:
+                        self.emit("warn", text="I fell over and can't get up by myself.", kind="fall", why=error)
                 self._finish(job, state, error)
                 self.hold_s, self.current = job.hold_s, None
                 self.last_end = time.monotonic()
@@ -363,9 +378,8 @@ class Tonyd:
         """A head gesture asked for as a job (the offline agent does): wait for it."""
         over, out = threading.Event(), []
         self.head.gesture(name, done=lambda look: (out.append(look), over.set()))
-        epoch = self.head.epoch
         while not over.wait(0.05):
-            if self.body.cancelled.is_set() or self.head.epoch != epoch:
+            if self.body.cancelled.is_set():
                 return False
         return out[0].ok
 
@@ -537,24 +551,26 @@ class Tonyd:
             self.publish("mode", mode=mode, idle_s=round(idle, 1))
 
     def _fallen(self, now: float, busy: bool) -> None:
-        """A fall outside a job: he tipped over fast and hit the floor. Laid down by hand is slower and softer. He
-        gets up by himself, twice in ten minutes at most, unless the stop latch is on."""
+        """A fall outside a job: he tipped over fast, hit the floor and lies still. Laid down by hand is slower and
+        softer, and hands that pick him up keep him moving. He gets up by himself, twice in ten minutes at most, and
+        never after a stop: then he waits until somebody asks for a move."""
         s = self.body.senses
-        if (busy or (s.tilt or 0) < LYING_DEG or now - self.upright_t > 30 or s.still_for() < 1.0
-                or self.fall_rate < 120 or self.fall_hit < 1.6):
+        if (busy or self.touch.held or (s.tilt or 0) < LYING_DEG or s.still_for() < 1.0 or self.fall_rate < 120
+                or self.fall_hit < 1.6 or s.still_since - self.upright_t > REST_AFTER_FALL_S):
             return
         self.upright_t = -1e9  # deal with it once
+        with self.command_lock:
+            may, generation = SELF_RIGHT and not self.stay_down and not self.stop_latched, self.generation
         why = None
-        if len(self.falls) == 2 and now - self.falls[0] < 600:
+        if may and len(self.falls) == 2 and now - self.falls[0] < 600:
             why = "I keep falling over, so I'll stay down. Can you help me up?"
-        elif SELF_RIGHT and not self.stop_latched:
+        elif may:
             self.falls.append(now)
             try:
-                self.submit("get_up", everyday=True, label="reflex")  # this job says that he fell
+                self.submit("get_up", everyday=True, label=REFLEX, since=generation)  # this job says that he fell
                 return
-            except ValueError as e:
-                log.warning("cannot get up: %s", e)
-                why = "I fell over and can't get up by myself."
+            except ValueError as e:  # a stop or another job came first
+                log.info("not getting up: %s", e)
         self.publish("fell", tilt=round(s.tilt), up=[round(x, 2) for x in s.up])
         if why:
             self.emit("warn", text=why, kind="fall")
@@ -734,6 +750,7 @@ class Tonyd:
         on = bool(msg.get("on"))
         with self.body_lock:
             self.body.torque(msg.get("ids") or IDS, on)
+            self.stay_down = True  # somebody's fingers are at work
             if on:
                 self.torque_maybe_on, self.last_end = True, time.monotonic()
                 self.hold_s = max(0.0, min(120.0, float(msg.get("hold_s", 0))))

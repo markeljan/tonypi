@@ -5,7 +5,8 @@ The pan servo failed on 2026-12-09 and runs to its end stop on any pulse. Until 
 channel 2 never gets a pulse: TONYPI_PAN=1 turns it on again.
 
 `epoch` counts everything that overrules a movement in progress: a newer request or a stop. Whatever the head is doing
-belongs to one epoch, and no pulse leaves after that epoch has passed or while the stop latch is on.
+belongs to one epoch, and no pulse leaves after that epoch has passed or while the stop latch is on. Whoever asked to
+hear how a look ended (`done`) always does, also when it was overruled before it began.
 """
 
 from __future__ import annotations
@@ -44,7 +45,8 @@ class Head:
         self.running = True
         self.on_stuck: Callable[[str], None] = lambda why: None
         self._cond = threading.Condition()  # sending and overruling only; never held while anything moves
-        self._todo: tuple[int, Callable[[Callable[[], bool]], object]] | None = None
+        self._todo: tuple | None = None  # (epoch, fn(cancelled) -> Look, done)
+        self._never: list[Callable[[Look], None]] = []  # the `done` of what was overruled before it began
         self._sent = {axis: self._asked_before(axis) for axis in CHANNEL}
         self.goal = dict(self._sent)
         self.neck = Neck(self._send, eye, pan=self.pan_ok, body=attitude, at=(self._sent["pan"], self._sent["tilt"]),
@@ -79,27 +81,43 @@ class Head:
     def _loop(self) -> None:
         while self.running:
             with self._cond:
-                self._cond.wait_for(lambda: self._todo is not None, 1.0)
+                self._cond.wait_for(lambda: self._todo or self._never, 1.0)
                 todo, self._todo = self._todo, None
+                never, self._never = self._never, []
                 if todo is None and not self.blocked:  # nothing asked: bring a head back that stayed far to one side
-                    todo = (self.epoch, lambda cancelled: self.neck.rest(cancelled))
-                if todo is None or todo[0] != self.epoch:
-                    continue
-                self._running = todo[0]
+                    todo = (self.epoch, self.neck.rest, None)
+                if todo is not None:
+                    self._running = todo[0]
+            for done in never:
+                self._tell(done, "overruled by a stop or a newer head command")
+            if todo is None:
+                continue
+            epoch, fn, done = todo
             try:
-                todo[1](lambda: self.epoch != todo[0])
-            except HeadBusy:
-                pass
-            except Exception:
+                look = fn(lambda: self.epoch != epoch)
+            except HeadBusy as e:
+                look = str(e)
+            except Exception as e:
                 log.exception("neck")
+                look = f"{type(e).__name__}: {e}"
+            self._tell(done, look)
             why = "; ".join(f"{k}: {v}" for k, v in self.neck.locked.items())
             if why and why != self.stuck:
                 self.on_stuck(why)
             self.stuck = why or None
 
+    def _tell(self, done: Callable[[Look], None] | None, look: Look | str) -> None:
+        if done is None:
+            return
+        try:
+            done(Look(pan=self.neck.angle["pan"], tilt=self.neck.angle["tilt"], why=look) if isinstance(look, str) else look)
+        except Exception:
+            log.exception("telling how a look ended")
+
     # ---- asking -----------------------------------------------------------------------------------------------------
 
-    def _start(self, fn: Callable[[Callable[[], bool]], object], asked_at: int | None = None) -> int:
+    def _start(self, fn: Callable[[Callable[[], bool]], object], asked_at: int | None = None,
+               done: Callable[[Look], None] | None = None) -> int:
         """Hand `fn(cancelled)` to the neck thread; it overrules whatever runs. asked_at: the epoch when this was
         asked for; refused when something else came in between."""
         with self._cond:
@@ -107,13 +125,20 @@ class Head:
                 raise HeadBusy("stop latch: head motion refused")
             if asked_at is not None and asked_at != self.epoch:
                 raise HeadBusy("cancelled before start by stop or a newer command")
-            self.epoch += 1
-            self._todo = (self.epoch, fn)
-            self._cond.notify_all()
+            self._drop()
+            self._todo = (self.epoch, fn, done)
             return self.epoch
 
+    def _drop(self) -> None:
+        """Under `_cond`: a new epoch. What was asked but has not begun never will."""
+        self.epoch += 1
+        if self._todo is not None and self._todo[2] is not None:
+            self._never.append(self._todo[2])
+        self._todo = None
+        self._cond.notify_all()
+
     def aim(self, pan: float | None = None, tilt: float | None = None, ms: int = 400,
-            done: Callable[[Look], None] = lambda look: None) -> dict:
+            done: Callable[[Look], None] | None = None) -> dict:
         """Look there; None leaves an axis alone. Returns the angles it is going to (within the neck's range). `done`
         gets the outcome: where the camera says it ended, and how far the body has to turn for the rest."""
         if not all(math.isfinite(float(v)) for v in (pan or 0, tilt or 0, ms)):
@@ -122,18 +147,18 @@ class Head:
             raise ValueError("my neck cannot turn: the pan servo is off (TONYPI_PAN). Turn the body instead")
         asked = {"pan": self.goal["pan"] if pan is None else float(pan), "tilt": self.goal["tilt"] if tilt is None else float(tilt)}
         ms = max(100, min(3000, int(ms)))
-        self._start(lambda cancelled: done(self.neck.aim(asked["pan"], asked["tilt"], ms, cancelled)))
+        self._start(lambda cancelled: self.neck.aim(asked["pan"], asked["tilt"], ms, cancelled), done=done)
         self.goal = {k: min(RANGE[k][1], max(RANGE[k][0], v)) for k, v in asked.items()}
         return dict(self.goal)
 
-    def gesture(self, name: str, asked_at: int | None = None, done: Callable[[Look], None] = lambda look: None) -> None:
+    def gesture(self, name: str, asked_at: int | None = None, done: Callable[[Look], None] | None = None) -> None:
         """look_left, nod, ... Returns at once."""
         what = GESTURES[name]
         if what == "pan" or (what != "tilt" and what[0]):
             if not self.pan_ok:
                 raise ValueError("my neck cannot turn: the pan servo is off (TONYPI_PAN)")
         if isinstance(what, str):
-            self._start(lambda cancelled: done(self.neck.swing(what, cancelled=cancelled)), asked_at)
+            self._start(lambda cancelled: self.neck.swing(what, cancelled=cancelled), asked_at, done)
         else:
             self.aim(*what, done=done)
 
@@ -168,9 +193,7 @@ class Head:
         with self._cond:
             if blocked is not None:
                 self.blocked = blocked
-            self.epoch += 1
-            self._todo = None
-            self._cond.notify_all()
+            self._drop()
 
     def state(self) -> dict:
         s = self.neck.state()

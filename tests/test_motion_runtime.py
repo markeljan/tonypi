@@ -13,7 +13,7 @@ from tonypi.core import bus
 from tonypi.motion.library import Frame, Motion
 from tonypi.motion.recovery import TRIES
 from tonypi.tonyd import body as body_module
-from tonypi.tonyd import server
+from tonypi.tonyd import server, touch
 from tonypi.tonyd.body import EVERYDAY_TILT, Body
 from tonypi.tonyd.motor import IDS
 from tonypi.tonyd.server import Tonyd
@@ -190,6 +190,17 @@ def test_each_try_is_chosen_from_how_he_lies_then(everyday):
     assert robot.perform("get_up", 1, quiet)
     assert [names[0] for names, _ in calls] == ["get_up_front", "get_up_back"]
     assert [t for t, _ in told] == ["fell", "recovered"] and told[1][1]["tries"] == 2 and robot.report.recoveries == 1
+
+
+def test_he_does_not_struggle_in_somebodys_arms(everyday, monkeypatch):
+    robot, calls = everyday
+    robot.senses.lie(-1)
+    robot.senses.still_for = lambda: 0.1
+    clock = iter(range(1000))
+    monkeypatch.setattr(body_module.time, "monotonic", lambda: next(clock))
+    with pytest.raises(ValueError, match="holding or moving me"):
+        robot.recover(quiet)
+    assert calls == []
 
 
 def test_get_up_refuses_when_no_get_up_fits(everyday):
@@ -437,9 +448,10 @@ def test_a_servo_is_told_only_what_is_new_and_early_in_a_stream():
     assert told(400, 500, 520) == [(400, {1: 500, 2: 520})]
 
 
-def test_a_lost_sense_of_balance_ends_guarded_moves(everyday):
+@pytest.mark.parametrize("age", [0.4, None])
+def test_a_lost_sense_of_balance_ends_guarded_moves(everyday, age):
     robot, _ = everyday
-    robot.senses.age = 0.4
+    robot.senses.age = age
     guarded(robot)._check_imu()
     assert robot.abort_reason == "no_imu" and robot.halts == [True] and robot.limps == []  # stands still, holds
 
@@ -509,29 +521,88 @@ def test_peak_tilt_covers_all_segments(library):
     assert tony.c.job()["state"] == "done" and 10 < tony.c.job()["max_tilt_deg"] < 20
 
 
+def knock_over(tony, monkeypatch, hit=2.5, seconds=0.4):
+    monkeypatch.setattr(touch, "SETTLE_S", 0.4)
+    time.sleep(0.3)
+    tony.puppet.hit = hit
+    tony.puppet.tip(88, seconds)
+
+
 def test_he_gets_up_after_a_fall_nobody_asked_about(library, monkeypatch):
     tony = library
-    time.sleep(0.3)
-    tony.puppet.hit = 2.5
-    tony.puppet.tip(88, 0.4)
+    knock_over(tony, monkeypatch)
     until(lambda: tony.c.state()["busy"], 5)
-    assert tony.d.current.label == "reflex" and tony.d.current.skill == "get_up"
+    assert tony.d.current.label == "reflex" and tony.d.current.skill == "get_up" and tony.body.senses.still_for() >= 1
     until(lambda: 620 in tony.arm())
     tony.puppet.tip(0, 0.25)
     until(lambda: not tony.c.state()["busy"], 5)
     assert tony.c.job()["state"] == "done" and 620 in tony.arm()
 
 
-@pytest.mark.parametrize("why", ["latched", "laid down", "switched off"])
-def test_he_stays_down_when_stopped_or_put_down(library, monkeypatch, why):
+@pytest.mark.parametrize("why", ["stopped", "stopped on the floor", "latched", "posed by hand", "laid down", "picked up",
+                                 "switched off"])
+def test_he_stays_down_when_stopped_or_in_somebodys_hands(library, monkeypatch, why):
     tony = library
-    if why == "latched":
-        tony.c.stop(latch=True)
+    if why in ("stopped", "latched"):
+        tony.c.stop(latch=why == "latched")
+    elif why == "posed by hand":
+        tony.c.call("torque", ids=[1, 2], on=False)
     elif why == "switched off":
         monkeypatch.setattr(server, "SELF_RIGHT", False)
-    time.sleep(0.3)
-    tony.puppet.hit = 1.0 if why == "laid down" else 2.5
-    tony.puppet.tip(88, 2.0 if why == "laid down" else 0.4)
+    knock_over(tony, monkeypatch, *((1.0, 2.0) if why == "laid down" else ()))
     until(lambda: tony.c.state()["lying"], 5)
+    if why == "stopped on the floor":
+        tony.c.stop()
+    elif why == "picked up":  # carried around before he has lain still, then laid down somewhere else
+        tony.puppet.hit = 1.0
+        for deg in (45, 88):
+            tony.puppet.tip(deg, 1.5)
+            time.sleep(1.5)
     time.sleep(1.8)
     assert not tony.arm() and not tony.c.state()["busy"]
+    if why.startswith("stopped"):  # until somebody asks for a move
+        tony.c.call("execute", skill="wave")
+        until(lambda: 620 in tony.arm())
+
+
+def test_when_he_may_not_get_up_he_says_so(library, monkeypatch):
+    tony = library
+    tony.board.battery_mv = 10_800
+    until(lambda: tony.c.state()["battery_mv"] == 10_800)
+    with bus.subscribe("warn", "moved") as told:
+        knock_over(tony, monkeypatch)
+        warn, moved = told.get(6), told.get(1)
+    assert warn.data["kind"] == "fall" and "10.9 V" in warn.data["why"]
+    assert moved.data["label"] == "reflex" and moved.data["result"] == "failed" and not tony.arm()
+
+
+def test_a_stop_beats_the_get_up_that_was_just_decided(library):
+    tony = library
+    decided = tony.d.generation
+    tony.c.stop()
+    with pytest.raises(ValueError, match="overtaken"):
+        tony.d.submit("get_up", everyday=True, since=decided)
+    assert tony.d.queue.empty() and tony.d.stay_down
+
+
+def test_a_job_remembers_that_somebody_held_him_when_it_was_asked_for(library):
+    tony = library
+    tony.d.body_lock.acquire()
+    try:
+        tony.d.touch.held = True
+        job = tony.d.submit("wave", everyday=True)
+        until(lambda: not tony.d.touch.held)  # touch feels nothing while he moves
+    finally:
+        tony.d.body_lock.release()
+    assert until(lambda: tony.d.current) is job and tony.body.in_hands()
+    assert job.finished.wait(2) and not tony.body.in_hands()
+
+
+def test_why_a_move_failed_is_in_its_record(library):
+    tony = library
+    tony.c.call("execute", skill="wave")
+    until(lambda: 700 in tony.arm())
+    tony.board.battery_mv = 10_800
+    until(lambda: not tony.c.state()["busy"])
+    assert tony.c.job()["state"] == "failed" and "battery" in tony.c.job()["error"]
+    until(lambda: not tony.torque(), 0.1)
