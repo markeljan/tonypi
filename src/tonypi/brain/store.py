@@ -1,8 +1,8 @@
-"""Tony's long-term memory on disk: MEMORY.md, the goal ledger, the daily journal, the inbox and the autonomy state.
+"""What Tony wants and what he still has to say: the goal ledger, the skill ladder, the inbox and the autonomy state.
 
-Everything lives in BRAIN_DIR (a local git repo, never pushed: every memory edit can be rolled back). Writers are the
-voice service, autonomy sessions and the `tony` CLI, possibly at the same time, so every write holds an fcntl lock on
-BRAIN_DIR/.lock and replaces files atomically. ensure() creates and seeds the directory on first use.
+Small JSON files in BRAIN_DIR, written by the voice service, autonomy sessions and the `tony` CLI, possibly at the same
+time: every write holds an fcntl lock on BRAIN_DIR/.lock and replaces the file atomically. ensure() creates and seeds the
+directory on first use. What he remembers is next to them in memory.sqlite (tonypi.mind.memory).
 """
 
 from __future__ import annotations
@@ -12,34 +12,25 @@ import fcntl
 import json
 import os
 import re
-import subprocess
 import threading
 import time
 from pathlib import Path
 
-from tonypi.brain import BRAIN_DIR
+from tonypi.brain import root
+from tonypi.mind.memory import memory, remember_event
 
-MEMORY_MAX = 4096  # bytes of MEMORY.md; typed facts that don't fit go to ## Recent
-RECENT_MAX = 10  # lines in ## Recent; older ones are already in the journal
-NOTES_MAX = 10  # notes kept per goal (the journal has them all)
-SECTIONS = {"owner": "Owner", "body": "Body", "home": "Home", "lesson": "Lessons"}
+NOTES_MAX = 10  # notes kept per goal (the memory has them all)
 STATES = ("proposed", "active", "paused", "blocked", "done", "dropped")
 OPEN = ("proposed", "active", "paused", "blocked")
 GOAL_FIELDS = {"title", "why", "origin", "priority", "state", "success", "next_step", "notes", "attempts",
                "last_worked", "blocked_on", "evidence", "needs_body", "rung", "kind", "tier", "created", "closed"}
-KINDS = ("talk", "task", "goal", "autonomy", "learn", "fall", "code", "note")
 WANDER_MIN = 30  # `tony autonomy wander` without minutes
 AUTONOMY_DEFAULTS = {"paused_until": 0, "body_paused_until": 0, "run_now": False, "wander_until": 0, "stop_at": 0,
                      "day": "", "tokens_today": 0,
                      "sessions_today": 0, "last_session_end": 0, "goal_sessions": {}}
 
 
-def root() -> Path:
-    """BRAIN_DIR, re-read so tests can set TONYPI_BRAIN_DIR (or monkeypatch BRAIN_DIR) after import."""
-    return Path(os.environ.get("TONYPI_BRAIN_DIR") or BRAIN_DIR)
-
-
-# ---- locking, files, git -------------------------------------------------------------------------------------------
+# ---- locking and files ----------------------------------------------------------------------------------------------
 
 _rlock = threading.RLock()
 _depth = 0
@@ -85,154 +76,32 @@ def _write_json(path: Path, data) -> None:
     _write(path, json.dumps(data, indent=1, ensure_ascii=False) + "\n")
 
 
-def _git(*args: str) -> subprocess.CompletedProcess | None:
-    try:
-        return subprocess.run(["git", "-c", "user.name=Tony", "-c", "user.email=tony@tonypi.local", *args],
-                              cwd=root(), capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def commit(msg: str) -> bool:
-    """Commit everything changed in the brain repo (best effort; False when nothing changed or git failed)."""
-    with locked():
-        _git("add", "-A")
-        r = _git("commit", "-q", "--no-verify", "-m", msg)
-        return bool(r and r.returncode == 0)
-
-
 _ensured: set[str] = set()
 
 
 def ensure() -> Path:
-    """Create BRAIN_DIR with its seed files and git repo (idempotent, cheap after the first call per directory)."""
+    """Create BRAIN_DIR with its seed files (idempotent, cheap after the first call per directory)."""
     d = root()
     if str(d) in _ensured and (d / "goals.json").exists():
         return d
-    for sub in ("", "journal", "learning"):
-        (d / sub).mkdir(parents=True, exist_ok=True)
-    seeded = []
-    for name, text in (("MEMORY.md", SEED_MEMORY), ("inbox.md", "# Inbox: tell the owner next time he talks\n"),
-                       (".gitignore", "*.sqlite*\n.lock\n.*.tmp\n")):
-        if not (d / name).exists():
-            _write(d / name, text)
-            seeded.append(name)
+    (d / "learning").mkdir(parents=True, exist_ok=True)
+    if not (d / "inbox.md").exists():
+        _write(d / "inbox.md", "# Inbox: tell the owner next time they talk\n")
     for name, data in (("goals.json", {"next": len(SEED_GOALS) + 1, "goals": _seed_goals()}),
                        ("autonomy.json", dict(AUTONOMY_DEFAULTS)), ("curriculum.json", SEED_CURRICULUM)):
         if not (d / name).exists():
             _write_json(d / name, data)
-            seeded.append(name)
-    if not (d / ".git").exists():
-        _git("init", "-q")
     _ensured.add(str(d))
-    if seeded:
-        _git("add", "-A")
-        _git("commit", "-q", "--no-verify", "-m", "seed: " + ", ".join(seeded))
     return d
 
-
-# ---- journal -------------------------------------------------------------------------------------------------------
 
 def _oneline(text: str) -> str:
     return re.sub(r"\s+", " ", str(text or "")).strip()
 
 
 def journal(kind: str, text: str, t: float | None = None) -> None:
-    """Append "- HH:MM [kind] text" to journal/YYYY-MM-DD.md (local time)."""
-    text = _oneline(text)
-    if not text:
-        return
-    kind = re.sub(r"\W", "", str(kind or "note").lower()) or "note"
-    lt = time.localtime(t or time.time())
-    path = ensure() / "journal" / time.strftime("%Y-%m-%d.md", lt)
-    with locked():
-        new = not path.exists()
-        with path.open("a") as f:
-            if new:
-                f.write(time.strftime("# Journal %Y-%m-%d\n\n", lt))
-            f.write(f"- {time.strftime('%H:%M', lt)} [{kind}] {text}\n")
-
-
-def journal_lines(day: str | None = None, n: int | None = None) -> list[str]:
-    """The "- HH:MM [kind] ..." lines of one day (default today), the last n if given."""
-    day = day or time.strftime("%Y-%m-%d")
-    try:
-        lines = [x for x in (root() / "journal" / f"{day}.md").read_text().splitlines() if x.startswith("- ")]
-    except OSError:
-        return []
-    return lines[-n:] if n else lines
-
-
-def journal_days() -> list[str]:
-    return sorted(p.stem for p in (root() / "journal").glob("????-??-??.md"))
-
-
-# ---- MEMORY.md -----------------------------------------------------------------------------------------------------
-
-def _split(text: str) -> list[list[str]]:
-    """[[header_or_preamble, line, ...], ...]: block 0 is everything before the first "## " header."""
-    blocks: list[list[str]] = [[""]]
-    for line in text.splitlines():
-        if line.startswith("## "):
-            blocks.append([line])
-        else:
-            blocks[-1].append(line)
-    return blocks
-
-
-def _join(blocks: list[list[str]]) -> str:
-    out = []
-    for b in blocks:
-        body = b[1:]
-        while body and not body[-1].strip():
-            body.pop()
-        out.append("\n".join(([b[0]] if b[0] else []) + body))
-    return "\n\n".join(x for x in out if x).rstrip() + "\n"
-
-
-def _block(blocks: list[list[str]], name: str) -> list[str]:
-    for b in blocks:
-        if b[0].strip().lower() == f"## {name.lower()}":
-            return b
-    blocks.append([f"## {name}"])
-    return blocks[-1]
-
-
-def remember(text: str, kind: str = "fact") -> str:
-    """Keep a fact. Kinds owner/body/home/lesson go under their MEMORY.md section while it stays under MEMORY_MAX,
-    anything else (or what doesn't fit) into ## Recent (last RECENT_MAX lines). Always journaled, so nothing is lost
-    when Recent overflows. Returns where it went: the section name, or "known" for a duplicate."""
-    text = _oneline(text)
-    if not text:
-        raise ValueError("nothing to remember")
-    kind = (kind or "fact").lower()
-    journal("learn" if kind == "lesson" else "note", f"remember ({kind}): {text}")
-    path = ensure() / "MEMORY.md"
-    with locked():
-        mem = path.read_text()
-        if re.search(r"(?m)^- (?:\d\d-\d\d \d\d:\d\d )?" + re.escape(text) + r"\s*$", mem):
-            return "known"
-        blocks = _split(mem)
-        where = "Recent"
-        if kind in SECTIONS:
-            blocks2 = _split(mem)
-            _block(blocks2, SECTIONS[kind]).append(f"- {text}")
-            if len(_join(blocks2).encode()) <= MEMORY_MAX:
-                blocks, where = blocks2, SECTIONS[kind]
-        if where == "Recent":
-            recent = _block(blocks, "Recent")
-            lines = [x for x in recent[1:] if x.strip()] + [f"- {time.strftime('%m-%d %H:%M')} {text}"]
-            recent[1:] = lines[-RECENT_MAX:]
-        _write(path, _join(blocks))
-        commit(f"remember ({kind}): {text[:60]}")
-    return where
-
-
-def memory_text() -> str:
-    try:
-        return (ensure() / "MEMORY.md").read_text()
-    except OSError:
-        return ""
+    """Something he did or that went on inside him (goal, task, autonomy, learn, code, note): an event in his memory."""
+    remember_event(re.sub(r"\W", "", str(kind or "note").lower()) or "note", text, t=t)
 
 
 # ---- goals ---------------------------------------------------------------------------------------------------------
@@ -298,7 +167,6 @@ def add_goal(title: str, why: str = "", origin: str = "self", priority: int = 3,
         data["goals"].append(_goal(gid, title, **fields))
         _save(data)
         journal("goal", f"new {gid} ({fields['origin']}, p{fields['priority']}, {fields['state']}): {title}")
-        commit(f"goal {gid}: new")
     return gid
 
 
@@ -332,7 +200,6 @@ def update_goal(gid: str, **fields) -> dict:
             journal("goal", f"{gid} {old} -> {g['state']}{why} ({g['title']})")
             if g["state"] == "done" and g.get("rung"):
                 _rung_done(g["rung"], gid)
-        commit(f"goal {gid}: " + ", ".join(sorted(fields)))
     return g
 
 
@@ -474,62 +341,21 @@ def set_autonomy(**kw) -> dict:
 
 # ---- snapshot ------------------------------------------------------------------------------------------------------
 
-def memory_snapshot(max_bytes: int = 6000) -> str:
-    """What a fresh thread should know: MEMORY.md, the top open goals, the inbox count and today's last journal
-    lines, within max_bytes (MEMORY.md is cut first)."""
+def memory_snapshot(max_chars: int = 8000) -> str:
+    """What a fresh thread should know: what matters now from his memory, the top open goals and the inbox count."""
     goals = sorted(list_goals(("active", "proposed")),
                    key=lambda g: (g.get("origin") != "owner", g.get("priority", 3), g["state"] != "active",
                                   _num(g["id"])))
     tail = ["## Goals (tony goal list)"] + [f"- {goal_line(g)}" for g in goals[:6]]
     if len(goals) > 6:
         tail.append(f"- (+{len(goals) - 6} more)")
-    n = len(inbox_list())
-    if n:
-        tail.append(f"\nInbox: {n} item(s) to tell the owner (tony inbox).")
-    today = journal_lines(n=8)
-    if today:
-        tail += ["", "## Today (journal)"] + today
-    tail_s = "\n".join(tail)
-    room = max_bytes - len(tail_s.encode()) - 2
-    mem = memory_text().strip()
-    if len(mem.encode()) > room:
-        mem = mem.encode()[:max(0, room - 20)].decode(errors="ignore").rstrip() + "\n[...cut]"
-    return (mem + "\n\n" + tail_s).strip()[:max_bytes] if mem else tail_s[:max_bytes]
+    if n := len(inbox_list()):
+        tail.append(f"\nInbox: {n} thing(s) to tell your human (tony inbox).")
+    goals_text = "\n".join(tail)
+    return (memory().working(max(1000, max_chars - len(goals_text))) + "\n\n" + goals_text).strip()
 
 
 # ---- seeds ---------------------------------------------------------------------------------------------------------
-
-SEED_MEMORY = """# Tony: memory (curated, <= 4 KB; details live in journal/, goals.json, learning/)
-
-## Who I am
-- I am Tony, a self-thinking, self-improving TonyPi humanoid (16 bus servos, head camera, IMU, Raspberry Pi 5).
-- I control my body, upgrade my own code (/home/pi/tonypi: tests, small commits), use the owner's iPhone (camera, LiDAR,
-  detection, on-phone models; companion mode = phone on a stand watching me, my main way to learn movement), sensors and AI tools.
-- When nobody talks to me I work on my goals, learn by measured trials and keep memory, journal and goals current (`tony`).
-
-## Owner
-- Markel. Hates slowness and filler: act, then report the outcome in one short line.
-- "Don't ask, figure it out": never ask about setup, clearance, observers or fixtures; verify with sensors (IMU tilt/yaw,
-  joints, head camera looking down at the feet at tilt -40, the phone).
-- Ask him only for irreversible actions (reboot, EEPROM servo_calibrate, deleting user data, auth, network/boot), changes
-  to safety code (src/tonypi/tonyd/, the voice stop reflex) or a choice only he can make.
-- ChatGPT subscription only: gpt-6.2-sol for most work, gpt-6.2-astra when necessary.
-- No phone_say in companion mode (echo); the phone is my eyes, not my speaker.
-
-## Body
-- I live on the floor. Falling is allowed and expected while learning: I am built to fall without damage. Recovery is
-  get_up, then continue. Trials use guard_tilt_deg (gaits 40, balance and new poses 30) so a bad trial stops early.
-- Real limits: the stop reflex and latch (never an LLM), servo temperature (skip >= 81 C, tonyd stops at 83 C, pause body
-  work when the hottest is >= 70 C), battery < 10.9 V means no body work. End every session in a stable pose.
-
-## Home
-- Not mapped yet (goal g5).
-
-## Lessons
-- Judge results by numbers (ledger, IMU, phone), never by impression: 3-5 trials, compare means against the noise.
-
-## Recent
-"""
 
 SEED_GOALS = [
     dict(title="Learn my body: a measured body model of all 16 servos", priority=1, needs_body=True, rung="joint_map",
@@ -543,7 +369,7 @@ SEED_GOALS = [
          next_step='trial(skill="get_up", setup="lie_down", objective="recover", trials=5) for the back; for the '
                    'front save a setup skill that ends face-down, then the same with that setup'),
     dict(title="Walk 1 m straight on the floor", priority=2, needs_body=True, rung="walk_forward",
-         why="Walking is the base of every errand the owner asks for.",
+         why="Walking is the base of every errand.",
          success="phone-measured forward >= 1.0 m, lateral drift < 15 cm, 3/3 trials without falling",
          next_step="place the phone in companion mode and baseline the factory walk with 3 measured trials"),
     dict(title="Turn 90 degrees left and right within 10 degrees", priority=3, needs_body=True, rung="turn",
@@ -552,13 +378,13 @@ SEED_GOALS = [
          next_step="measure degrees per step of turn_left / turn_right with trial (gyro yaw)"),
     dict(title="Know the home: map rooms and objects", priority=4, needs_body=True,
          why="To go places and fetch things I must know where they are.",
-         success="MEMORY.md ## Home lists the rooms, their connections and the main objects with where they are",
+         success="tony recall home gives the rooms, their connections and the main objects with where they are",
          next_step="look around with the head camera and the phone, note what I see (tony remember --kind home)"),
-    dict(title="Improve my own voice pipeline: handoff misses and latency", priority=3, needs_body=False,
-         why="The owner hates slowness; spoken requests must reach the brain every time, quickly.",
-         success="journal shows >= 9/10 spoken commands reach the brain exactly once and first motion after 'wave' < 8 s",
-         next_step="count handoff misses and duplicate lines in live/conversation.jsonl and the journal; fix the top cause "
-                   "with a tested commit"),
+    dict(title="Answer faster and never miss a request", priority=3, needs_body=False,
+         why="A companion who is slow or has to be told twice is not much of a companion.",
+         success="tony history shows >= 9/10 spoken requests handled exactly once and the first motion after 'wave' < 2 s",
+         next_step="compare what was heard with what was done (tony history --days 1); fix the top cause with a tested "
+                   "commit"),
 ]
 
 

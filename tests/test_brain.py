@@ -1,11 +1,12 @@
-"""Brain store, recall index and the `tony` CLI, on a temporary BRAIN_DIR / LIVE_DIR (no robot, no voice)."""
+"""The goal ledger and the `tony` CLI, on a temporary BRAIN_DIR / LIVE_DIR (no robot, no voice, no model)."""
 
 import json
 import time
 
 import pytest
 
-from tonypi.brain import cli, recall, store
+from tonypi.brain import cli, store
+from tonypi.mind.memory import memory
 
 
 @pytest.fixture(autouse=True)
@@ -16,36 +17,20 @@ def brain(tmp_path, monkeypatch):
     return tmp_path / "brain"
 
 
-def test_ensure_seeds_and_git(brain):
+def did() -> list[str]:
+    return [f"[{e['kind']}] {e['text']}" for e in memory().events()]
+
+
+def test_ensure_seeds(brain):
     store.ensure()
-    for name in ("MEMORY.md", "goals.json", "inbox.md", "autonomy.json", "curriculum.json", ".git", "journal"):
+    for name in ("goals.json", "inbox.md", "autonomy.json", "curriculum.json", "learning"):
         assert (brain / name).exists(), name
-    mem = (brain / "MEMORY.md").read_text()
-    for section in ("## Who I am", "## Owner", "## Body", "## Home", "## Lessons", "## Recent"):
-        assert section in mem
-    assert len(mem.encode()) <= store.MEMORY_MAX
     goals = store.list_goals()
     assert [g["id"] for g in goals] == ["g1", "g2", "g3", "g4", "g5", "g6"]
     assert all(g["origin"] == "owner" and g["state"] == "active" for g in goals)
     assert goals[0]["needs_body"] and not goals[5]["needs_body"]
     assert json.loads((brain / "goals.json").read_text())["next"] == 7
     assert store.curriculum()[0]["id"] == "joint_map"
-    assert not store.commit("nothing changed")
-
-
-def test_remember_sections_recent_and_dupes(brain):
-    assert store.remember("Owner likes short answers", "owner") == "Owner"
-    assert store.remember("Owner likes short answers", "owner") == "known"
-    for i in range(12):
-        assert store.remember(f"fact number {i}") == "Recent"
-    blocks = store._split((brain / "MEMORY.md").read_text())
-    recent = [x for x in store._block(blocks, "Recent")[1:] if x.strip()]
-    assert len(recent) == store.RECENT_MAX and recent[-1].endswith("fact number 11")
-    assert "- Owner likes short answers" in store._block(blocks, "Owner")
-    # everything is in the journal, also what Recent dropped
-    assert any("fact number 0" in x for x in store.journal_lines())
-    # a typed fact that doesn't fit under the cap lands in Recent
-    assert store.remember("x" * 3000, "home") == "Recent"
 
 
 def test_goals_lifecycle(brain):
@@ -65,7 +50,7 @@ def test_goals_lifecycle(brain):
         store.update_goal(gid, state="finished")
     with pytest.raises(KeyError):
         store.update_goal("g99", state="done")
-    assert any("g7 proposed -> blocked: no phone" in x for x in store.journal_lines())
+    assert any("[goal] g7 proposed -> blocked: no phone" in x for x in did())
     # closing a goal with a rung marks the curriculum rung done
     store.update_goal("g1", state="done")
     assert store.curriculum()[0]["done"] and store.get_goal("g1")["closed"]
@@ -108,72 +93,21 @@ def test_inbox_and_autonomy_state(brain):
 
 
 def test_memory_snapshot(brain):
-    store.inbox_add("tell him")
-    store.journal("talk", "owner asked for a wave")
+    store.inbox_add("tell them")
+    memory().note("Their name is Ada.", weight=5)
+    memory().event("heard", "wave please")
     snap = store.memory_snapshot()
-    assert "## Who I am" in snap and "## Goals" in snap and "g1 [active owner p1 body]" in snap
-    assert "Inbox: 1 item" in snap and "[talk] owner asked for a wave" in snap
-    small = store.memory_snapshot(1500)
-    assert len(small.encode()) <= 1500 and "## Goals" in small and "[...cut]" in small
+    assert "Their name is Ada." in snap and "human: wave please" in snap
+    assert "## Goals" in snap and "g1 [active owner p1 body]" in snap and "Inbox: 1 thing" in snap
+    for i in range(200):
+        memory().note(f"Fact number {i} about something entirely different{i}.")
+    small = store.memory_snapshot(3000)
+    assert len(small) <= 3200 and "## Goals" in small and "Their name is Ada." in small
 
 
-def test_journal_format(brain):
+def test_journal_is_an_event(brain):
     store.journal("fall", "fell\nforward  during walk")
-    line = store.journal_lines()[-1]
-    assert line.endswith("[fall] fell forward during walk") and line[2:7].count(":") == 1
-
-
-def _jsonl(path, rows, extra=""):
-    with path.open("a") as f:
-        for r in rows:
-            f.write((r if isinstance(r, str) else json.dumps(r)) + "\n")
-        f.write(extra)
-
-
-def test_recall_incremental_rotation_and_malformed(brain, tmp_path):
-    live = tmp_path / "live"
-    conv = live / "conversation.jsonl"
-    now = time.time()
-    _jsonl(conv, [{"t": now - 100, "role": "user", "text": "Tony, wave your hand"}, "{not json",
-                  {"t": now - 90, "role": "assistant", "text": "I waved my hand."}],
-           extra='{"t": 1, "role": "user", "text": "half writ')
-    _jsonl(live / "tasks.jsonl", [{"id": "1030-t1", "status": "done", "brief": "measure the turning gait",
-                                   "end": now - 50, "lesson": "turn_left yaws 10 deg per step"}])
-    (brain / "learning").mkdir(parents=True, exist_ok=True)
-    _jsonl(brain / "learning" / "ledger.jsonl", [{"exp": "e1", "skill": "walk", "verdict": "fell", "t": now - 40},
-                                                 "garbage"])
-    store.journal("fall", "fell backwards on the rug")
-    hits = recall.recall("wave hand")
-    assert hits and hits[0]["source"] == "talk" and "wave" in hits[0]["text"]
-    assert recall.recall("turning")[0]["source"] == "task"  # porter stemming
-    assert recall.recall("walk fell")[0]["source"] == "learn"
-    assert recall.recall("rug")[0]["source"] == "journal"
-    assert recall.recall("zebra") == []
-    assert recall.recall("wave zebra")  # falls back to any word
-    assert recall.recall("wave", source="journal") == []
-    # the half-written line is picked up once complete; nothing is indexed twice
-    with conv.open("a") as f:
-        f.write('ten"}\n')
-    assert [h["text"] for h in recall.recall("half written")] == ["user: half written"]
-    assert len(recall.recall("waved")) == 2  # "waved" stems to "wave": both lines, once each
-    # rotation: the old file keeps its inode, the new one is indexed from the start
-    conv.rename(live / "conversation.old.jsonl")
-    _jsonl(conv, [{"t": now, "role": "user", "text": "walk to the kitchen"}])
-    assert recall.update() == 1
-    assert len(recall.recall("waved")) == 2 and recall.recall("kitchen")
-    # days filter
-    _jsonl(conv, [{"t": now - 10 * 86400, "role": "user", "text": "ancient kitchen story"}])
-    assert len(recall.recall("kitchen", days=1)) == 1 and len(recall.recall("kitchen")) == 2
-
-
-def test_recall_speed(brain, tmp_path):
-    conv = tmp_path / "live" / "conversation.jsonl"
-    _jsonl(conv, [{"t": time.time() - i, "role": "user", "text": f"line {i} about walking and turning"}
-                  for i in range(3000)])
-    recall.update()
-    t0 = time.perf_counter()
-    assert recall.recall("walking turning", limit=8)
-    assert time.perf_counter() - t0 < 0.3
+    assert did()[-1] == "[fall] fell forward during walk"
 
 
 def run(capsys, *argv):
@@ -198,7 +132,6 @@ def test_cli(brain, capsys):
     assert store.get_goal("g7")["evidence"] == ["seen at 3 m"]
     assert "g7" not in run(capsys, "goal", "list")[1] and "g7" in run(capsys, "goal", "list", "--all")[1]
     assert run(capsys, "goal", "update", "g99", "--why", "x")[0] == 1
-    assert run(capsys, "remember", "--kind", "lesson", "guard 30 for poses")[1] == "Lessons"
     assert run(capsys, "journal", "--kind", "code", "fixed it")[1] == "ok"
     assert "[code] fixed it" in run(capsys, "history", "--today")[1]
     assert run(capsys, "inbox", "add", "hello")[1] == "1 queued"
@@ -214,7 +147,22 @@ def test_cli(brain, capsys):
     run(capsys, "autonomy", "resume")
     assert store.autonomy_state()["body_paused_until"] == 0
     rc, out = run(capsys, "recall", "fixed", "--json")
-    assert json.loads(out)[0]["source"] == "journal"
+    assert json.loads(out)[0]["kind"] == "code"
+
+
+def test_cli_memory(brain, capsys):
+    assert run(capsys, "remember", "Their sister is called Wilhelmina.")[1] == "n1"
+    assert run(capsys, "remember", "--kind", "lesson", "Guard 30 for new poses.")[1] == "n2"
+    assert run(capsys, "remember", "--replaces", "n1", "--about", "Wilhelmina", "Wilhelmina is their cousin.")[1] == "n3"
+    assert [n["id"] for n in memory().notes()] == ["n2", "n3"]
+    assert "Wilhelmina is their cousin" in run(capsys, "recall", "Willhelmina")[1]
+    rc, out = run(capsys, "remember", "--at", "2031-01-01T10:00", "--say", "The tea.", "Tea is ready.")
+    assert rc == 0 and out.startswith("Noted. You will remind them")
+    assert run(capsys, "remember", "--at", "teatime", "Tea is ready.")[0] == 1
+    assert run(capsys, "forget", "Wilhelmina")[1].startswith("Deleted for good: 2 notes")
+    assert run(capsys, "recall", "Wilhelmina")[1] == "no matches"
+    assert run(capsys, "diary")[1] == "empty"
+    assert "deep   codex:gpt-6.2-sol:low" in run(capsys, "models")[1]
 
 
 def test_cli_say_without_voice(brain, monkeypatch, capsys):

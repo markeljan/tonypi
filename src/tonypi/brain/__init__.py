@@ -1,4 +1,4 @@
-"""Tony's long-term mind: memory, goals, journal, recall and the learning ledger (docs/BRAIN.md).
+"""Where Tony's mind lives on disk, his goals (store.py) and the `tony` command (cli.py). docs/BRAIN.md
 
 Paths are shared by the voice service, the autonomy scheduler, the learning runner and the `tony` CLI. Tests point
 TONYPI_BRAIN_DIR at a temporary directory.
@@ -13,6 +13,11 @@ BRAIN_DIR = Path(os.environ.get("TONYPI_BRAIN_DIR", Path.home() / ".local/share/
 LEARN_DIR = BRAIN_DIR / "learning"
 LIVE_DIR = Path(os.environ.get("TONYPI_LIVE_DIR", Path.home() / ".local/share/tonypi/live"))
 JOBS_LOG = Path(os.environ.get("TONYPI_JOBS_LOG", Path.home() / ".local/share/tonypi/jobs.jsonl"))
+
+
+def root() -> Path:
+    """BRAIN_DIR, read each time: tests set TONYPI_BRAIN_DIR after import."""
+    return Path(os.environ.get("TONYPI_BRAIN_DIR") or BRAIN_DIR)
 
 
 def preempt_file() -> Path:

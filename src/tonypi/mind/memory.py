@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import difflib
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -25,7 +26,7 @@ import time
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from tonypi.brain import store
+from tonypi.brain import root
 from tonypi.mind import when
 
 KINDS = ("fact", "event", "promise", "habit", "lesson", "day")  # day: one line about a whole day, written asleep
@@ -160,7 +161,8 @@ class Memory:
     """Safe to use from several threads and processes: one connection per thread, WAL, short transactions."""
 
     def __init__(self, path: Path | str | None = None) -> None:
-        self.path = Path(path) if path else store.root() / "memory.sqlite"
+        self.path = Path(path) if path else root() / "memory.sqlite"
+        self._backup = self.path.with_suffix(".bak.sqlite")
         self._local = threading.local()
 
     @property
@@ -343,41 +345,35 @@ class Memory:
                 self.notes([x for x in kinds if x in KINDS]), key=lambda n: (n["about"] != "human", -strength(n, now)))[:k]
         else:
             want = self._heard_right(want)
-            hits = self._search(want, span, kinds)
-            if span and not hits:
-                hits = self._search(want, None, kinds)
-            past = bool(_PAST.search(rest))
+            seen = {w: {t: self._seen_in(t, w, COMMON) for t in ("notes", "events")} for w in want}
+            hits, past = self._search(seen, span, kinds), bool(_PAST.search(rest))
+            total = sum(self.db.execute(f"SELECT coalesce(max(id), 0) FROM {t}").fetchone()[0] for t in ("notes", "events"))
+            rare = {w: math.log(1 + (max(0, total - sum(n.values())) + 0.5) / (sum(n.values()) + 0.5))
+                    for w, n in seen.items()}
             for h in hits:
-                h["score"] = self._score(h, want, past, now)
+                h["score"] = self._score(h, rare, span, past, now)
             hits = _distinct(sorted(hits, key=lambda h: -h["score"]), k)
             self._neighbours(hits)
         if touch and (ids := [int(h["id"][1:]) for h in hits if h["id"][0] == "n"]):
             self.confirm(ids, now)
         return hits
 
-    def _search(self, want: list[str], span, kinds: tuple[str, ...]) -> list[dict]:
-        out = []
+    def _search(self, seen: dict[str, dict[str, int]], span, kinds: tuple[str, ...]) -> list[dict]:
+        """Candidates: what has every word, what has any telling one, and the same within the time asked about."""
+        out, want = [], list(seen)
         for table, make, weights, limit in (("notes", _note, ", 1.0, 2.0, 0.7", 40), ("events", _event, "", 60)):
-            where, args = [f"{table}_fts MATCH ?"], []
-            if table == "events" and span:
+            only = f" AND kind IN ({','.join('?' * len(kinds))})" if kinds else ""
+            sql = (f"SELECT {table}.*, bm25({table}_fts{weights}) AS r FROM {table}_fts JOIN {table} ON {table}.id = "
+                   f"{table}_fts.rowid WHERE {table}_fts MATCH ?{only}%s ORDER BY r LIMIT {limit}")
+            rows = self.db.execute(sql % "", [" AND ".join(map(_any_form, want)), *kinds]).fetchall()
+            telling = " OR ".join(map(_any_form, [w for w in want if seen[w][table] < COMMON] or want[:2]))
+            if len(want) > 1:
+                rows += self.db.execute(sql % "", [telling, *kinds]).fetchall()
+            if span and table == "events":
                 lo, hi = self.db.execute("SELECT min(id), max(id) FROM events WHERE t >= ? AND t < ?", span).fetchone()
-                if lo is None:
-                    continue
-                where.append(f"{table}_fts.rowid BETWEEN ? AND ?")
-                args += [lo, hi]
-            if kinds:
-                where.append(f"kind IN ({','.join('?' * len(kinds))})")
-                args += kinds
-            if span:
-                where.append("(due >= ? AND due < ? OR due IS NULL AND t < ? AND coalesce(until, t) >= ?)"
-                             if table == "notes" else "t >= ? AND t < ?")
-                args += [*span, span[1], span[0]] if table == "notes" else span
-            sql = (f"SELECT {table}.*, bm25({table}_fts{weights}) AS r FROM {table}_fts "
-                   f"JOIN {table} ON {table}.id = {table}_fts.rowid WHERE {' AND '.join(where)} ORDER BY r LIMIT {limit}")
-            rows = self.db.execute(sql, [" AND ".join(map(_any_form, want)), *args]).fetchall()
-            if len(rows) < 8 and len(want) > 1:  # not enough with every word: any of the telling ones
-                some = [w for w in want if self._seen_in(table, w, COMMON) < COMMON] or want[:2]
-                rows += self.db.execute(sql, [" OR ".join(map(_any_form, some)), *args]).fetchall()
+                if lo is not None:
+                    rows += self.db.execute(sql % " AND events_fts.rowid BETWEEN ? AND ? AND t >= ? AND t < ?",
+                                            [telling, *kinds, lo, hi, *span]).fetchall()
             best = min((r["r"] for r in rows), default=-1) or -1
             out += {r["id"]: {**make(r), "match": r["r"] / best} for r in rows}.values()
         return out
@@ -387,11 +383,15 @@ class Memory:
         return self.db.execute(f"SELECT count(*) FROM (SELECT 1 FROM {table}_fts WHERE {table}_fts MATCH ? LIMIT ?)",
                                (_any_form(word), upto)).fetchone()[0]
 
-    def _score(self, h: dict, want: list[str], past: bool, now: float) -> float:
+    def _score(self, h: dict, rare: dict[str, float], span, past: bool, now: float) -> float:
+        """The full-text rank, the share of the question it covers (a rare word counts more), and a little for weight,
+        freshness and the right time. The numbers are measured: docs/MIND.md."""
         have = _stems(h["text"] + " " + h.get("about", "") + " " + h.get("keys", ""))
-        cover = sum(any(_stem(f) in have for f in (w, *_FORMS.get(w, _FORMS.get(_stem(w), ())))) for w in want) / len(want)
+        cover = sum(r for w, r in rare.items() if any(_stem(f) in have for f in (w, *_FORMS.get(w, _FORMS.get(_stem(w), ())))))
         age_d = max(0.0, now - (h.get("used") or h["t"])) / 86400
-        s = 0.4 * h["match"] + 0.6 * cover + 0.10 * h["weight"] / 5 + 0.10 * 0.5 ** (age_d / 14)
+        s = 0.6 * h["match"] + 0.4 * cover / (sum(rare.values()) or 1) + 0.10 * h["weight"] / 5 + 0.10 * 0.5 ** (age_d / 14)
+        if span and span[0] <= (h.get("due") or h["t"]) < span[1]:
+            s += 0.20
         if h["id"][0] == "n":
             s += 0.20
             if h["until"]:
@@ -514,6 +514,7 @@ class Memory:
         texts += [r[0] for r in gone if r]
         if seen or events:
             self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self._backup.unlink(missing_ok=True)  # it still knows; tonight writes a new one
         return {"notes": len(seen), "events": len([r for r in gone if r]), "found": len(seen) + len(gone),
                 "texts": texts}
 
@@ -529,10 +530,10 @@ class Memory:
 
     def backup(self) -> Path:
         """A clean copy next to the database."""
-        dst, tmp = self.path.with_suffix(".bak.sqlite"), self.path.with_suffix(".tmp.sqlite")
+        tmp = self.path.with_suffix(".tmp.sqlite")
         tmp.unlink(missing_ok=True)
         self.db.execute("VACUUM INTO ?", (str(tmp),))
-        return tmp.replace(dst)
+        return tmp.replace(self._backup)
 
     def stats(self) -> dict:
         n, e = (self.db.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("notes", "events"))
@@ -595,17 +596,26 @@ def _line(n: dict, now: float) -> str:
 
 
 def _distinct(hits: list[dict], k: int) -> list[dict]:
-    """The first k that each say something new: no event a chosen note already covers, no two alike."""
+    """The first k that each say something new: nothing that a chosen note already covers, no two alike, and other
+    occasions before more of the same conversation ("how often did I ...?" needs them all)."""
     out: list[dict] = []
+    more: list[dict] = []
     covered: set[str] = set()
     for h in hits:
         if h["id"] in covered or any(o["kind"] == h["kind"] and alike(o["text"], h["text"]) >= 0.8 for o in out):
             continue
+        if h["kind"] in TALK:
+            same = [o for o in out if o["kind"] in TALK and abs(o["t"] - h["t"]) < 3600]
+            if any(abs(int(o["id"][1:]) - int(h["id"][1:])) == 1 for o in same):
+                continue  # told with its neighbour anyway
+            if same:
+                more.append(h)
+                continue
         out.append(h)
         covered |= {f"e{i}" for i in h.get("evidence", [])}
         if len(out) >= k:
             break
-    return out
+    return (out + more)[:k]
 
 
 _VERB = {"heard": "your human said", "said": "you said", "seen": "you saw", "felt": "you felt", "did": "you did"}
@@ -634,7 +644,7 @@ _shared: dict[Path, Memory] = {}
 
 
 def memory() -> Memory:
-    path = store.root() / "memory.sqlite"
+    path = root() / "memory.sqlite"
     if path not in _shared:
         _shared[path] = Memory(path)
     return _shared[path]

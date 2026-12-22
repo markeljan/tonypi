@@ -12,6 +12,8 @@ about his human. So a television, a visitor or a wrong guess of his own cannot r
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import logging
 import time
 from datetime import datetime
@@ -26,7 +28,7 @@ log = logging.getLogger(__name__)
 
 ROLES = Path(__file__).parent / "roles"
 TRUST = {"owner": 5, "seen": 4, "felt": 4, "web": 2, "heard": 1, "self": 0}  # who may correct whom
-_BY_KIND = {"seen": "seen", "felt": "felt", "moved": "felt", "fell": "felt", "learn": "felt", "web": "web"}
+_BY_KIND = {"seen": "seen", "home": "seen", "felt": "felt", "moved": "felt", "fell": "felt", "learn": "felt", "web": "web"}
 
 _IDS = {"type": "array", "items": {"type": "string"}}
 
@@ -84,15 +86,27 @@ def _due(text: str, now: float) -> float | None:
     return t if t > now - 60 else None
 
 
+@contextlib.contextmanager
+def _alone(mem: Memory):
+    """One reader at a time, whichever process started it."""
+    mem.path.parent.mkdir(parents=True, exist_ok=True)
+    with open(mem.path.with_suffix(".lock"), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
 # ---- awake: read what is new ----------------------------------------------------------------------------------------
 
 def observe(mem: Memory | None = None, asker=ask, now: float | None = None) -> dict | None:
     """Read the events nobody has read yet and update the notes. None when there is nothing to read. An exception
     (no model reachable) leaves the events unread for the next time."""
     mem, now = mem or memory(), time.time() if now is None else now
-    batch = mem.unnoted()
-    if not batch:
-        return None
+    with _alone(mem):
+        batch = mem.unnoted()
+        return _observe(mem, asker, now, batch) if batch else None
+
+
+def _observe(mem: Memory, asker, now: float, batch: list[dict]) -> dict:
     talk = " ".join(e["text"] for e in batch if e["kind"] in ("heard", "said"))
     if not talk and not any(e["weight"] >= 2 for e in batch):  # a quiet afternoon needs no model
         mem.mark_noted(int(e["id"][1:]) for e in batch)
@@ -149,6 +163,11 @@ def apply_notes(mem: Memory, got: dict, batch: list[dict], now: float) -> dict:
 def sleep(mem: Memory | None = None, asker=ask, now: float | None = None) -> dict:
     """Tidy the notes and write the day's line. Raises when no model is reachable: nothing has changed then."""
     mem, now = mem or memory(), time.time() if now is None else now
+    with _alone(mem):
+        return _sleep(mem, asker, now)
+
+
+def _sleep(mem: Memory, asker, now: float) -> dict:
     since = float(mem.get("slept", "0")) or now - 86400
     day = [e for e in mem.events(since=max(since, now - 3 * 86400), n=1500) if e["kind"] in ("heard", "said")
            or e["weight"] >= 2]
