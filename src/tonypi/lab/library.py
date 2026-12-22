@@ -1,9 +1,11 @@
-"""Saved moves, simulation reports and body trials, as plain JSON under ~/.local/share/tonypi/lab/.
+"""Self-made moves, simulation reports and body trials, as plain JSON under ~/.local/share/tonypi/lab/.
 
     moves/<name>.json    {"move": {...}, "created", "updated", "trials": {"ok": n, "failed": n}, "last_report"}
     reports/<id>.json    one gate evaluation: compiled frames, physics, checks, verdict (images beside it)
     trials.jsonl         every body run with its sim-to-real comparison
-    poses.json           named start poses (home, Tony's measured stand, ...)
+    poses.json           named start poses besides stand and home (every joint at zero)
+
+The basic moves (data/moves/) can be read and simulated here too, but not changed.
 """
 
 from __future__ import annotations
@@ -15,32 +17,21 @@ import time
 import uuid
 from pathlib import Path
 
-from .moves import NAME_RE, MoveError, validate
+from tonypi.motion.library import REPO_DATA_DIR
+
+from .moves import NAME_RE, MoveError, read_file, standing, validate
+
+BASIC = REPO_DATA_DIR / "moves"
 
 
 class Library:
-    def __init__(self, root: Path) -> None:
-        self.root = Path(root)
+    def __init__(self, root: Path, basic: Path = BASIC) -> None:
+        self.root, self.basic = Path(root), basic
         self.moves_dir = self.root / "moves"
         self.reports_dir = self.root / "reports"
         for d in (self.moves_dir, self.reports_dir):
             d.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._seed()
-
-    def _seed(self) -> None:
-        """A first library (one arm up, waves, a small squat) so a new lab has something to simulate and copy.
-        Written once into an empty library; never over a saved move."""
-        marker = self.root / ".seeded"
-        if marker.exists() or any(self.moves_dir.glob("*.json")):
-            return
-        now = time.strftime("%Y-%m-%dT%H:%M:%S")
-        for move in json.loads((Path(__file__).parent / "starter_moves.json").read_text()):
-            m = validate(move | {"author": "starter"})
-            self._write(self.moves_dir / f"{m['name']}.json", {"move": m, "created": now, "updated": now,
-                                                               "trials": {"ok": 0, "failed": 0}, "last_sim": None,
-                                                               "history": [{"t": now, "note": "starter move"}]})
-        marker.write_text(now)
 
     @staticmethod
     def _write(path: Path, data) -> None:
@@ -50,25 +41,44 @@ class Library:
 
     # ---- moves ------------------------------------------------------------------------------------------------------
 
+    def _path(self, name: str) -> Path | None:
+        if NAME_RE.match(name):
+            for folder in (self.moves_dir, self.basic):
+                if (p := folder / f"{name}.json").exists():
+                    return p
+        return None
+
+    def own(self) -> list[dict]:
+        """The moves he or a brain made up."""
+        return [self._row(json.loads(p.read_text())) for p in sorted(self.moves_dir.glob("*.json"))]
+
     def list(self) -> list[dict]:
-        out = []
-        for p in sorted(self.moves_dir.glob("*.json")):
-            row = json.loads(p.read_text())
-            m = row["move"]
-            out.append({"name": m["name"], "description": m["description"], "tags": m.get("tags", []),
-                        "keyframes": len(m["keyframes"]), "author": m.get("author"), "updated": row.get("updated"),
-                        "trials": row.get("trials", {"ok": 0, "failed": 0}), "last_sim": row.get("last_sim")})
-        return out
+        """Those, and the basic ones (walks are not moves: they are steered while they run)."""
+        own = self.own()
+        basic = {p.stem: read_file(p) for p in sorted(self.basic.glob("*.json"))}
+        return own + [self._row(row | {"basic": True}) for name, row in basic.items()
+                      if "move" in row and name not in {r["name"] for r in own}]
+
+    @staticmethod
+    def _row(row: dict) -> dict:
+        m = row["move"]
+        ms = sum(k["ms"] + k.get("hold_ms", 0) for k in m["keyframes"]) + m.get("return_ms", 900) * bool(m.get("return_to_start"))
+        return {"name": m["name"], "description": m.get("description", ""), "tags": m.get("tags", []),
+                "keyframes": len(m["keyframes"]), "author": "basic" if row.get("basic") else m.get("author"), "duration_ms": ms,
+                "updated": row.get("updated"), "trials": row.get("trials", {"ok": 0, "failed": 0}), "last_sim": row.get("last_sim")}
 
     def get(self, name: str) -> dict:
-        p = self.moves_dir / f"{name}.json"
-        if not NAME_RE.match(name) or not p.exists():
+        p = self._path(name)
+        row = read_file(p) if p else {}
+        if "move" not in row:
             raise MoveError(f"no saved move {name!r}")
-        return json.loads(p.read_text())
+        return row
 
     def save(self, move: dict, overwrite: bool = True, note: str = "") -> dict:
         m = validate(move)
         p = self.moves_dir / f"{m['name']}.json"
+        if (self.basic / p.name).exists():
+            raise MoveError(f"{m['name']} is a basic move; choose another name")
         with self._lock:
             old = json.loads(p.read_text()) if p.exists() else None
             if old and not overwrite:
@@ -82,9 +92,9 @@ class Library:
         return {"saved": m["name"], "overwrote": bool(old)}
 
     def delete(self, name: str) -> dict:
-        p = self.moves_dir / f"{name}.json"
-        if not NAME_RE.match(name) or not p.exists():
-            raise MoveError(f"no saved move {name!r}")
+        p = self._path(name)
+        if p is None or p.parent != self.moves_dir:
+            raise MoveError(f"no self-made move {name!r}")
         trash = self.root / "deleted"
         trash.mkdir(exist_ok=True)
         p.replace(trash / f"{name}-{int(time.time())}.json")  # kept, never silently destroyed
@@ -179,11 +189,11 @@ class Library:
     def poses(self) -> dict:
         p = self.root / "poses.json"
         data = json.loads(p.read_text()) if p.exists() else {}
-        return {"home": {str(s): 0.0 for s in range(1, 17)}} | data
+        return {"home": {str(s): 0.0 for s in range(1, 17)}, "stand": {str(s): v for s, v in standing().items()}} | data
 
     def save_pose(self, name: str, pose_deg: dict) -> dict:
-        if not NAME_RE.match(name) or name == "home":
-            raise MoveError("pose name: lowercase letters/digits/_ (home is built in)")
+        if not NAME_RE.match(name) or name in ("home", "stand"):
+            raise MoveError("pose name: lowercase letters/digits/_ (home and stand are built in)")
         p = self.root / "poses.json"
         with self._lock:
             data = json.loads(p.read_text()) if p.exists() else {}

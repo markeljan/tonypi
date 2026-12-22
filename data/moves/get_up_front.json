@@ -179,5 +179,19 @@
  "tags": [
   "recover"
  ],
- "author": "movement thread, from Hiwonder's MIT licensed TonyPi action groups"
+ "author": "movement thread, from Hiwonder's MIT licensed TonyPi action groups",
+ "verified": {
+  "digest": "fc4a2a7e80f487cbe623",
+  "worlds": 64,
+  "passed": 64,
+  "up_after_tries": [
+   62,
+   63,
+   64,
+   64
+  ],
+  "tries": 37,
+  "tries_that_worked": 35,
+  "t": "2026-12-22"
+ }
 }

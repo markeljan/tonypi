@@ -231,7 +231,7 @@ def test_every_sample_is_in_shared_memory_while_he_moves(tony):
     tony.c.play(frames(700, 500, ms=300), wait=False)
     seen = [s for s, _ in zip(feed.stream(1), range(50))]
     assert [s.seq for s in seen] == list(range(seen[0].seq, seen[0].seq + 50))
-    assert any(s.busy and s.move == "adhoc" and s.goals[7] == 700 for s in seen)
+    assert any(s.busy and s.move == "_play" and s.goals[7] == 700 for s in seen)
     assert max(s.joints[7] for s in seen) > 550  # measured on the way, not only commanded
     assert max(s.joint_age[7] for s in seen[10:]) < 0.12 and seen[-1].battery_mv == 11500
 
@@ -344,8 +344,7 @@ def test_user_skills_reach_the_servos_with_the_trim(tony):
     c.call("calibration", trim={"4": 10})
     assert c.run("tiny_walk_in_place", 3)["state"] == "done"
     assert [m[:2] for m in tony.moves()] == [(4, 610)] * 3
-    time.sleep(0.2)
-    assert abs(BodyFeed().latest().joints[3] - tony.puppet.pos[4] + 10) <= 1  # what is read is in motion space
+    until(lambda: abs(BodyFeed().latest().joints[3] - tony.puppet.pos[4] + 10) <= 1)  # what is read is in motion space
 
 
 # ---- the sense of balance -------------------------------------------------------------------------------------------

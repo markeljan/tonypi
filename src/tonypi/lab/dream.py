@@ -9,32 +9,45 @@ What he finds has to hold up in worlds he may really be in (worlds.Belief), and 
 in 64 of them. It is saved under a name that says what it does, `crouch_4cm`, `turn_left_20deg`, and runs on the body
 only through the lab's gate, like every self-made move. Better ones replace it until it has worked on the real body.
 
-`Dreamer` does this in a thread with the lowest priority, when tonyd says that he is idle, less often the longer nothing
-new turns up. `ask` makes him think about one thing right away.
+`Dreamer` is a process of its own (tonypi-dream.service, `tonypi-lab dream`) that gets only the computing time nobody
+else wants. It thinks while tonyd says that he is idle, less often the longer nothing new turns up. Events:
+
+    dream.ask   {"about": "crouch" or null, "seconds": 60, "idea": a move or null}   think about this now
+    dreaming    {"state": "thinking" or why not, "about", "tried", "knows"}
+    dreamed     {"name", "effect", "value", "unit", "says", "holds_up", "from"}      a new move is in the library
 """
 
 from __future__ import annotations
 
+import collections
 import json
 import logging
 import math
 import os
+import queue
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
+from tonypi.core import bus
+from tonypi.core.feed import BodyFeed
+
 from . import gate
-from .joints import JOINTS, resolve
-from .moves import MoveError, compile_move, validate
+from .calibration import Calibration
+from .joints import JOINTS
+from .library import Library
+from .moves import MoveError, compile_move, read_file, standing, validate
 from .physics import SIDS, Trace
 from .reach import ARM, LEG, ROW, Reach, mirrored
+from .worlds import Belief, sample
 
 log = logging.getLogger(__name__)
 GRID_MS = 60  # all timings are multiples of this: moves that change frames together simulate fastest
 KIDS, KEYFRAMES = 48, 6  # moves tried per round, keyframes a move may grow to
+SAY_S = 10.0  # how often he says how far he is
 TRY_WORLDS, FINAL_WORLDS, HOLDS_UP = 10, 64, 0.9
 MOVES_DEG = 1.5  # joints that never move further than this are left out of a saved move
 
@@ -46,6 +59,7 @@ class Effect:
     unit: str
     says: str
     travels: bool = False  # his feet may move for it
+    least: int = 1  # fewer steps than this are not worth a place in the library
 
 
 EFFECTS = {e.name: e for e in (
@@ -55,21 +69,21 @@ EFFECTS = {e.name: e for e in (
     Effect("go_backward", 2, "cm", "move {} cm backward", True),
     Effect("go_left", 2, "cm", "move {} cm to the left", True),
     Effect("go_right", 2, "cm", "move {} cm to the right", True),
-    Effect("crouch", 1, "cm", "crouch {} cm down and come back up"),
-    Effect("lean_forward", 5, "deg", "lean {} degrees forward and straighten up"),
-    Effect("lean_back", 5, "deg", "lean {} degrees back and straighten up"),
-    Effect("lean_left", 5, "deg", "lean {} degrees to the left and straighten up"),
-    Effect("lean_right", 5, "deg", "lean {} degrees to the right and straighten up"),
+    Effect("crouch", 1, "cm", "crouch {} cm down and come back up", least=2),
+    Effect("lean_forward", 5, "deg", "lean {} degrees forward and straighten up", least=2),
+    Effect("lean_back", 5, "deg", "lean {} degrees back and straighten up", least=2),
+    Effect("lean_left", 5, "deg", "lean {} degrees to the left and straighten up", least=2),
+    Effect("lean_right", 5, "deg", "lean {} degrees to the right and straighten up", least=2),
     Effect("left_foot_up", 1, "cm", "stand on the right foot and lift the left one {} cm"),
     Effect("right_foot_up", 1, "cm", "stand on the left foot and lift the right one {} cm"),
-    Effect("left_hand_up", 4, "cm", "raise the left hand {} cm"),
-    Effect("right_hand_up", 4, "cm", "raise the right hand {} cm"),
-    Effect("both_hands_up", 4, "cm", "raise both hands {} cm"),
-    Effect("left_hand_forward", 4, "cm", "reach {} cm forward with the left hand"),
-    Effect("right_hand_forward", 4, "cm", "reach {} cm forward with the right hand"),
-    Effect("both_hands_forward", 4, "cm", "reach {} cm forward with both hands"),
-    Effect("left_hand_out", 4, "cm", "reach {} cm out to the left with the left hand"),
-    Effect("right_hand_out", 4, "cm", "reach {} cm out to the right with the right hand"),
+    Effect("left_hand_up", 4, "cm", "raise the left hand {} cm", least=3),
+    Effect("right_hand_up", 4, "cm", "raise the right hand {} cm", least=3),
+    Effect("both_hands_up", 4, "cm", "raise both hands {} cm", least=3),
+    Effect("left_hand_forward", 4, "cm", "reach {} cm forward with the left hand", least=2),
+    Effect("right_hand_forward", 4, "cm", "reach {} cm forward with the right hand", least=2),
+    Effect("both_hands_forward", 4, "cm", "reach {} cm forward with both hands", least=2),
+    Effect("left_hand_out", 4, "cm", "reach {} cm out to the left with the left hand", least=2),
+    Effect("right_hand_out", 4, "cm", "reach {} cm out to the right with the right hand", least=2),
 )}
 
 
@@ -121,7 +135,8 @@ class Elite:
     quality: float
     share: float  # of the likely worlds it works in
     drive: float = 1.0  # how much its variations brought lately
-    saved: str | None = None
+    round: int = 0  # when he had it
+    saved: bool = False
 
 
 class Mind:
@@ -137,7 +152,7 @@ class Mind:
         self.speed = np.array([cal.joint(s).get("speed_dps") or 300.0 for s in SIDS]) * 0.5
         self.elites: dict[tuple[str, int], Elite] = {}
         self.ideas: list[Idea] = [Idea(np.zeros((1, 16)), np.array([600]), np.array([0]), "standing")]
-        self.tried = 0
+        self.tried = self.rounds = 0
 
     # ---- moves <-> ideas --------------------------------------------------------------------------------------------
 
@@ -162,12 +177,12 @@ class Mind:
 
     def move_of(self, idea: Idea, name: str = "dream", effect: Effect | None = None, says: str = "") -> dict:
         used = [k for k in range(16) if np.abs(idea.angles[:, k]).max() > MOVES_DEG] or [0]
+        back = np.abs(idea.angles[-1] / self.speed).max() * 1000
+        back = int(min(4000, max(600, math.ceil(back / GRID_MS) * GRID_MS)))
         frames = [{"ms": int(ms), "hold_ms": int(hold), "ease": "smooth",
                    "pose": {JOINTS[SIDS[k]].name: round(float(self.stand[k] + row[k]), 1) for k in used}}
-                  for row, ms, hold in zip(idea.angles, idea.ms, idea.hold)]
-        back = np.abs(idea.angles[-1] / self.speed).max() * 1000
-        return validate({"name": name, "description": says, "keyframes": frames, "return_to_start": True,
-                         "return_ms": int(min(5000, max(600, math.ceil(back / GRID_MS) * GRID_MS))),
+                  for row, ms, hold in zip([*idea.angles, np.zeros(16)], [*idea.ms, back], [*idea.hold, 0])]  # ends standing
+        return validate({"name": name, "description": says, "keyframes": frames,
                          "limits": limits_for(effect), "author": "dream", "tags": ["dreamed", effect.name] if effect else ["dreamed"]})
 
     def _possible(self, idea: Idea) -> Idea:
@@ -259,6 +274,7 @@ class Mind:
 
     def round(self, about: str | None = None, kids: int = KIDS) -> list[tuple[str, int]]:
         """One round of thinking. Returns the steps he can do now and could not (or not as well) before."""
+        self.rounds += 1
         parents = self._parents(kids, about)
         ideas = [self.vary(a, parents[(i + 1) % kids][0]) for i, (a, _) in enumerate(parents)]
         compiled, rows, got = self.play(ideas)
@@ -286,14 +302,12 @@ class Mind:
         out = []
         for (key, idea, q), share, value in zip(candidates, shares, values):
             if share >= HOLDS_UP and value >= EFFECTS[key[0]].step * key[1] * 0.8:
-                self.elites[key] = Elite(idea, round(float(value), 1), q, share)
+                self.elites[key] = Elite(idea, round(float(value), 1), q, share, round=self.rounds)
                 out.append(key)
         return out
 
     def shares(self, ideas: list[tuple[Effect, Idea]], n: int) -> tuple[list[float], list[float]]:
         """Per move: the share of n likely worlds it passes in, and how much of its effect it has there (median)."""
-        from .worlds import sample
-
         worlds = self.belief.worlds(n) if self.belief is not None else sample(n, int(self.rng.integers(1 << 30)))
         many = [i for _, i in ideas for _ in worlds]
         compiled, rows, got = self.play(many, worlds * len(ideas))
@@ -303,20 +317,183 @@ class Mind:
     # ---- remembering ------------------------------------------------------------------------------------------------
 
     def to_json(self) -> dict:
-        return {"stand": self.stand.round(2).tolist(), "tried": self.tried, "elites": [
+        return {"tried": self.tried, "rounds": self.rounds, "elites": [
             {"effect": k[0], "step": k[1], "value": e.value, "quality": round(e.quality, 2), "share": e.share, "saved": e.saved,
              "angles": e.idea.angles.round(2).tolist(), "ms": e.idea.ms.tolist(), "hold": e.idea.hold.tolist(),
              "origin": e.idea.origin} for k, e in self.elites.items()]}
 
     def recall(self, data: dict) -> None:
-        self.tried = data.get("tried", 0)
+        self.tried, self.rounds = data["tried"], data["rounds"]
         for r in data["elites"]:
             if r["effect"] in EFFECTS:
                 idea = self._possible(Idea(np.array(r["angles"]), np.array(r["ms"]), np.array(r["hold"]), r["origin"]))
-                self.elites[r["effect"], r["step"]] = Elite(idea, r["value"], r["quality"], r["share"], saved=r["saved"])
+                self.elites[r["effect"], r["step"]] = Elite(idea, r["value"], r["quality"], r["share"],
+                                                                saved=r["saved"])
 
 
 def limits_for(effect: Effect | None) -> dict:
     """What the gate allows a move that is for this. None: anything that ends on his feet (before he knows what for)."""
     tilt = 45 if effect is None or effect.name.startswith("lean") else 25 if effect.travels else 20
     return {"max_tilt_deg": tilt, "allow_ground_contact": False, "locomotion": effect is None or effect.travels}
+
+
+def moves_he_knows(library: Library, checked: Path) -> list[dict]:
+    """Keyframe moves to start from: the basic ones, this robot's own checked ones (a folder) and those made up in the
+    lab, without his own dreams."""
+    names = [r["name"] for r in library.list() if r["author"] != "dream"]
+    rows = [library.get(n) for n in names] + [read_file(p) for p in sorted(checked.glob("*.json"))]
+    return [r["move"] for r in rows if "move" in r and r.get("ends") != "lying"
+            and (r["move"].get("limits") or {}).get("objective") != "recover"]
+
+
+class Dreamer:
+    """When he thinks, about what, and what becomes of it."""
+
+    HARVEST = 8  # rounds between looks at what is worth keeping
+    RIPE = 4  # rounds a discovery has to stand before it is saved: early ones are replaced quickly
+
+    def __init__(self, root: Path, threads: int = 2, world=None, seed: int | None = None) -> None:
+        from .sim import World
+
+        self.library, self.path = Library(root), root / "dreams.json"
+        self.belief = Belief(root / "belief.json")
+        self.mind = Mind(world or World(threads=threads), Calibration.load(root / "calibration.json"), standing(),
+                         self.belief, seed)
+        try:
+            self.mind.recall(json.loads(self.path.read_text()))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # nothing dreamed yet
+        for move in moves_he_knows(self.library, root.parent / "moves"):
+            try:
+                self.mind.ideas.append(self.mind.idea_of(move))
+            except MoveError as e:
+                log.info("%s is no start for a dream: %s", move.get("name"), e)
+        self.feed, self.about, self.until, self.state, self._said = BodyFeed(), None, 0.0, "", 0.0
+        self._asked: queue.SimpleQueue = queue.SimpleQueue()
+        self._wake, self.running = threading.Event(), True
+        self._ear = bus.subscribe("dream.ask", on_event=self._ask)
+
+    def close(self) -> None:
+        self.running = False
+        self._wake.set()
+        self._ear.close()
+
+    def _ask(self, ev) -> None:
+        self._asked.put(ev.data)
+        self._wake.set()
+        self._say("asked", again=True)
+
+    def _listen(self) -> None:
+        while not self._asked.empty():
+            want = self._asked.get()
+            about = want.get("about")
+            self.about = about if about in EFFECTS else None
+            self.until = time.monotonic() + min(600.0, float(want.get("seconds") or 60))
+            if want.get("idea"):
+                try:
+                    self.mind.ideas += [self.mind.idea_of(want["idea"])] * 5  # five votes: he is asked about this one
+                except (MoveError, ValueError, TypeError) as e:
+                    log.warning("cannot dream about that: %s", e)
+
+    def why_not(self) -> str | None:
+        """What keeps him from dreaming right now."""
+        s = self.feed.latest(max_age=2.0)
+        if s is None:
+            return "his body is not there"
+        if s.busy or s.mode == "active":
+            return "he is busy"
+        if s.battery_mv and s.battery_mv < 11_100:
+            return "saving the battery"
+        if (hot := cpu_celsius()) is not None and hot > 75:
+            return f"the computer is hot ({hot:.0f} C)"
+        return None
+
+    def _say(self, state: str, again: bool = False) -> None:
+        now = time.monotonic()
+        if again or state != self.state or now - self._said > SAY_S:
+            self.state, self._said = state, now
+            bus.publish("dreaming", {"state": state, "about": self.about, "tried": self.mind.tried, "knows": len(self.mind.elites)})
+
+    def run(self, seconds: float | None = None) -> None:
+        """Dream until `close`, or for this long whatever his body does."""
+        begin, pause, asked = time.monotonic(), 0.0, False
+        while self.running and (seconds is None or time.monotonic() - begin < seconds):
+            self._listen()
+            was, asked = asked, seconds is not None or time.monotonic() < self.until
+            if was and not asked:  # somebody waits for what came of it
+                self.harvest(ripe=0)
+                self.about = None
+            if not asked and (why := self.why_not()):
+                self._say(why)
+                self._sleep(2.0)
+                continue
+            self._say("thinking")
+            better = self.mind.round(self.about)
+            # new things come thick and fast at first; when nothing does, he does it less and less
+            pause = 0.0 if better or asked else min(60.0, pause * 1.4 + 0.5)
+            if self.mind.rounds % self.HARVEST == 0:
+                self.harvest()
+            self._sleep(pause)
+        self.harvest(ripe=0)
+
+    def _sleep(self, seconds: float) -> None:
+        if seconds and self.running:
+            self._wake.wait(seconds)
+            self._wake.clear()
+
+    def harvest(self, most: int = 4, ripe: int = RIPE) -> list[str]:
+        """Discoveries that have stood for a while get the full check and a place in the library."""
+        self.belief.refresh()
+        found = [(k, e) for k, e in self.mind.elites.items()
+                 if not e.saved and k[1] >= EFFECTS[k[0]].least and self.mind.rounds - e.round >= ripe]
+        found = sorted(found, key=lambda ke: (ke[0][0] == self.about, ke[0][1]), reverse=True)[:most]
+        out = []
+        if found:
+            shares, values = self.mind.shares([(EFFECTS[k[0]], e.idea) for k, e in found], FINAL_WORLDS)
+            for (key, e), share, value in zip(found, shares, values):
+                if share < HOLDS_UP:
+                    del self.mind.elites[key]  # luck: it does not hold up
+                    continue
+                e.share, e.saved = share, True
+                if name := self._save(key, e, share, value):
+                    out.append(name)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.mind.to_json()))
+        tmp.replace(self.path)
+        return out
+
+    def _save(self, key: tuple[str, int], e: Elite, share: float, value: float) -> str | None:
+        effect = EFFECTS[key[0]]
+        amount = f"{effect.step * key[1]:g}"
+        name, says = f"{effect.name}_{amount}{effect.unit}", effect.says.format(amount)
+        try:
+            old = self.library.get(name)
+            if old["move"]["author"] != "dream" or old["trials"]["ok"]:
+                return None  # somebody else's, or one that has worked on the real body
+        except MoveError:
+            old = None
+        holds = f"{round(share * FINAL_WORLDS)} of {FINAL_WORLDS}"
+        self.library.save(self.mind.move_of(e.idea, name, effect, says[0].upper() + says[1:]),
+                          note=f"dreamed: holds up in {holds} likely worlds; came from {e.idea.origin or 'nothing'}")
+        if old is None:  # a better way to do what he could do already is no news
+            bus.publish("dreamed", {"name": name, "effect": effect.name, "value": round(value, 1), "unit": effect.unit,
+                                    "says": says, "holds_up": holds, "from": e.idea.origin})
+            bus.publish("skill_saved", {"name": name, "description": says, "source": "dream"})
+        log.info("dreamed %s%s: %s (%s worlds, from %s)", name, "" if old is None else " again, better", says, holds, e.idea.origin)
+        return name
+
+
+def cpu_celsius() -> float | None:
+    try:
+        return int(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) / 1000
+    except (OSError, ValueError):
+        return None
+
+
+def lowest_priority() -> None:
+    """This thread, and the simulation threads it starts, get only the time that nobody else wants."""
+    os.setpriority(os.PRIO_PROCESS, 0, 19)
+    try:
+        os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+    except (AttributeError, OSError):
+        pass

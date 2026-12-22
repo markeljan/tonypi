@@ -48,22 +48,36 @@ the move time of a frame has to be the frame time. `steer()` changes the walk wh
 stand. Every walk starts and ends in `stand()`.
 
 - He sways over one foot, then the other, and leans against what the IMU feels. Without an IMU he still walks.
+- Before the first step he stands still for a moment (0.15 s, 0.8 s at most) and feels how far he leans: a sloping
+  floor, joint zeros that are off, servos that give way. The ankles take that off. Without this he fell in up to 4 of
+  10 worlds, nearly always backwards.
 - He has no joint that turns the leg, so he turns by sliding both soles while both are on the floor. A turn to a
   heading measures itself with the gyro and corrects up to three times.
-- 48 random worlds, a third of them weak and sloped, with pushes of 0.15 m/s:
+
+`tonypi-lab check` lets every random world steer its own walk, three counts each. Of 128 worlds he stays up and clean in
+127 (`walk_forward`, `step_in_place`, `step_right`), 126 (`walk_backward`, `step_left`) and 125 (both turns).
+
+A second set of 48 worlds has stiffer servos, a third of them are weak and stand on slopes up to 3 degrees, and he is
+pushed twice with 0.15 m/s:
 
 | Asked | Still up | Median result |
 |---|---|---|
-| forward 60 mm/s | 46 of 48 | 50 mm/s |
-| forward 80 mm/s | 47 of 48 | 72 mm/s |
-| backward 45 mm/s | 47 of 48 | 44 mm/s |
-| left 25 mm/s, right 25 mm/s | 48 and 47 of 48 | 26 and 32 mm/s |
-| forward 50 mm/s, curving left or right 8 degrees/s | 48 and 46 of 48 | 9 to 10 degrees/s |
-| turn 45 degrees on the spot | 48 left, 46 right of 48 | 47 degrees in 3.7 s (35 to 53) |
-| turn 90 degrees | 47 of 48 | 92 degrees in 5.3 s (79 to 101) |
+| forward 60 mm/s | 47 of 48 | 49 mm/s |
+| forward 80 mm/s | 47 of 48 | 70 mm/s |
+| backward 45 mm/s | 46 of 48 | 40 mm/s |
+| left 25 mm/s, right 25 mm/s | 48 and 47 of 48 | 25 and 30 mm/s |
+| forward 50 mm/s, curving left or right 8 degrees/s | 48 and 47 of 48 | 7 and 8 degrees/s |
+| turn 45 degrees on the spot (no push) | 48 left, 47 right of 48 | 44 and 42 degrees in 5 s |
+| turn 90 degrees (no push) | 48 of 48 | 88 degrees in 7 s |
 
 How stiff the servos hold decides the speed more than anything else: with 12 N·m/rad (the model's value) forward 60
-gives 38 mm/s, with 40 it gives 55. We do not know Tony's value yet.
+gives 38 mm/s and backward 45 hardly moves him, with 40 N·m/rad they give 55 and 52. We do not know Tony's value yet.
+
+## Gestures
+
+Each one straightens the legs into the stand while it begins, and ends in the stand. They used to return to the pose
+measured at the start. Joints give way a little under load, so after a dozen gestures in a row he leaned by 20 degrees.
+Any new move should end in `stand()` too.
 
 ## Getting up
 
@@ -73,8 +87,9 @@ joints a degree off) he always ended on his feet within four tries, 98 % after t
 
 ## Motors off
 
-`stand` with the motors off stays up only if the gears have enough friction (about 0.35 N·m, and then still not
-always). `rest` needs about a third of that. So for a longer pause he should go to `rest` first.
+`stand` with the motors off needs a lot of friction in the gears to stay up: with 0.45 N·m 60 of 64 random worlds stay
+standing, with 0.3 only 16. `rest` is safe with less than half of that (0.2 N·m: 64 of 64). So for a longer pause he
+should go to `rest` first; `stand` brings him back up from there.
 
 ## The neck
 

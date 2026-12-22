@@ -14,6 +14,7 @@ import asyncio
 import itertools
 import json
 import secrets
+import socket
 import threading
 from pathlib import Path
 
@@ -25,6 +26,10 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from . import lab_sock
+from .joints import JOINTS
+from .moves import standing
 
 WEB = Path(__file__).parent / "web"
 CONSOLE_OPS = {"ping", "state", "skills", "catalog", "job", "joints", "tether", "motions", "calibration",
@@ -160,7 +165,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         b = await body(request)
 
         def reset():
-            pose, up, source = lab.start_pose(b.get("start", "home"))
+            pose, up, source = lab.start_pose(b.get("start", "stand"))
             lab.live.reset(pose, up)
             return {"reset": source}
         return await call(reset)
@@ -281,7 +286,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
             move = b.get("move") or lab.library.get(b["name"])["move"]
             r = Refiner(lab, move, b.get("objective") or {"type": "stability"},
                         iterations=min(30, int(b.get("iterations", 10))), tune_timing=bool(b.get("tune_timing")),
-                        start=b.get("start", "home"), on_progress=lambda p: lab.emit("learn", **p))
+                        start=b.get("start", "stand"), on_progress=lambda p: lab.emit("learn", **p))
         except Exception as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         learn_state["refiner"] = r
@@ -289,7 +294,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         def work():
             try:
                 result = r.run()
-                sim = lab.simulate(result["move"], start="home")
+                sim = lab.simulate(result["move"], start="stand")
                 lab.emit("learn_done", result=result, simulation=sim)
             except Exception as e:
                 lab.emit("learn_done", error=str(e))
@@ -419,3 +424,62 @@ def lab_token(root: Path) -> str:
         p.write_text(secrets.token_urlsafe(18))
         p.chmod(0o600)
     return p.read_text().strip()
+
+
+# ---- for Tony's brains ------------------------------------------------------------------------------------------------
+
+def brain_app(lab) -> Starlette:
+    """The lab without a page: POST /<op> with a JSON object, for core.client.LabClient on `lab_sock()`. Whoever may
+    open that socket may move the body, as with tonyd's: the gate and the preflight decide, not an armed switch."""
+
+    def moves(b):
+        rows = [{k: r[k] for k in ("name", "description", "tags", "trials", "author", "duration_ms")}
+                | {"ok": (r["last_sim"] or {"passed": True})["passed"]} for r in lab.library.own()]
+        return {"moves": rows, "joints": lab.joints(), "stand": {JOINTS[s].name: deg for s, deg in standing().items()},
+                "calibration_complete": lab.cal.summary()["complete"]}
+
+    ops = {
+        "moves": moves, "dreams": lambda b: lab.dreams(), "world": lambda b: lab.belief.summary(),
+        "try": lambda b: lab.try_move(b.get("move"), b.get("name"), execute=b.get("run") is True),
+        "run": lambda b: lab.run_move(b["name"], b.get("wait") is not False),
+        "save": lambda b: lab.save_move(b["move"], note=str(b.get("note", ""))),
+        "dream": lambda b: lab.dream(b.get("about"), b.get("seconds", 60), b.get("idea")),
+    }
+
+    async def do(request: Request) -> JSONResponse:
+        op = ops.get(request.path_params["op"])
+        if op is None:
+            return JSONResponse({"error": f"the lab knows {', '.join(ops)}"}, status_code=404)
+        try:
+            return JSONResponse(json.loads(json.dumps(await asyncio.to_thread(op, await request.json()), default=str)))
+        except KeyError as e:
+            return JSONResponse({"error": f"{e} is missing"}, status_code=400)
+        except Exception as e:
+            return JSONResponse({"error": str(e) or type(e).__name__}, status_code=400)
+
+    return Starlette(routes=[Route("/{op}", do, methods=["POST"])])
+
+
+def open_door(lab):
+    """Serve the brains on a Unix socket, in a thread of its own. Returns the server (`should_exit` ends it)."""
+    import uvicorn
+
+    path = lab_sock()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    door = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    door.bind(str(path))
+    path.chmod(0o660)
+    door.listen(16)  # who calls while the rest starts waits a moment
+    brains = uvicorn.Server(uvicorn.Config(brain_app(lab), log_level="warning", lifespan="off"))
+    threading.Thread(target=brains.run, kwargs={"sockets": [door]}, name="lab-brains", daemon=True).start()
+    return brains
+
+
+def serve(lab, agent, host: str, port: int, token: str | None) -> None:
+    """The dashboard on the network and the brains' door, until the process is told to stop."""
+    import uvicorn
+
+    brains = open_door(lab)
+    uvicorn.run(create_app(lab, agent, token), host=host, port=port, log_level="warning")
+    brains.should_exit = True

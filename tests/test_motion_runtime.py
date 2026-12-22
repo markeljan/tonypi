@@ -316,6 +316,24 @@ def test_servo_calibration_drift_refuses_before_motion(everyday):
     assert robot.perform("wave", 1, quiet) and len(calls) == 2
 
 
+def test_propped_up_on_his_arm_he_gets_up_first(everyday):
+    robot, calls = everyday
+    robot.senses.up, robot.senses.tilt = (-0.6, 0.0, 0.8), 53
+    robot.senses.still_for = lambda: 1.5
+
+    def play(name):
+        robot.senses.up, robot.senses.tilt = (-1.0, 0.0, 0.0), 0.0
+        return True
+
+    scripted(robot, calls, play)
+    robot.in_hands = lambda: True
+    with pytest.raises(ValueError, match="upright"):
+        robot.perform("wave", 1, quiet)
+    robot.in_hands = lambda: False
+    assert robot.perform("wave", 1, quiet)
+    assert [names for names, _ in calls] == [["get_up_front"], ["wave"]]
+
+
 def test_standing_precondition_refuses_tilted_pose(everyday):
     robot, calls = everyday
     robot.senses.tilt = 35

@@ -13,11 +13,12 @@ from tonypi.core import bus
 from tonypi.core.client import BodyClient, BodyError
 from tonypi.core.feed import EyeWriter
 from tonypi.lab.calibration import Calibration
-from tonypi.lab.moves import file_digest, move_digest
-from tonypi.motion.library import Frame, Motion
+from tonypi.lab.moves import file_digest, move_digest, standing
+from tonypi.motion.library import Frame
 
-ARM_UP = {"name": "arm_up", "description": "raise the left arm", "return_to_start": True, "return_ms": 300,
-          "keyframes": [{"ms": 400, "pose": {"left_shoulder_pitch": -60}, "ease": "linear"}]}
+ARM_UP = {"name": "arm_up", "description": "raise the left arm", "return_to_start": True, "return_ms": 400,
+          "keyframes": [{"ms": 400, "pose": {"left_shoulder_pitch": -40}, "ease": "linear"}]}
+STANDING = {sid: Calibration().to_pulse(sid, deg) for sid, deg in standing().items()}
 
 
 def verify(path, row):
@@ -36,6 +37,8 @@ def client(tony, monkeypatch):
     changed["keyframes"][0]["pose"]["left_shoulder_pitch"] = -90
     (folder / "arm_higher.json").write_text(json.dumps(changed))
     monkeypatch.setattr(tony.body, "check_eeprom", lambda max_age_s=0: None)
+    tony.puppet.pos.update(STANDING)
+    until(lambda: tony.body.senses.positions() == STANDING)
     c = BodyClient()
     yield c
     c.close()
@@ -45,11 +48,11 @@ def test_a_checked_move_runs_from_where_the_joints_are_and_a_changed_one_does_no
     job = client.act("arm_up", wait=True)
     assert job["state"] == "done" and job["everyday"]
     moved = [goal for sid, goal, _ in tony.moves() if sid == 8]
-    assert moved[0] == Calibration().to_pulse(8, -60) and moved[-1] == 500  # the angle asked for, then back
+    assert moved[0] == Calibration().to_pulse(8, -40) and moved[-1] == STANDING[8]  # the angle asked for, then back
     with pytest.raises(BodyError, match="arm_higher"):
         client.act("arm_higher")
     rows = {m["name"]: m for m in client.moves()}
-    assert rows["arm_up"]["ok"] and rows["arm_up"]["ms"] == 700 and not rows["arm_higher"]["ok"]
+    assert rows["arm_up"]["ok"] and rows["arm_up"]["ms"] == 800 and not rows["arm_higher"]["ok"]
 
 
 def test_a_model_can_use_the_body(client, tony):
@@ -59,7 +62,7 @@ def test_a_model_can_use_the_body(client, tony):
         moves = tools["act"][key]["properties"]["move"]["enum"]
         assert "arm_up" in moves and "nod" in moves and "arm_higher" not in moves
     got = client.call_tool("act", {"move": "arm_up"})
-    assert got["ok"] and got["doing"] == "arm_up" and got["takes_about_s"] == 0.7
+    assert got["ok"] and got["doing"] == "arm_up" and got["takes_about_s"] == 0.8
     until(lambda: client.now().busy)
     assert "doing arm_up" in client.context()
     assert client.call_tool("stop") == {"ok": True, "stopped": True}
@@ -83,6 +86,7 @@ def test_looking_takes_the_newest_frame_from_memory(client):
     eye.write(np.full((48, 64, 3), 200, np.uint8), t=time.time() - 3)
     got = client.call_tool("see", {"eye": "desk"})
     assert got["ok"] and got["jpeg"][:2] == b"\xff\xd8" and 2.9 < got["age_s"] < 3.5
+    eye.write(np.full((48, 64, 3), 200, np.uint8), t=time.time() - 12)
     assert client.picture("desk") is None  # too old for "now"
     eye.write(np.full((48, 64, 3), 200, np.uint8))
     assert client.picture("desk", max_side=32)[:2] == b"\xff\xd8"
@@ -110,11 +114,24 @@ def test_a_sequence_repeats_only_its_starred_part(client, tony, monkeypatch):
     folder = tony.body.studio.user_dir / "moves"
     verify(folder / "up_twice.json", {"description": "up and up", "sequence": ["arm_up", "*arm_up"]})
     segments = tony.body.book.resolve("up_twice", 3)
-    assert [m.name for m in segments] == ["arm_up"] * 4 and all(isinstance(m, Motion) for m in segments)
-    assert all(isinstance(f, Frame) for m in segments for f in m.frames)
+    assert [m.name for m in segments] == ["arm_up"] * 4
+    assert all(isinstance(f, Frame) for m in segments for f in m.make().frames)
     (folder / "arm_up.json").write_text((folder / "arm_higher.json").read_text())  # a part changed since the check
     with pytest.raises(ValueError):
         tony.body.book.resolve("up_twice", 3)
+
+
+def test_a_move_begins_standing_whatever_came_before(client, tony):
+    """Standing is what it was checked from. After a get-up, or a move that ends somewhere else, he takes that pose first."""
+    segment = tony.body.book.resolve("arm_up")[0]
+    assert segment.make().frames[0].pos != STANDING  # he is there already
+    verify(tony.body.studio.user_dir / "moves" / "arm_down.json",
+           {"name": "arm_down", "keyframes": [{"ms": 600, "pose": {"left_shoulder_pitch": -60}}]})
+    client.act("arm_down", wait=True)
+    until(lambda: abs(tony.body.senses.positions()[8] - STANDING[8]) > 100)
+    frames = segment.make().frames
+    there = next(i for i, f in enumerate(frames) if f.pos == STANDING)
+    assert sum(f.ms for f in frames[:there + 1]) > 300 and frames[-1].pos == STANDING
 
 
 class Sway:
@@ -135,10 +152,11 @@ class Sway:
 def test_a_gait_is_steered_from_the_senses_while_it_runs(client, tony, monkeypatch):
     gait = ModuleType("tonypi.motion.gait")
     gait.MOVES, gait.__file__ = {"sway": Sway}, __file__
+    gait.stand = lambda: {"left_shoulder_pitch": 0.0}
     monkeypatch.setitem(sys.modules, "tonypi.motion.gait", gait)
     monkeypatch.setattr("tonypi.motion.gait", gait, raising=False)
     verify(tony.body.studio.user_dir / "moves" / "sway.json", {"description": "sway", "gait": "sway"})
     job = client.act("sway", count=2, wait=True)
     frames = [(goal, ms) for sid, goal, ms in tony.moves() if sid == 8]
-    assert job["state"] == "done" and len(frames) == 4 and all(ms == 50 for _, ms in frames)
-    assert abs(Calibration().to_deg(8, frames[0][0]) + 20) < 2
+    assert job["state"] == "done" and len(frames) == 5 and all(ms == 50 for _, ms in frames[1:])  # stands first
+    assert abs(Calibration().to_deg(8, frames[1][0]) + 20) < 2

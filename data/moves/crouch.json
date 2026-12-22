@@ -5,18 +5,38 @@
   {
    "ms": 1100,
    "pose": {
+    "left_hip_roll": -0.3,
     "left_hip_pitch": -66,
     "left_knee": 105,
     "left_ankle_pitch": -39,
+    "left_ankle_roll": 0.3,
     "left_shoulder_pitch": -25
    },
    "hold_ms": 600
+  },
+  {
+   "ms": 1100,
+   "pose": {
+    "left_shoulder_pitch": 14.0,
+    "left_shoulder_roll": 17.0,
+    "left_elbow": -18.0,
+    "left_hip_roll": -0.3,
+    "left_hip_pitch": -29.8,
+    "left_knee": 63.7,
+    "left_ankle_pitch": -33.9,
+    "left_ankle_roll": 0.3
+   }
   }
  ],
- "return_to_start": true,
- "return_ms": 1100,
  "tags": [
   "legs"
  ],
- "symmetric": true
+ "symmetric": true,
+ "verified": {
+  "digest": "8b4b6a9d4d970e5371b8",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 19.4,
+  "t": "2026-12-22"
+ }
 }

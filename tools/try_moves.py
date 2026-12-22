@@ -59,6 +59,7 @@ def play(tonyd: TonydClient, name: str, own: set[str], skills: set[str]) -> dict
         return tonyd.call("act", timeout=125, move=name, wait=True, wait_s=120, label="try")["job"]
     if name in skills:
         return tonyd.run(name, 1, guard_tilt_deg=GUARD_DEG, label="try")
+    tonyd.call("act", timeout=35, move="stand", wait=True, wait_s=30, label="try")  # they start from a stand
     frames = [{"ms": f.ms, "pos": f.pos} for f in load(name).frames]
     to_the_floor = SIMULATED.get(name, {}).get("tilt_deg", 0) > GUARD_DEG - 10  # push-ups and the like
     return tonyd.play(frames, guard_tilt_deg=None if to_the_floor else GUARD_DEG, hold_s=0.5, label=f"try {name}")
@@ -75,7 +76,7 @@ def main() -> int:
         safe = {n: r for n, r in SIMULATED.items() if len(set(r["stays_up"].split("/"))) == 1}
         names = sorted(safe, key=lambda n: safe[n]["tilt_deg"])
     else:
-        names = args.names or sorted(own, key=own.get)
+        names = args.names or sorted((n for n in own if not n.startswith("get_up")), key=own.get)  # falls show those
     path = USER_DIR / "trials" / time.strftime("%Y%m%d-%H%M%S.jsonl")
     path.parent.mkdir(parents=True, exist_ok=True)
     rows, why = [], "all done"

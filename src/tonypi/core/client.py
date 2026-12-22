@@ -18,15 +18,20 @@ Every guard stays in tonyd: a move this client asks for can still be refused, st
 
 from __future__ import annotations
 
+import http.client
+import json
+import socket
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from tonypi.core import bus
 from tonypi.core.feed import BodyFeed, BodyState, Eye
+from tonypi.core.paths import run_dir
 from tonypi.tonyd.client import TonydClient, TonydError
 
 BodyError = TonydError
+EYE_AGE_S = {"head": 2.0}  # other eyes come over the network, seconds late
 MOVES_S = 30.0  # the list of moves is asked again after this long, or when a move was saved
 LOOKS = {"ahead": (0, 0), "up": (None, 20), "down": (None, -30), "left": (30, None), "right": (-30, None)}
 POWER = ((12_200, "full"), (11_500, "good"), (11_100, "getting low"), (10_900, "low"), (1, "too low to move"))
@@ -45,11 +50,60 @@ class Tool:
         return {"type": "object", "properties": self.properties, "required": list(self.required)}
 
 
+class LabClient:
+    """The Motion Lab: what would happen if? Its simulator runs in one process (tonypi-lab.service) for everybody."""
+
+    def __init__(self, path: str | None = None) -> None:
+        self.path = str(path or run_dir() / "lab.sock")
+
+    def call(self, op: str, timeout: float = 60.0, **params) -> dict:
+        """BodyError with the lab's reason when it refuses."""
+        conn = http.client.HTTPConnection("lab", timeout=timeout)
+        conn.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        conn.sock.settimeout(timeout)
+        try:
+            conn.sock.connect(self.path)
+            conn.request("POST", f"/{op}", json.dumps(params), {"Content-Type": "application/json"})
+            reply = json.loads(conn.getresponse().read())
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            raise BodyError(f"the Motion Lab does not answer at {self.path} ({e})") from e
+        finally:
+            conn.close()
+        if "error" in reply:
+            raise BodyError(reply["error"])
+        return reply
+
+    def moves(self) -> list[dict]:
+        """Self-made moves: designed with a brain, or dreamed."""
+        return self.call("moves", timeout=5)["moves"]
+
+    def try_move(self, move: dict | str, run: bool = False) -> dict:
+        """Play a move (JSON, or the name of a saved one) in the simulator from the pose he is in now, also in a dozen
+        other likely worlds. run: and on the body right after, when it holds up."""
+        return self.call("try", timeout=90, run=run, **({"name": move} if isinstance(move, str) else {"move": move}))
+
+    def run(self, name: str, wait: bool = True) -> dict:
+        """A saved move on the body, if it holds up in the simulator from where he is now."""
+        return self.call("run", timeout=90, name=name, wait=wait)
+
+    def save(self, move: dict, note: str = "") -> dict:
+        return self.call("save", move=move, note=note)
+
+    def dream(self, about: str | None = None, seconds: float = 60, idea: dict | None = None) -> dict:
+        """Think about one kind of move now (crouch, turn_left, left_foot_up ...), or about an idea."""
+        return self.call("dream", timeout=10, about=about, seconds=seconds, idea=idea)
+
+    def dreams(self) -> dict:
+        return self.call("dreams", timeout=5)
+
+
 class BodyClient:
     def __init__(self, sock: str | None = None) -> None:
         self.tonyd = TonydClient(sock)
+        self.lab = LabClient()
         self.feed = BodyFeed()
         self._moves: tuple[float, list[dict]] = (-1e9, [])
+        self._about: dict[str, str] = {}  # what he can dream about; empty while the lab is not running
 
     def close(self) -> None:
         self.tonyd.close()
@@ -57,7 +111,13 @@ class BodyClient:
     # ---- acting -----------------------------------------------------------------------------------------------------
 
     def act(self, move: str, count: int = 1, wait: bool = False, timeout: float = 120.0, label: str | None = None) -> dict:
-        """Do a move by name; it takes over from a running one. BodyError says why it may not."""
+        """Do a move by name; it takes over from a running one. BodyError says why it may not. A move he made up is
+        simulated first, from where he is now (about 0.3 s)."""
+        if any(m["name"] == move and m["source"] == "self-made" for m in self.moves()):
+            got = self.lab.run(move, wait=wait)
+            if not got["executed"]:
+                raise BodyError(f"{move} would not work from here: {got['simulation']['verdict']}")
+            return got["body"]["job"] if wait else {"id": None, "skill": move, "state": "running"}
         return self.tonyd.call("act", timeout=timeout + 5 if wait else 5, move=move, count=count, wait=wait,
                                wait_s=timeout, label=label)["job"]
 
@@ -80,16 +140,23 @@ class BodyClient:
         return self.feed.latest(max_age=1.0)
 
     def moves(self) -> list[dict]:
-        """Every move he knows: name, description, ok, and why not when it is not ok."""
+        """Every move he knows, with those he made up himself: name, description, ok, and why not when it is not ok."""
         asked, rows = self._moves
         if time.monotonic() - asked > MOVES_S or bus.recent("skill_saved", n=1, max_age_s=time.monotonic() - asked):
             rows = self.tonyd.call("moves")["moves"]
+            try:
+                own, known, self._about = self.lab.moves(), {m["name"] for m in rows}, self.lab.dreams()["about"]
+            except BodyError:
+                own, self._about = [], {}
+            rows += [{"name": m["name"], "description": m["description"], "ok": m["ok"], "ms": m["duration_ms"],
+                      "source": "self-made", **({} if m["ok"] else {"why": "it did not hold up in the simulator"})}
+                     for m in own if m["name"] not in known]
             self._moves = (time.monotonic(), rows)
         return rows
 
     def picture(self, eye: str = "head", max_side: int | None = None) -> bytes | None:
-        """The newest frame of an eye as JPEG, or None when there is none from the last 2 seconds."""
-        frame = Eye(eye).latest()
+        """The newest frame of an eye as JPEG, or None when there is no recent one."""
+        frame = Eye(eye).latest(max_age=EYE_AGE_S.get(eye, 10.0))
         return None if frame is None else frame.jpeg(max_side=max_side)
 
     def context(self) -> str:
@@ -115,7 +182,12 @@ class BodyClient:
     def tools(self) -> dict[str, Tool]:
         can = {m["name"]: m.get("description", "") for m in self.moves() if m.get("ok")}
         known = "; ".join(f"{name}: {text}" if text else name for name, text in can.items())
+        kinds = "; ".join(f"{name}: {text}" for name, text in self._about.items())
+        dream = Tool("daydream", "Work on a new move in your head while your body rests: you imagine thousands of ways, and "
+                     f"one that works becomes a move of yours. You can think about: {kinds}", {
+                         "about": {"type": "string", "enum": sorted(self._about)}}, ("about",), self._daydream)
         return {t.name: t for t in (
+            *([dream] if self._about else []),
             Tool("act", "Do something with your body, now. It starts at once and takes over from what you were doing. "
                  f"Your moves: {known}", {
                      "move": {"type": "string", "enum": sorted(can) or ["none"]},
@@ -160,6 +232,10 @@ class BodyClient:
         ms = next((m.get("ms") for m in self.moves() if m["name"] == move), None)
         return {"doing": move, "job": job.get("id"), **({"takes_about_s": round(ms / 1000, 1)} if ms else {})}
 
+    def _daydream(self, about: str) -> dict:
+        self.lab.dream(about)
+        return {"thinking_about": about, "for_about_s": 60}
+
     def _stop(self) -> dict:
         self.stop(latch=True)
         return {"stopped": True}
@@ -168,7 +244,14 @@ class BodyClient:
         return {"head_deg": self.look(*LOOKS[to])}
 
     def _see(self, eye: str = "head") -> dict:
-        frame = Eye(eye).latest(max_age=10.0)
-        if frame is None:
+        frame = Eye(eye).latest(max_age=EYE_AGE_S.get(eye, 10.0))
+        if frame is not None:
+            return {"eye": eye, "age_s": round(frame.age(), 1), "jpeg": frame.jpeg()}
+        if eye != "desk":
             raise ValueError(f"no picture from the {eye} camera right now")
-        return {"eye": eye, "age_s": round(frame.age(), 1), "jpeg": frame.jpeg()}
+        from tonypi.home import desk  # nobody was watching: open the camera, which takes up to half a minute
+
+        try:
+            return {"eye": eye, "age_s": 0.0, "jpeg": desk.get("picture", wait=30).data}
+        except desk.HomeError as e:
+            raise ValueError(str(e)) from e

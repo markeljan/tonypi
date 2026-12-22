@@ -17,6 +17,7 @@ import copy
 import functools
 import math
 import os
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,7 +31,7 @@ MARGIN_DIRS = np.stack([np.cos(a := np.arange(64) * 2 * math.pi / 64), np.sin(a)
 TOUCH_N = 3.0  # body parts that press on each other less than this only touch (an arm hanging against the hip: 1..2 N)
 FORCE_FULL = 0.98  # a servo at this share of its torque limit counts as saturated
 LYING = {"face_down": (0, 1, 0), "on_back": (0, -1, 0), "on_side": (1, 0, 0)}  # which way is up, torso frame
-LIMP_FRICTION = 0.35  # N m a servo resists with torque off. Estimate: enough to stand limp, which Tony does
+LIMP_FRICTION = 0.5  # N m a servo resists with torque off. Estimate: enough to stand limp in `stand`, which Tony does
 
 
 @dataclass(frozen=True)
@@ -45,13 +46,35 @@ class Variant:
     offsets: tuple[float, ...] = (0.0,) * 16  # true joint angle minus what we think it is, degrees (servo id order)
 
 
+def lean(spec):
+    """Without what only looks good, and of every mesh only the convex hull, which is all that MuJoCo collides. Same
+    numbers, and a tenth of the size: every simulated world has a copy of its own."""
+    import mujoco as mj
+
+    spec.compiler.discardvisual = True
+    m = spec.compile()
+    meshes = {mesh.name: mesh for mesh in spec.meshes}
+    for i in range(m.nmesh):
+        at, name, turn, new = m.mesh_graphadr[i], m.mesh(i).name, np.zeros(9), np.zeros(m.mesh_vertnum[i], int)
+        if at < 0:
+            continue
+        n, faces = m.mesh_graph[at:at + 2]  # the layout is in MuJoCo's docs, mjModel.mesh_graph
+        ids, faces = m.mesh_graph[at + 2 + n:][:n], m.mesh_graph[at + 2 + 3 * n + 3 * faces:][:3 * faces]
+        new[ids] = np.arange(n)
+        mj.mju_quat2Mat(turn, m.mesh_quat[i])  # the compiler had moved the mesh to its centre
+        corners = m.mesh_vert[m.mesh_vertadr[i] + ids].astype(float) @ turn.reshape(3, 3).T + m.mesh_pos[i]
+        spec.delete(meshes[name])
+        spec.add_mesh(name=name, uservert=corners.flatten().tolist(), userface=new[faces].tolist())
+    return spec
+
+
 def build(path: Path):
     """Tony's body (motion/body_model.py) plus the sensors the judge reads."""
     import mujoco as mj
 
     from tonypi.motion.body_model import load_spec
 
-    spec = load_spec(path)
+    spec = lean(load_spec(path))
     for s in list(spec.sensors):
         spec.delete(s)
     obj, sens = mj.mjtObj, mj.mjtSensor
@@ -105,8 +128,9 @@ class Physics:
         import mujoco as mj
         from mujoco import rollout
 
-        self.mj, self.path = mj, Path(path)
-        self.model = build(self.path).compile()
+        self.mj = mj
+        self.spec = build(path)
+        self.model = self.spec.compile()
         m = self.model
         self.dt = float(m.opt.timestep)
         name = lambda kind, n: mj.mj_name2id(m, kind, n)
@@ -135,6 +159,7 @@ class Physics:
         self.threads = threads or max(1, (os.cpu_count() or 2) - 1)
         self._pool = rollout.Rollout(nthread=self.threads if self.threads > 1 else 0)
         self._data = [mj.MjData(m) for _ in range(self.threads)]
+        self._turn = threading.Lock()  # the pool serves one caller at a time; two at once crash the process
 
     # ---- worlds -----------------------------------------------------------------------------------------------------
 
@@ -160,12 +185,13 @@ class Physics:
             m.opt.gravity[:] = (g * x, g * y, -g * math.sqrt(1 - x * x - y * y))
         return m
 
-    def limp(self, model):
-        """The same world with the servos off: the joints only rub."""
-        m = copy.copy(model)
-        m.actuator_gainprm[self.act, 0] = 0
-        m.actuator_biasprm[self.act, 1:3] = 0
-        m.dof_frictionloss[self.dadr] = LIMP_FRICTION
+    def limp(self, model, which=slice(None)):
+        """The same world with the servos off (all, or `which` of SIDS): those joints only rub."""
+        m, act, dof = copy.copy(model), self.act[which], self.dadr[which]
+        m.actuator_gainprm[act, 0] = 0
+        m.actuator_biasprm[act, 1:3] = 0
+        m.dof_frictionloss[dof] = LIMP_FRICTION
+        m.dof_solimp[dof, :2] = 0.9999  # rubbing holds a joint; by default a loaded one creeps, and he falls over
         return m
 
     # ---- starting points --------------------------------------------------------------------------------------------
@@ -188,15 +214,9 @@ class Physics:
 
     @functools.cached_property
     def _hulls(self) -> dict[int, np.ndarray]:
-        """Corners of each mesh's convex hull: that is what MuJoCo collides (layout of mesh_graph: MuJoCo's docs)."""
-        m, out = self.model, {}
-        for i in range(m.nmesh):
-            verts, at = m.mesh_vert[m.mesh_vertadr[i]:][:m.mesh_vertnum[i]], m.mesh_graphadr[i]
-            if at >= 0:
-                n = m.mesh_graph[at]
-                verts = verts[m.mesh_graph[at + 2 + n:][:n]]
-            out[i] = verts.astype(float)
-        return out
+        """The corners of each mesh."""
+        m = self.model
+        return {i: m.mesh_vert[m.mesh_vertadr[i]:][:m.mesh_vertnum[i]].astype(float) for i in range(m.nmesh)}
 
     def _lowest(self, m, d) -> float:
         """Height of the lowest point of the robot's colliding parts."""
@@ -274,7 +294,8 @@ class Physics:
             goal = goals[rows, seg]
             ctrl = np.zeros((n, block, ctrl_size))
             ctrl[:, :, self.act] = begin[:, None] + (goal - begin)[:, None] * np.minimum(f, 1.0)[..., None]
-            s, z = self._pool.rollout(models, self._data, state, ctrl, nstep=block)
+            with self._turn:  # block by block, so a short question does not wait for a long one
+                s, z = self._pool.rollout(models, self._data, state, ctrl, nstep=block)
             states.append(s)
             sensors.append(z)
             state = s[:, -1]
