@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import socket
 import sys
 import time
 
@@ -132,19 +131,14 @@ def cmd_autonomy(args) -> int:
 
 
 def cmd_say(args) -> int:
-    from tonypi.voice import SOCK
+    from tonypi.voice.client import VoiceClient
 
-    text = " ".join(args.text).strip()
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(5)
-            s.connect(SOCK)
-            s.sendall((json.dumps({"op": "say", "text": text}) + "\n").encode())
-            reply = s.makefile("r").readline()
-    except OSError as e:
-        print(f"voice not reachable: {e}", file=sys.stderr)
+        VoiceClient(timeout=5).say(" ".join(args.text).strip())
+    except (OSError, RuntimeError) as e:
+        print(f"not said: {e}", file=sys.stderr)
         return 1
-    print(reply.strip() or "{}")
+    print("ok")
     return 0
 
 
@@ -177,11 +171,19 @@ def cmd_sleep(args) -> int:
 
 
 def cmd_models(args) -> int:
+    """As the voice service sees it: it has the keys and knows what failed lately. Else as this shell does."""
     from tonypi.mind.models import status
+    from tonypi.voice.client import VoiceClient
 
-    jobs = status()
-    _out(args, jobs, "\n".join(f"{j['job']:6s} " + ", ".join(
-        r["route"] + (f" ({r['missing']})" if r["missing"] else "") for r in j["routes"]) for j in jobs))
+    try:
+        jobs = VoiceClient(timeout=5).call("models")["jobs"]
+    except (OSError, RuntimeError):
+        jobs = status()
+
+    def tell(r: dict) -> str:
+        state = r["missing"] or (f"rests: {r['resting']}" if r["resting"] else f"{r['seconds']:.1f} s" if r["seconds"] else "")
+        return r["route"] + (f" ({state})" if state else "")
+    _out(args, jobs, "\n".join(f"{j['job']:6s} " + ", ".join(map(tell, j["routes"])) for j in jobs))
     return 0
 
 

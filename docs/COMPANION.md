@@ -14,7 +14,7 @@ is felt by tonyd itself (`tonyd/touch.py`) and comes as `felt.*` events (docs/CO
 
 ```
 mic (every 20 ms) ──> hearing: noise floor, onsets, habituation, startle ──┐
-the voice's transcripts ─> attention: who is it for? stop / move intents ──┤
+words, while being said ─> attention: who is it for? stop / move intents ──┤
 tonyd: felt.lifted, tilted, turned, limb_moved; held ──────────────────────┼─> CompanionEngine ─> Effects
 camera 1 Hz ─> motion diff ─> (rate-limited) cloud look: people, facing, gesture ┘   (voice service)
                                                                     wake voice · stop / unlatch · orient head
@@ -69,9 +69,17 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
 
 ## Stop and the latch (safety code, never a model)
 
+- **Where the words come from.** GPT-Live and Google's voice tell the words while they are being said. An ElevenLabs
+  agent tells them only when the turn is over, 1.2 to 1.9 s after "Stop." (measured). So a second pair of ears reads
+  along (`eleven.read_along`: live transcription, `scribe_v3_live`) while his body moves, with or without a conversation,
+  and as long as an ElevenLabs conversation is open. It costs $0.28 an hour of listening. Without its key or a
+  network, and in the moment before it is connected, the voice's own words and the `stop` tool remain.
 - **Moving** (a tonyd job, or body work between moves): a stop at the start of the words so far ("stop", "whoa,
   stop", "Tony, freeze") stops tonyd at once on the partial transcript, with the latch. Background voices count too.
-  Safety wins over attention.
+  Safety wins over attention. For 3 s after a pause without a latch (below) he counts as moving: the word may come a
+  moment after the shout.
+- **While he talks** the microphone is muted, because he would hear himself: nobody hears "stop" then. His sentences are
+  short, and a hand on him pauses a move that starts.
 - **Idle:** a stop judged *yes* stops tonyd and latches. A doubtful one goes to the voice like any words, with the note.
 - **Startle:** a sudden shout (≥ 26 dB over the floor from quiet, held ≥ 140 ms; servo clicks don't qualify) pauses
   a moving body. It does not latch.

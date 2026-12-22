@@ -1,5 +1,10 @@
 """tonypi-voice: his ears, his mouth and the live voice between them (service.py)."""
 
-import os
+from pathlib import Path
 
-SOCK = os.environ.get("TONYPI_VOICE_SOCK", "/run/tonypi/voice.sock")
+from tonypi.core.paths import run_dir
+
+
+def sock() -> Path:
+    """Where the voice service answers."""
+    return run_dir() / "voice.sock"

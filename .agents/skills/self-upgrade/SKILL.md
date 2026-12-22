@@ -9,8 +9,9 @@ description: 'Change my own code, prompts, skills or config ("fix how you do X",
 1. A procedure: edit or add a skill (`.agents/skills/<name>/SKILL.md`, frontmatter `name` + `description` saying when
    to use it). Loads in new threads at once.
 2. A fact or lesson: `tony remember --kind lesson|fact`.
-3. Behaviour in general: a prompt (`src/tonypi/voice/prompts/`; read `src/tonypi/voice/AGENTS.md` first). Keep
-   `codex_developer.md` <= 6 KB.
+3. Behaviour in general: a prompt (`src/tonypi/voice/prompts/`, `src/tonypi/mind/roles/`; read
+   `src/tonypi/voice/AGENTS.md` first). Keep `codex_developer.md` <= 8 KB. Who I am is `soul.md`: the owner wrote it, so a
+   change there is theirs to ask for.
 4. Code: only when 1-3 can't fix it. Code map in AGENTS.md; read the nested AGENTS.md of the directory first.
 
 ## Do it
@@ -18,16 +19,17 @@ description: 'Change my own code, prompts, skills or config ("fix how you do X",
 2. Read the code path. For a bug, write the failing test first.
 3. Change it. Match the style: compact, comments where non-obvious, ~120-char lines.
 4. Test: `cd /home/pi/tonypi && uv run pytest -q tests/<relevant>.py` (voice: `tests/test_voice.py
-   tests/test_live_speed.py`; brain: `tests/test_brain.py tests/test_autonomy.py`; learning: `tests/test_learn.py`;
-   MCP and tonyd: `tests/test_tonyd.py`). Tests use fakes, never the robot.
+   tests/test_voice_talk.py tests/test_live_speed.py`; memory and models: `tests/test_mind_*.py`; goals: `tests/test_brain.py
+   tests/test_autonomy.py`; learning: `tests/test_learn.py`; MCP and tonyd: `tests/test_tonyd.py`). Tests use fakes, never
+   the robot. After changing a prompt or a model of the voice: `uv run python tools/voice_check.py`.
 5. Green -> commit only my files: `git add <files> && git commit -m "live: <what and why>"` (`auto:` from autonomy).
    Red and no fix in sight -> `git checkout -- <my files>` and journal what failed.
 6. Load it:
-   - skills, MEMORY, goals: nothing to do;
+   - skills, `soul.md`, `roles/voice.md`, memory, goals: nothing to do;
    - `src/tonypi/mcp_server.py` or `src/tonypi/learn/`: `sudo systemctl restart tonypi-mcp`, then call one tool;
    - voice code, prompts, Codex config: `tony_restart_voice(reason)` from L, only when the owner isn't talking. A task
      or autonomy session sets `needs_voice_restart` / journals it instead;
-   - `src/tonypi/brain/`: the `tony` CLI uses it at once; the voice loads it on restart.
+   - `src/tonypi/brain/`, `src/tonypi/mind/`: the `tony` CLI uses it at once; the voice loads it on restart.
 7. `tony journal --kind code "<commit>: <what>"`.
 
 ## Never without the owner's yes

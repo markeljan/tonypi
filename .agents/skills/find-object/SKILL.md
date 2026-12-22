@@ -5,7 +5,7 @@ description: 'Find an object that isn''t in view ("where are my keys", "find the
 
 # Find an object
 
-1. Memory: `tony recall "<object>"` and MEMORY.md ## Home. A remembered place is a hint; still verify with a camera.
+1. Memory: `tony recall "where is <object>"`. A remembered place is a hint; still verify with a camera.
 2. Phone first if connected: `phone_find("<class>")` (80 COCO classes: cup, bottle, chair, sports ball...) or
    `phone_locate("<description>")` (anything in words, takes seconds). Both give bearing and distance.
 3. Head camera without walking: `look({pan_deg,tilt_deg})` then `perceive({})` across left/ahead/right.

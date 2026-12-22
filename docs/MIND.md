@@ -85,7 +85,9 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
 - **What is sent.** The prompt (soul, role, moves, what he knows, the body, the time) goes with each conversation. The
   agent keeps no sound and deletes transcripts after a day.
 - **Hearing.** Transcription is `scribe_v3_live`, with the names Teddy and Tony as hints; turn taking is set to eager,
-  and the model starts thinking before it is sure that a sentence is over.
+  and the model starts thinking before it is sure that a sentence is over. The agent keeps the words to itself until the
+  turn is over, so a second transcription reads along for "stop" and for words that are not for him (docs/COMPANION.md).
+- **When the model is slow.** If it has not begun to answer after 2 s, ElevenLabs asks a second one by itself.
 - **Asleep and awake.** The conversation is open only while there is something to hear. Someone talking wakes it (what
   was said meanwhile is held and played to it, so nothing is lost), and it closes after three minutes of quiet
   (`TONYPI_TALK_IDLE_S`; GPT-Live one minute, `TONYPI_VOICE_IDLE_S`).

@@ -41,7 +41,7 @@ from tonypi.core.feed import BodyFeed, BodyState, Eye
 from tonypi.mind import models
 from tonypi.mind.loop import Mind
 from tonypi.tonyd.client import TonydClient, TonydError
-from tonypi.voice import SOCK, eleven
+from tonypi.voice import eleven, sock
 from tonypi.voice.audio import CHUNK_S, MIC_RATE, NEVER, Audio, resample
 from tonypi.voice.live import LiveBrain
 
@@ -551,6 +551,8 @@ class Hub:
                               for k, w in self.live.workers.items()}}
         if op == "status":
             return self.status()
+        if op == "models":
+            return {"jobs": models.status()}
         if op == "ping":
             return {"pong": True}
         if op == "record":
@@ -607,7 +609,8 @@ class Hub:
                 continue
             asyncio.create_task(answer(msg))  # a slow `text` (phone echo check) must not block other requests
 
-    async def serve(self, path: str = SOCK) -> None:
+    async def serve(self, path: str = "") -> None:
+        path = path or str(sock())
         Path(path).unlink(missing_ok=True)
         server = await asyncio.start_unix_server(self.client, path=path)
         os.chmod(path, 0o666)

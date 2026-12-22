@@ -165,6 +165,6 @@ def test_cli_memory(brain, capsys):
     assert "deep   codex:gpt-6.2-sol:low" in run(capsys, "models")[1]
 
 
-def test_cli_say_without_voice(brain, monkeypatch, capsys):
-    monkeypatch.setattr("tonypi.voice.SOCK", str(brain.parent / "nope.sock"))
+def test_cli_say_without_voice(brain, capsys):
     assert cli.main(["say", "hi"]) == 1
+    assert "not reachable" in capsys.readouterr().err

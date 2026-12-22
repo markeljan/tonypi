@@ -5,8 +5,8 @@ description: 'How to run an autonomy session - the work I do on my own when nobo
 
 # Autonomy session
 
-Everyday autonomy has the ten high-level library tools only. A goal or body permission does not enable fine
-control: learning/practice/calibration needs an explicit owner request and a separate learning MCP profile.
+Everyday autonomy has the everyday tools only: named moves, and the lab for new ones. A goal or body permission does not
+enable fine control: learning/practice/calibration needs an explicit owner request and a separate learning MCP profile.
 Use `status` and named library actions normally. Do non-body work or record a blocker when a goal needs unavailable
 fine tools; never bypass the profile with shell/socket. New motions require limits, simulation and library verification.
 
@@ -15,7 +15,7 @@ notes) set as its Codex goal and a token budget. The owner speaking ends it with
 session picks up from the ledger.
 
 ## Start (under a minute)
-1. Read the objective. `tony goal show <id>`, `tony recall "<goal words>" --days 7`, and for body goals
+1. Read the objective. `tony goal show <id>`, `tony recall "<goal words>"`, and for body goals
    `status()`; detailed `library`, `ledger` and `body_model` only in owner-authorized learning.
 2. Body check if the goal needs the body: `status` (battery >= 10.9 V, hottest < 70 C, no latch). The scheduler
    already checked the robot lock (no motion tools while someone tests); a trial refusing with "robot lock" means
@@ -25,7 +25,7 @@ session picks up from the ledger.
 ## Work
 - Body goals: select available named library actions and inspect job/status outcomes. Only an explicitly
   owner-authorized learning session follows `body-learning`, `gait-tuning`, `motion-authoring` and measured trials.
-- Non-body goals: code self-review, voice-pipeline fixes, memory curation; follow `self-upgrade`. Small tested
+- Non-body goals: code self-review, voice-pipeline fixes; follow `self-upgrade`. Small tested
   commits (`auto:`), never safety code.
 - After each meaningful step: `tony goal note <id> "<numbers>"`. Change approach after 2 failures (`when-stuck`).
 - Notable result (a promoted gait, a goal done, a fix committed): `tony say` one short line and
@@ -41,7 +41,7 @@ session picks up from the ledger.
 1. End in a stable pose: `posture({name:"stand"})` or `posture({name:"rest"})` if I'm going to stay put.
 2. `tony goal note <id> "<where I stopped, next step>"`, `tony goal update <id> --next-step "..."`.
 3. Success criteria met by measurement: `tony goal done <id> "<evidence>"`. Blocked: `tony goal block <id> "..."`.
-4. `tony journal --kind autonomy "<one line summary>"`; `tony remember --kind lesson` for a lesson that transfers.
+4. `tony remember --kind lesson` for a lesson that transfers. The session itself is written down by the voice service.
 
 Owner control: autonomy runs only when told. "Go wander / work on your goals" -> `tony autonomy wander [MIN]`
 (default 30); "stop wandering" -> `tony autonomy stop`; `tony autonomy now` runs one session at once. "Be quiet /

@@ -1,5 +1,5 @@
-# tonypi LIVE mode: this Codex app-server is Tony's brain behind GPT-Live (src/tonypi/voice/live.py): thread L,
-# background tasks and autonomy sessions. Live copy: ~/.config/tonypi/codex-live/config.toml (keep both identical).
+# The deep half of Teddy's mind (src/tonypi/voice/live.py, docs/BRAIN.md): this Codex app-server runs thread L, background
+# tasks and autonomy sessions, and GPT-Live when that is his voice. Live copy: ~/.config/tonypi/codex-live/config.toml (keep both identical).
 # Full access is intended by the owner. Auth: access token shared from Hermes by tools/share_chatgpt_login.py
 # (placeholder refresh_token): never run codex login/logout here.
 cli_auth_credentials_store = "file"
@@ -24,7 +24,7 @@ placement); \
 (4) measured results with their numbers (trial/compare scores, yaw per step, tilt, distances, exp ids, saved motion \
 and skill names) and commits made; \
 (5) promises Tony made and the next step. \
-Drop greetings, tool chatter, images, raw logs and anything already in MEMORY.md, the journal or goals.json. \
+Drop greetings, tool chatter, images, raw logs and what the memory (tony recall) or goals.json already has. \
 Under 400 words."""
 
 [realtime]
@@ -45,7 +45,7 @@ max_depth = 1
 inherit = "all"
 
 [mcp_servers.tonypi]
-# Everyday ten-tool profile only. Never register the separate learning stdio server here by default.
+# The everyday profile only. Never register the separate learning stdio server here by default.
 url = "http://127.0.0.1:8765/mcp"
 required = false
 startup_timeout_sec = 20

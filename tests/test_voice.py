@@ -246,6 +246,7 @@ def test_the_socket():
         st = await hub.handle({"op": "status"})
         assert (st["mode"], st["session"], st["voice"], st["deep_brain"]) == ("live", "off", "", False)
         assert json.dumps(st)
+        assert "voice" in [j["job"] for j in (await hub.handle({"op": "models"}))["jobs"]]
         for op in ("attach", "reply", "ask"):
             with pytest.raises(ValueError):
                 await hub.handle({"op": op})
