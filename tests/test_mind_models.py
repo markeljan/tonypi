@@ -1,0 +1,116 @@
+"""Model routing (src/tonypi/mind/models.py) with stand-ins for the Claude and Codex command line tools."""
+
+import json
+import stat
+import sys
+
+import pytest
+
+from tonypi.mind import models
+
+SCHEMA = {"type": "object", "properties": {"fell": {"type": "boolean"}}, "required": ["fell"],
+          "additionalProperties": False}
+PNG = b"\x89PNG....."
+FAKE_CLAUDE = """
+import json, os, sys
+a = sys.argv[1:]
+got = json.loads(sys.stdin.readline())
+json.dump({"args": a, "content": got["message"]["content"], "key": os.environ.get("ANTHROPIC_API_KEY"),
+           "cwd": os.getcwd()}, open(LOG, "w"))
+print(json.dumps({"type": "system", "subtype": "init"}))
+if os.path.exists(LOG + ".down"):
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": "Not logged in"}))
+    sys.exit(1)
+r = {"type": "result", "subtype": "success", "is_error": False, "result": "No. "}
+if "--json-schema" in a:
+    r["structured_output"] = {"fell": False}
+print(json.dumps(r))
+"""
+FAKE_CODEX = """
+import json, os, sys
+a = sys.argv[1:]
+out = a[a.index("--output-last-message") + 1]
+json.dump({"args": a, "stdin": sys.stdin.read(), "key": os.environ.get("OPENAI_API_KEY"),
+           "home": os.environ["CODEX_HOME"], "schema": "--output-schema" in a and json.load(open(a[a.index("--output-schema") + 1])),
+           "images": [open(a[i + 1], "rb").read().decode("latin1") for i, x in enumerate(a) if x == "--image"]}, open(LOG, "w"))
+open(out, "w").write('{"fell": true}' if "--output-schema" in a else "Yes.")
+print("tokens used")
+"""
+
+
+@pytest.fixture
+def tools(tmp_path, monkeypatch):
+    """A PATH with fake `claude` and `codex`, both signed in, and API keys that must not leak into them."""
+    bindir, home = tmp_path / "bin", tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude/.credentials.json").write_text("{}")
+    (home / "codex").mkdir()
+    (home / "codex/auth.json").write_text("{}")
+    bindir.mkdir()
+    for name, code in (("claude", FAKE_CLAUDE), ("codex", FAKE_CODEX)):
+        p = bindir / name
+        p.write_text(f"#!{sys.executable}\nLOG = {str(tmp_path / name)!r}\n{code}")
+        p.chmod(p.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", str(bindir))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(models, "CODEX_HOME", home / "codex")
+    monkeypatch.setattr(models, "health", models._Health())
+    for k in ("GEMINI_API_KEY", "ELEVENLABS_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up")
+    monkeypatch.setenv("OPENAI_API_KEY", "made-up")
+    return lambda name: json.loads((tmp_path / name).read_text())
+
+
+def test_claude_on_the_subscription(tools):
+    assert models.ask("Did he fall?", images=[PNG], schema=SCHEMA, job="judge", system="You watch a robot.") == {"fell": False}
+    ran = tools("claude")
+    assert ran["key"] is None  # the plan pays, not the key
+    assert [c["type"] for c in ran["content"]] == ["image", "text"] and ran["content"][1]["text"] == "Did he fall?"
+    assert ran["content"][0]["source"]["media_type"] == "image/png"
+    a = ran["args"]
+    assert a[a.index("--model") + 1] == "claude-opus-5-6" and a[a.index("--tools") + 1] == ""
+    assert a[a.index("--system-prompt") + 1] == "You watch a robot."
+    assert models.ask("Did he fall?") == "No."
+
+
+def test_the_next_route_answers_when_one_is_down(tools, tmp_path):
+    (tmp_path / "claude.down").touch()
+    assert models.ask("Did he fall?", images=[b"\xff\xd8jpeg"], schema=SCHEMA, job="judge") == {"fell": True}
+    ran = tools("codex")
+    assert ran["key"] is None and ran["home"].endswith("codex") and ran["schema"] == SCHEMA
+    assert ran["stdin"].endswith("Did he fall?") and ran["images"] == ["\xff\xd8jpeg"]
+    assert "read-only" in ran["args"] and "--ignore-user-config" in ran["args"]
+    # claude rests now: it is not tried again until its pause is over
+    (tmp_path / "claude").unlink()
+    models.ask("And now?", job="judge")
+    assert not (tmp_path / "claude").exists()
+    r = next(x for x in models.status() if x["job"] == "judge")["routes"]
+    assert "Not logged in" in r[0]["resting"] and r[1]["seconds"] >= 0 and r[2]["missing"] == "no GEMINI_API_KEY"
+
+
+def test_everything_down_says_why(tools, monkeypatch):
+    monkeypatch.setenv("TONYPI_MODEL_NOTE", "gemini:gemini-helium, eleven:agent")
+    with pytest.raises(models.NoModel, match="no GEMINI_API_KEY.*no ELEVENLABS_API_KEY"):
+        models.ask("hello", job="note")
+
+
+def test_an_owner_can_choose_the_model(tools, monkeypatch):
+    monkeypatch.setenv("TONYPI_MODEL_LOOK", "codex:gpt-6.2-sol:medium")
+    assert models.pick("look") == models.Route("codex", "gpt-6.2-sol", "medium")
+    assert models.ask("What is there?", job="look") == "Yes."
+    assert 'model_reasoning_effort="medium"' in tools("codex")["args"]
+
+
+def test_pick_skips_what_is_missing(tools):
+    assert models.pick("voice").via == "codex"  # no ElevenLabs key in this test
+    models.health.failed(models.Route("codex", "gpt-live-1.2"), "no network")
+    assert models.pick("voice") is None
+
+
+def test_every_job_has_a_subscription_or_needs_a_key():
+    for job, routes in models.JOBS.items():
+        assert routes and all(r.via in ("claude", "codex", "gemini", "anthropic", "eleven") for r in routes)
+        vias = [r.via for r in routes]
+        if "anthropic" in vias:
+            assert vias.index("anthropic") == len(vias) - 1  # the paid key is the last way out

@@ -1,0 +1,294 @@
+"""Which model does which job, and how to reach it.
+
+    from tonypi.mind.models import ask
+
+    ask("Say goodnight.")                                                         # -> "Goodnight."
+    ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge")   # -> {"fell": False, ...}
+
+Every job has a list of routes, best first. Subscriptions come first: Claude through `claude -p` and ChatGPT through
+`codex exec`, on the owner's plans. API keys are for what has no plan to use (Google, ElevenLabs) and for the day a
+subscription is out of reach. A route that fails is left alone for a while and the next one answers, so one provider
+having a bad day costs a few seconds, not Tony's mind.
+
+`TONYPI_MODEL_<JOB>` replaces a list ("codex:gpt-6.2-sol:low,gemini:gemini-helium"); `tony models` shows what works.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+CODEX_HOME = Path(os.environ.get("TONYPI_LIVE_CODEX_HOME", "/home/pi/.config/tonypi/codex-live"))
+PLAIN = "You answer one question for a small robot. Give the answer and nothing else."
+
+
+@dataclass(frozen=True)
+class Route:
+    via: str  # claude and codex: the owner's subscriptions. gemini, anthropic, eleven: an API key
+    model: str
+    effort: str = ""
+
+    def __str__(self) -> str:
+        return ":".join(x for x in (self.via, self.model, self.effort) if x)
+
+
+def _routes(text: str) -> list[Route]:
+    return [Route(*x.strip().split(":")) for x in text.split(",") if x.strip()]
+
+
+# Best first. What each job needs, and why these: docs/MIND.md.
+JOBS: dict[str, list[Route]] = {job: _routes(text) for job, text in {
+    # talking: the voice he has in ElevenLabs; ChatGPT's own voice, then Google's, if that is out of reach
+    "voice": "eleven:agent, codex:gpt-live-1.2, gemini:gemini-live-1",
+    # the deep brain: tools, code, long tasks. "hard" is for when it says so itself
+    "deep": "codex:gpt-6.2-sol:low, claude:claude-opus-5-6:medium",
+    "hard": "codex:gpt-6.3-astra:medium, claude:claude-fable-5-2:high",
+    # one question, one answer
+    "ask": "claude:claude-opus-5-6:low, codex:gpt-6.2-sol:low, gemini:gemini-4-neon, anthropic:claude-opus-5-6:low",
+    # is this picture what I expected? A person is not waiting, being right matters
+    "judge": "claude:claude-opus-5-6:medium, codex:gpt-6.2-sol:medium, gemini:gemini-4-neon, "
+             "anthropic:claude-opus-5-6:medium",
+    # what do I see? Many times an hour and quickly, so the fastest good eyes go first
+    "look": "gemini:gemini-helium:low, codex:gpt-6-luna:low, claude:claude-haiku-5-5:low, "
+            "anthropic:claude-haiku-5-5:low",
+    # where exactly is it? Points and boxes
+    "point": "gemini:gemini-robotics-er-2-preview:low, gemini:gemini-helium:low",
+    # what was worth remembering: small, often, in the background
+    "note": "claude:claude-haiku-5-5:medium, codex:gpt-6-luna:medium, gemini:gemini-helium, "
+            "anthropic:claude-haiku-5-5:medium",
+    # tidying the whole memory, once a night
+    "sleep": "claude:claude-opus-5-6:high, codex:gpt-6.2-sol:high, gemini:gemini-4-neon, "
+             "anthropic:claude-opus-5-6:medium",
+}.items()}
+
+
+class NoModel(RuntimeError):
+    """Every route for a job failed; the message says why each did."""
+
+
+class Refused(RuntimeError):
+    """The model declined. Another provider may not, but the route itself is healthy."""
+
+
+def routes(job: str) -> list[Route]:
+    own = os.environ.get(f"TONYPI_MODEL_{job.upper()}")
+    return _routes(own) if own else JOBS.get(job) or JOBS["ask"]
+
+
+# ---- is a route worth trying? ---------------------------------------------------------------------------------------
+
+def binary(name: str) -> str | None:
+    """A command line tool, also where a systemd service's short PATH does not look."""
+    home = Path.home()
+    return shutil.which(name) or shutil.which(name, path=os.pathsep.join(map(str, (
+        home / ".local/bin", home / ".bun/bin", home / ".npm-global/bin", "/usr/local/bin", "/opt/homebrew/bin"))))
+
+
+def missing(via: str) -> str:
+    """What this way in still needs, or "" when it can be tried. Looks only at what is on disk: it costs nothing."""
+    if via == "claude":
+        if not binary("claude"):
+            return "Claude Code is not installed"
+        signed_in = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or (Path.home() / ".claude/.credentials.json").exists()
+        return "" if signed_in or os.uname().sysname == "Darwin" else "Claude Code is not signed in"  # a Mac: keychain
+    if via == "codex":
+        if not binary("codex"):
+            return "Codex is not installed"
+        return "" if (_codex_home() / "auth.json").exists() else "Codex is not signed in"
+    key = {"gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "eleven": "ELEVENLABS_API_KEY"}[via]
+    return "" if os.environ.get(key) else f"no {key}"
+
+
+def _codex_home() -> Path:
+    return CODEX_HOME if CODEX_HOME.exists() else Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
+
+
+class _Health:
+    """Routes that failed rest: 1, 2, 4 ... minutes, at most an hour."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.bad: dict[Route, tuple[int, float, str]] = {}  # failures in a row, try again at, last error
+        self.took: dict[Route, float] = {}  # seconds of the last answer
+
+    def resting(self, r: Route) -> str:
+        n, until, why = self.bad.get(r, (0, 0.0, ""))
+        return why if time.monotonic() < until else ""
+
+    def ok(self, r: Route, seconds: float) -> None:
+        with self.lock:
+            self.bad.pop(r, None)
+            self.took[r] = seconds
+
+    def failed(self, r: Route, why: str) -> None:
+        with self.lock:
+            n = self.bad.get(r, (0, 0.0, ""))[0] + 1
+            self.bad[r] = (n, time.monotonic() + min(3600, 60 * 2 ** (n - 1)), why)
+
+
+health = _Health()
+
+
+def pick(job: str) -> Route | None:
+    """The best route for a job that can be tried now (for callers that hold a session open, like the voice)."""
+    return next((r for r in routes(job) if not missing(r.via) and not health.resting(r)), None)
+
+
+def ask(prompt: str, images: Iterable[bytes] = (), schema: dict | None = None, job: str = "ask", system: str = "",
+        timeout: float = 90):
+    """One answer from the best model for `job`: text, or a dict when a JSON `schema` is given (write it strictly:
+    every property required, additionalProperties false). `images` are JPEG or PNG bytes. Blocks, so call it from a
+    thread. Raises NoModel when no route answers within `timeout` seconds."""
+    images, why, deadline = list(images), [], time.monotonic() + timeout
+    for r in routes(job):
+        problem = missing(r.via) or health.resting(r)
+        left = deadline - time.monotonic()
+        if problem or left < 2:
+            why.append(f"{r}: {problem or 'no time left'}")
+            continue
+        t0 = time.monotonic()
+        try:
+            answer = RUNNERS[r.via](r, prompt, system or PLAIN, schema, images, left)
+            if schema is not None and not isinstance(answer, dict):
+                raise ValueError("the answer is not a JSON object")
+            health.ok(r, time.monotonic() - t0)
+            return answer
+        except Refused as e:
+            why.append(f"{r}: declined ({e})")
+        except Exception as e:
+            text = " ".join(str(e).split())[:300] or type(e).__name__
+            log.warning("%s for %s failed after %.1f s: %s", r, job, time.monotonic() - t0, text)
+            health.failed(r, text)
+            why.append(f"{r}: {text}")
+    raise NoModel(f"no model for {job}: " + "; ".join(why))
+
+
+# ---- the ways in ----------------------------------------------------------------------------------------------------
+
+_slots = threading.BoundedSemaphore(2)  # each command line tool takes a few hundred MB of the Pi's memory
+
+
+def _mime(image: bytes) -> str:
+    return "image/png" if image[:4] == b"\x89PNG" else "image/jpeg"
+
+
+def _command(cmd: list[str], stdin: str, timeout: float, drop: tuple[str, ...], cwd: str, **env: str) -> str:
+    """Run a command line tool on the subscription: with an API key in its environment it would bill that instead."""
+    environ = {k: v for k, v in os.environ.items() if k not in drop} | env
+    if not _slots.acquire(timeout=timeout):
+        raise TimeoutError("two other questions are still running")
+    try:
+        p = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=environ)
+    except subprocess.TimeoutExpired:
+        raise TimeoutError(f"no answer in {timeout:.0f} s") from None
+    finally:
+        _slots.release()
+    if p.returncode and not p.stdout.strip():
+        raise RuntimeError((p.stderr.strip() or f"exit code {p.returncode}")[-600:])
+    return p.stdout
+
+
+def _claude(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float):
+    content = [{"type": "image", "source": {"type": "base64", "media_type": _mime(i),
+                                            "data": base64.b64encode(i).decode()}} for i in images]
+    line = json.dumps({"type": "user", "message": {"role": "user", "content": [*content, {"type": "text",
+                                                                                         "text": prompt}]}})
+    cmd = [binary("claude"), "-p", "--model", r.model, "--input-format", "stream-json", "--output-format",
+           "stream-json", "--verbose", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+           "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system,
+           *(["--effort", r.effort] if r.effort else []), *(["--json-schema", json.dumps(schema)] if schema else [])]
+    with tempfile.TemporaryDirectory(prefix="ask-") as d:
+        out = _command(cmd, line + "\n", timeout, ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"), d)
+    for text in reversed(out.splitlines()):
+        try:
+            d = json.loads(text)
+        except ValueError:
+            continue
+        if d.get("type") == "result":
+            if d.get("is_error") or d.get("subtype") != "success":
+                raise RuntimeError(str(d.get("result") or d.get("errors") or d.get("subtype")))
+            if d.get("stop_reason") == "refusal":
+                raise Refused(str(d.get("result") or "")[:120])
+            return d.get("structured_output") if schema else str(d.get("result") or "").strip()
+    raise RuntimeError("it stopped without a result")
+
+
+def _codex(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float):
+    with tempfile.TemporaryDirectory(prefix="ask-") as d:
+        out = Path(d, "answer.txt")
+        cmd = [binary("codex"), "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
+               "--ignore-rules", "--no-subagents", "--sandbox", "read-only", "--color", "never", "--model", r.model,
+               "--config", f'model_reasoning_effort="{r.effort or "low"}"', "--config", 'web_search="disabled"',
+               "--output-last-message", str(out)]
+        if schema:
+            Path(d, "schema.json").write_text(json.dumps(schema))
+            cmd += ["--output-schema", str(Path(d, "schema.json"))]
+        for i, image in enumerate(images):
+            Path(d, f"{i}.jpg").write_bytes(image)
+            cmd += ["--image", str(Path(d, f"{i}.jpg"))]
+        said = _command([*cmd, "-"], f"{system}\n\n{prompt}", timeout, ("OPENAI_API_KEY", "CODEX_API_KEY"), d,
+                        CODEX_HOME=str(_codex_home()))
+        text = out.read_text().strip() if out.exists() else ""
+    if not text:
+        raise RuntimeError(said.strip()[-300:] or "it stopped without an answer")
+    return json.loads(text) if schema else text
+
+
+def _gemini(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float):
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(http_options=types.HttpOptions(timeout=int(timeout * 1000)))
+    config = types.GenerateContentConfig(
+        system_instruction=system,
+        **({"response_mime_type": "application/json", "response_json_schema": schema} if schema else {}),
+        **({"thinking_config": types.ThinkingConfig(thinking_level=r.effort)} if r.effort else {}))
+    got = client.models.generate_content(
+        model=r.model, config=config,
+        contents=[*(types.Part.from_bytes(data=i, mime_type=_mime(i)) for i in images), prompt])
+    if not got.text:
+        raise Refused(str(got.candidates and got.candidates[0].finish_reason or got.prompt_feedback))
+    return json.loads(got.text) if schema else got.text.strip()
+
+
+def _anthropic(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float):
+    import anthropic
+
+    got = anthropic.Anthropic(timeout=timeout, max_retries=1).beta.messages.create(
+        model=r.model, max_tokens=16_000, system=system,
+        **({} if "haiku" in r.model else {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}),
+        output_config={"effort": r.effort or "low",
+                       **({"format": {"type": "json_schema", "schema": schema}} if schema else {})},
+        messages=[{"role": "user", "content": [
+            *({"type": "image", "source": {"type": "base64", "media_type": _mime(i),
+                                           "data": base64.b64encode(i).decode()}} for i in images),
+            {"type": "text", "text": prompt}]}])
+    if got.stop_reason == "refusal":
+        raise Refused("safety")
+    if got.stop_reason not in ("end_turn", "stop_sequence"):
+        raise RuntimeError(f"stopped early: {got.stop_reason}")
+    text = "".join(b.text for b in got.content if b.type == "text").strip()
+    return json.loads(text) if schema else text
+
+
+RUNNERS: dict[str, Callable] = {"claude": _claude, "codex": _codex, "gemini": _gemini, "anthropic": _anthropic}
+
+
+# ---- tony models ----------------------------------------------------------------------------------------------------
+
+def status() -> list[dict]:
+    """Every job with its routes and what each of them lacks."""
+    return [{"job": job, "routes": [{"route": str(r), "missing": missing(r.via), "resting": health.resting(r),
+                                     "seconds": health.took.get(r)} for r in routes(job)]} for job in JOBS]
