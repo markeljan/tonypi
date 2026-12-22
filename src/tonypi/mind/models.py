@@ -54,8 +54,9 @@ JOBS: dict[str, list[Route]] = {job: _routes(text) for job, text in {
     # talking: his voice in ElevenLabs with the quickest head that is still honest and picks the right tool (measured:
     # docs/MIND.md), then the same voice with another head; ChatGPT's own voice, then Google's, if ElevenLabs is out of reach
     "voice": "eleven:deepseek-v41-flash-1214:none, eleven:gemini-helium:minimal, codex:gpt-live-1.2, gemini:gemini-live-1",
-    # the deep brain: tools, code, long tasks. "hard" is for when it says so itself
-    "deep": "codex:gpt-6.2-sol:low, claude:claude-opus-5-6:medium",
+    # the deep brain: tools, code, long tasks; without Codex, words only. "hard" is for when it says so itself
+    "deep": "codex:gpt-6.2-sol:low, claude:claude-opus-5-6:medium, gemini:gemini-4-neon, "
+            "anthropic:claude-opus-5-6:medium",
     "hard": "codex:gpt-6.3-astra:medium, claude:claude-fable-5-2:high",
     # one question, one answer
     "ask": "claude:claude-opus-5-6:low, codex:gpt-6.2-sol:low, gemini:gemini-4-neon, anthropic:claude-opus-5-6:low",

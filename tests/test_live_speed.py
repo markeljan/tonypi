@@ -34,7 +34,7 @@ def test_brain_speed_settings_apply_on_start_and_resume(monkeypatch, resume):
     assert asyncio.run(brain.setup_thread()) == "brain"
     method, params = calls[0]
     assert method == ("thread/resume" if resume else "thread/start")
-    assert params["model"] == live.MODEL == "gpt-6.2-sol"
+    assert params["model"] == live.DEEP.model == "gpt-6.2-sol"
     assert params["serviceTier"] == live.SERVICE_TIER
     assert params["config"]["model_reasoning_effort"] == "low"
     told = params["developerInstructions"]
@@ -79,7 +79,7 @@ def test_workers_use_fast_settings_and_preserve_effort_override(monkeypatch, for
     assert asyncio.run(brain._start_task(args)).startswith("started 1030-t1")
     method, params = calls[0]
     assert method == ("thread/fork" if fork else "thread/start")
-    assert params["model"] == live.MODEL
+    assert params["model"] == live.DEEP.model
     assert params["ephemeral"] is False
     assert params["serviceTier"] == live.SERVICE_TIER
     assert params["config"]["service_tier"] == live.SERVICE_TIER

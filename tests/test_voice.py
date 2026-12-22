@@ -78,6 +78,7 @@ def mk(monkeypatch):
     """make a LiveBrain whose Codex RPCs, speech and memory are recorded."""
     store = FakeStore()
     monkeypatch.setattr(live, "_brain_store", lambda: store)
+    monkeypatch.setattr(models, "ask", lambda task, job="ask", system="": f"Without Codex: {task} ({job})")
 
     def make(results=None):
         brain = live.LiveBrain(FakeHub())
@@ -382,7 +383,7 @@ def test_goal_worker_keeps_going_then_reports_without_token_cap(mk, fork):
         assert start["ephemeral"] is False
         if not fork:
             assert start["serviceName"] == "tonypi-task"
-        assert start["model"] == live.MODELS["astra"]
+        assert start["model"] == live.TIERS["astra"].model
         assert goal[0] == "thread/goal/set" and "3/3" in goal[1]["objective"]
         assert "tokenBudget" not in goal[1]
         assert "outputSchema" not in turn and "MEMORY-SNAPSHOT" in turn["additionalContext"]["memory"]["value"]
@@ -920,6 +921,80 @@ def test_watchdog_reruns_only_the_stuck_turns_own_request(mk):
         brain.last_delegation, brain.last_delegation_t = ("new", "wave"), brain.l_turn_started + 0.5
         await brain._watch_once()
         assert methods(brain) == ["turn/interrupt", "turn/start"]
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("trouble", ["no turn", "the turn fails", "the turn is stuck"])
+def test_when_codex_cannot_think_the_next_mind_answers(mk, trouble):
+    def limit(params):
+        raise RuntimeError("turn/start: usage limit")
+
+    async def go():
+        brain = mk({"turn/start": limit} if trouble == "no turn" else None)
+        assert (await brain.think("Will it rain?"))["started"]
+        await asyncio.sleep(0.01)
+        if trouble != "no turn":
+            (turn, task), = brain.asked.items()
+            assert task == "Will it rain?" and not brain.spoken
+            brain.on_notification("turn/started", {"threadId": "L", "turn": {"id": turn}})
+        if trouble == "the turn fails":
+            brain.on_notification("turn/completed", {"threadId": "L", "turn": {
+                "id": turn, "status": "failed", "error": {"message": "You have hit your usage limit."}}})
+        if trouble == "the turn is stuck":
+            brain.l_turn_started = time.monotonic() - live.STUCK_S - 1
+            await brain._watch_once()
+        await asyncio.sleep(0.2)
+        assert brain.spoken == ["Without Codex: Will it rain? (deep)"] and not brain.asked and not brain.l_turn
+        asked = methods(brain).count("turn/start")
+        await brain.think("And tomorrow?")  # Codex rests: nobody waits for it again
+        await asyncio.sleep(0.2)
+        assert brain.spoken[1:] == ["Without Codex: And tomorrow? (deep)"] and methods(brain).count("turn/start") == asked
+    asyncio.run(go())
+
+
+def test_an_answered_or_stopped_question_is_not_asked_again(mk):
+    async def go():
+        brain = mk()
+        for ending in ("completed", "interrupted"):
+            await brain.think("Will it rain?")
+            await asyncio.sleep(0.01)
+            turn, = brain.asked
+            brain.on_notification("turn/started", {"threadId": "L", "turn": {"id": turn}})
+            if ending == "completed":
+                brain.on_notification("item/completed", {"threadId": "L", "turnId": turn, "item": {
+                    "type": "agentMessage", "text": "[FINAL] No."}})
+            brain.on_notification("turn/completed", {"threadId": "L", "turn": {"id": turn, "status": ending}})
+        await asyncio.sleep(0.1)
+        assert brain.spoken == ["No."] and not brain.asked and models.pick("deep") == live.DEEP
+    asyncio.run(go())
+
+
+def test_his_own_list_for_the_deep_half_needs_no_codex(mk, monkeypatch):
+    monkeypatch.setenv("TONYPI_MODEL_DEEP", "claude:claude-opus-5-6:medium")
+    assert live._codex_route("deep") == models.JOBS["deep"][0]  # for his workers
+
+    async def go():
+        brain = mk()
+        await brain.think("Will it rain?")
+        await asyncio.sleep(0.1)
+        assert brain.spoken == ["Without Codex: Will it rain? (deep)"] and not brain.calls
+    asyncio.run(go())
+
+
+def test_a_tool_at_work_is_not_a_stuck_turn(mk):
+    async def go():
+        brain = mk()
+        brain.on_notification("turn/started", {"threadId": "L", "turn": {"id": "t1"}})
+        for item in ({"id": "i1", "type": "reasoning"}, {"id": "i2", "type": "commandExecution"}):
+            brain.on_notification("item/started", {"threadId": "L", "turnId": "t1", "item": item})
+        brain.l_turn_started = brain.l_last_item = time.monotonic() - 60  # the tests are still running
+        await brain._watch_once()
+        assert brain.l_turn == "t1" and not brain.calls
+        brain.on_notification("item/completed", {"threadId": "L", "turnId": "t1", "item": {
+            "id": "i2", "type": "commandExecution"}})
+        brain.l_last_item = time.monotonic() - 60  # done, and then nothing more came
+        await brain._watch_once()
+        assert brain.l_turn is None and methods(brain) == ["turn/interrupt"]
     asyncio.run(go())
 
 

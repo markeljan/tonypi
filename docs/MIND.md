@@ -47,8 +47,8 @@ lets the lab try out moves (`daydream`). It answers in less than a second and ne
 
 **The deep half** gets what needs looking up, working out or time, through `think`. The quick half goes on talking;
 the answer is spoken when it comes. It is a Codex thread with a shell, the web, the robot's and the phone's tools,
-background workers and his own goals (docs/BRAIN.md). If ChatGPT is out of reach, Claude answers from what it knows,
-without those tools.
+background workers and his own goals (docs/BRAIN.md). If ChatGPT is out of reach, or the plan's limit is used up, Claude
+answers from what it knows, without those tools.
 
 **Stop never depends on either.** The companion engine reads along and stops the body on the first words, with a latch.
 
@@ -62,7 +62,7 @@ one, two, four minutes and so on, and the next one answers. `tony models` shows 
 | Job | First choice | Then | Why |
 |---|---|---|---|
 | `voice` | ElevenLabs agent with `deepseek-v41-flash-1214` | the same with `gemini-helium`; `gpt-live-1.2` on the ChatGPT plan; `gemini-live-1` | only ElevenLabs has the Teddy voice made for him; of the models it offers, the quickest that is honest and picks the right tool (measured below) |
-| `deep` | `gpt-6.2-sol` low (Codex) | `claude-opus-5-6` medium | persistent thread with tools, web and workers; flagship without being the dearest |
+| `deep` | `gpt-6.2-sol` low (Codex) | words only: `claude-opus-5-6` medium, `gemini-4-neon` | persistent thread with tools, web and workers; flagship without being the dearest |
 | `hard` | `gpt-6.3-astra` medium | `claude-fable-5-2` high | only when the deep half says so itself |
 | `ask` | `claude-opus-5-6` low | `gpt-6.2-sol`, `gemini-4-neon` | one question, one answer |
 | `judge` | `claude-opus-5-6` medium | `gpt-6.2-sol`, `gemini-4-neon` | did the move look right? Nobody waits, being right matters |
@@ -115,7 +115,9 @@ lines, two runs for each, on a Mac; medians, and both runs for "Stop."). The sou
 | ElevenLabs realtime, max | 0.64 | 0.67, before the tool | 2.43, 2.01 | answered without looking, 1 of 2 |
 
 The realtime models hear and speak without a pause, but say what they cannot know, so they are out. In 24 written
-situations (a wave, a television, a peanut allergy, an unwise plan) DeepSeek did the right thing in 23.
+situations (a wave, a television, a peanut allergy, an unwise plan) DeepSeek did the right thing in 23. It did call a
+move "Done." or "There." that had only just begun, in half of 40 tries. Telling it so in the tool's answer changed
+nothing; an instruction with better words to say then ("Waving.") did: 30 of 30 right.
 
 "Stop." in this table is the model's, the net behind the engine. The engine does not wait for it: in simulation it
 stops the body within 0.8 s of the first sound, while the sentence still goes on. How early the second pair of ears
@@ -175,11 +177,12 @@ conversations needed for the answer were found.
 | | among the first 5 | among the first 10 | time |
 |---|---|---|---|
 | Tony's old search | 61.1% | 72.8% | 2 ms |
-| this memory | 84.0% | 89.6% | 21 ms (eight at once on a Mac) |
+| this memory | 85.1% | 89.6% | 10 ms (eight at once on a Mac) |
 
-By kind of question, first 10, old to new: knowledge that changed 90 to 99, several conversations 58 to 80, what he
-said himself 84 to 100, preferences 77 to 93, dates 58 to 83. The search was tuned on the same questions, so expect a
-little less elsewhere. With 200,000 events and 2,000 notes a search takes 7 to 10 ms and the text for the prompt 7 ms.
+By kind of question, first 10, old to new: knowledge that changed 90 to 99, several conversations 58 to 81, what he
+said himself 84 to 100, preferences 77 to 93, dates 58 to 83, one plain fact 100 to 98. The search was tuned on the same
+questions, so expect a little less elsewhere. With 200,000 events and 2,000 notes a search takes 8 to 11 ms (30 ms when
+every word is a common one) and the text for the prompt 10 ms.
 
 Not finished: the test with answers. On the first 6 questions the new memory led to 6 right answers; the old search
 had 24 of 45. Run the rest with `tools/memory_eval.py`.

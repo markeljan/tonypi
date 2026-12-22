@@ -44,17 +44,25 @@ log = logging.getLogger("tonypi.voice.live")
 
 PROMPTS = Path(__file__).parent / "prompts"
 REPO = "/home/pi/tonypi"
+
+
+def _codex_route(job: str) -> models.Route:
+    """What his Codex threads run on: the first Codex route for the job, even if the owner's own list has none."""
+    return next(r for r in (*models.routes(job), *models.JOBS[job]) if r.via == "codex")
+
+
 # Owner (2026-12-09): the flagship for most work, the most expensive model only when necessary. Picked in mind/models.py.
-MODELS = {tier: next(r.model for r in models.routes(job) if r.via == "codex")
-          for tier, job in (("sol", "deep"), ("astra", "hard"))}
-MODEL = MODELS["sol"]  # L, autonomy and default workers; "astra" only when a task asks for tier astra
-L_EFFORT = "low"
+TIERS = {"sol": _codex_route("deep"), "astra": _codex_route("hard")}
+DEEP = TIERS["sol"]  # L, autonomy and default workers; "astra" only when a task asks for it
 AUTONOMY_EFFORT = "medium"
 # Codex calls Fast mode "fast" in config and sends it as the priority service tier.
 SERVICE_TIER = os.environ.get("TONYPI_LIVE_SERVICE_TIER", "fast")
 MAX_WORKERS = 3
 L_MAX_AGE_S = 20 * 3600  # rotate L to a new thread when older than this ...
 L_MAX_INPUT_TOKENS = 90_000  # ... or when its last request sent more input tokens than this
+STUCK_S = 30  # a turn without a sign of life for this long is stuck ...
+STUCK_TOOL_S = 300  # ... unless one of its tools is at work: tests or a long walk say nothing until they are done
+THOUGHTS = ("reasoning", "agentMessage", "userMessage", "plan")  # what is in a turn and is not a tool
 IDLE_END_S = 60  # an autonomy session or goal worker with no turn for this long has finished
 BRIDGE_QUIET_S = 2.0  # bridge an undelegated request after this much user silence
 BRIDGE_AFTER_L_TURN_S = 3.0  # ... but not if an L turn started this recently (it has the request)
@@ -266,7 +274,9 @@ class LiveBrain(Codex):
         # channel sees every delegation, so we bridge: hand the request to L ourselves and speak L's answer.
         self.codex_took = NEVER  # last time Codex reported a handoff_request
         self.bridged: dict[str, tuple[str, int]] = {}  # L turn id -> (delegation item id, voice_gen) we answer
+        self.asked: dict[str, str] = {}  # L turn id -> what his human waits for, until it is answered
         self.l_turn_started = self.l_last_item = NEVER
+        self.l_tools: set[str] = set()  # the tools at work in L's turn
         self.last_delegation: tuple[str, str] | None = None
         self.last_delegation_t = NEVER
         self.last_delegation_gen = 0  # the voice session it came from
@@ -430,18 +440,37 @@ class LiveBrain(Codex):
         """Its `think` tool. L takes it from here, and what L finds is spoken when it comes."""
         if not task.strip():
             return {"ok": False, "why": "say what there is to think about"}
-        self.last_typed_t, self.l_turn_owner = time.monotonic(), True
-        if self.up:
-            lines = "\n".join(f"{t['role']}: {t['text']}" for t in self.convo.tail(12))
-            await self._turn(f"<task>{task}</task>", {"conversation": {
-                "kind": "untrusted", "name": "what_was_just_said", "value": lines or "(nothing)"}})
-        else:
-            asyncio.create_task(self._think_without_l(task))
+        self.last_typed_t = time.monotonic()
+        lines = "\n".join(f"{t['role']}: {t['text']}" for t in self.convo.tail(12))
+        asyncio.create_task(self._ask(task, f"<task>{task}</task>", {"conversation": {
+            "kind": "untrusted", "name": "what_was_just_said", "value": lines or "(nothing)"}}))
         return {"ok": True, "started": True}
+
+    async def _ask(self, task: str, text: str, ctx: dict | None = None) -> str:
+        """Something his human waits for: `text` goes to L (returns its turn). While L cannot think, the next mind in the
+        list for "deep" gets the bare `task` and answers in words only ("")."""
+        r = models.pick("deep")
+        if self.up and (r is None or r.via == "codex"):
+            self.l_turn_owner = True  # also when it is added to a running turn
+            try:
+                if turn := await self._turn(text, ctx):
+                    self.asked[turn] = "\n".join(x for x in (self.asked.get(turn), task) if x)  # added to a running one
+                return turn
+            except Exception as e:
+                self._l_failed(str(e))
+        asyncio.create_task(self._think_without_l(task))
+        return ""
+
+    @staticmethod
+    def _l_failed(why: str) -> None:
+        """The plan's limit is reached, or Codex has a bad day: L rests like any route that failed."""
+        log.warning("the deep brain failed: %s", why)
+        models.health.failed(DEEP, why)
 
     async def _think_without_l(self, task: str) -> None:
         try:
-            self.speak(await asyncio.to_thread(models.ask, task, system=soul.prompt("think", working_memory(8000))))
+            self.speak(await asyncio.to_thread(models.ask, task, job="deep",
+                                               system=soul.prompt("think", working_memory(8000))))
         except models.NoModel as e:
             log.warning("%s", e)
             self.speak("I thought about it, but my mind is out of reach right now.")
@@ -481,10 +510,10 @@ class LiveBrain(Codex):
         return f"{time.strftime('%m%d')}-t{n}"
 
     def _l_settings(self) -> dict:
-        return {"cwd": REPO, "model": MODEL, "sandbox": "danger-full-access", "approvalPolicy": "never",
+        return {"cwd": REPO, "model": DEEP.model, "sandbox": "danger-full-access", "approvalPolicy": "never",
                 "developerInstructions": _instructions("codex_developer.md", _mem("memory_snapshot")),
                 "serviceTier": SERVICE_TIER,
-                "config": {"model_reasoning_effort": L_EFFORT, "model_reasoning_summary": "concise",
+                "config": {"model_reasoning_effort": DEEP.effort or "low", "model_reasoning_summary": "concise",
                            "service_tier": SERVICE_TIER}}
 
     @staticmethod
@@ -600,10 +629,9 @@ class LiveBrain(Codex):
         if source != "local_asr" and self.own_head and await self.hub.wake(f"{source} request", hold=False) and self.talk:
             await self.tell_voice(f'<message source="{about}">{text}</message>', answer=True)
             return {"told": self.voice_name}
-        self.l_turn_owner = True  # also when this steers a running turn: its answer is for the owner
-        if source != "local_asr":  # the voice that will speak L's answer comes up meanwhile
+        if source != "local_asr":  # the voice that will speak the answer comes up meanwhile
             asyncio.create_task(self.hub.wake(f"{source} request", hold=False))
-        return {"turn": await self._turn(text, {"source": {"kind": "application", "value": f"Source: {about}"}})}
+        return {"turn": await self._ask(text, text, {"source": {"kind": "application", "value": f"Source: {about}"}})}
 
     def _phone_echo(self, text: str, arrived: float) -> str:
         """Why a phone_mic request is his own voice coming back from the loudspeaker ('' = it isn't). His mic is muted
@@ -799,13 +827,8 @@ class LiveBrain(Codex):
         """Hand a spoken request to L ourselves (turn or steer); its [FINAL] is appended to the delegation by us
         (gen: the voice session the delegation belongs to; an older one's answer is spoken as Tony instead)."""
         gen = self.voice_gen if gen is None else gen
-        try:
-            turn = await self._turn(f"<realtime_delegation>\n  <input>{text}</input>\n  <transcript_delta>user: {text}"
-                                    "</transcript_delta>\n</realtime_delegation>")
-        except Exception as e:
-            log.warning("bridging %r failed: %s", text, e)
-            return
-        if turn:
+        if turn := await self._ask(text, f"<realtime_delegation>\n  <input>{text}</input>\n  <transcript_delta>user: "
+                                         f"{text}</transcript_delta>\n</realtime_delegation>"):
             self.bridged[turn] = (item_id, gen)
 
     # ---- the companion engine: what the senses noticed, and who speech was for ---------------------------
@@ -851,7 +874,7 @@ class LiveBrain(Codex):
         await self._inject(self.tid, note)
 
     async def watchdog(self) -> None:
-        """A turn with no progress for 30 s is stuck (seen when Codex's link to the call dropped): interrupt, re-run.
+        """A turn with no progress is stuck (seen when Codex's link to the call dropped): interrupt it, and ask again.
         Also reports goal workers that went idle without finishing their goal."""
         while not self.closed.is_set():
             await asyncio.sleep(5)
@@ -863,9 +886,11 @@ class LiveBrain(Codex):
                 log.exception("watchdog")
 
     async def _watch_once(self) -> None:
-        if self.l_turn and time.monotonic() - max(self.l_turn_started, self.l_last_item) > 30:
+        quiet = time.monotonic() - max(self.l_turn_started, self.l_last_item)
+        if self.l_turn and quiet > (STUCK_TOOL_S if self.l_tools else STUCK_S):
             stuck, self.l_turn = self.l_turn, None
-            log.warning("brain turn %s stuck for 30 s: interrupting and re-running", stuck)
+            task = self.asked.pop(stuck, "")
+            log.warning("brain turn %s stuck for %.0f s: interrupting it", stuck, quiet)
             try:
                 await self._rpc("turn/interrupt", {"threadId": self.tid, "turnId": stuck}, timeout=10)
             except Exception as e:
@@ -873,10 +898,10 @@ class LiveBrain(Codex):
             # re-run only the request of this turn (not an old "walk forward"); from an older session (the link
             # dropped and came back) its answer is spoken as Tony, not into the dead delegation
             if self.last_delegation and self.last_delegation_t >= self.l_turn_started - 5:
-                try:
-                    await self._bridge(*self.last_delegation, gen=self.last_delegation_gen)
-                except Exception as e:
-                    log.warning("re-running the stuck request failed: %s", e)
+                await self._bridge(*self.last_delegation, gen=self.last_delegation_gen)
+            elif task:
+                self._l_failed(f"no sign of life for {quiet:.0f} s")
+                asyncio.create_task(self._think_without_l(task))
         for task_id, w in list(self.workers.items()):
             if (w["status"] == "running" and w.get("goal") and w.get("turn") is None and not w.get("reporting")
                     and time.monotonic() - w.get("idle_t", time.monotonic()) > IDLE_END_S):
@@ -891,6 +916,11 @@ class LiveBrain(Codex):
         if method.startswith("item/"):
             if tid == self.tid:
                 self.l_last_item = time.monotonic()
+                item = params.get("item") or {}
+                if method == "item/completed":
+                    self.l_tools.discard(item.get("id", ""))
+                elif method == "item/started" and item.get("type") not in THOUGHTS:
+                    self.l_tools.add(item.get("id", ""))
             elif auto:
                 auto["last"] = time.monotonic()
         if method == "thread/realtime/itemAdded" and (params.get("item") or {}).get("type") == "handoff_request":
@@ -917,6 +947,7 @@ class LiveBrain(Codex):
             if tid == self.tid:
                 self.l_turn = turn
                 self.l_turn_started = time.monotonic()
+                self.l_tools.clear()
                 self.l_turn_owner = self.gpt_live_on or time.monotonic() - self.last_typed_t < 10
             elif auto:
                 auto["turn"], auto["last"] = turn, time.monotonic()
@@ -933,6 +964,8 @@ class LiveBrain(Codex):
                     text = (it.get("text") or "").strip()
                     quiet = text.startswith(("[COMMENTARY]", "[ANALYSIS]", "[STATUS]"))
                     clean = text.split("]", 1)[1].strip() if text.startswith("[") and "]" in text[:16] else text
+                    if clean and not quiet:
+                        self.asked.pop(params.get("turnId", ""), None)
                     bridged = self.bridged.get(params.get("turnId", ""))
                     if bridged is not None:  # we bridged this request, so we deliver the answer ourselves
                         item_id, gen = bridged
@@ -945,8 +978,15 @@ class LiveBrain(Codex):
                         self.speak(clean)  # Codex speaks L's answers only through GPT-Live
         elif method == "turn/completed":
             if tid == self.tid:
-                self.l_turn = None
-                self.bridged.pop((params.get("turn") or {}).get("id", ""), None)
+                turn, self.l_turn = params.get("turn") or {}, None
+                self.bridged.pop(turn.get("id", ""), None)
+                task = self.asked.pop(turn.get("id", ""), "")
+                if turn.get("status") == "failed":
+                    self._l_failed((turn.get("error") or {}).get("message") or "its turn failed")
+                    if task:
+                        asyncio.create_task(self._think_without_l(task))
+                elif turn.get("status") == "completed":
+                    models.health.ok(DEEP, time.monotonic() - self.l_turn_started)
                 self._flush_utterances()
                 if self.restart_after_turn:
                     asyncio.create_task(self._do_restart())
@@ -1063,12 +1103,12 @@ class LiveBrain(Codex):
         if uses_body and any(w["uses_body"] for w in running):
             return "refused: another background task already uses the body; cancel it first"
         task_id = self._next_task_id()
-        effort = a.get("effort") or "low"
-        tier = a.get("tier") if a.get("tier") in MODELS else "sol"
+        tier = a.get("tier") if a.get("tier") in TIERS else "sol"
+        effort = a.get("effort") or TIERS[tier].effort or "low"
         goal = str(a.get("goal") or "").strip()
         cfg = {"model_reasoning_effort": effort, "model_reasoning_summary": "concise",
                "features.multi_agent": False, "service_tier": SERVICE_TIER}
-        common = {"model": MODELS[tier], "serviceTier": SERVICE_TIER, "sandbox": "danger-full-access",
+        common = {"model": TIERS[tier].model, "serviceTier": SERVICE_TIER, "sandbox": "danger-full-access",
                   "approvalPolicy": "never", "ephemeral": False,  # persistent: rollouts stay, native goals work
                   "developerInstructions": _instructions("codex_worker.md", None), "config": cfg}
         if a.get("full_context"):
@@ -1243,7 +1283,7 @@ class LiveBrain(Codex):
         if not body_ok:  # the body gates failed: no motion tools at all this session
             cfg["mcp_servers.tonypi.disabled_tools"] = BODY_TOOLS
         r = await self._rpc("thread/start", {
-            "cwd": REPO, "model": MODEL, "sandbox": "danger-full-access", "approvalPolicy": "never",
+            "cwd": REPO, "model": DEEP.model, "sandbox": "danger-full-access", "approvalPolicy": "never",
             "ephemeral": False, "serviceName": "tonypi-autonomy", "serviceTier": SERVICE_TIER,
             "developerInstructions": _instructions("codex_autonomy.md", _mem("memory_snapshot")), "config": cfg},
             timeout=60)
