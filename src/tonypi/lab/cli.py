@@ -50,7 +50,7 @@ def main(argv=None) -> None:
     s = sub.add_parser("serve")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8770)
-    s.add_argument("--model", default=None, help="claude-opus-5-5 (default) or claude-fable-5-2")
+    s.add_argument("--model", default=None, help="claude-opus-5-6 (default) or claude-fable-5-2")
     s.add_argument("--effort", default="medium")
     sub.add_parser("joints")
     for name in ("sim", "run"):

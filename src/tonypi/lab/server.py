@@ -28,6 +28,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from . import lab_sock
+from .agent import MODELS
 from .joints import JOINTS
 from .moves import standing
 
@@ -280,7 +281,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
 
     async def api_settings(request):
         b = await body(request)
-        if b.get("model") in ("claude-opus-5-5", "claude-fable-5-2"):
+        if b.get("model") in MODELS:
             agent.model = b["model"]
         if b.get("effort") in ("low", "medium", "high", "xhigh", "max"):
             agent.effort = b["effort"]

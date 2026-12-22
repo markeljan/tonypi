@@ -84,6 +84,7 @@ def _body(lying, asleep=False):
     b.senses, b.board, b.cancelled, b.abort_reason = FakeSenses(), _FakeBoard(), threading.Event(), None
     b._tripping, b._guard, b._everyday, b._last_dance, b.asleep = threading.Lock(), None, False, None, asleep
     b.motor = _FakeMotor(b.senses)
+    b.notify, b.job = lambda topic, **data: None, 0
     if lying:
         b.senses.lie(-0.97)
     b.studio = Studio(Path(tempfile.mkdtemp()), default_skills=DEFAULT_SKILLS)
