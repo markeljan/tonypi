@@ -1,0 +1,316 @@
+"""Many futures at once: N simulated Tonys playing timed servo moves in parallel on MuJoCo's native threads.
+
+A move runs here about 20 times faster than stepping MuJoCo from Python, because Python only touches the simulation
+where a servo frame starts or ends: everything between goes to `mujoco.rollout` as one block, and tilt, contacts,
+torque and tracking come back as arrays from sensors added to the model in memory (the pinned files stay untouched).
+
+A frame does what an LX bus servo does with a timed move: from where the joint is now, at constant speed, to the
+target in the given time.
+
+`World` (sim.py) uses this for the gate. The daydreamer runs whole populations of moves with it, and `variants()`
+gives each of them other floors, weights and servo strengths, so what it finds does not only work in one exact world.
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from .joints import JOINTS
+
+SIDS = sorted(JOINTS)
+MARGIN_DIRS = np.stack([np.cos(a := np.arange(64) * 2 * math.pi / 64), np.sin(a)])  # support margin, 64 directions
+FORCE_FULL = 0.98  # a servo at this share of its torque limit counts as saturated
+
+
+@dataclass(frozen=True)
+class Variant:
+    """How one simulated world differs from the model. 1 / 0 everywhere = the model itself."""
+
+    friction: float = 1.0
+    mass: float = 1.0
+    strength: float = 1.0  # servo torque limit (battery voltage, heat)
+    stiffness: float = 1.0  # servo position gain
+    slope: tuple[float, float] = (0.0, 0.0)  # floor slope in degrees, to the left and backward
+    offsets: tuple[float, ...] = (0.0,) * 16  # true joint angle minus what we think it is, degrees (servo id order)
+
+
+def build(path: Path):
+    """Tony's body (motion/body_model.py when it is there, else the pinned model as it is) plus the sensors the judge
+    reads, minus what Tony does not have (gripper servos)."""
+    import mujoco as mj
+
+    try:
+        from tonypi.motion.body_model import load_spec
+    except ImportError:
+        spec = mj.MjSpec.from_file(str(path))
+    else:
+        spec = load_spec(path)
+    for name in ("l_gripper_servo", "r_gripper_servo"):  # ids 17/18: only on the Pro
+        if (g := spec.geom(name)) is not None:
+            g.mass = 1e-4
+    for s in list(spec.sensors):
+        spec.delete(s)
+    obj, sens = mj.mjtObj, mj.mjtSensor
+
+    def add(name, kind, objtype, objname, **kw):
+        spec.add_sensor(name=name, type=kind, objtype=objtype, objname=objname, **kw)
+
+    def touching(name, objtype, objname, reftype, refname):
+        add(name, sens.mjSENS_CONTACT, objtype, objname, reftype=reftype, refname=refname,
+            intprm=[1, 0, 1] + [0] * (len(spec.sensors[0].intprm) - 3))  # data = how many contacts match
+
+    add("up", sens.mjSENS_FRAMEZAXIS, obj.mjOBJ_XBODY, "torso")
+    add("com", sens.mjSENS_SUBTREECOM, obj.mjOBJ_BODY, "torso")
+    add("acc", sens.mjSENS_ACCELEROMETER, obj.mjOBJ_SITE, "imu")
+    add("gyro", sens.mjSENS_GYRO, obj.mjOBJ_SITE, "imu")
+    for s in SIDS:
+        add(f"force{s}", sens.mjSENS_ACTUATORFRC, obj.mjOBJ_ACTUATOR, JOINTS[s].sim)
+    for side in "lr":
+        site = f"{side}_ankle_roll_site"
+        add(f"{side}_pos", sens.mjSENS_FRAMEPOS, obj.mjOBJ_SITE, site)
+        add(f"{side}_x", sens.mjSENS_FRAMEXAXIS, obj.mjOBJ_SITE, site)
+        add(f"{side}_y", sens.mjSENS_FRAMEYAXIS, obj.mjOBJ_SITE, site)
+        touching(f"{side}_foot", obj.mjOBJ_GEOM, "floor", obj.mjOBJ_GEOM, f"{side}_ankle_roll_sole")
+    touching("floor_any", obj.mjOBJ_GEOM, "floor", obj.mjOBJ_XBODY, "torso")
+    touching("self", obj.mjOBJ_XBODY, "torso", obj.mjOBJ_XBODY, "torso")
+    return spec
+
+
+@dataclass
+class Program:
+    """One move as arrays: frame k ends at step `ends[k]` with the joints told to be at `goals[k]` (radians)."""
+
+    ends: np.ndarray
+    goals: np.ndarray
+    keys: list[int] = field(default_factory=list)  # frames that are keyframes (for the lag report)
+
+    @classmethod
+    def of(cls, frames_deg: list[dict], dt: float) -> Program:
+        """frames_deg: [{"ms", "pose": {servo id: degrees}, "key"}] as moves.compile_move makes them."""
+        t = np.cumsum([f["ms"] for f in frames_deg]) / 1000
+        ends = np.maximum(np.round(t / dt).astype(int), np.arange(1, len(t) + 1))
+        goals = np.radians([[f["pose"][s] for s in SIDS] for f in frames_deg])
+        return cls(ends, goals, [k for k, f in enumerate(frames_deg) if f.get("key") or k == len(frames_deg) - 1])
+
+
+class Physics:
+    def __init__(self, path: Path, threads: int | None = None) -> None:
+        import mujoco as mj
+        from mujoco import rollout
+
+        self.mj, self.path = mj, Path(path)
+        self.model = build(self.path).compile()
+        m = self.model
+        self.dt = float(m.opt.timestep)
+        name = lambda kind, n: mj.mj_name2id(m, kind, n)
+        joints = [name(mj.mjtObj.mjOBJ_JOINT, JOINTS[s].sim) for s in SIDS]
+        self.act = np.array([name(mj.mjtObj.mjOBJ_ACTUATOR, JOINTS[s].sim) for s in SIDS])
+        if min(joints) < 0 or min(self.act) < 0:
+            raise ValueError("model does not have Tony's 16 body joints/actuators")
+        self.qadr = np.array([m.jnt_qposadr[j] for j in joints])
+        self.dadr = np.array([m.jnt_dofadr[j] for j in joints])
+        self.torque_limit = m.actuator_forcerange[self.act, 1].copy()
+        self.torso = name(mj.mjtObj.mjOBJ_BODY, "torso")
+        self.floor = name(mj.mjtObj.mjOBJ_GEOM, "floor")
+        self.soles = [name(mj.mjtObj.mjOBJ_GEOM, f"{s}_ankle_roll_sole") for s in "lr"]
+        self.sole_half = m.site_size[name(mj.mjtObj.mjOBJ_SITE, "l_ankle_roll_site")].copy()
+        self.home = name(mj.mjtObj.mjOBJ_KEY, "home")
+        self._spec = int(mj.mjtState.mjSTATE_FULLPHYSICS)
+        self.nstate = mj.mj_stateSize(m, self._spec)
+        self.q0, self.v0 = 1, 1 + m.nq  # state = time, qpos, qvel, ...
+        self.sensor = {}
+        for i in range(m.nsensor):
+            a = m.sensor_adr[i]
+            self.sensor[m.sensor(i).name] = slice(a, a + m.sensor_dim[i])
+        a = self.sensor[f"force{SIDS[0]}"].start
+        self.sensor["force"] = slice(a, a + 16)
+        self.threads = threads or max(1, (os.cpu_count() or 2) - 1)
+        self._pool = rollout.Rollout(nthread=self.threads if self.threads > 1 else 0)
+        self._data = [mj.MjData(m) for _ in range(self.threads)]
+
+    # ---- worlds -----------------------------------------------------------------------------------------------------
+
+    def variant(self, v: Variant, base=None):
+        """A model with that world's floor, weight, servos and slope."""
+        m = copy.copy(self.model if base is None else base)
+        if v.friction != 1:
+            m.geom_friction[:, 0] *= v.friction
+            m.pair_friction[:, :2] *= v.friction
+        if v.stiffness != 1:
+            m.actuator_gainprm[self.act, 0] *= v.stiffness
+            m.actuator_biasprm[self.act, 1] *= v.stiffness
+            m.actuator_biasprm[self.act, 2] *= math.sqrt(v.stiffness)
+        if v.strength != 1:
+            m.actuator_forcerange[self.act] *= v.strength
+        if v.mass != 1:
+            m.body_mass[:] *= v.mass
+            m.body_inertia[:] *= v.mass
+            self.mj.mj_setConst(m, self.mj.MjData(m))
+        if any(v.slope):
+            g = float(np.linalg.norm(m.opt.gravity))
+            x, y = np.sin(np.radians(v.slope))
+            m.opt.gravity[:] = (g * x, g * y, -g * math.sqrt(1 - x * x - y * y))
+        return m
+
+    # ---- starting points --------------------------------------------------------------------------------------------
+
+    def place(self, d, joints_rad: np.ndarray, up=None, model=None) -> None:
+        """Joints at `joints_rad`, the torso upright (or with `up` = the world's up direction in the torso frame), and
+        the lowest part of the body just touching the floor."""
+        mj, m = self.mj, self.model if model is None else model
+        mj.mj_resetDataKeyframe(m, d, self.home)
+        d.qpos[self.qadr] = joints_rad
+        if up is not None:
+            q = np.zeros(4)
+            mj.mju_quatZ2Vec(q, np.asarray(up, float) / np.linalg.norm(up))  # turns z onto up, in the torso frame
+            mj.mju_negQuat(d.qpos[3:7], q)
+        mj.mj_kinematics(m, d)
+        d.qpos[2] -= self._lowest(m, d) - (0.0005 if up is None else 0.0)
+        d.ctrl[:] = 0
+        d.ctrl[self.act] = joints_rad
+        mj.mj_forward(m, d)
+
+    def _lowest(self, m, d) -> float:
+        """Height of the lowest point of the robot's colliding parts (their boxes and capsules)."""
+        low = math.inf
+        kinds = self.mj.mjtGeom
+        for g in range(m.ngeom):
+            if g == self.floor or not (m.geom_contype[g] or m.geom_conaffinity[g]):
+                continue
+            z, R, size, kind = d.geom_xpos[g, 2], d.geom_xmat[g].reshape(3, 3)[2], m.geom_size[g], m.geom_type[g]
+            if kind == kinds.mjGEOM_BOX:
+                low = min(low, z - np.abs(R * size).sum())
+            elif kind == kinds.mjGEOM_CAPSULE:
+                low = min(low, z - abs(R[2]) * size[1] - size[0])
+            else:
+                low = min(low, z - m.geom_rbound[g])
+        return low
+
+    def state_of(self, d, model=None) -> np.ndarray:
+        out = np.zeros(self.nstate)
+        self.mj.mj_getState(self.model if model is None else model, d, out, self._spec)
+        return out
+
+    def settle(self, joints_rad: np.ndarray, worlds: list[Variant], models: list, up=None, seconds: float = 0.4) -> np.ndarray:
+        """States [world, nstate] after standing (or lying) in this pose for a moment in each world."""
+        starts = []
+        for v, m in zip(worlds, models):
+            d = self.mj.MjData(m)
+            self.place(d, joints_rad + np.radians(v.offsets), up, m)
+            starts.append(self.state_of(d, m))
+        hold = Program(np.array([max(1, round(seconds / self.dt))]), np.asarray(joints_rad)[None])
+        return self.run(np.array(starts), [hold] * len(worlds), worlds, models, settle_s=0).state[:, -1]
+
+    # ---- running ----------------------------------------------------------------------------------------------------
+
+    def run(self, starts: np.ndarray, programs: list[Program], worlds: list[Variant], models: list,
+            settle_s: float = 1.0) -> Trace:
+        """Play programs[i] from starts[i] in worlds[i] (models[i] = its model), then hold the last pose. The blocks
+        end where any of the N moves starts a new frame, so moves with the same timing run fastest."""
+        n = len(programs)
+        rows = np.arange(n)
+        kmax = max(len(p.ends) for p in programs)
+        ends = np.array([np.r_[p.ends, np.full(kmax - len(p.ends), p.ends[-1])] for p in programs])
+        off = np.radians([w.offsets for w in worlds])
+        goals = np.array([np.r_[p.goals, np.repeat(p.goals[-1:], kmax - len(p.goals), 0)] for p in programs]) + off[:, None]
+        last = np.array([len(p.ends) for p in programs]) - 1
+        total = int(ends[:, -1].max() + round(settle_s / self.dt))
+        state = np.array(starts, dtype=float)
+        qcol = self.q0 + self.qadr
+        seg, seg_t0, begin = np.zeros(n, int), np.zeros(n, int), state[:, qcol].copy()
+        states, sensors, step = [], [], 0
+        ctrl_size = self.model.nu
+        while step < total:
+            end = ends[rows, seg]
+            left = np.where(end > step, end - step, total)
+            block = int(min(left.min(), total - step))
+            f = (step + 1 + np.arange(block)[None] - seg_t0[:, None]) / np.maximum(end - seg_t0, 1)[:, None]
+            goal = goals[rows, seg]
+            ctrl = np.zeros((n, block, ctrl_size))
+            ctrl[:, :, self.act] = begin[:, None] + (goal - begin)[:, None] * np.minimum(f, 1.0)[..., None]
+            s, z = self._pool.rollout(models, self._data, state, ctrl, nstep=block)
+            states.append(s)
+            sensors.append(z)
+            state = s[:, -1]
+            step += block
+            nxt = (end <= step) & (seg < last)
+            seg[nxt] += 1
+            seg_t0[nxt] = step
+            begin[nxt] = state[nxt][:, qcol]
+        return Trace(self, programs, worlds, np.array(starts, dtype=float), np.concatenate(states, 1),
+                     np.concatenate(sensors, 1), goals[rows, last])
+
+
+class Trace:
+    """What happened in every world, step by step, and the numbers the gate judges (arrays over the N runs)."""
+
+    def __init__(self, physics: Physics, programs, worlds, starts, state, sensors, final_goal) -> None:
+        self.p, self.programs, self.worlds, self.starts = physics, programs, worlds, starts
+        self.state, self.sensors, self.final_goal = state, sensors, final_goal
+        self.finite = np.isfinite(state).all((1, 2))
+
+    def __getitem__(self, name: str) -> np.ndarray:
+        return self.sensors[:, :, self.p.sensor[name]]
+
+    @property
+    def qpos(self) -> np.ndarray:
+        return self.state[:, :, self.p.q0:self.p.v0]
+
+    @property
+    def joints(self) -> np.ndarray:
+        """Radians [run, step, 16] as our own encoders would read them (the world's zero offsets taken out)."""
+        return self.state[:, :, self.p.q0 + self.p.qadr] - np.radians([w.offsets for w in self.worlds])[:, None]
+
+    @property
+    def tilt(self) -> np.ndarray:
+        return np.degrees(np.arccos(np.clip(self["up"][..., 2], -1, 1)))
+
+    def feet(self) -> np.ndarray:
+        """[run, step, 2] is the left / right sole on the floor."""
+        return np.concatenate([self["l_foot"], self["r_foot"]], -1) > 0
+
+    def yaw(self) -> np.ndarray:
+        """Degrees turned since the start, + = left [run, step]."""
+        w, x, y, z = np.moveaxis(self.qpos[..., 3:7], -1, 0)
+        a = np.unwrap(np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)), axis=1)
+        return np.degrees(a - a[:, :1])
+
+    def margin(self, every: int = 4) -> np.ndarray:
+        """Smallest distance (m) from the centre of mass to the edge of the support area, + = inside [run]."""
+        s = slice(None, None, every)
+        feet, com, pts, on = self.feet()[:, s], self["com"][:, s, :2], [], []
+        hx, hy, _ = self.p.sole_half
+        for k, side in enumerate("lr"):
+            c, x, y = self[f"{side}_pos"][:, s, :2], self[f"{side}_x"][:, s, :2], self[f"{side}_y"][:, s, :2]
+            for sx, sy in ((hx, hy), (hx, -hy), (-hx, hy), (-hx, -hy)):
+                pts.append(c + sx * x + sy * y)
+                on.append(feet[..., k])
+        reach = np.where(np.stack(on, 2)[..., None], np.stack(pts, 2) @ MARGIN_DIRS, -np.inf).max(2)
+        gap = (reach - com @ MARGIN_DIRS).min(-1)
+        return np.where(np.isfinite(gap), gap, np.inf).min(1)
+
+    def measures(self) -> dict[str, np.ndarray]:
+        """The gate's numbers for every run at once."""
+        p, dt = self.p, self.p.dt
+        tilt, feet = self.tilt, self.feet()
+        full = (np.abs(self["force"]) >= FORCE_FULL * p.torque_limit * np.array([w.strength for w in self.worlds])[:, None, None]).any(-1)
+        count = np.cumsum(full, 1)
+        run = count - np.maximum.accumulate(np.where(full, 0, count), 1)
+        other = self["floor_any"][..., 0] - self["l_foot"][..., 0] - self["r_foot"][..., 0]
+        moved = self["com"][:, -1, :2] - self["com"][:, 0, :2]
+        return {
+            "finite": self.finite, "max_tilt_deg": tilt.max(1), "end_tilt_deg": tilt[:, -1],
+            "ground": (other > 0).any(1), "self": (self["self"][..., 0] > 0).any(1),
+            "torque_saturation_s": run.max(1) * dt, "airborne_s": (~feet.any(-1)).sum(1) * dt,
+            "feet_on_ground_at_end": feet[:, -1].sum(-1),
+            "end_tracking_error_deg": np.degrees(np.abs(self.state[:, -1, p.q0 + p.qadr] - self.final_goal)).max(1),
+            "displacement_m": np.linalg.norm(moved, axis=1), "moved_m": moved, "yaw_deg": self.yaw()[:, -1],
+            "peak_joint_speed_dps": np.degrees(np.abs(self.state[:, :, p.v0 + p.dadr])).max((1, 2)),
+            "end_speed_m_s": np.linalg.norm(self.state[:, -1, p.v0:p.v0 + 3], axis=1),
+        }
