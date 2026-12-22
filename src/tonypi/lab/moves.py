@@ -142,6 +142,21 @@ def file_digest(path: Path, read=read_file) -> str:
     return hashlib.sha256(json.dumps(what).encode()).hexdigest()[:20]
 
 
+def standing() -> dict[int, float]:
+    """The pose every walk and every checked move begins in (motion/gait.py), by servo."""
+    from tonypi.motion import gait
+
+    return {resolve(joint).sid: deg for joint, deg in gait.stand().items()}
+
+
+def from_anywhere(move: dict) -> bool:
+    """It names every joint at once and does not go back to where it began, like `stand` and the get-ups: it begins
+    where the joints are. Every other move begins standing."""
+    first = move["keyframes"][0]["pose"]
+    return (len(first) * (2 if move.get("symmetric") else 1) >= len(JOINTS)
+            and not move.get("return_to_start") and not move.get("relative"))
+
+
 def mirror_move(move: dict, name: str) -> dict:
     m = validate(move)
     out = json.loads(json.dumps(m))
@@ -152,7 +167,8 @@ def mirror_move(move: dict, name: str) -> dict:
     return out
 
 
-def _ease(a: dict[int, float], b: dict[int, float], ms: int, kind: str) -> list[tuple[int, dict[int, float]]]:
+def eased(a: dict[int, float], b: dict[int, float], ms: int, kind: str = "smooth") -> list[tuple[int, dict[int, float]]]:
+    """The way from a to b as servo frames: (ms, targets)."""
     if kind == "linear" or ms < 2 * SMOOTH_STEP_MS:
         return [(ms, dict(b))]
     n = max(2, round(ms / SMOOTH_STEP_MS))
@@ -205,7 +221,7 @@ def compile_move(move: dict, cal: Calibration, start_deg: dict[int, float]) -> d
             if need > 0.9 * speed and abs(v - prev[s]) > 2:
                 errors.append(f"step {i}: {JOINTS[s].name} must move {abs(v - prev[s]):.0f} deg in {ms} ms "
                               f"({need:.0f} deg/s) but the servo manages ~{speed:.0f} deg/s; give it more time")
-        steps = _ease(prev, pose, ms, ease)
+        steps = eased(prev, pose, ms, ease)
         frames_deg.extend((t, p, j == len(steps) - 1) for j, (t, p) in enumerate(steps))
         prev = pose
     if len(frames_deg) > MAX_FRAMES:

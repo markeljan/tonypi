@@ -24,7 +24,7 @@ from tonypi.hal.proto import BusCmd
 from tonypi.motion.library import Motion
 from tonypi.motion.recovery import TRIES
 from tonypi.tonyd.motor import IDS, Motor
-from tonypi.tonyd.movebook import MoveBook, Steered
+from tonypi.tonyd.movebook import Later, MoveBook, Steered
 from tonypi.tonyd.senses import Senses
 from tonypi.tonyd.skills import SKILLS
 from tonypi.tonyd.studio import Studio, parse_frames
@@ -37,6 +37,7 @@ HOT_STOP_C = 83  # stop a running motion (servo self-protects at 85)
 EVERYDAY_HOT_C, EVERYDAY_MV = 70, 10_900  # everyday moves need every servo below and the battery at or above this
 LOW_BATTERY_MV = 10_500
 EVERYDAY_TILT = 40  # guard angle of everyday moves
+SAG_COUNTS = 40  # a joint under power may be this far from its target (10 degrees); further away something blocks it
 FALL_HOLD_S = 0.3  # the tilt guard trips after this long past its angle ...
 FALL_AHEAD_DEG = 6  # ... or at once (3 samples) when the lean is heading this far past it (senses.ahead)
 UPRIGHT_DEG, LYING_DEG = 20, 60
@@ -95,6 +96,7 @@ class Body:
         self.report = Report()
         self.notify: Callable[..., None] = lambda topic, **data: None  # tonyd puts these on the bus
         self.asleep = False
+        self.job = 0  # the number tonyd gave to what he is doing
         self._guard: Guard | None = None
         self._tripping = threading.Lock()  # a job ends only after its guard has let go of the servos
         self._everyday = False
@@ -134,9 +136,14 @@ class Body:
         return None if sid is None else (sid, JOINT_NAMES[sid], known[sid])
 
     def joints(self) -> dict:
-        """Bus servo positions, as raw servo counts and in motion space (raw minus the calibration trim)."""
-        raw, trim = self.senses.positions(), self._cal["trim"]
-        return {"raw": raw, "pos": {i: None if p is None else p - trim.get(i, 0) for i, p in raw.items()}}
+        """Bus servo positions, as raw servo counts and in motion space (raw minus the calibration trim). held = raw
+        too, but of a joint under power the target it holds: his weight bends it a few degrees away from that, and a
+        move that began where it is would let him sink a little every time."""
+        raw, trim, goals = self.senses.positions(), self._cal["trim"], self.motor.goals
+        told = {i: g + trim.get(i, 0) for i, g in goals.items()}
+        return {"raw": raw, "pos": {i: None if p is None else p - trim.get(i, 0) for i, p in raw.items()},
+                "held": {i: told[i] if p is not None and i in told and abs(told[i] - p) <= SAG_COUNTS else p
+                         for i, p in raw.items()}}
 
     # ---- the guards -------------------------------------------------------------------------------------------------
 
@@ -203,7 +210,8 @@ class Body:
         return not self.cancelled.wait(s)
 
     def _motions(self, names: list, say: Say, guard_tilt: float | None = None) -> bool:
-        motions = [self.studio.load_motion(n) if isinstance(n, str) else n for n in names]
+        motions = [self.studio.load_motion(n) if isinstance(n, str) else n.make() if isinstance(n, Later) else n
+                   for n in names]
         ids = IDS if any(isinstance(m, Steered) for m in motions) else tuple(sorted(
             {i for m in motions for f in m.frames for i in f.pos if i <= 16}))
         self.temps(ids)  # at most 5 s old
@@ -222,7 +230,11 @@ class Body:
         self._guard = Guard(ids, guard_tilt, self._everyday)
         try:
             for m in motions:
+                if isinstance(m, Motion) and not m.frames:
+                    continue
                 log.info("motion %s", m.name)
+                self.notify("moving", job=self.job, move=m.name, **({"gait": m.name, "count": m.count} if isinstance(m, Steered)
+                            else {"frames": [[f.ms, f.pos] for f in m.frames]}))
                 if not (self.motor.control(m.name, functools.partial(m.step, self.senses)) if isinstance(m, Steered)
                         else self.motor.play(m)):
                     break

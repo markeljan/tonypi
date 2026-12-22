@@ -19,8 +19,10 @@ from pathlib import Path
 
 import numpy as np
 
+from tonypi.motion.body_model import load_spec
+
 from .joints import JOINTS
-from .physics import SIDS, Physics, Program, Trace, Variant, build
+from .physics import SIDS, Physics, Program, Trace, Variant
 
 SAMPLE_HZ = 30
 OVERLAP_GROWTH_M = 0.004  # a start-pose overlap may press this much deeper before it counts as a collision
@@ -73,14 +75,14 @@ class World:
                                     "or set TONYPI_LAB_MODEL")
         self.physics = p = Physics(self.path, threads)
         self.mj, self.model = p.mj, p.model
-        mj, m = self.mj, self.model
+        mj, m = self.mj, load_spec(self.path).compile()
+        self.looks, self._seen = m, mj.MjData(m)  # the same body with everything that is only for the eye
         self.visual = [g for g in range(m.ngeom) if m.geom_group[g] == 2 and m.geom_type[g] == mj.mjtGeom.mjGEOM_MESH]
         # The head's PWM servos have no sensor: it is drawn where tonyd last told it to go.
         joints = [mj.mj_name2id(m, mj.mjtObj.mjOBJ_JOINT, n) for n in ("head_pan", "head_tilt")]
         self.head_qadr = [int(m.jnt_qposadr[j]) for j in joints] if min(joints) >= 0 else []
         self.head_range = [tuple(m.jnt_range[j]) for j in joints] if self.head_qadr else []
-        self._lock = threading.Lock()
-        self._models: dict[frozenset, object] = {frozenset(): m}
+        self._models: dict[frozenset, object] = {frozenset(): self.model}
 
     # ---- what would happen ------------------------------------------------------------------------------------------
 
@@ -101,17 +103,16 @@ class World:
         for q, up, w in zip(starts, ups, worlds):
             p.place(probe, q + np.radians(w.offsets), up)
             overlaps.append(self._overlaps(probe))
-        with self._lock:
-            made: dict = {}  # copying a model takes longer than a second of its life: runs in the same world share it
-            models = []
-            for w, o in zip(worlds, overlaps):
-                key = (dataclasses.replace(w, offsets=()), frozenset(o))
-                if key not in made:
-                    made[key] = p.variant(w, self._without(key[1]))
-                models.append(made[key])
-            up = None if all(u is None for u in ups) else [(0, 0, 1) if u is None else u for u in ups]
-            begin = p.settle(starts, worlds, models, up)
-            trace = p.run(begin, [Program.of(c["frames_deg"], p.dt) for c in compiled], worlds, models, settle_s)
+        made: dict = {}  # copying a model takes longer than a second of its life: runs in the same world share it
+        models = []
+        for w, o in zip(worlds, overlaps):
+            key = (dataclasses.replace(w, offsets=()), frozenset(o))
+            if key not in made:
+                made[key] = p.variant(w, self._without(key[1]))
+            models.append(made[key])
+        up = None if all(u is None for u in ups) else [(0, 0, 1) if u is None else u for u in ups]
+        begin = p.settle(starts, worlds, models, up)
+        trace = p.run(begin, [Program.of(c["frames_deg"], p.dt) for c in compiled], worlds, models, settle_s)
         trace.overlaps, trace.models = overlaps, models
         trace.pressed = [self._pressed(trace, i) for i in range(n)]
         return trace
@@ -160,8 +161,7 @@ class World:
         """How far the torso leans after holding each pose on the floor (calibration compares it with the IMU)."""
         n = len(poses_deg)
         worlds, models = [Variant()] * n, [self.model] * n
-        with self._lock:
-            end = self.physics.settle(np.array([radians(q) for q in poses_deg]), worlds, models, seconds=seconds)
+        end = self.physics.settle(np.array([radians(q) for q in poses_deg]), worlds, models, seconds=seconds)
         x, y = end[:, self.physics.q0 + 4], end[:, self.physics.q0 + 5]
         return [float(t) for t in np.degrees(np.arccos(np.clip(1 - 2 * (x * x + y * y), -1, 1)))]
 
@@ -183,7 +183,7 @@ class World:
     def _without(self, pairs: frozenset[str]):
         """The model without contacts between these pairs of parts; same ids and sizes."""
         if pairs not in self._models:
-            spec = build(self.path)
+            spec = self.physics.spec.copy()
             for pair in pairs:
                 a, b = pair.split(" x ")
                 spec.add_exclude(bodyname1=a, bodyname2=b)
@@ -240,7 +240,7 @@ class World:
 
     def _pictures(self, trace: Trace) -> list[str]:
         """Five moments as JPEG (base64), or none where OpenGL is missing."""
-        mj, m, out = self.mj, self.model, []
+        mj, m, out = self.mj, self.looks, []
         try:
             ensure_gl()
             renderer = mj.Renderer(m, height=240, width=320)
@@ -263,7 +263,7 @@ class World:
 
     def mesh_payload(self) -> dict:
         """Visual meshes once (vertices already in each geom's frame), base64 float32/int32 for the browser."""
-        mj, m, meshes = self.mj, self.model, {}
+        mj, m, meshes = self.mj, self.looks, {}
         for g in self.visual:
             mid = int(m.geom_dataid[g])
             va, vn, fa, fn = m.mesh_vertadr[mid], m.mesh_vertnum[mid], m.mesh_faceadr[mid], m.mesh_facenum[mid]
@@ -274,10 +274,13 @@ class World:
         return {"meshes": meshes, "geoms": geoms}
 
     def geom_poses(self, d) -> list[float]:
-        out, q = [], np.zeros(4)
+        """Where the visual meshes are when the body is as in `d` (for the dashboard's thread only)."""
+        out, q, seen = [], np.zeros(4), self._seen
+        seen.qpos[:] = d.qpos
+        self.mj.mj_kinematics(self.looks, seen)
         for g in self.visual:
-            self.mj.mju_mat2Quat(q, d.geom_xmat[g])
-            out.extend(round(float(x), 5) for x in (*d.geom_xpos[g], *q))
+            self.mj.mju_mat2Quat(q, seen.geom_xmat[g])
+            out.extend(round(float(x), 5) for x in (*seen.geom_xpos[g], *q))
         return out
 
     def turn_head(self, d, pan_deg: float, tilt_deg: float) -> None:

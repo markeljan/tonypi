@@ -22,7 +22,7 @@ from tonypi.motion.recovery import TRIES, recovery
 from . import gate
 from .calibration import Calibration
 from .joints import JOINTS
-from .moves import MoveError, compile_move, file_digest, read_file
+from .moves import MoveError, compile_move, file_digest, from_anywhere, read_file, standing
 from .physics import SIDS, Program
 from .sim import World
 from .worlds import sample
@@ -45,20 +45,20 @@ def parts(path: Path) -> list[dict]:
 
 
 def joined(moves: list[dict], cal: Calibration, start: dict[int, float]) -> dict:
-    """Several moves as one compiled move. tonyd compiles all of them from the pose before the first one."""
-    done = [compile_move(m, cal, start) for m in moves]
+    """Several moves as one compiled move, the way tonyd plays them (movebook.MoveBook)."""
+    done = [compile_move(m, cal, start if from_anywhere(m) else standing()) for m in moves]
     limits = dict(done[0]["move"]["limits"])
     for c in done[1:]:
         lim = c["move"]["limits"]
         limits = {**limits, "max_tilt_deg": max(limits["max_tilt_deg"], lim["max_tilt_deg"]),
                   **{k: limits[k] or lim[k] for k in ("allow_ground_contact", "locomotion")}}
     return {**done[0], "move": {**done[0]["move"], "limits": limits}, "errors": [e for c in done for e in c["errors"]],
-            "frames_deg": [f for c in done for f in c["frames_deg"]]}
+            "frames_deg": [f for c in done for f in c["frames_deg"]], "start_deg": start}
 
 
-def everyday(world: World, path: Path, cal: Calibration, stand: dict[int, float], n: int = WORLDS, seed: int = 0) -> dict:
+def everyday(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0) -> dict:
     """Share of worlds in which the move passes the gate, what stopped the others, and how far it carries him."""
-    rng, moves = np.random.default_rng(seed), parts(path)
+    rng, moves, stand = np.random.default_rng(seed), parts(path), standing()
     starts = [{s: stand[s] + float(e) for s, e in zip(SIDS, rng.normal(0, START_NOISE_DEG, 16))} for _ in range(n)]
     compiled = [joined(moves, cal, q) for q in starts]
     if all(c["errors"] for c in compiled):
@@ -70,30 +70,35 @@ def everyday(world: World, path: Path, cal: Calibration, stand: dict[int, float]
     return _result(path, rows, verdicts, travels=steps if compiled[0]["move"]["limits"]["locomotion"] else 0)
 
 
+def _radians(pose: dict[str, float], cal: Calibration) -> np.ndarray:
+    """What the servos make of it: whole counts, within their range."""
+    return np.radians([cal.to_deg(s, cal.to_pulse(s, pose[JOINTS[s].name])) for s in SIDS])
+
+
+def controller(walk, cal: Calibration):
+    """A walk of motion/gait.py for Physics.steer."""
+    begun = False
+
+    def step(senses, dt: float) -> np.ndarray | None:
+        nonlocal begun
+        if not begun:
+            walk.start(senses)
+            begun = True
+        return None if walk.done else _radians(walk.step(senses, dt), cal)
+
+    return step
+
+
 def steered(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0, count: int = STEPS) -> dict:
     """A gait: steered in every world by its own controller, from what the balance sensor says there."""
     from tonypi.motion import gait
 
     rng, p, name = np.random.default_rng(seed), world.physics, read_file(path)["gait"]
-    radians = lambda pose: np.radians([cal.to_deg(s, cal.to_pulse(s, pose[JOINTS[s].name])) for s in SIDS])  # noqa: E731
     walks, worlds = [gait.MOVES[name](count) for _ in range(n)], sample(n, seed)
     models = [p.variant(w) for w in worlds]
-    stand = radians(gait.stand())
-
-    def controller(walk):
-        begun = False
-
-        def step(senses, dt):
-            nonlocal begun
-            if not begun:
-                walk.start(senses)
-                begun = True
-            return None if walk.done else radians(walk.step(senses, dt))
-
-        return step
-
+    stand = _radians(gait.stand(), cal)
     starts = p.settle(stand + np.radians(rng.normal(0, START_NOISE_DEG, (n, 16))), worlds, models)
-    trace = p.steer(starts, [controller(w) for w in walks], worlds, models, gait.FRAME_S)
+    trace = p.steer(starts, [controller(w, cal) for w in walks], worlds, models, gait.FRAME_S)
     rows = world.judged(trace)
     c = {"errors": [], "move": {"limits": {"max_tilt_deg": GAIT_TILT_DEG, "allow_ground_contact": False, "locomotion": True}}}
     verdicts = [gate.verdict(gate.checks(c, r)) for r in rows]
@@ -111,12 +116,13 @@ def _result(path: Path, rows: list[dict], verdicts: list[dict], travels: int = 0
     return out
 
 
-def get_ups(world: World, paths: list[Path], cal: Calibration, stand: dict[int, float], n: int = WORLDS, seed: int = 0) -> dict[str, dict]:
+def get_ups(world: World, paths: list[Path], cal: Calibration, n: int = WORLDS, seed: int = 0) -> dict[str, dict]:
     """Knock him over n times and let the get-ups bring him back, chosen like on the robot. Per move: how often it was
     tried and worked, and the share of falls that ended on his feet with all of them together."""
     p, moves = world.physics, {q.stem: read_file(q)["move"] for q in paths}
     rng, worlds = np.random.default_rng(seed), sample(n, seed)
     models = [p.variant(w) for w in worlds]
+    stand = standing()
     pose = np.radians([stand[s] for s in SIDS]) + np.radians(rng.normal(0, 10, (n, 16)))
     states = p.falls(pose, worlds, models, rng)
     tried, worked, up_after = dict.fromkeys(moves, 0), dict.fromkeys(moves, 0), [0] * TRIES
@@ -154,25 +160,16 @@ def get_ups(world: World, paths: list[Path], cal: Calibration, stand: dict[int, 
             for q in paths for name in [q.stem]}
 
 
-def stand_pose(folder: Path) -> dict[int, float]:
-    """How he stands between moves: the end of the folder's stand move, else the model's straight pose."""
-    out, path = dict.fromkeys(SIDS, 0.0), folder / "stand.json"
-    if path.exists():
-        c = compile_move(read_file(path)["move"], Calibration(), out)
-        out = dict(c["frames_deg"][-1]["pose"])
-    return out
-
-
 def check(world: World, paths: list[Path], cal: Calibration | None = None, n: int = WORLDS, seed: int = 0,
           write: bool = False) -> dict[str, dict]:
     """Every file with its result; `write` stores it in the files that are good enough."""
     paths, cal = [Path(p) for p in paths], cal or Calibration()
     ups = [p for p in paths if "move" in read_file(p) and (read_file(p)["move"].get("limits") or {}).get("objective") == "recover"]
-    out = get_ups(world, ups, cal, stand_pose(ups[0].parent), n, seed) if ups else {}
+    out = get_ups(world, ups, cal, n, seed) if ups else {}
     for p in paths:
         if p not in ups:
             out[p.stem] = (steered(world, p, cal, n, seed) if "gait" in read_file(p) else
-                           everyday(world, p, cal, stand_pose(p.parent), n, seed))
+                           everyday(world, p, cal, n, seed))
     if write:
         for p in paths:
             if (got := out[p.stem])["ok"]:

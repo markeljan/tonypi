@@ -42,6 +42,10 @@ class RobotLink:
     def joints_raw(self) -> dict[int, int | None]:
         return {int(k): v for k, v in self.client.joints().get("raw", {}).items() if int(k) <= 16}
 
+    def joints_held(self) -> dict[int, int | None]:
+        """Where a move begins: the targets of joints under power, the places of limp ones."""
+        return {int(k): v for k, v in self.client.joints()["held"].items() if int(k) <= 16}
+
     def tonyd_calibration(self) -> dict:
         cal = self.client.call("calibration")["calibration"]
         return {"trim": {int(k): int(v) for k, v in cal.get("trim", {}).items()},

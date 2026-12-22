@@ -117,14 +117,14 @@ class Physical:
         import numpy as np
 
         from tonypi.lab.calibration import Calibration
-        from tonypi.lab.physics import LIMP_FRICTION, LYING, SIDS, Physics, Variant
+        from tonypi.lab.physics import LYING, SIDS, Physics, Variant
         from tonypi.lab.sim import model_path
 
-        self.np, self.sids, self.limp_friction, self.lying = np, SIDS, LIMP_FRICTION, LYING
+        self.np, self.sids, self.lying = np, SIDS, LYING
         self.cal = cal or Calibration()
         self.p = Physics(model_path(), threads=1)
-        self.model = m = self.p.variant(Variant())
-        self._normal = (m.actuator_gainprm[:, 0].copy(), m.actuator_biasprm[:, 1:3].copy(), m.dof_frictionloss.copy())
+        self.model = self._powered = self.p.variant(Variant())
+        self._off: list[int] = []
         self.d = self.p.mj.MjData(self.model)
         self.sign = np.array([self.cal.joint(s)["sign"] for s in SIDS], float)
         self.zero = np.array([self.cal.joint(s)["zero"] for s in SIDS], float)
@@ -150,18 +150,15 @@ class Physical:
         return dict(zip(self.sids, self.zero + self.sign * self.d.qpos[self.p.qadr] * self.per_rad))
 
     def advance(self, t: float) -> None:
-        mj, m, d, dt = self.p.mj, self.model, self.d, self.p.dt
-        gain, bias, friction = self._normal
+        mj, d, dt = self.p.mj, self.d, self.p.dt
         if t - self._t > 0.25:  # the process slept: do not try to catch up
             self._t = t - dt
         while self._t + dt <= t:
             self._t += dt
-            for k, s in enumerate(self.sids):
-                a, dof, on = self.p.act[k], self.p.dadr[k], self.servos.on[s]
-                m.actuator_gainprm[a, 0] = gain[a] if on else 0.0
-                m.actuator_biasprm[a, 1:3] = bias[a] if on else 0.0
-                m.dof_frictionloss[dof] = friction[dof] if on else self.limp_friction
-                d.ctrl[a] = (self.servos.setpoint(s, self._t) - self.zero[k]) / (self.sign[k] * self.per_rad[k])
+            if (off := [k for k, s in enumerate(self.sids) if not self.servos.on[s]]) != self._off:
+                self._off, self.model = off, self.p.limp(self._powered, off)
+            goals = self.np.array([self.servos.setpoint(s, self._t) for s in self.sids])
+            d.ctrl[self.p.act] = (goals - self.zero) / (self.sign * self.per_rad)
             d.xfrc_applied[self.p.torso, :3] = 0
             if self._push is not None:
                 until, force = self._push
@@ -172,7 +169,7 @@ class Physical:
                 else:
                     self._push = None
                     d.xfrc_applied[self.p.torso] = 0
-            mj.mj_step(m, d)
+            mj.mj_step(self.model, d)
             load = self.np.abs(d.actuator_force[self.p.act]) / self.p.torque_limit
             for k, s in enumerate(self.sids):  # warms with load squared, cools toward the room
                 self.temps[s] += dt * (0.05 * load[k] ** 2 - (self.temps[s] - 30) / 600)

@@ -14,6 +14,7 @@ import asyncio
 import itertools
 import json
 import secrets
+import socket
 import threading
 from pathlib import Path
 
@@ -25,6 +26,13 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from tonypi.core import bus
+
+from . import lab_sock
+from .dream import EFFECTS
+from .moves import validate
+from .service import LabError
 
 WEB = Path(__file__).parent / "web"
 CONSOLE_OPS = {"ping", "state", "skills", "catalog", "job", "joints", "tether", "motions", "calibration",
@@ -419,3 +427,75 @@ def lab_token(root: Path) -> str:
         p.write_text(secrets.token_urlsafe(18))
         p.chmod(0o600)
     return p.read_text().strip()
+
+
+# ---- for Tony's brains ------------------------------------------------------------------------------------------------
+
+def brain_app(lab) -> Starlette:
+    """The lab without a page: POST /<op> with a JSON object, for core.client.LabClient on `lab_sock()`. Whoever may
+    open that socket may move the body, as with tonyd's: the gate and the preflight decide, not an armed switch."""
+
+    def moves(b):
+        return {"moves": [{k: r[k] for k in ("name", "description", "tags", "trials", "author")} for r in lab.library.list()],
+                "joints": lab.joints(), "calibration_complete": lab.cal.summary()["complete"]}
+
+    def dream(b):
+        ask = {"about": b.get("about"), "seconds": b.get("seconds", 60), "idea": b.get("idea")}
+        if ask["about"] is not None and ask["about"] not in EFFECTS:
+            raise LabError(f"he can dream about: {', '.join(EFFECTS)}")
+        if ask["idea"] is not None:
+            validate(ask["idea"])
+        answer = bus.subscribe("dreaming")
+        try:
+            bus.publish("dream.ask", ask)
+            if answer.get(2.0) is None:
+                raise LabError("the dreamer is not running (tonypi-dream.service)")
+        finally:
+            answer.close()
+        return {"asked": True, "seconds": ask["seconds"], "about": ask["about"], "then": "new moves appear in moves and dreams"}
+
+    ops = {
+        "moves": moves, "dream": dream,
+        "try": lambda b: lab.try_move(b.get("move"), b.get("name"), execute=b.get("run") is True),
+        "run": lambda b: lab.try_move(name=b["name"], execute=True),
+        "save": lambda b: lab.save_move(b["move"], note=str(b.get("note", ""))),
+        "dreams": lambda b: lab.dreams(), "world": lambda b: lab.belief.summary(),
+    }
+
+    async def do(request: Request) -> JSONResponse:
+        op = ops.get(request.path_params["op"])
+        if op is None:
+            return JSONResponse({"error": f"the lab knows {', '.join(ops)}"}, status_code=404)
+        try:
+            return JSONResponse(json.loads(json.dumps(await asyncio.to_thread(op, await request.json()), default=str)))
+        except KeyError as e:
+            return JSONResponse({"error": f"{e} is missing"}, status_code=400)
+        except Exception as e:
+            return JSONResponse({"error": str(e) or type(e).__name__}, status_code=400)
+
+    return Starlette(routes=[Route("/{op}", do, methods=["POST"])])
+
+
+def open_door(lab):
+    """Serve the brains on a Unix socket, in a thread of its own. Returns the server (`should_exit` ends it)."""
+    import uvicorn
+
+    path = lab_sock()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    door = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    door.bind(str(path))
+    path.chmod(0o660)
+    door.listen(16)  # who calls while the rest starts waits a moment
+    brains = uvicorn.Server(uvicorn.Config(brain_app(lab), log_level="warning", lifespan="off"))
+    threading.Thread(target=brains.run, kwargs={"sockets": [door]}, name="lab-brains", daemon=True).start()
+    return brains
+
+
+def serve(lab, agent, host: str, port: int, token: str | None) -> None:
+    """The dashboard on the network and the brains' door, until the process is told to stop."""
+    import uvicorn
+
+    brains = open_door(lab)
+    uvicorn.run(create_app(lab, agent, token), host=host, port=port, log_level="warning")
+    brains.should_exit = True

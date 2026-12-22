@@ -51,13 +51,20 @@ class Belief:
         self.path, self.rng = path, np.random.default_rng(seed)
         self.rows, self.seen = prior(n, self.rng), 0
         self.weights = np.full(n, 1 / n)
-        if path is not None and path.exists():
-            try:
-                got = json.loads(path.read_text())
-                if got["fields"] == list(FIELDS):
-                    self.rows, self.weights, self.seen = np.array(got["rows"]), np.array(got["weights"]), got["seen"]
-            except (ValueError, KeyError, TypeError):
-                pass  # a damaged file: start from the guess again
+        self._read = None
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Take over what another process learned since."""
+        try:
+            now = self.path.stat().st_mtime_ns if self.path is not None else None
+            if now is None or now == self._read:
+                return
+            got, self._read = json.loads(self.path.read_text()), now
+            if got["fields"] == list(FIELDS):
+                self.rows, self.weights, self.seen = np.array(got["rows"]), np.array(got["weights"]), got["seen"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # nothing learned yet, or a damaged file: the guess stands
 
     def worlds(self, n: int, seed: int | None = None, open_minded: float = 0.3) -> list[Variant]:
         """n likely worlds (with a seed the same ones every time). A share comes from the first guess, so he never
@@ -96,6 +103,7 @@ class Belief:
             tmp.write_text(json.dumps({"fields": list(FIELDS), "seen": self.seen, "rows": self.rows.round(4).tolist(),
                                        "weights": self.weights.round(7).tolist()}))
             tmp.replace(self.path)
+            self._read = self.path.stat().st_mtime_ns
 
     def summary(self) -> dict:
         """What he believes: per property the mean and the spread, beside the first guess."""
