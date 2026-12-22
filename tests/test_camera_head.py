@@ -115,6 +115,22 @@ def test_head_obeys_stop_latch(tony):
     until(lambda: heads(tony))
 
 
+def test_whoever_waits_for_a_look_always_hears_how_it_ended(tony):
+    ends = []
+    for k in range(4):  # each overrules the one before, most of them before they began
+        tony.d.head.gesture("nod", done=lambda look, k=k: ends.append((k, look.ok, look.why)))
+    until(lambda: len(ends) == 3)
+    assert all(not ok and why for _, ok, why in ends) and {k for k, *_ in ends} == {0, 1, 2}
+    tony.c.stop()
+    until(lambda: len(ends) == 4)
+    assert ends[3][:2] == (3, False)
+    waiting = threading.Timer(0.3, tony.c.stop)
+    waiting.start()
+    t = time.monotonic()
+    job = tony.c.call("act", move="nod", wait=True)["job"]
+    assert job["state"] == "failed" and time.monotonic() - t < 1
+
+
 def test_the_neck_turns_only_when_it_is_switched_on(tony):
     with pytest.raises(TonydError, match="pan servo"):
         tony.c.head(5, 0)

@@ -5,7 +5,7 @@ guards: heat, battery for everyday moves, how far he leans and where the lean is
 and lets go of them within 20 ms; everyday jobs then get up once and go on, unless somebody said stop.
 
 Everyday jobs (`perform`) play verified library moves only. Raw jobs (`run`, `play_frames`) are for learning: their
-tilt guard is opt-in and nobody picks him up afterwards.
+tilt guard is opt-in, and a fall ends them.
 """
 
 from __future__ import annotations
@@ -96,7 +96,7 @@ class Body:
         self.abort_reason: str | None = None  # which guard ended the last motion
         self.report = Report()
         self.notify: Callable[..., None] = lambda topic, **data: None  # tonyd puts these on the bus
-        self.in_hands: Callable[[], bool] = lambda: False  # tonyd knows from touch.py
+        self.in_hands: Callable[[], bool] = lambda: False  # when the job was asked for; tonyd knows from touch.py
         self.asleep = False
         self.job = 0  # the number tonyd gave to what he is doing
         self._guard: Guard | None = None
@@ -168,8 +168,8 @@ class Body:
 
     def _check_imu(self) -> None:
         """While something plays, at least 10 times a second (player thread): a guard needs its sense of balance."""
-        g = self._guard
-        if g is not None and g.tilt is not None and not self.abort_reason and (self.senses.imu_age() or 0) > IMU_SILENT_S:
+        g, age = self._guard, self.senses.imu_age()
+        if g is not None and g.tilt is not None and not self.abort_reason and (age is None or age > IMU_SILENT_S):
             self._trip("no_imu")
 
     def _trip(self, reason: str) -> None:
@@ -206,7 +206,7 @@ class Body:
         self.motor.limp()
 
     def torque(self, ids, on: bool) -> None:
-        self.board.torque([i for i in ids if 1 <= int(i) <= 16], on=on)
+        self.motor.torque([int(i) for i in ids if 1 <= int(i) <= 16], on)
 
     def _sleep(self, s: float) -> bool:
         return not self.cancelled.wait(s)
@@ -251,6 +251,8 @@ class Body:
             say(f"I tilted past {guard_tilt:.0f} degrees, so I stopped.")
         elif self.abort_reason == "no_imu":
             say("I lost my sense of balance, so I stopped.")
+        elif self.abort_reason == "low_battery":
+            say("My battery ran too low, so I stopped and switched my motors off.")
         return False
 
     # ---- everyday: verified library moves ---------------------------------------------------------------------------
@@ -355,14 +357,17 @@ class Body:
             if (self.senses.tilt or 180) <= UPRIGHT_DEG:
                 self.notify("recovered", tries=attempt + 1, moves=names)
                 return True
+        say("I tried to get up, but I'm still lying down.")
         return False
 
     def _wait_still(self, seconds: float = 0.25, timeout: float = 4.0) -> bool:
         """Until he stopped rolling. False when cancelled."""
         end = time.monotonic() + timeout
-        while self.senses.still_for() < seconds and time.monotonic() < end:
+        while self.senses.still_for() < seconds:
             if not self._sleep(0.02):
                 return False
+            if time.monotonic() > end:  # nobody rolls this long by himself
+                raise ValueError("I can't get up while somebody is holding or moving me")
         return not self.cancelled.is_set()
 
     def _lying_state(self, attempt: int) -> SimpleNamespace:

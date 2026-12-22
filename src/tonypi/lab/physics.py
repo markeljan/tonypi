@@ -4,8 +4,9 @@ A move runs here about 10 times faster than stepping MuJoCo from Python, because
 where a servo frame starts or ends: everything between goes to `mujoco.rollout` as one block, and tilt, contacts,
 torque and tracking come back as arrays from sensors added to the model in memory (the pinned files stay untouched).
 
-A frame does what an LX bus servo does with a timed move: from where the joint is now, at constant speed, to the
-target in the given time.
+A frame does what tonyd and an LX bus servo do with it: from where the joint is now, at constant speed, to the target.
+In a stream of frames the servo gets a share of the time for that, and a joint whose target stays is not told again
+(motion/library.py says why).
 
 `World` (sim.py) uses this for the gate, `check.py` and the daydreamer for whole populations of moves. Each run has its
 own `Variant` of the world (worlds.py draws them), so what works here does not only work in one exact world.
@@ -24,9 +25,12 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from tonypi.motion.library import ARRIVE, STREAM_MS
+
 from .joints import JOINTS
 
 SIDS = sorted(JOINTS)
+SAME = math.radians(0.12)  # half a servo count
 MARGIN_DIRS = np.stack([np.cos(a := np.arange(64) * 2 * math.pi / 64), np.sin(a)])  # support margin, 64 directions
 TOUCH_N = 3.0  # body parts that press on each other less than this only touch (an arm hanging against the hip: 1..2 N)
 FORCE_FULL = 0.98  # a servo at this share of its torque limit counts as saturated
@@ -270,9 +274,10 @@ class Physics:
     # ---- running ----------------------------------------------------------------------------------------------------
 
     def run(self, starts: np.ndarray, programs: list[Program], worlds: list[Variant], models: list,
-            settle_s: float = 1.0) -> Trace:
-        """Play programs[i] from starts[i] in worlds[i] (models[i] = its model), then hold the last pose. The blocks
-        end where any of the N moves starts a new frame, so moves with the same timing run fastest."""
+            settle_s: float = 1.0, told: np.ndarray | None = None) -> Trace:
+        """Play programs[i] from starts[i] in worlds[i] (models[i] = its model), then hold the last pose. told [N, 16]:
+        the targets the servos hold on to when it begins. The blocks end where any of the N moves starts a new frame, so
+        moves with the same timing run fastest."""
         n = len(programs)
         rows = np.arange(n)
         kmax = max(len(p.ends) for p in programs)
@@ -283,7 +288,10 @@ class Physics:
         total = int(ends[:, -1].max() + round(settle_s / self.dt))
         state = np.array(starts, dtype=float)
         qcol = self.q0 + self.qadr
+        sets_out = lambda at, old, new: np.where(np.abs(new - old) < SAME, new, at)  # noqa: E731  who stays, holds on
         seg, seg_t0, begin = np.zeros(n, int), np.zeros(n, int), state[:, qcol].copy()
+        if told is not None:
+            begin = sets_out(begin, told + off, goals[:, 0])
         states = np.empty((n, total, state.shape[1]), np.float32)  # enough to judge by; `state` goes on exactly
         sensors, step = np.empty((n, total, self.model.nsensordata), np.float32), 0
         ctrl_size = self.model.nu
@@ -291,7 +299,9 @@ class Physics:
             end = ends[rows, seg]
             left = np.where(end > step, end - step, total)
             block = int(min(left.min(), total - step))
-            f = (step + 1 + np.arange(block)[None] - seg_t0[:, None]) / np.maximum(end - seg_t0, 1)[:, None]
+            lasts = np.maximum(end - seg_t0, 1)
+            lasts = np.where(lasts * self.dt * 1000 <= STREAM_MS, lasts * ARRIVE, lasts)
+            f = (step + 1 + np.arange(block)[None] - seg_t0[:, None]) / lasts[:, None]
             goal = goals[rows, seg]
             ctrl = np.zeros((n, block, ctrl_size))
             ctrl[:, :, self.act] = begin[:, None] + (goal - begin)[:, None] * np.minimum(f, 1.0)[..., None]
@@ -302,7 +312,7 @@ class Physics:
             nxt = (end <= step) & (seg < last)
             seg[nxt] += 1
             seg_t0[nxt] = step
-            begin[nxt] = state[nxt][:, qcol]
+            begin[nxt] = sets_out(state[nxt][:, qcol], goals[nxt, seg[nxt] - 1], goals[nxt, seg[nxt]])
         return Trace(self, programs, worlds, np.array(starts, dtype=float), states, sensors, goals[rows, last], state)
 
     def steer(self, starts: np.ndarray, steps: list, worlds: list[Variant], models: list, frame_s: float = 0.05,
@@ -310,7 +320,7 @@ class Physics:
         """Closed loop, as tonyd runs a gait: every frame steps[i](senses, dt) looks at the balance sensor of its own
         world and gives the joint angles (radians [16]) for the next one, or None when it is done."""
         n, end = len(steps), np.array([round(frame_s / self.dt)])
-        state, goal, busy, blocks = np.array(starts, dtype=float), None, [True] * n, []
+        state, told, busy, blocks = np.array(starts, dtype=float), None, [True] * n, []
         goals = [[] for _ in range(n)]
         while any(busy) and len(blocks) * frame_s < most_s:
             for i in np.flatnonzero(busy):
@@ -318,9 +328,10 @@ class Physics:
                 busy[i] = got is not None
                 if got is not None:
                     goals[i].append(got)
-            blocks.append(self.run(state, [Program(end, g[-1][None]) for g in goals], worlds, models, settle_s=0))
-            state = blocks[-1].end
-        blocks.append(self.run(state, [Program(end, g[-1][None]) for g in goals], worlds, models, settle_s))
+            frame = [Program(end, g[-1][None]) for g in goals]
+            blocks.append(self.run(state, frame, worlds, models, settle_s=0, told=told))
+            state, told = blocks[-1].end, np.array([g[-1] for g in goals])
+        blocks.append(self.run(state, frame, worlds, models, settle_s, told=told))
         programs = [Program(end[0] * np.arange(1, len(g) + 1), np.array(g)) for g in goals]
         return Trace(self, programs, worlds, np.array(starts, dtype=float), np.concatenate([b.state for b in blocks], 1),
                      np.concatenate([b.sensors for b in blocks], 1), blocks[-1].final_goal, blocks[-1].end)

@@ -260,6 +260,15 @@ def test_hands_are_felt(tony, monkeypatch):
         assert felt.get(2).topic == "felt.tilted"
 
 
+def test_a_joint_posed_by_hand_is_where_the_hand_left_it(tony):
+    tony.c.play(frames(540, ms=100), wait=True, hold_s=30)
+    until(lambda: tony.c.joints()["held"]["8"] == 540)
+    tony.c.call("torque", ids=[8], on=False)
+    tony.puppet.pos[8] = 520.0
+    until(lambda: tony.c.joints()["raw"]["8"] == 520)
+    assert tony.c.joints()["held"]["8"] == 520  # not the 540 it was told before
+
+
 def test_mode_follows_what_happens(tony, monkeypatch):
     monkeypatch.setattr(server, "RESTING_S", 0.5)
     until(lambda: BodyFeed().latest().mode == "resting", 5)
