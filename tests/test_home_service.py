@@ -1,0 +1,274 @@
+"""Homebridge's devices and the service around the desk camera, against stand-ins for both."""
+import json
+import sys
+import threading
+from http.server import ThreadingHTTPServer
+from types import ModuleType, SimpleNamespace
+
+import pytest
+
+pytest.importorskip("av")
+pytest.importorskip("pylibsrtp")
+pytest.importorskip("cv2")
+
+from home_fakes import HomeKitCamera, Page, camera_service, film, service  # noqa: E402
+
+from tonypi.home import desk, homebridge, moves, scan, settings  # noqa: E402
+from tonypi.home import service as home_service  # noqa: E402
+from tonypi.home.homebridge import Homebridge, HomebridgeError  # noqa: E402
+from tonypi.home.sync import Lag  # noqa: E402
+
+LAMP = service("Desk lamp", "Lightbulb", {"On": ("bool", 0), "Brightness": ("int", 40, {"minValue": 0,
+                                                                                       "maxValue": 100})})
+LOCK = service("Front door", "LockMechanism", {"LockTargetState": ("uint8", 1, {"validValues": [0, 1]})})
+
+
+@pytest.fixture
+def page():
+    return Page([json.loads(json.dumps(s)) for s in (LAMP, LOCK)])
+
+
+@pytest.fixture
+def hb(page):
+    return Homebridge(page.url, "tony", "right")
+
+
+def test_devices_are_read_and_switched_within_their_limits(hb, page):
+    lamp, lock = hb.devices()
+    assert (lamp.name, lamp.kinds, lamp.state) == ("Desk lamp", ["light"], {"On": 0, "Brightness": 40})
+    assert lock.guarded and not lamp.guarded
+    assert hb.set("lamp", "on", "on") == {"device": "Desk lamp", "control": "On", "set": True, "now": "true"}
+    assert page.asked[-2][2] == {"characteristicType": "On", "value": "true"}
+    assert hb.set("desk lamp", "brightness", "55")["set"] == 55
+    for args, says in ((("lamp", "brightness", 500), "0 to 100"), (("lamp", "on", "maybe"), "on or off"),
+                       (("lamp", "colour", 1), "no single control"), (("fridge", "on", 1), "no device called")):
+        with pytest.raises(HomebridgeError, match=says):
+            hb.set(*args)
+
+
+def test_a_lock_is_the_owners_to_open(hb):
+    with pytest.raises(HomebridgeError, match="only the owner") as e:
+        hb.set("front door", "lock target state", 0)
+    assert e.value.code == "refused"
+    assert hb.set("front door", "lock target state", 0, allow=["Front door"])["set"] == 0
+
+
+def test_a_refused_login_is_not_repeated(page):
+    hb = Homebridge(page.url, "tony", "wrong")
+    for _ in range(3):
+        with pytest.raises(HomebridgeError) as e:
+            hb.devices()
+        assert e.value.code == "setup"
+    assert page.logins == 1  # more would lock the account
+    page.token = "expired"
+    good = Homebridge(page.url, "tony", "right")
+    good.devices()
+    page.token = "expired again"
+    assert len(good.devices()) == 2 and page.logins == 3  # signed out meanwhile: signs in once more
+
+
+def test_no_homebridge_says_what_to_do(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "CONFIG", tmp_path / "home.json")
+    with pytest.raises(HomebridgeError, match="not set up") as e:
+        Homebridge.from_settings()
+    assert e.value.code == "setup"
+    with pytest.raises(HomebridgeError) as e:
+        Homebridge("http://127.0.0.1:9", "a", "b").devices()
+    assert e.value.code == "unreachable"
+
+
+SCHEMA = {"pluginAlias": "Blink", "pluginType": "platform", "schema": {"properties": {
+    "name": {"type": "string", "default": "Blink"}, "username": {"type": "string", "required": True},
+    "password": {"type": "string", "format": "password", "required": True}, "pin": {"type": "string"},
+    "enable-audio": {"type": "boolean", "default": False}}}}
+
+
+def test_a_plugin_is_set_up_without_its_secrets(hb, page):
+    page.answers |= {"GET /plugins/config-schema/blink": SCHEMA, "GET /config-editor/plugin/blink": [],
+                     "POST /config-editor/plugin/blink": []}
+    options = hb.options("blink")
+    assert set(options["settings"]) == {"name", "enable-audio"}
+    assert options["owner_types"] == ["username", "password", "pin"] and options["required"] == ["username", "password"]
+    done = hb.configure("blink", {"enable-audio": True})
+    assert done["owner_still_types"] == ["username", "password"] and done["page"]
+    sent = page.asked[-1][2][0]
+    assert sent["enable-audio"] is True and sent["name"] == "Blink" and sent["_bridge"]["port"] == 5555
+    page.answers["GET /config-editor/plugin/blink"] = [{"name": "Blink", "password": "x", "username": "y"}]
+    assert hb.configure("blink", {"enable-audio": False})["owner_still_types"] == []
+    assert page.asked[-1][2] == [{"name": "Blink", "password": "x", "username": "y", "enable-audio": False}]
+    for key in ("password", "pin", "apiKey", "access_token"):
+        with pytest.raises(HomebridgeError, match="the owner types these"):
+            hb.configure("blink", {key: "secret"})
+
+
+def test_only_verified_plugins_are_installed(hb, page):
+    page.answers["GET /plugins/lookup/evil"] = {"name": "evil", "verifiedPlugin": False}
+    with pytest.raises(HomebridgeError, match="not verified"):
+        hb.install("evil")
+
+
+def test_harmless_settings_are_not_secrets():
+    assert not any(homebridge.is_secret(k, {}) for k in ("name", "platform", "camera-status-polling-seconds", "mode"))
+
+
+# ---- the service ----------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def home(monkeypatch, tmp_path):
+    """tonypi-home with a desk camera in which Tony waves after 1 s and after 6 s, answering on its own port."""
+    camera = HomeKitCamera(film(60, ((1.0, 2.5), (6.0, 7.5))))
+    page = Page([camera_service("Desk", camera.port), json.loads(json.dumps(LAMP)), json.loads(json.dumps(LOCK))])
+    monkeypatch.setattr(settings, "CONFIG", tmp_path / "home.json")
+    monkeypatch.setattr(settings, "DATA", tmp_path / "data")
+    settings.CONFIG.write_text(json.dumps({"homebridge": {"url": page.url, "username": "tony", "password": "right"}}))
+    monkeypatch.setattr(home_service, "_about", lambda move: "raises one arm")
+    home = home_service.Home()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), type("H", (home_service.Handler,), {"home": home}))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(desk, "EYE_URL", f"http://127.0.0.1:{server.server_port}")
+    home.camera, home.events = camera, []
+    monkeypatch.setattr(home, "publish", lambda topic, data: home.events.append((topic, data)))
+    home.scorer.publish = home.publish
+    yield home
+    home.close()
+    server.shutdown()
+
+
+def test_the_service_shows_the_desk(home):
+    a = desk.get("picture")
+    assert a.data[:2] == b"\xff\xd8" and 3 < float(a.headers["x-age-s"]) < 5 and a.headers["x-lag"] == "assumed"
+    clip = desk.get("clip", last=1.0)
+    assert b"ftyp" in clip.data[:12] and float(clip.headers["x-to"]) - float(clip.headers["x-from"]) >= 0.9
+    assert desk.get("sheet", last=1.0, n=4).data[:2] == b"\xff\xd8"
+    status = desk.get("status").json()
+    assert status["homebridge"]["cameras"][0]["name"] == "Desk" and status["eyes"]["desk"]["state"] == "live"
+    assert home.desk.cfg.daily_minutes == home_service.PLUGGED_IN_MINUTES
+    assert home.eye("Desk") is home.desk  # by its own name it is the same live view, not a second viewer
+    with pytest.raises(desk.HomeError, match="which camera") as e:
+        desk.get("picture", camera="garage")
+    assert e.value.code == "not_found"
+    for bad in ({"last": "soon"}, {"colour": "red"}):
+        with pytest.raises(desk.HomeError) as e:
+            desk.get("clip", **bad)
+        assert e.value.code == "bad_request"
+    with pytest.raises(desk.HomeError) as e:
+        desk.get("close")  # only get_ and post_ methods can be asked for
+    assert e.value.code == "not_found"
+
+
+def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
+    monkeypatch.setattr(moves, "UNSURE_S", 3.0)
+    asked = []
+    home.scorer.ask = lambda prompt, sheet: asked.append((prompt, sheet)) or {
+        "visible": True, "did_it": "yes", "score": 90, "fell": False, "seen": "he waves", "fix": ""}
+    move = {"job": 7, "move": "wave", "count": 2, "result": "done", "max_tilt_deg": 4.0, "yaw_deg": -1.0}
+    assert not home.scorer.add({**move, "t_start": 1.0, "t_end": 2.0})  # nobody watches
+    with desk.watching("a test"):
+        began = home.desk.session.offset
+        assert not home.scorer.add({**move, "move": "look_left", "t_start": 1.0, "t_end": 2.0})
+        home._on_event(SimpleNamespace(topic="moved", src="tonyd", data={
+            **move, "t_start": began + 1.0, "t_end": began + 2.5}))  # this stand-in has no delay
+        found = desk.verdict(7, 15, since=began)
+    assert found["score"] == 90 and found["lag"]["source"] == "measured" and found["lag"]["seconds"] < 0.4
+    prompt, sheet = asked[0]
+    assert "wave, 2 times (raises one arm)" in prompt and "at most 4 degrees" in prompt and "-1 degrees" in prompt
+    assert sheet[:2] == b"\xff\xd8" and desk.get("sheet", job=7).data == sheet
+    assert desk.get("clip", job=7).data[4:8] == b"ftyp"
+    assert [d["job"] for t, d in home.events if t == "eval.desk"] == [7]
+    assert {"auto", "a test"} & {w["why"] for w in home.desk.status()["watching"]} == set()  # released again
+    assert any(w["who"] == "auto" for w in home.desk.status()["watching"])  # and Tony's moving keeps it open
+
+
+def test_a_move_that_is_not_in_the_picture_is_kept_but_not_judged(home, monkeypatch):
+    monkeypatch.setattr(moves, "UNSURE_S", 2.0)
+    home.desk.lag.lag = Lag(0.3)
+    home.scorer.ask = lambda prompt, sheet: pytest.fail("there is nothing to judge")
+    with desk.watching("a test"):
+        began = home.desk.session.offset
+        home.scorer.add({"job": 8, "move": "nod", "t_start": began + 3.0, "t_end": began + 4.0})
+        found = desk.verdict(8, 15, since=began)
+    assert found["score"] is None and found["did_it"] == "unclear" and "out of view" in found["no_verdict"]
+    assert desk.get("sheet", job=8).data[:2] == b"\xff\xd8"
+
+
+def test_the_score_comes_from_the_minds_models(monkeypatch):
+    monkeypatch.setitem(sys.modules, "tonypi.mind.models", None)
+    with pytest.raises(moves.NoVerdict, match="no vision model"):
+        moves.ask_model("prompt", b"jpeg")
+    models = ModuleType("tonypi.mind.models")
+    models.NoModel = type("NoModel", (RuntimeError,), {})
+    models.ask = lambda prompt, images, schema, job: {"asked": (prompt, images, schema is moves.VERDICT, job)}
+    monkeypatch.setitem(sys.modules, "tonypi.mind", ModuleType("tonypi.mind"))
+    monkeypatch.setitem(sys.modules, "tonypi.mind.models", models)
+    assert moves.ask_model("prompt", b"jpeg") == {"asked": ("prompt", [b"jpeg"], True, "judge")}
+    models.ask = lambda *a, **kw: (_ for _ in ()).throw(models.NoModel("every route is down"))
+    with pytest.raises(moves.NoVerdict, match="every route is down"):
+        moves.ask_model("prompt", b"jpeg")
+    assert set(moves.VERDICT["required"]) == set(moves.VERDICT["properties"])  # OpenAI's strict schemas want all
+
+
+def test_the_agents_tools(home):
+    import asyncio
+
+    from mcp.server.mcpserver import MCPServer
+
+    from tonypi.home import tools
+
+    server = MCPServer("test")
+    assert tools.register(server) == tools.NAMES == tuple(t.name for t in asyncio.run(server.list_tools()))
+
+    def call(tool, /, **args):
+        out = asyncio.run(server.call_tool(tool, args))
+        return out.content if hasattr(out, "content") else out[0] if isinstance(out, tuple) else out
+
+    text, picture = call("see_myself")
+    assert "estimated" in text.text and picture.type == "image"
+    assert [c.type for c in call("home_camera", show="video", seconds=1)] == ["text", "image"]
+    assert "Desk lamp" in call("home_devices", name="lamp")[0].text
+    assert '"now": "true"' in call("home_set", device="lamp", control="on", value="on")[0].text
+    for name, args, says in (("home_set", {"device": "front door", "control": "lock", "value": "0"}, "only the owner"),
+                             ("home_setup", {"do": "install"}, "needs what"),
+                             ("home_setup", {"do": "restart"}, "is live now"),
+                             ("see_myself", {"job": 99}, "not seen")):
+        with pytest.raises(Exception, match=says):
+            call(name, **args)
+
+
+def test_a_dead_service_says_so(monkeypatch):
+    monkeypatch.setattr(desk, "EYE_URL", "http://127.0.0.1:9")
+    with pytest.raises(desk.HomeError, match="tonypi-home does not answer") as e:
+        desk.get("status")
+    assert e.value.code == "down"
+
+
+def test_the_scan_joins_what_one_device_says(monkeypatch):
+    cast = scan._described("_googlecast._tcp.local.", "abc._googlecast._tcp.local.", "10.0.0.7",
+                           {"fn": "Kitchen", "md": "Nest Mini"})
+    hap = scan._described("_hap._tcp.local.", "Bulb 1._hap._tcp.local.", "10.0.0.20", {"md": "LB1", "sf": "1"})
+    upnp = scan.Found("10.0.0.7", "", "Google", "", ["ssdp MediaRenderer"])
+    monkeypatch.setattr(scan, "_mdns", lambda s: [hap, cast])
+    monkeypatch.setattr(scan, "_ssdp", lambda s: [upnp])
+    monkeypatch.setattr(scan, "_own_addresses", lambda: {"10.0.0.1"})
+    kitchen, bulb = scan.scan(1)
+    assert (kitchen.name, kitchen.maker, kitchen.model) == ("Kitchen", "Google", "Nest Mini")
+    assert kitchen.speaks == ["googlecast", "ssdp MediaRenderer"] and bulb.speaks == ["hap (HomeKit, not paired yet)"]
+
+
+def test_a_device_page_is_read_only_from_the_device_itself(monkeypatch):
+    from http.server import BaseHTTPRequestHandler
+
+    class Device(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"<root><device><deviceType>urn:x:device:MediaRenderer:1</deviceType><friendlyName> TV "
+                             b"</friendlyName><manufacturer>LG</manufacturer></device></root>")
+
+        def log_message(self, *a):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Device)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    f = scan._read_page("127.0.0.1", f"http://127.0.0.1:{server.server_port}/d.xml")
+    assert (f.name, f.maker, f.speaks) == ("TV", "LG", ["ssdp MediaRenderer"])
+    server.shutdown()
