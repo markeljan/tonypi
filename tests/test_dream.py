@@ -1,7 +1,9 @@
 """What the simulator does by itself: dream up moves, run ahead of real ones and learn from them, answer the brains."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 pytest.importorskip("mujoco")
@@ -14,6 +16,7 @@ from tonypi.lab.moves import read_file, standing
 from tonypi.lab.robot import RobotLink
 from tonypi.lab.service import Lab
 from tonypi.lab.sim import World, model_path
+from tonypi.motion.library import REPO_DATA_DIR
 
 if not Path(model_path()).exists():
     pytest.skip("no MuJoCo model of Tony here (tools/fetch_model.py)", allow_module_level=True)
@@ -66,6 +69,35 @@ def test_the_twin_warns_of_a_fall_and_is_surprised_when_there_is_none(lab, tony)
     ev = heard.get(10)
     assert ev.topic == "compared" and ev.data["surprise"] > 3 and not ev.data["real"]["fell"]
     twin.close()
+
+
+def test_he_learns_how_stiffly_his_servos_hold(world):
+    """The same moves in a hidden world; all he gets to know is what the body feed says."""
+    from tonypi.core.feed import BODY_DTYPE
+    from tonypi.lab.calibration import Calibration
+    from tonypi.lab.moves import compile_move
+    from tonypi.lab.physics import SIDS, Program, Variant
+    from tonypi.lab.twin import Twin
+    from tonypi.lab.worlds import Belief
+
+    p, cal, stand, rows, hidden = world.physics, Calibration(), standing(), [], Variant(stiffness=2.8)
+    model, q = p.variant(hidden), np.radians([stand[s] for s in SIDS])
+    start, belief = p.settle(q, [hidden], [model], seconds=0.5), Belief(seed=3)
+    twin = Twin(SimpleNamespace(
+        world=world, cal=cal, belief=belief, robot=SimpleNamespace(tonyd_calibration=dict), body=lambda: {"held": stand, "up": None},
+        feed=SimpleNamespace(window=lambda s: rows[0], latest=lambda max_age: None)))
+    before = belief.summary()["stiffness"]
+    for job, name in enumerate(["bow", "crouch"] * 3):
+        c = compile_move(read_file(REPO_DATA_DIR / "moves" / f"{name}.json")["move"], cal, stand)
+        felt = p.run(start, [Program.of(c["frames_deg"], p.dt)], [hidden], [model], settle_s=0.0)
+        rows[:] = [np.zeros(felt.state.shape[1], BODY_DTYPE)]
+        rows[0]["mono"], rows[0]["up"], rows[0]["tilt"] = np.arange(len(rows[0])) * p.dt, felt.up[0], felt.tilt[0]
+        rows[0]["joints"] = [[round(cal.to_pulse(s, a)) for s, a in zip(SIDS, now)] for now in np.degrees(felt.joints[0])]
+        twin.ahead({"job": job, "move": name, "frames": [[f["ms"], f["pos"]] for f in c["raw_frames"]]}, 0.0)
+        twin.after({"job": job, "move": name, "result": "done", "max_tilt_deg": float(felt.tilt.max()), "turn_deg": 0.0})
+    twin.close()
+    now = belief.summary()["stiffness"]
+    assert before["believes"] < 2 and abs(now["believes"] - 2.8) < 0.5 and now["give_or_take"] < before["give_or_take"]
 
 
 def _answers(client: LabClient) -> bool:

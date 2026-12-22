@@ -99,8 +99,9 @@ before `tools/bench.py`** or anything else that opens the board.
   built-in skills of `tonyd/skills.py` without fall recovery.
 - Reflexes, whatever a brain does (docs/CORE.md, `tonyd/AGENTS.md`): `stop` freezes the servos at once and its latch survives
   a restart; a fall is seen coming, the servos let go, he gets up and finishes the interrupted part; after a fall outside a job
-  he gets up by himself (`TONYPI_SELF_RIGHT=0` turns this off); temperature, battery and IMU guards; **torque off 1.5 s after
-  the last job** in whatever pose it ended (end in the stand or `rest`); 20 s watchdog with `warn` events.
+  he gets up by himself, but not after any `stop` or in somebody's hands (`TONYPI_SELF_RIGHT=0` turns this off); temperature,
+  battery and IMU guards; **torque off 1.5 s after the last job** in whatever pose it ended (end in the stand or `rest`); 20 s
+  watchdog with `warn` events.
 - Every everyday move begins and ends in `motion/gait.stand()`: knees bent, he keeps standing with the motors off.
 - Head: tilt −40..25 (+ = up), pan ±35 (+ = left) and **off until its broken servo is replaced** (`TONYPI_PAN=1`). Looks go in
   small steps that the camera checks. The camera (30 fps, `TONYPI_CAMERA_FPS`) goes to shared memory; `snapshot` writes
@@ -176,8 +177,8 @@ ghost, chat by text/image/voice, moves, dreams, pose sliders, learning, calibrat
 - **For every brain:** the lab answers on `/run/tonypi/lab.sock` (`core.client.LabClient`; `BodyClient.act` finds self-made
   moves there by name). Everyday MCP: `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream` (body ones hidden in
   no-body sessions). These need no "arm" switch: the gate and the preflight decide.
-- **Twin** (`twin.py`): simulates every real move while it runs, says how it will end (`foreseen`), compares (`compared`) and
-  learns the floor, the weight and the servos from the difference (`belief.json`).
+- **Twin** (`twin.py`): simulates every real move while it runs, says how it will end (`foreseen`), compares joints and balance
+  moment by moment (`compared`) and learns how stiffly the servos hold, the floor and his lean from it (`belief.json`).
 - **Dreamer** (`dream.py`, `tonypi-dream.service`, idle CPU only): varies moves in many worlds, saves what holds up in 90 %
   of 64 of them. It never moves the body.
 The lab never clears a stop latch and holds the robot lock while a move runs.

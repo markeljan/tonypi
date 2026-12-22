@@ -65,15 +65,15 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 |---|---|---|
 | `felt.lifted`, `felt.tilted`, `felt.turned`, `felt.limb_moved`, `felt.set_down` | tonyd | `text` (a sentence), `deg`, `parts` |
 | `moving` | tonyd | A part of a move begins: `job`, `move`, its `frames` ([ms, servo positions]) or `gait` and `count`, `to_floor` (he is going to lie down, that is no fall) |
-| `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error`, `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `lying`, `recoveries`, `label` |
+| `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `lying`, `recoveries`, `label` |
 | `falling` | tonyd | He gave a move up because he falls: `tilt`, `ahead` (where the tilt is heading), `move` |
 | `fell`, `recovered` | tonyd | `tilt`, `up`; `tries`, `moves` |
 | `stopped` | tonyd | `latched` |
 | `looked` | tonyd | A look has arrived: `ok`, `pan`, `tilt`, `seen` (the camera agrees), `why`, `turn_body_deg` |
 | `mode` | tonyd | `mode` (active, awake, resting), `idle_s` |
-| `warn` | tonyd | `text` (a sentence he can say: battery, heat, camera, neck, falls), sometimes `kind` |
+| `warn` | tonyd | `text` (a sentence he can say: battery, heat, camera, neck, falls), sometimes `kind` and `why` |
 | `foreseen` | the twin | He will probably fall in a moment: `job`, `move`, `p_fall`, `in_s`, `turn_deg`, `tilt_deg` |
-| `compared` | the twin | `job`, `move`, `expected` and `real` (`turn_deg`, `tilt_deg`, fall), `surprise` (above 3: this went differently) |
+| `compared` | the twin | `job`, `move`, `expected` and `real` (`turn_deg`, `tilt_deg`, fall), `surprise` (above 3: none of his worlds explains it) |
 | `dreaming` | the dreamer | `state` (thinking, or why not), `about`, `tried`, `knows` |
 | `dreamed`, `skill_saved` | the dreamer | A new move: `name`, `says`, `effect`, `value`, `unit`, `holds_up`; `name`, `description`, `source` |
 | `dream.ask`, `dream.scene` | lab, dreamer | A wish for the dreamer; something of a dream to look at |
@@ -88,18 +88,25 @@ No brain is needed for these and none can switch them off:
 - **Falling**: a move is given up when the tilt is heading past its guard (`senses.ahead`), and the servos let go before
   he hits the floor. On 141 simulated falls it caught all, on 471 upright runs it was never wrong.
 - **Getting up**: from the floor with the get-up that fits how he lies (`motion/recovery.py`), up to four tries, then the
-  interrupted part of the move once more. After a fall outside a job he gets up by himself, twice in ten minutes at
-  most and never while the stop latch is on (`TONYPI_SELF_RIGHT=0` turns this off).
+  interrupted part of the move once more.
+- **Getting up by himself**, after a fall while he had nothing to do: at most twice in ten minutes, and only after a real
+  fall (fast, with a hit, then still within 3 s). Not when he slowly sagged down, not in somebody's hands, and not after
+  any `stop`, latched or not, or after joints were switched off by hand, until somebody asks him for a move. If he cannot,
+  he says why (`warn`). `TONYPI_SELF_RIGHT=0` turns it off.
 - **Limits**: hot servos, an empty battery, a silent IMU, changed servo settings, the charger's cable.
 - **Torque off** 1.5 s after the last job. Every move of the library begins and ends in the stand, which stays up limp.
 
 ## Imagination (the lab)
 
 - **Physics** (`lab/physics.py`): MuJoCo rollouts on all cores, many worlds at once, about 400 times real time in bulk.
-- **Worlds** (`lab/worlds.py`): nobody knows Tony's exact weight, friction or servo strength, so a move has to hold up in
-  many likely worlds. `Belief` weighs 256 of them by how well they predicted his real moves.
+- **Worlds** (`lab/worlds.py`): nobody knows Tony's exact weight, friction or servo stiffness, so a move has to hold up in
+  many likely worlds. `Belief` weighs 64 of them by how well they predicted his real moves.
 - **Twin** (`lab/twin.py`): at every `moving` it plays the same frames ahead of him in the 32 likeliest worlds. It knows
   0.25 to 0.5 s after a move starts how it will probably end. It only tells (`foreseen`, `compared`); it stops nothing.
+  Afterwards it compares every joint and his balance with each of those worlds, moment by moment (walks: only the turn and
+  whether he fell). That is how he learns his own body: in hidden simulated worlds he knew after 16 moves how stiffly the
+  servos hold to within 6 %, and roughly how slippery the floor is and how far he leans. Weight and the servos' greatest
+  torque do not show in such moves and stay a guess.
 - **Dreamer** (`lab/dream.py`, `tonypi-dream.service`): varies the moves he knows, keeps the best one for every step of 21
   effects (crouch 1 cm, 2 cm ..., turn, reach, lift a foot), and builds the next ones on those. What passes the gate in
   90 % of 64 likely worlds becomes a move of the library (`crouch_5cm`, `lean_forward_30deg`). It waits while he moves,

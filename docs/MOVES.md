@@ -67,7 +67,7 @@ down to 1.0), damping, weights (±8 %), balance point (±8 mm), joint zeros (±2
   heading measures itself with the gyro and corrects up to three times.
 
 `tonypi-lab check` lets every random world steer its own walk, three counts each. Of 64 worlds he stays up and clean in
-63 (`turn_left`: 61).
+61 to 63 (`turn_left` 58, `turn_right` 59). Its worlds have servos from 10 to 40 N·m/rad, mostly around 20.
 
 A second set of 48 worlds has servos from 10 to 40 N·m/rad, a third of them are weak and stand on slopes up to 3 degrees,
 and he is pushed twice with 0.15 m/s:
