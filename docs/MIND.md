@@ -1,0 +1,183 @@
+# The mind: who Teddy is, how he talks, thinks and remembers
+
+The robot is a TonyPi and its programs are called Tony. Who lives in it is Teddy. This page says how the two fit
+together, which model does what, how the memory works, and what all of it was measured against.
+
+```
+microphone ─> companion engine ─ wakes ─> THE QUICK HALF: a live voice (ElevenLabs, voice/eleven.py)
+camera ────>  (docs/COMPANION.md)          hears, talks and acts by itself, ten tools
+body ──────>   stops the body itself         │ think                         ▲ the answer, spoken
+                                             ▼                               │
+                                           THE DEEP HALF: Codex or Claude (voice/live.py, docs/BRAIN.md)
+                                           web, phone, house, code, new moves, long work, his own goals
+everything heard, said, seen, felt, done
+      │
+      ▼
+THE MEMORY (mind/memory.py) ─ minutes later ─> observer ─> notes ─ at night ─> sleep: merge, habits, diary
+      └──────────────── what he knows is in front of every prompt; recall() finds the rest ────────────┘
+```
+
+| Piece | Where |
+|---|---|
+| Who he is | `soul.md`, at the root of the repository |
+| What he does with it in each role | `src/tonypi/mind/roles/*.md`, `src/tonypi/voice/prompts/*.md` |
+| Which model does which job | `src/tonypi/mind/models.py` |
+| His memory and what keeps it | `src/tonypi/mind/memory.py`, `observer.py`, `loop.py` |
+| His voice | `src/tonypi/voice/` (`talk.py`, `eleven.py`, `gemini_live.py`, `codex.py`) |
+
+## The soul
+
+`soul.md` comes first in every prompt and is read again for each conversation, so an edit counts from the next one on.
+The character is there and nowhere else; a role only adds what that role does. Rules that keep it good:
+
+- Keep it short. It is sent with every request.
+- The examples show a manner. Add one only for a situation the others do not cover: models repeat lines they are shown.
+- GPT-Live gets only the name and the manner (`prompts/live_voice.md`). With the whole soul in front of it, it answers
+  with the examples instead of handing requests on.
+
+Not every model can play him. In written conversations `gemini-helium` kept the character and `claude-haiku-5-5` did not
+(it announces, explains and asks questions back). Talk to a new model for a while before giving it the voice.
+
+## The two halves
+
+**The quick half** is one live conversation with a model that hears the room and speaks in his voice. It moves the
+body by itself (`act`, `stop`, `look`), sees (`see`), feels (`feel`), remembers (`recall`, `remember`, `forget`) and
+lets the lab try out moves (`daydream`). It answers in about a second and never waits for the deep half.
+
+**The deep half** gets what needs looking up, working out or time, through `think`. The quick half goes on talking;
+the answer is spoken when it comes. It is a Codex thread with a shell, the web, the robot's and the phone's tools,
+background workers and his own goals (docs/BRAIN.md). If ChatGPT is out of reach, Claude answers from what it knows,
+without those tools.
+
+**Stop never depends on either.** The companion engine reads along and stops the body on the first words, with a latch.
+
+## Which model does which job
+
+Subscriptions first: Claude through `claude -p` and ChatGPT through `codex exec`, on the owner's plans. API keys are
+for what has no plan to use (ElevenLabs, Google) and for the day a plan is out of reach. A route that fails rests for
+one, two, four minutes and so on, and the next one answers. `tony models` shows what works now and what is missing.
+`TONYPI_MODEL_<JOB>` replaces a list, for example `TONYPI_MODEL_DEEP=claude:claude-opus-5-6:medium`.
+
+| Job | First choice | Then | Why |
+|---|---|---|---|
+| `voice` | ElevenLabs agent with `gemini-helium` (minimal) | `gpt-live-1.2` on the ChatGPT plan, `gemini-live-1` | the only one that speaks in the Teddy voice made for him; the quickest model that keeps the character and picks the right tool |
+| `deep` | `gpt-6.2-sol` low (Codex) | `claude-opus-5-6` medium | persistent thread with tools, web and workers; flagship without being the dearest |
+| `hard` | `gpt-6.3-astra` medium | `claude-fable-5-2` high | only when the deep half says so itself |
+| `ask` | `claude-opus-5-6` low | `gpt-6.2-sol`, `gemini-4-neon` | one question, one answer |
+| `judge` | `claude-opus-5-6` medium | `gpt-6.2-sol`, `gemini-4-neon` | did the move look right? Nobody waits, being right matters |
+| `look` | `gemini-helium` low | `gpt-6-luna`, `claude-haiku-5-5` | what do I see? Many times an hour |
+| `point` | `gemini-robotics-er-2-preview` | `gemini-helium` | where exactly is it? Made for robots: points and boxes |
+| `note` | `claude-haiku-5-5` medium | `gpt-6-luna`, `gemini-helium` | what of this conversation is worth keeping |
+| `sleep` | `claude-opus-5-6` high | `gpt-6.2-sol`, `gemini-4-neon` | tidy the whole memory, once a night |
+
+Any part of Tony can use this:
+
+```python
+from tonypi.mind.models import ask
+ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge")   # -> {"fell": False, ...}
+```
+
+## The voice
+
+- **Agent.** At the first start with an `ELEVENLABS_API_KEY` the robot makes or updates an agent called "Teddy
+  (TonyPi)" in the owner's ElevenLabs workspace, with its tools, from the definitions in the code. After that it only
+  checks. The voice is the one called Teddy in that workspace (`ELEVENLABS_VOICE_ID` picks another).
+- **What is sent.** The prompt (soul, role, moves, what he knows, the body, the time) goes with each conversation. The
+  agent keeps no sound and deletes transcripts after a day.
+- **Hearing.** Transcription is `scribe_v3_live`, with the names Teddy and Tony as hints; turn taking is set to eager,
+  and the model starts thinking before it is sure that a sentence is over.
+- **Asleep and awake.** The conversation is open only while there is something to hear. Someone talking wakes it (what
+  was said meanwhile is held and played to it, so nothing is lost), and it closes after three minutes of quiet
+  (`TONYPI_TALK_IDLE_S`; GPT-Live one minute, `TONYPI_VOICE_IDLE_S`).
+- **Not for him.** The engine judges every utterance while it is being said and tells the voice when it doubts that he
+  was meant. He can also choose silence himself.
+- **Exact words** (a reminder, a warning, `tony say`) are spoken as they are in the same voice; the conversation is told
+  that he has said them.
+
+## The memory
+
+### What it is
+
+One SQLite file, `~/.local/share/tonypi/brain/memory.sqlite`. No server, and no model in the way when he remembers.
+
+- **Events**: the log of all that was heard, said, seen, felt and done. Written as it happens, never rewritten.
+- **Notes**: what he knows. One dated line each, with who it is about, what it rests on (his human's own words, seen,
+  felt, overheard, himself), how much it matters (1 to 5), until when it was true and what it replaced. "I moved to
+  Bilbao" ends the old address and keeps it for "where did I live before?".
+
+**Writing.** 45 seconds after the last word a small model (`note`) reads the new events next to what he knows and
+proposes notes. The code decides what may become one: his human's words count most, then what he saw and felt. What
+was overheard or what he said himself can neither overrule those nor become a fact about his human, so a television or
+a wrong guess cannot rewrite who his human is. A note without evidence is thrown away.
+
+**Sleeping.** Once a night `sleep` merges notes, finds habits, lets trifles fade, writes one line in the diary and may
+think of something to try. Notes fade by weight (a day, five days, a month, half a year); weight 5 (names, health,
+safety) never.
+
+**Remembering.** The notes that matter now and the last things said are in front of every prompt. `recall` finds the
+rest: full-text search over notes and events, "last Tuesday" turned into a time window, irregular forms ("fell" for
+"fall"), and a misheard name matched to the nearest one he knows.
+
+**Forgetting.** "Forget what I said about Wilhelmina" really deletes: the notes, the events behind them, the search
+index and the old log files. Nothing is asked of a model.
+
+**Reminders** are notes with a time and the sentence to say.
+
+What Tony wrote down before (MEMORY.md, journal, conversation logs, the learning ledger) is read in once, at the first
+start. Those files stay where they are.
+
+### Why this design
+
+What was compared, with published results on LongMemEval (500 questions about months of conversations):
+
+| Approach | Published result | For a robot |
+|---|---|---|
+| Observational memory: a background model writes dated observations, a second one condenses them ([Mastra](https://mastra.ai/research/observational-memory)) | 94.9% with gpt-5-mini, 84.2% with gpt-4o; plain RAG 80.1%, the whole history in the prompt 60.2% | **Chosen idea.** Nothing to wait for while talking, one stable text in the prompt |
+| Memory services: Mem0, Zep, Supermemory, Hindsight, Letta | 85 to 95% by their makers; [in one shared test](https://aiagentmemory.org/articles/agent-memory-leaderboard/) 56.0 (Mem0) to 79.8% (Zep) | A server and a model call for each write, some for each read; his human's life at one more company |
+| [An independent study](https://arxiv.org/html/2611.20144v1) (November 2026) | Mem0 71.0, Letta 54.6, HippoRAG 71.2, history in the prompt 51.0%. "No memory system leads every performance benchmark"; "requests to delete or edit memories usually fail" | So: keep the record itself, delete in code and not by asking a model |
+| Embeddings and a vector store | needs a model on the robot or a cloud call for each search | Left out: the owner wants no local models, and a cloud call costs the half second that a voice does not have |
+
+So: observations and a nightly reflection from the first, facts with a period of validity from Zep's, the full record
+kept beside them, and search without a model.
+
+### Measured
+
+Search alone, on 470 questions of [LongMemEval](https://github.com/xiaowu0162/LongMemEval) S: how often all the
+conversations needed for the answer were found.
+
+| | among the first 5 | among the first 10 | time |
+|---|---|---|---|
+| Tony's old search | 61.1% | 72.8% | 2 ms |
+| this memory | 84.0% | 89.6% | 21 ms (eight at once on a Mac) |
+
+By kind of question, first 10, old to new: knowledge that changed 90 to 99, several conversations 58 to 80, what he
+said himself 84 to 100, preferences 77 to 93, dates 58 to 83. The search was tuned on the same questions, so expect a
+little less elsewhere. With 200,000 events and 2,000 notes a search takes 7 to 10 ms and the text for the prompt 7 ms.
+
+Not finished: the test with answers. On the first 6 questions the new memory led to 6 right answers; the old search
+had 24 of 45. Run the rest with `tools/memory_eval.py`.
+
+## The `tony` command
+
+`tony memory` what he has in mind, `tony recall QUESTION`, `tony remember TEXT`, `tony forget WORDS`, `tony history
+--today`, `tony diary`, `tony sleep`, `tony goal ...`, `tony inbox`, `tony autonomy ...`, `tony models`. `tony --help`
+has the rest.
+
+## Setting it up
+
+| What | Where |
+|---|---|
+| ElevenLabs API key (Agents, Voices and Text to Speech allowed) | `ELEVENLABS_API_KEY` in `/home/pi/tonypi/.env` |
+| Claude plan | `claude setup-token` on any computer, the token as `CLAUDE_CODE_OAUTH_TOKEN` in the same file |
+| ChatGPT plan | as before (docs/BRAIN.md) |
+| Google API key, for `look`, `point` and the third voice | `GEMINI_API_KEY` |
+
+Without the ElevenLabs key he talks with ChatGPT's voice as before. Nothing of this runs a model on the robot.
+
+## Checks
+
+- `uv run pytest -q tests/test_mind_*.py tests/test_voice*.py tests/test_companion.py`: no network, no robot. A pretend
+  ElevenLabs, a pretend Codex and a simulated body stand in.
+- `uv run python tools/voice_check.py`: talks to the real voice without a robot and prints the seconds to hear, act and
+  speak. Run it after changing the prompt, the model or the tools.
+- `uv run python tools/memory_eval.py`: LongMemEval, search only or with answers.
