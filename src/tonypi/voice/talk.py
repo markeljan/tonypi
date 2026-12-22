@@ -1,0 +1,226 @@
+"""A voice with a head of its own: one live model that hears the room, answers in his voice and moves his body.
+
+`Talk` is everything such a conversation needs whatever the provider is: who he is and what he knows (the prompt), what
+he can do (the tools and their answers) and what is said going into the memory. eleven.py and gemini_live.py add the wire.
+
+The model answers at once and by itself. What needs more thought it hands to the deep brain (`think`, live.py) and goes on
+talking; the answer is spoken when it comes. Two things never depend on it: "stop" (the companion engine reads along and
+stops the body itself) and the words he has to say exactly (`say`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from collections.abc import Coroutine
+
+from tonypi.core.client import BodyClient, BodyError
+from tonypi.mind import models, soul
+from tonypi.mind import tools as memory_tools
+from tonypi.mind.memory import working_memory
+from tonypi.mind.tools import Tool
+from tonypi.voice.audio import NEVER
+
+log = logging.getLogger("tonypi.voice.talk")
+
+MEMORY_CHARS = 8000  # of memory in the prompt; `recall` finds the rest
+LOOK_S = 15  # a look may take this long
+
+_S = {"type": "string"}
+# His own tools. The moves are named in the prompt, not here: they change, and some providers keep a tool as it was
+# registered. tonyd refuses what he cannot do and says why.
+TOOLS: dict[str, Tool] = {t.name: t for t in (
+    Tool("act", "Do something with your body, now. It starts at once and takes over from what you were doing. It answers "
+         "when the move has started, not when it is over.",
+         {"move": {**_S, "description": "The name of one of your moves, exactly as listed in your instructions."},
+          "count": {"type": "integer", "description": "How many steps or repeats, 1 to 5, for walking and turning."}},
+         ("move",), None),
+    Tool("stop", "Stand still at once, and do not move again until your human asks you to.", {}, (), None),
+    Tool("look", "Turn your head.", {"to": {**_S, "enum": ["ahead", "up", "down", "left", "right"],
+                                            "description": "Which way."}}, ("to",), None),
+    Tool("see", "Look through one of your eyes. Always do this before you say what you see.",
+         {"question": {**_S, "description": "What you want to know about the picture."},
+          "eye": {**_S, "enum": ["head", "desk"], "description": "head: what is in front of you (the usual one). desk: "
+                                                                 "yourself and the room, seen from the desk camera."}},
+         ("question",), None),
+    Tool("feel", "How your body is right now: posture, battery, heat, and what just happened to it.", {}, (), None),
+    *memory_tools.TOOLS.values(),
+    Tool("think", "Give something to your slower, deeper mind and go on talking: anything you are not sure of, facts, "
+         "news, weather, the web, plans, your own code, your phone, the house, learning a new move, long work. You will "
+         "hear yourself say the answer when it is ready.",
+         {"task": {**_S, "description": "The whole task in plain words, with what your human said and wants to have at "
+                                        "the end."}}, ("task",), None),
+)}
+SEE = "This is what your {eye} camera shows, {age:.0f} s ago. {question} Answer in one or two plain sentences. Say only what " \
+      "can really be seen, and say so when it cannot be told."
+
+
+def moves_text(body: BodyClient) -> str:
+    try:
+        rows = body.moves()
+    except (BodyError, OSError):
+        return "# Your moves\n\nYour body does not answer right now, so you cannot move."
+    can = [m["name"] + (f" ({d})" if (d := m.get("description") or "") and d != m["name"].replace("_", " ") else "")
+           for m in rows if m.get("ok")]
+    cannot = [m["name"] for m in rows if not m.get("ok")]
+    return ("# Your moves\n\nFor `act`: " + (", ".join(can) or "none") + "." +
+            (f"\nNot possible right now: {', '.join(cannot)}." if cannot else ""))
+
+
+class Talk:
+    """One conversation. Subclasses give it a wire: _open, _close, _send_audio, _tell, _answer, say."""
+
+    REPLAY = {"lead": 0, "speed": 3.0}  # how the held microphone goes in (audio.release_hold)
+    BATCH = 2  # 20 ms chunks sent together
+
+    def __init__(self, brain, route: models.Route) -> None:
+        self.brain, self.hub, self.audio, self.route = brain, brain.hub, brain.audio, route
+        self.body = BodyClient()
+        self.over = asyncio.Event()  # it ended, whoever ended it
+        self.calls = 0  # tool calls being answered
+        self.jobs: set[int] = set()  # moves this conversation started
+        self.asked_t = NEVER  # when it last got words to answer
+        self.saying = ""  # his answer, on its way through the loudspeaker
+        self._tasks: set[asyncio.Task] = set()
+
+    # ---- the wire ------------------------------------------------------------------------------------------------
+
+    async def _open(self, prompt: str) -> None:
+        raise NotImplementedError
+
+    async def _close(self) -> None:
+        raise NotImplementedError
+
+    async def _send_audio(self, pcm: bytes) -> None:
+        raise NotImplementedError
+
+    async def _tell(self, text: str, answer: bool) -> None:
+        raise NotImplementedError
+
+    async def _answer(self, call_id: str, name: str, result: dict) -> None:
+        raise NotImplementedError
+
+    async def say(self, text: str) -> None:
+        """Exactly these words, aloud."""
+        raise NotImplementedError
+
+    # ---- its life ------------------------------------------------------------------------------------------------
+
+    async def start(self, why: str = "") -> None:
+        """Returns when it hears the microphone; raises when it cannot be had."""
+        await self._open(await asyncio.to_thread(self.prompt, why))
+        self.go(self._listen_to_mic())
+
+    async def close(self) -> None:
+        self.over.set()
+        self._was_said()
+        for t in list(self._tasks):
+            t.cancel()
+        try:
+            await self._close()
+        except Exception as e:
+            log.info("closing the voice: %s", e)
+        self.body.close()
+
+    def go(self, work: Coroutine) -> None:
+        """Do something next to the conversation, and end with it."""
+        t = asyncio.create_task(work)
+        self._tasks.add(t)
+        t.add_done_callback(self._done)
+
+    def _done(self, t: asyncio.Task) -> None:
+        self._tasks.discard(t)
+        if not t.cancelled() and (e := t.exception()) is not None and not self.over.is_set():
+            log.warning("the voice broke off: %s: %s", type(e).__name__, e)
+            self.over.set()
+
+    async def _listen_to_mic(self) -> None:
+        while not self.over.is_set():
+            await self._send_audio(b"".join([await self.audio.next_chunk() for _ in range(self.BATCH)]))
+
+    def prompt(self, why: str = "") -> str:
+        """What hardly changes comes first: providers keep the beginning of a prompt in a cache."""
+        now = f"It is {time.strftime('%A %d %B %Y, %H:%M')}. {self.body.context()}"
+        return soul.prompt("voice", moves_text(self.body), working_memory(MEMORY_CHARS, ids=True),
+                           f"# Now\n\n{now}" + (f" You are listening because: {why}." if why else ""))
+
+    async def tell(self, text: str, answer: bool = True) -> None:
+        """Words that did not come through the microphone. answer: he may react to them; else he just knows."""
+        if answer:
+            self.asked_t = time.monotonic()
+        await self._tell(text, answer)
+
+    # ---- what is said --------------------------------------------------------------------------------------------
+
+    def hearing(self, text: str) -> None:
+        """The words so far, while someone is still talking."""
+        if text := text.strip():
+            self.brain.on_words(text, final=False)
+
+    def heard(self, text: str) -> None:
+        self._was_said()  # whoever answers has heard him
+        if text := text.strip():
+            self.brain.on_words(text, final=True)
+
+    def says(self, text: str) -> None:
+        """His answer. It counts as said when it has been heard."""
+        self._was_said()
+        if text := text.strip():
+            self.saying = text
+            self.go(self._until_heard(text))
+
+    def cut_off(self, text: str | None = None) -> None:
+        """Somebody talked over him: stop, and only `text` of the answer was heard (None: nobody knows how much)."""
+        self.audio.speaker.cut()
+        if text is not None:
+            self.saying = text.strip()
+            self._was_said()
+
+    async def _until_heard(self, text: str) -> None:
+        await asyncio.sleep(0.3)  # the sound may come a moment after the words
+        while self.audio.talking:
+            await asyncio.sleep(0.05)
+        if self.saying is text:
+            self._was_said()
+
+    def _was_said(self) -> None:
+        text, self.saying = self.saying, ""
+        if text:
+            self.brain.on_said(text)
+
+    # ---- what he does --------------------------------------------------------------------------------------------
+
+    async def call(self, call_id: str, name: str, args: dict | None) -> None:
+        """Answer one tool call. Whatever goes wrong comes back as words."""
+        t0, args = time.monotonic(), dict(args or {})
+        self.calls += 1
+        try:
+            result = (await self.brain.think(str(args.get("task") or "")) if name == "think"
+                      else await asyncio.to_thread(self._do, name, args))
+        except Exception as e:
+            log.exception("tool %s", name)
+            result = {"ok": False, "why": f"{type(e).__name__}: {e}"}
+        finally:
+            self.calls -= 1
+        log.info("%s(%s): %s in %.2f s", name, json.dumps(args)[:200], str(result)[:200], time.monotonic() - t0)
+        await self._answer(call_id, name, result)
+
+    def _do(self, name: str, args: dict) -> dict:
+        if name in memory_tools.TOOLS:
+            return {"ok": True, "result": memory_tools.call(name, args)}
+        if name == "act":
+            self.hub.wait_unlatched()
+        question = str(args.pop("question", "")) if name == "see" else ""
+        got = self.body.call_tool(name, {k: v for k, v in args.items() if v not in (None, "")})
+        if name == "act" and got["ok"]:
+            self.jobs.add(got.get("job"))
+        if name == "see" and got["ok"]:
+            return {"ok": True, **self.look_at(got.pop("jpeg"), question, got["eye"], got["age_s"])}
+        return got
+
+    def look_at(self, jpeg: bytes, question: str, eye: str, age_s: float) -> dict:
+        """Another model looks for him: this one has no eyes."""
+        return {"you_see": models.ask(SEE.format(eye=eye, age=age_s, question=question or "What is there?"), [jpeg],
+                                      job="look", timeout=LOOK_S)}

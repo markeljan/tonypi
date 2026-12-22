@@ -37,7 +37,8 @@ def test_brain_speed_settings_apply_on_start_and_resume(monkeypatch, resume):
     assert params["model"] == live.MODEL == "gpt-6.2-sol"
     assert params["serviceTier"] == live.SERVICE_TIER
     assert params["config"]["model_reasoning_effort"] == "low"
-    assert params["developerInstructions"].endswith("## Memory snapshot\nMEM")
+    told = params["developerInstructions"]
+    assert told.startswith("# Soul") and told.endswith("# What you know now\n\nMEM")
 
 
 @pytest.mark.parametrize("state", [

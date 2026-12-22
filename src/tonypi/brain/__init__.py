@@ -11,7 +11,6 @@ from pathlib import Path
 
 BRAIN_DIR = Path(os.environ.get("TONYPI_BRAIN_DIR", Path.home() / ".local/share/tonypi/brain"))
 LEARN_DIR = BRAIN_DIR / "learning"
-LIVE_DIR = Path(os.environ.get("TONYPI_LIVE_DIR", Path.home() / ".local/share/tonypi/live"))
 JOBS_LOG = Path(os.environ.get("TONYPI_JOBS_LOG", Path.home() / ".local/share/tonypi/jobs.jsonl"))
 
 
@@ -20,12 +19,16 @@ def root() -> Path:
     return Path(os.environ.get("TONYPI_BRAIN_DIR") or BRAIN_DIR)
 
 
+def live_dir() -> Path:
+    """What the voice service keeps between two starts (thread ids, the ElevenLabs agent). Tests set TONYPI_LIVE_DIR."""
+    return Path(os.environ.get("TONYPI_LIVE_DIR") or Path.home() / ".local/share/tonypi/live")
+
+
 def preempt_file() -> Path:
     """Holds the wall-clock time the voice service last ended an autonomy session that could use the body (owner spoke,
     pause, time cap, stop). The learning runner (tonypi.learn.runner.Lab) stops a batch that started before it, and
-    skips its closing get_up / settle, so a session's trials don't outlive the session. Read lazily (tests set
-    TONYPI_LIVE_DIR)."""
-    return Path(os.environ.get("TONYPI_LIVE_DIR", str(Path.home() / ".local/share/tonypi/live"))) / "autonomy-preempt"
+    skips its closing get_up / settle, so a session's trials don't outlive the session."""
+    return live_dir() / "autonomy-preempt"
 
 
 def mark_preempt(t: float | None = None) -> None:

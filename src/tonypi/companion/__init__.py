@@ -6,7 +6,6 @@ from tonypi.companion.attention import STOP_WORDS, Social, Verdict, judge
 from tonypi.companion.engine import CompanionEngine
 from tonypi.companion.hearing import Hearing
 from tonypi.companion.sight import MotionDetector, Percept
-from tonypi.companion.touch import HandlingDetector
 
-__all__ = ["CompanionEngine", "HandlingDetector", "Hearing", "MotionDetector", "Percept", "STOP_WORDS", "Social",
+__all__ = ["CompanionEngine", "Hearing", "MotionDetector", "Percept", "STOP_WORDS", "Social",
            "Verdict", "judge"]

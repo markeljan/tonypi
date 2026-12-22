@@ -1,10 +1,11 @@
 """The companion engine: Tony's senses run all the time and this decides what deserves attention.
 
-Inputs (all passive, 24/7): every 20 ms mic chunk, the voice session's transcripts, tonyd state samples (IMU,
-joints) and camera motion / cloud looks. Outputs go through `Effects` (the voice service implements it):
+Inputs (all passive, 24/7): every 20 ms mic chunk, the voice session's transcripts, what tonyd feels (touch) and
+camera motion / cloud looks. Outputs go through `Effects` (the voice service implements it):
 
 - wake the cloud voice session when someone starts talking and it stands out from the background (no wake word),
-- judge every utterance (attention.judge) and tell the brain how sure it is that the words were for Tony,
+- judge every utterance (attention.judge), already while it is being said, and tell the voice when it doubts that the
+  words were for Tony,
 - stop the body when a stop is meant for Tony or anything moves (deterministic, never a model), lift the stop latch
   when the owner asks for a movement again, pause when Tony is startled or held while a job starts,
 - turn the head toward motion and people (orienting reflex), and tell the brain what it noticed (someone arrived,
@@ -22,13 +23,16 @@ from typing import Protocol
 from tonypi.companion.attention import STOP_ANY, STOP_WORDS, Social, Verdict, is_question, judge
 from tonypi.companion.hearing import Hearing
 from tonypi.companion.sight import Motion, MotionDetector, Percept, bearing
-from tonypi.companion.touch import HandlingDetector, TouchEvent
 
 log = logging.getLogger("tonypi.companion")
 
-ORIENT = os.environ.get("TONYPI_ORIENT", "1") == "1"  # turn the head toward motion / people
+# Turn the head toward motion / people. Off: the neck gets stuck when it is turned one way too often (owner, 2026-12-22).
+ORIENT = os.environ.get("TONYPI_ORIENT", "0") == "1"
 STARTLE = os.environ.get("TONYPI_STARTLE", "1") == "1"  # a sudden shout pauses a moving body
 GESTURES = ("wav", "point", "beckon", "call")
+HELD_S = 0.5  # tonyd forgets that he is held the moment a move of his own starts
+DOUBT_WORDS = 3  # an utterance is judged from this many words on, while it is still being said
+NEVER = -1e9
 
 
 class Effects(Protocol):
@@ -37,7 +41,7 @@ class Effects(Protocol):
     def wake_voice(self, why: str) -> None: ...
     def voice_awake(self) -> bool: ...
     def notice(self, text: str) -> None: ...
-    def attention(self, verdict: Verdict) -> None: ...
+    def attention(self, verdict: Verdict, early: bool = False) -> None: ...
     def look_at(self, pan_deg: float) -> None: ...
     def body(self) -> dict: ...  # {"busy", "body_work", "latched", "head_pan"} (cached; must not block)
 
@@ -50,14 +54,15 @@ class CompanionEngine:
         self.notice_gap_s, self.same_notice_gap_s, self.look_gap_s = notice_gap_s, same_notice_gap_s, look_gap_s
         self.hearing = Hearing(clock=clock)
         self.social = Social()
-        self.touch = HandlingDetector(clock=clock)
+        self.held_t = NEVER  # somebody had him in their hands
         self.motion = MotionDetector()
         self.stop_in_utterance = False  # this utterance already stopped the body
-        self.stop_t = -1e9
-        self.last_notice_t = -1e9
+        self.doubted = False  # ... was already judged not to be for him
+        self.stop_t = NEVER
+        self.last_notice_t = NEVER
         self.notices: dict[str, float] = {}
-        self.last_look_t = -1e9
-        self.last_orient_t = -1e9
+        self.last_look_t = NEVER
+        self.last_orient_t = NEVER
         self.last_percept: Percept | None = None
         self.events: collections.deque[dict] = collections.deque(maxlen=100)  # for status / debugging
 
@@ -88,7 +93,7 @@ class CompanionEngine:
     def _notice(self, key: str, text: str, urgent: bool = False) -> bool:
         now = self.clock()
         if not urgent and (now - self.last_notice_t < self.notice_gap_s
-                           or now - self.notices.get(key, -1e9) < self.same_notice_gap_s):
+                           or now - self.notices.get(key, NEVER) < self.same_notice_gap_s):
             return False
         self.last_notice_t, self.notices[key] = now, now
         self._event("notice", key=key, text=text)
@@ -120,6 +125,11 @@ class CompanionEngine:
         s = self.social
         return max(s.addressed_t, s.tony_spoke_t, s.facing_t, s.gesture_t, s.handled_t, s.typed_t) > now - 30.0
 
+    def someone_near(self, within_s: float) -> bool:
+        """Was anybody seen, heard talking to him or felt this recently?"""
+        s = self.social
+        return max(s.addressed_t, s.person_t, s.facing_t, s.gesture_t, s.handled_t, s.typed_t) > self.clock() - within_s
+
     def on_mic(self, chunk: bytes, deaf: bool = False) -> list[str]:
         events = self.hearing.feed(chunk, deaf=deaf)
         for ev in events:
@@ -134,10 +144,17 @@ class CompanionEngine:
         return events
 
     def on_partial(self, text_so_far: str) -> None:
-        """The utterance so far: a stop at its start stops a moving body at once (before the utterance ends)."""
-        if not self.stop_in_utterance and STOP_WORDS.match(text_so_far or "") and self.body_active():
-            self.stop_in_utterance = True
-            self._stop(f"heard {text_so_far.strip()!r} while moving")
+        """The utterance so far: a stop at its start stops a moving body at once (before the utterance ends), and words
+        that are probably not for Tony are doubted before the voice answers them."""
+        if STOP_WORDS.match(text_so_far or ""):
+            if not self.stop_in_utterance and self.body_active():
+                self.stop_in_utterance = True
+                self._stop(f"heard {text_so_far.strip()!r} while moving")
+        elif not self.doubted and len((text_so_far or "").split()) >= DOUBT_WORDS:
+            v = judge(text_so_far, self.social, self.clock(), ambient_db=self.hearing.ambient_db)
+            if v.addressed != "yes" and v.against:
+                self.doubted = True
+                self.fx.attention(v, early=True)
 
     def on_utterance(self, text: str, source: str = "mic", replayed_stop: bool = False) -> Verdict:
         """One finished utterance. source: mic (the voice session), local_asr, phone_mic, typed.
@@ -155,7 +172,7 @@ class CompanionEngine:
               and not self.stop_in_utterance and not STOP_ANY.search(v.text) and self._body().get("latched")):
             self._event("unlatch", text=v.text)
             self.fx.unlatch(f"owner spoke to Tony: {v.text!r}")
-        self.stop_in_utterance = False
+        self.stop_in_utterance = self.doubted = False
         if v.addressed == "yes":
             self.social.addressed_t, self.social.ambient_since = now, None
             self.hearing.dishabituate()
@@ -178,18 +195,19 @@ class CompanionEngine:
 
     # ---- touch -----------------------------------------------------------------------------------------------
 
-    def on_body_state(self, st: dict, joints: dict | None = None) -> list[TouchEvent]:
-        held = self.touch.handled and self.clock() - self.touch.handled_t < 3.0
-        if st.get("busy") and held:
+    def on_felt(self, kind: str, text: str) -> bool:
+        """tonyd felt somebody handle him (lifted, tilted, turned, limb_moved, set_down). True: the brain was told."""
+        self.social.handled_t = self.clock()
+        if kind != "set_down":
+            self._wake(f"touched: {kind}")
+        return self._notice(f"touch:{kind}", text, urgent=kind == "lifted")
+
+    def on_body(self, busy: bool, held: bool) -> None:
+        """What tonyd says, many times a second. No move starts while he is in somebody's hands."""
+        if held and not busy:
+            self.held_t = self.clock()
+        elif busy and self.clock() - self.held_t < HELD_S:
             self._stop("a move started while someone is holding me", latch=False)
-        events = self.touch.feed(st, joints)
-        for e in events:
-            self.social.handled_t = e.t or self.clock()
-            self._event("touch", kind=e.kind, parts=e.parts, detail=e.detail)
-            if e.kind != "set_down":
-                self._wake(f"touched: {e.kind}")
-            self._notice(f"touch:{e.kind}", e.say(), urgent=e.kind == "lifted")
-        return events
 
     # ---- sight -----------------------------------------------------------------------------------------------
 
@@ -214,7 +232,8 @@ class CompanionEngine:
             return f"something moved ({m.fraction:.0%} of the view)"
         return None
 
-    def on_percept(self, p: Percept) -> None:
+    def on_percept(self, p: Percept) -> bool:
+        """What a look saw. True: worth telling the brain, which has been done."""
         now = self.clock()
         s = self.social
         prev_person_t = s.person_t
@@ -232,12 +251,11 @@ class CompanionEngine:
         self._event("look", people=len(p.people), facing=p.facing, gesture=p.gesture, summary=p.summary[:80])
         if p.people and now - prev_person_t > 90.0:
             self._wake("someone arrived")
-            self._notice("arrival", f"Someone is here: {p.summary}")
-        elif s.gesture_t == now:
+            return self._notice("arrival", f"Someone is here: {p.summary}")
+        if s.gesture_t == now:
             self._wake("someone gestured")
-            self._notice("gesture", f"Someone is {p.gesture} at me. {p.summary}")
-        elif p.notable:
-            self._notice(f"notable:{p.notable[:30]}", f"I noticed: {p.notable}")
+            return self._notice("gesture", f"Someone is {p.gesture} at me. {p.summary}")
+        return bool(p.notable) and self._notice(f"notable:{p.notable[:30]}", f"I noticed: {p.notable}")
 
     def status(self) -> dict:
         now = self.clock()
@@ -247,5 +265,5 @@ class CompanionEngine:
                 "floor_rms": round(self.hearing.floor), "ambient_db": self.hearing.ambient_db,
                 "ago_s": {"addressed": ago(s.addressed_t), "tony_spoke": ago(s.tony_spoke_t),
                           "person": ago(s.person_t), "facing": ago(s.facing_t), "handled": ago(s.handled_t)},
-                "handled": self.touch.handled, "last_look": None if self.last_percept is None
+                "last_look": None if self.last_percept is None
                 else self.last_percept.summary, "events": list(self.events)[-10:]}

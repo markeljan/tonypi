@@ -7,7 +7,6 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-import os
 import re
 import shutil
 import subprocess
@@ -15,7 +14,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-from tonypi.brain import LIVE_DIR, root
+from tonypi.brain import live_dir, root
 from tonypi.mind.memory import Memory, clean, memory, terms, words
 
 log = logging.getLogger(__name__)
@@ -31,7 +30,7 @@ _SEEDS = ('"Don\'t ask, figure it out"', "Ask him only for", "ChatGPT subscripti
 
 
 def _files() -> list[tuple[str, Path]]:
-    live, brain = Path(os.environ.get("TONYPI_LIVE_DIR") or LIVE_DIR), root()
+    live, brain = live_dir(), root()
     return ([("talk", p) for p in sorted(live.glob("conversation*.jsonl")) if ".test" not in p.name]
             + [("task", p) for p in sorted(live.glob("tasks*.jsonl"))]
             + [("learn", p) for p in sorted((brain / "learning").glob("ledger*.jsonl"))]

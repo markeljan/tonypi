@@ -50,8 +50,9 @@ def _routes(text: str) -> list[Route]:
 
 # Best first. What each job needs, and why these: docs/MIND.md.
 JOBS: dict[str, list[Route]] = {job: _routes(text) for job, text in {
-    # talking: the voice he has in ElevenLabs; ChatGPT's own voice, then Google's, if that is out of reach
-    "voice": "eleven:agent, codex:gpt-live-1.2, gemini:gemini-live-1",
+    # talking: his voice in ElevenLabs with the quickest good head for it (it has to answer in half a second); ChatGPT's
+    # own voice, then Google's, if that is out of reach
+    "voice": "eleven:gemini-helium:minimal, codex:gpt-live-1.2, gemini:gemini-live-1",
     # the deep brain: tools, code, long tasks. "hard" is for when it says so itself
     "deep": "codex:gpt-6.2-sol:low, claude:claude-opus-5-6:medium",
     "hard": "codex:gpt-6.3-astra:medium, claude:claude-fable-5-2:high",
@@ -106,12 +107,13 @@ def missing(via: str) -> str:
     if via == "codex":
         if not binary("codex"):
             return "Codex is not installed"
-        return "" if (_codex_home() / "auth.json").exists() else "Codex is not signed in"
+        return "" if (codex_home() / "auth.json").exists() else "Codex is not signed in"
     key = {"gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "eleven": "ELEVENLABS_API_KEY"}[via]
     return "" if os.environ.get(key) else f"no {key}"
 
 
-def _codex_home() -> Path:
+def codex_home() -> Path:
+    """Where the ChatGPT sign-in is kept: the robot's own, or this computer's."""
     return CODEX_HOME if CODEX_HOME.exists() else Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
 
 
@@ -239,7 +241,7 @@ def _codex(r: Route, prompt: str, system: str, schema: dict | None, images: list
             Path(d, f"{i}.jpg").write_bytes(image)
             cmd += ["--image", str(Path(d, f"{i}.jpg"))]
         said = _command([*cmd, "-"], f"{system}\n\n{prompt}", timeout, ("OPENAI_API_KEY", "CODEX_API_KEY"), d,
-                        CODEX_HOME=str(_codex_home()))
+                        CODEX_HOME=str(codex_home()))
         text = out.read_text().strip() if out.exists() else ""
     if not text:
         raise RuntimeError(said.strip()[-300:] or "it stopped without an answer")

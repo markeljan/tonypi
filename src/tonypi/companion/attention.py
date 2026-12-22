@@ -13,14 +13,17 @@ import re
 from dataclasses import dataclass, field
 
 # A stop is a short imperative at the start of an utterance. Leading fillers and the name are allowed ("Whoa, stop!",
-# "Hey, Tony. Stop."); "don't stop" / "walk until I say stop" / "stopwatch" are not stops.
+# "Hey, Tony. Stop."); "don't stop" / "walk until I say stop" / "stopwatch" are not stops. "Ready" and "Eddie" are how
+# speech recognition writes "Teddy" now and then.
 STOP_WORDS = re.compile(
-    r"^\W*(?:(?:hey|hi|ok|okay|oh|whoa|wait|no|please)\W+)*(?:tony\W+)?(?:please\W+)?(stop|halt|freeze|stop it|stop moving)\b", re.I)
+    r"^\W*(?:(?:hey|hi|ok|okay|oh|whoa|wait|no|please)\W+)*(?:(?:tony|tedd(?:y|ie|i)|eddie|ready)\W+)?(?:please\W+)?"
+    r"(stop|halt|freeze|stop it|stop moving)\b", re.I)
 STOP_ANY = re.compile(r"\b(stop|halt|freeze)\b", re.I)
-# Speech recognition hears "Tony" as these too (docs/GPT_LIVE.md)
-NAME = re.compile(r"\b(ton(?:y|i|ey|ie)|tiny|pony|ciao)\b", re.I)
-NAME_EDGE = re.compile(r"^\W*(?:(?:hey|hi|ok|okay|oh|yo)\W+)?(ton(?:y|i|ey|ie)|tiny|pony|ciao)\b|"
-                       r"\b(ton(?:y|i|ey|ie))\W*$", re.I)
+# He is Teddy and Tony. Speech recognition hears "Tony" as "tiny", "pony" and "ciao" too (docs/GPT_LIVE.md), and "Teddy"
+# at the start as "Eddie".
+NAME = re.compile(r"\b(ton(?:y|i|ey|ie)|tedd(?:y|ie|i)|tiny|pony|ciao)\b", re.I)
+NAME_EDGE = re.compile(r"^\W*(?:(?:hey|hi|ok|okay|oh|yo)\W+)?(ton(?:y|i|ey|ie)|tedd(?:y|ie|i)|eddie|tiny|pony|ciao)\b|"
+                       r"\b(ton(?:y|i|ey|ie)|tedd(?:y|ie|i))\W*$", re.I)
 # Body verbs Tony knows: an imperative with one is very likely meant for him
 ROBOT_VERBS = (r"walk|turn|wave|look|come|stand|sit|dance|bow|kick|go|step|move|follow|get up|lie down|squat|"
                r"show|tell|say|find|grab|face|stop|halt|freeze|wake up|sleep|rest|watch|listen")
@@ -31,7 +34,7 @@ SECOND_PERSON = re.compile(r"\b(you|your|you're|yourself)\b", re.I)
 REQUEST = re.compile(r"^\W*(can|could|would|will|do|did|are|have|what|where|how|why|who|when|is)\b.*\byou\b", re.I)
 # "Hey Sarah," / "Mom, ..." at the start: talking to someone else
 OTHER_VOCATIVE = re.compile(r"^\W*(?:hey|hi|ok|okay|oh)?\W*([A-Z][a-z]{2,})\W*,", re.U)
-NOT_NAMES = {"Tony", "Toni", "Tiny", "Pony", "Ciao", "Okay", "Well", "Yes", "Yeah", "Now", "Please", "So", "And",
+NOT_NAMES = {"Tony", "Toni", "Teddy", "Teddie", "Eddie", "Tiny", "Pony", "Ciao", "Okay", "Well", "Yes", "Yeah", "Now", "Please", "So", "And",
              "Then", "Look", "Wait", "Stop", "Thanks", "Thank", "Sorry", "Hello", "Whoa", "Good", "Great", "Nice"}
 
 
@@ -57,6 +60,11 @@ class Verdict:
     reasons: list[str] = field(default_factory=list)
     stop: bool = False  # a stop intent
     move: bool = False  # asks for a body movement (clears a stop latch when addressed)
+
+    @property
+    def against(self) -> list[str]:
+        """The cues that spoke against him ("talking to Sarah")."""
+        return [r.rpartition(" ")[0] for r in self.reasons if r.rpartition(" ")[2].startswith("-")]
 
     def note(self) -> str:
         """One line for the brain."""

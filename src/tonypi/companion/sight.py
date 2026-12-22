@@ -1,25 +1,20 @@
 """Seeing all the time: a cheap motion detector on the head camera, and a flagship cloud look when something changes.
 
 The camera frame is compared with the last one (small grayscale, no model). Motion, a new scene or a covered lens
-triggers a look by a cloud vision model (Claude Opus 5.5 by default, owner's model policy) that says who is there,
-whether they face Tony and what they do. Looks are rate-limited; a still room costs nothing.
+triggers a look by a cloud vision model (tonypi.mind.models, "look") that says who is there, whether they face Tony and
+what they do. Looks are rate-limited; a still room costs nothing.
 """
 
 from __future__ import annotations
 
-import base64
-import json
-import logging
-import os
 import time
 from dataclasses import dataclass, field
 
 import numpy as np
 
-log = logging.getLogger("tonypi.companion.sight")
+from tonypi.mind.models import ask
 
 HFOV_DEG = 60.0
-VISION_MODEL = os.environ.get("TONYPI_SIGHT_MODEL", "claude-opus-5-5")
 
 
 @dataclass
@@ -80,25 +75,6 @@ class MotionDetector:
         return Motion(frac, cx, cy, dark, bright)
 
 
-def decode_gray(jpeg: bytes, size: tuple[int, int] = (80, 60)) -> np.ndarray | None:
-    """A JPEG to a small grayscale array (Pillow, else OpenCV); None if neither is installed."""
-    try:
-        import io
-
-        from PIL import Image
-
-        return np.asarray(Image.open(io.BytesIO(jpeg)).convert("L").resize(size))
-    except ImportError:
-        pass
-    try:
-        import cv2
-
-        img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_GRAYSCALE)
-        return None if img is None else cv2.resize(img, size, interpolation=cv2.INTER_AREA)
-    except ImportError:
-        return None
-
-
 LOOK_SCHEMA = {
     "type": "object",
     "properties": {
@@ -122,28 +98,10 @@ LOOK_PROMPT = ("You are the eyes of Tony, a small humanoid robot that lives on t
                "react to (someone arriving, waving, calling it over, a pet, something falling); '' if nothing.")
 
 
-def claude_look(model: str = VISION_MODEL, effort: str = "low", client=None):
-    """A look function (jpeg bytes, why) -> Percept, using the Anthropic API (ANTHROPIC_API_KEY)."""
-    if client is None:
-        import anthropic
-
-        client = anthropic.Anthropic()
-
-    def look(jpeg: bytes, why: str = "") -> Percept:
-        r = client.messages.create(
-            model=model, max_tokens=1500,
-            output_config={"effort": effort, "format": {"type": "json_schema", "schema": LOOK_SCHEMA}},
-            messages=[{"role": "user", "content": [
-                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
-                                             "data": base64.b64encode(jpeg).decode()}},
-                {"type": "text", "text": LOOK_PROMPT.format(why=f" ({why})" if why else "")}]}])
-        if getattr(r, "stop_reason", None) == "refusal":
-            return Percept(summary="(no answer)", t=time.monotonic())
-        text = "".join(getattr(b, "text", "") for b in r.content if getattr(b, "type", "") == "text")
-        d = json.loads(text)
-        return Percept(people=d.get("people") or [], summary=d.get("summary", ""), notable=d.get("notable", ""),
-                       t=time.monotonic())
-    return look
+def look(jpeg: bytes, why: str = "") -> Percept:
+    """What is there? Blocks for a few seconds; raises when no model can be reached."""
+    d = ask(LOOK_PROMPT.format(why=f" ({why})" if why else ""), [jpeg], LOOK_SCHEMA, job="look", timeout=20)
+    return Percept(d["people"], d["summary"], d["notable"], time.monotonic())
 
 
 def bearing(head_pan: float, x: float) -> float:

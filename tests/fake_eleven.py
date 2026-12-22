@@ -1,0 +1,119 @@
+"""ElevenLabs as far as he uses it: the REST calls through a mock transport, the conversation over a real WebSocket."""
+import asyncio
+import base64
+import json
+import re
+
+import httpx2
+import numpy as np
+from websockets.asyncio.server import serve
+
+LOUD = 1000
+
+
+def pcm(seconds: float, rate: int = 24_000, level: int = 3000) -> bytes:
+    return np.full(int(seconds * rate), level, np.int16).tobytes()
+
+
+class FakeEleven:
+    def __init__(self) -> None:
+        self.voices = [{"voice_id": "clone", "name": "Teddy", "category": "cloned"},
+                       {"voice_id": "other", "name": "Rachel", "category": "premade"},
+                       {"voice_id": "bear", "name": "Teddy the bear", "category": "generated"}]
+        self.agents: dict[str, dict] = {}
+        self.tools: dict[str, dict] = {}
+        self.requests: list[str] = []  # "METHOD path"
+        self.read_out: list[str] = []  # what the plain text-to-speech was given
+        self.down = False
+        self.got: list[dict] = []  # events from the robot, audio left out
+        self.prompt = ""
+        self.heard_s = 0.0  # loud audio
+        self.answers: list = []  # one coroutine function per utterance: async def answer(fake)
+        self.ws = None
+        self.http = httpx2.AsyncClient(base_url="http://eleven", transport=httpx2.MockTransport(self._rest))
+
+    # ---- REST ----------------------------------------------------------------------------------------------------
+
+    def _rest(self, r: httpx2.Request) -> httpx2.Response:
+        path = r.url.path
+        self.requests.append(f"{r.method} {path}")
+        if self.down:
+            raise httpx2.ConnectError("no route to host")
+        body = json.loads(r.content) if r.content else {}
+        name = path.rsplit("/", 1)[-1]
+        if path == "/v2/voices":
+            return httpx2.Response(200, json={"voices": [v for v in self.voices if "teddy" in v["name"].lower()]})
+        if path.startswith("/v1/text-to-speech/"):
+            self.read_out.append(body["text"])
+            return httpx2.Response(200, content=pcm(0.1))
+        if path == "/v1/convai/conversation/get-signed-url":
+            if r.url.params["agent_id"] not in self.agents:
+                return httpx2.Response(404, text="no such agent")
+            n = self.requests.count("GET /v1/convai/conversation/get-signed-url")
+            return httpx2.Response(200, json={"signed_url": f"ws://127.0.0.1:{self.port}/?conversation_signature={n}"})
+        if m := re.fullmatch(r"/v1/convai/(agents|tools)(/create)?", path):
+            kind = self.agents if m[1] == "agents" else self.tools
+            if r.method == "GET":
+                return httpx2.Response(200, json={"agents": [{"agent_id": i, "name": a["name"]} for i, a in kind.items()]})
+            key = f"{m[1]}_{len(kind) + 1}"
+            kind[key] = body
+            return httpx2.Response(200, json={"agent_id": key, "id": key})
+        kind = self.agents if "/agents/" in path else self.tools
+        if name not in kind:
+            return httpx2.Response(404, text="not found")
+        if r.method == "PATCH":
+            kind[name] = {**kind[name], **body}
+        return httpx2.Response(200, json=kind[name])
+
+    # ---- a conversation --------------------------------------------------------------------------------------------
+
+    async def __aenter__(self) -> "FakeEleven":
+        self.server = await serve(self._talk, "127.0.0.1", 0)
+        self.port = self.server.sockets[0].getsockname()[1]
+        return self
+
+    async def __aexit__(self, *_) -> None:
+        self.server.close()
+
+    async def _talk(self, ws) -> None:
+        self.ws, quiet, speaking = ws, 0, False
+        first = json.loads(await ws.recv())
+        assert first["type"] == "conversation_initiation_client_data"
+        self.prompt = first["conversation_config_override"]["agent"]["prompt"]["prompt"]
+        await self.send("conversation_initiation_metadata", conversation_id="c1", agent_output_audio_format="pcm_24000",
+                        user_input_audio_format="pcm_16000")
+        async for raw in ws:
+            m = json.loads(raw)
+            if "user_audio_chunk" not in m:
+                self.got.append(m)
+                continue
+            x = np.frombuffer(base64.b64decode(m["user_audio_chunk"]), np.int16)
+            if np.abs(x).max() > LOUD:
+                self.heard_s, quiet, speaking = self.heard_s + len(x) / 16_000, 0, True
+            elif speaking and (quiet := quiet + 1) >= 5:  # 0.2 s of silence: over to him
+                speaking = False
+                if self.answers:
+                    asyncio.create_task(self.answers.pop(0)(self))
+
+    async def send(self, kind: str, **ev) -> None:
+        await self.ws.send(json.dumps({"type": kind, f"{kind}_event": ev}))
+
+    async def hears(self, text: str) -> None:
+        await self.send("tentative_user_transcript", user_transcript=text)
+        await self.send("user_transcript", user_transcript=text)
+
+    async def speaks(self, text: str, seconds: float = 0.2, event_id: int = 1) -> None:
+        await self.send("audio", audio_base_64=base64.b64encode(pcm(seconds)).decode(), event_id=event_id)
+        await self.send("agent_response", agent_response=text, event_id=event_id)
+
+    async def calls(self, name: str, timeout: float = 5, **args) -> dict:
+        """Use one of his tools and wait for its answer."""
+        call = f"call{len(self.got)}"
+        await self.ws.send(json.dumps({"type": "client_tool_call", "client_tool_call": {
+            "tool_name": name, "tool_call_id": call, "parameters": args, "event_id": 1}}))
+        for _ in range(int(timeout / 0.01)):
+            for m in self.got:
+                if m.get("tool_call_id") == call:
+                    return {**m, "result": json.loads(m["result"])}
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"{name} was not answered")

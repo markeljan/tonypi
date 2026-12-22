@@ -1,4 +1,4 @@
-"""tonypi-voice: the shared voice peripheral (GPT-Live-1 over Codex realtime, local wake word as fallback)."""
+"""tonypi-voice: his ears, his mouth and the live voice between them (service.py)."""
 
 import os
 

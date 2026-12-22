@@ -1,0 +1,428 @@
+"""Voices with a head of their own: ElevenLabs against a pretend one, Google's against a pretend client, and the whole
+service from the microphone to the (simulated) body."""
+import asyncio
+import json
+import subprocess
+import time
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from conftest import until
+from fake_eleven import FakeEleven, pcm
+from google.genai import types
+
+from tonypi.core import bus
+from tonypi.mind.memory import memory
+from tonypi.mind.models import Route
+from tonypi.voice import eleven
+from tonypi.voice.audio import MIC_CHUNK, NEVER, Audio
+from tonypi.voice.eleven import Account, ElevenTalk
+from tonypi.voice.gemini_live import GeminiTalk
+from tonypi.voice.talk import TOOLS
+
+ROUTE = Route("eleven", "gemini-helium", "minimal")
+
+
+def chunk(level: int) -> bytes:
+    return np.full(MIC_CHUNK, level, np.int16).tobytes()
+
+
+async def soon(cond, timeout: float = 3.0):
+    for _ in range(int(timeout / 0.005)):
+        if got := cond():
+            return got
+        await asyncio.sleep(0.005)
+    raise AssertionError("it did not happen in time")
+
+
+# ---- the agent in the owner's workspace -------------------------------------------------------------------------------
+
+def test_the_agent_is_made_once_kept_up_to_date_and_found_again():
+    async def run():
+        async with FakeEleven() as e:
+            a = Account(ROUTE, e.http)
+            agent = await a.agent()
+            made = e.agents[agent]
+            config = made["conversation_config"]
+            assert made["name"] == eleven.NAME and config["tts"]["voice_id"] == "bear"  # the designed one, not the clone
+            assert config["agent"]["prompt"]["llm"] == "gemini-helium" and "Teddy" in config["agent"]["prompt"]["prompt"]
+            assert [e.tools[t]["tool_config"]["name"] for t in config["agent"]["prompt"]["tool_ids"]] == list(TOOLS)
+            assert made["platform_settings"]["auth"]["enable_auth"]
+            e.requests.clear()
+            assert await a.agent() == agent and await Account(ROUTE, e.http).agent() == agent
+            assert not e.requests  # nothing changed: nothing asked
+
+            assert await Account(Route("eleven", "claude-haiku-5-5"), e.http).agent() == agent  # another head
+            assert e.agents[agent]["conversation_config"]["agent"]["prompt"]["llm"] == "claude-haiku-5-5"
+            assert len(e.agents) == 1 and len(e.tools) == len(TOOLS)
+
+            a.file.unlink()  # a robot that has forgotten it
+            assert await a.agent() == agent and len(e.agents) == 1 and len(e.tools) == len(TOOLS)
+
+            e.agents.clear(), e.tools.clear()  # somebody tidied up the workspace
+            assert (await a.address()).startswith("ws://") and len(e.agents) == 1 and len(e.tools) == len(TOOLS)
+    asyncio.run(run())
+
+
+def test_an_address_is_kept_ready_for_the_next_conversation_and_used_once():
+    async def run():
+        async with FakeEleven() as e:
+            a, sign = Account(ROUTE, e.http), "GET /v1/convai/conversation/get-signed-url"
+            await a.get_ready()
+            await a.get_ready()
+            assert e.requests.count(sign) == 1
+            one, two = await a.address(), await a.address()
+            assert one != two and e.requests.count(sign) == 2
+    asyncio.run(run())
+
+
+# ---- a conversation -------------------------------------------------------------------------------------------------
+
+class Brain:
+    """The part of live.py a conversation needs."""
+
+    def __init__(self) -> None:
+        self.audio, self.log = Audio(), []
+        self.hub = SimpleNamespace(wait_unlatched=lambda: self.log.append(("unlatched",)), pause=self.pause)
+
+    async def pause(self, longest=8.0):
+        self.log.append(("pause",))
+
+    def on_words(self, text, final):
+        self.log.append(("heard" if final else "hearing", text))
+
+    def on_said(self, text):
+        self.log.append(("said", text))
+
+    async def think(self, task):
+        self.log.append(("think", task))
+        return {"ok": True, "started": True}
+
+
+def test_a_conversation_from_words_to_move_to_answer(tony, monkeypatch):
+    memory().note("Likes tea without milk.", "fact", "human", source="owner")
+
+    async def run():
+        async with FakeEleven() as e:
+            b = Brain()
+            t = ElevenTalk(b, ROUTE, Account(ROUTE, e.http))
+            await t.start("someone started talking")
+            for part in ("You are Teddy", "Likes tea without milk", "wave", "Battery", "someone started talking"):
+                assert part in e.prompt, part
+            for _ in range(10):
+                b.audio.on_chunk(chunk(5000))
+            await soon(lambda: e.heard_s == pytest.approx(0.2))
+
+            await e.hears("Teddy, wave.")
+            got = await e.calls("act", move="wave")
+            assert got["result"]["ok"] and not got["is_error"] and got["result"]["job"] in t.jobs
+            assert await asyncio.to_thread(until, tony.moves)
+            await e.speaks("There. I waved.")
+            await soon(lambda: b.audio.speaker.queue)
+            assert ("said", "There. I waved.") not in b.log  # it has not been heard yet
+            await soon(lambda: ("said", "There. I waved.") in b.log)
+            assert b.log[:2] == [("hearing", "Teddy, wave."), ("heard", "Teddy, wave.")]
+
+            got = await e.calls("act", move="fly")  # not a move of his: he is told why
+            assert got["is_error"] and got["result"]["why"]
+            assert (await e.calls("recall", query="tea"))["result"]["result"].count("milk") == 1
+            assert "Battery" in (await e.calls("feel"))["result"]["body"]
+            assert (await e.calls("think", task="Look up the weather."))["result"]["started"]
+            assert ("think", "Look up the weather.") in b.log
+            await t.tell("<senses>Somebody came in.</senses>", answer=False)
+            await t.tell("<message>Hello.</message>")
+            await e.send("ping", event_id=7)
+            await soon(lambda: e.got[-1] == {"type": "pong", "event_id": 7})
+            assert [m["type"] for m in e.got[-3:]] == ["contextual_update", "user_message", "pong"]
+            await t.close()
+            assert t.over.is_set()
+    asyncio.run(run())
+
+
+def test_when_somebody_talks_over_him_he_stops_and_knows_how_far_he_got():
+    async def run():
+        async with FakeEleven() as e:
+            b = Brain()
+            t = ElevenTalk(b, ROUTE, Account(ROUTE, e.http))
+            await t.start()
+            await e.speaks("I would like to tell you a very long story.", seconds=30, event_id=4)
+            await soon(lambda: t.saying)
+            await e.send("interruption", event_id=5)
+            await soon(lambda: not b.audio.speaker.queue)
+            await e.send("audio", audio_base_64="AAAA", event_id=5)  # the rest of it is still on its way
+            await e.send("agent_response_correction", original_agent_response="I would like to tell you a very long story.",
+                         corrected_agent_response="I would like...")
+            await e.speaks("Yes?", event_id=6)
+            await soon(lambda: ("said", "Yes?") in b.log)
+            assert [x for x in b.log if x[0] == "said"] == [("said", "I would like..."), ("said", "Yes?")]
+            await t.close()
+    asyncio.run(run())
+
+
+def test_exact_words_are_read_out_and_the_conversation_knows_it():
+    async def run():
+        async with FakeEleven() as e:
+            b = Brain()
+            t = ElevenTalk(b, ROUTE, Account(ROUTE, e.http))
+            await t.start()
+            await t.say("The kettle is on.")
+            await soon(lambda: ("said", "The kettle is on.") in b.log)
+            assert e.read_out == ["The kettle is on."] and "The kettle is on." in e.got[-1]["text"]
+            assert e.got[-1]["type"] == "contextual_update"
+            await t.close()
+    asyncio.run(run())
+
+
+def test_a_conversation_that_breaks_off_is_over():
+    async def run():
+        async with FakeEleven() as e:
+            t = ElevenTalk(Brain(), ROUTE, Account(ROUTE, e.http))
+            await t.start()
+            assert not t.over.is_set()
+            await e.ws.close()
+            await asyncio.wait_for(t.over.wait(), 2)
+            await t.close()
+    asyncio.run(run())
+
+
+# ---- Google's -------------------------------------------------------------------------------------------------------
+
+class FakeGemini:
+    """The live part of Google's client: `messages` go to the robot, `sent` is what came back."""
+
+    def __init__(self) -> None:
+        self.messages: asyncio.Queue = asyncio.Queue()
+        self.sent, self.asked = [], None
+        self.aio = SimpleNamespace(live=SimpleNamespace(connect=self.connect))
+
+    def connect(self, *, model, config):
+        self.asked = model, config
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        self.sent.append(("closed",))
+
+    async def send_realtime_input(self, **kw):
+        self.sent.append(("realtime", kw))
+
+    async def send_client_content(self, **kw):
+        self.sent.append(("content", kw))
+
+    async def send_tool_response(self, *, function_responses):
+        self.sent.append(("answers", function_responses))
+
+    async def receive(self):
+        while True:
+            m = await self.messages.get()
+            yield m
+            if m.server_content and m.server_content.turn_complete:
+                return
+
+    def says(self, **content):
+        self.messages.put_nowait(types.LiveServerMessage(server_content=types.LiveServerContent(**content)))
+
+
+def test_googles_voice_hears_acts_and_answers(tony):
+    async def run():
+        g, b = FakeGemini(), Brain()
+        t = GeminiTalk(b, Route("gemini", "gemini-live-1"), client=g)
+        await t.start()
+        model, config = g.asked
+        assert model == "gemini-live-1" and "You are Teddy" in config.system_instruction
+        assert [f.name for f in config.tools[0].function_declarations] == list(TOOLS)
+        for _ in range(2):
+            b.audio.on_chunk(chunk(5000))
+        await soon(lambda: g.sent)
+        assert g.sent[0][1]["audio"].mime_type == "audio/pcm;rate=16000" and len(g.sent[0][1]["audio"].data) == 1280
+
+        g.says(input_transcription=types.Transcription(text="Teddy, "))
+        g.says(input_transcription=types.Transcription(text="wave."))
+        g.messages.put_nowait(types.LiveServerMessage(tool_call=types.LiveServerToolCall(function_calls=[
+            types.FunctionCall(id="1", name="act", args={"move": "wave"})])))
+        answer = (await soon(lambda: [x for x in g.sent if x[0] == "answers"]))[0][1][0]
+        assert (answer.id, answer.name, answer.response["ok"]) == ("1", "act", True)
+        assert b.log[:3] == [("hearing", "Teddy,"), ("hearing", "Teddy, wave."), ("heard", "Teddy, wave.")]
+
+        sound = types.Content(parts=[types.Part(inline_data=types.Blob(data=pcm(0.1), mime_type="audio/pcm;rate=24000"))])
+        g.says(model_turn=sound, output_transcription=types.Transcription(text="There. "))
+        g.says(output_transcription=types.Transcription(text="I waved."))
+        g.says(turn_complete=True)
+        await soon(lambda: ("said", "There. I waved.") in b.log)
+
+        g.says(model_turn=sound, output_transcription=types.Transcription(text="And another"))  # talked over
+        g.says(interrupted=True)
+        await soon(lambda: ("said", "And another") in b.log)
+        assert not b.audio.speaker.queue
+
+        await t.tell("<senses>Dark.</senses>", answer=False)
+        assert g.sent[-1][0] == "content" and g.sent[-1][1]["turn_complete"] is False
+        await t.say("Hello.")
+        assert g.sent[-1][0] == "realtime" and "Hello." in g.sent[-1][1]["text"]
+        g.messages.put_nowait(types.LiveServerMessage(go_away=types.LiveServerGoAway(time_left="50s")))
+        await asyncio.wait_for(t.over.wait(), 2)  # at the next pause; the voice service starts the next one
+        await t.close()
+        assert g.sent[-1] == ("closed",)
+    asyncio.run(run())
+
+
+# ---- the whole service ------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def house(tony, monkeypatch):
+    """The voice service on a simulated body, with a pretend ElevenLabs and no sound card, camera, Codex or Google."""
+    from tonypi.mind import models
+    from tonypi.voice import service
+
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test")
+    for key in ("GEMINI_API_KEY", "ANTHROPIC_API_KEY", "TONYPI_MODEL_VOICE", "TONYPI_LOCAL_MODELS"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(models, "binary", lambda name: None)
+    monkeypatch.setattr(models, "health", models._Health())
+    monkeypatch.setattr(service.Mind, "start", lambda self: None)
+    monkeypatch.setattr(service.Audio, "_open_mic", lambda self: asyncio.sleep(0))
+    monkeypatch.setattr(service.Audio, "_read_mic", lambda self: asyncio.sleep(0))
+    monkeypatch.setattr("tonypi.voice.audio.Speaker.open", staticmethod(
+        lambda: subprocess.Popen(["sh", "-c", "exec cat > /dev/null"], stdin=subprocess.PIPE)))
+
+    class House:
+        def __init__(self) -> None:
+            self.tony, self.now = tony, tony.d.feed
+            self.level = 200  # what the microphone hears
+
+        async def __aenter__(self):
+            self.eleven = await FakeEleven().__aenter__()
+            self.hub = hub = service.Hub()
+            hub.live._account = Account(ROUTE, self.eleven.http)
+            self.sock = str(tony.d.run_dir / "voice.sock")
+            monkeypatch.setattr(service.Hub, "serve", lambda self_, path=self.sock, serve=service.Hub.serve: serve(self_, path))
+            self.tasks = [asyncio.create_task(hub.main()), asyncio.create_task(self.microphone())]
+            await soon(lambda: hub.senses and self.eleven.agents)  # the agent is ready before anybody talks
+            await asyncio.sleep(0.3)
+            return self
+
+        async def __aexit__(self, *_):
+            for t in self.tasks:
+                t.cancel()
+            await asyncio.gather(*self.tasks, return_exceptions=True)
+            if self.hub.live.talk:
+                await self.hub.live.talk.close()
+            await self.eleven.__aexit__()
+
+        async def microphone(self):
+            while True:
+                self.hub.audio.on_chunk(chunk(self.level))
+                await asyncio.sleep(0.02)
+
+        async def somebody_says(self, text, then=None, seconds=0.5):
+            """Loud for a while; then ElevenLabs hears `text` and does `then`."""
+            async def answer(e):
+                await e.hears(text)
+                if then:
+                    await then(e)
+            self.eleven.answers.append(answer)
+            self.level = 6000
+            await asyncio.sleep(seconds)
+            self.level = 200
+    return House
+
+
+def test_somebody_talks_to_him_asleep_and_he_does_it(house):
+    async def run():
+        async with house() as h:
+            assert h.hub.voice == "off" and not h.eleven.prompt  # no conversation while nobody talks
+
+            async def wave(e):
+                assert (await e.calls("act", move="wave"))["result"]["ok"]
+                await e.speaks("There.")
+            t0 = time.monotonic()
+            await h.somebody_says("Teddy, wave.", wave)
+            await soon(h.tony.moves)
+            assert time.monotonic() - t0 < 2
+            assert h.eleven.heard_s >= 0.45  # also what was said before the conversation was up
+            await soon(lambda: [e["text"] for e in memory().events(("heard", "said"))] == ["Teddy, wave.", "There."])
+            assert h.hub.status()["voice"] == "eleven:gemini-helium:minimal" and not h.hub.live.up
+            moved = await soon(lambda: [m for m in h.eleven.got if "wave: done" in m.get("text", "")])
+            assert moved[0]["type"] == "contextual_update"  # he feels that it is over
+    asyncio.run(run())
+
+
+def test_stop_does_not_wait_for_a_model_and_a_new_request_lifts_it(house):
+    async def run():
+        async with house() as h:
+            async def wave(e):
+                assert (await e.calls("act", move="wave", count=5))["result"]["ok"]
+            await h.somebody_says("Teddy, wave.", wave)
+            await soon(lambda: h.hub.body_now().busy)
+
+            await h.eleven.send("tentative_user_transcript", user_transcript="Teddy, stop")
+            t0 = time.monotonic()
+            await soon(lambda: h.hub.body_now().latched and not h.hub.body_now().busy)
+            assert time.monotonic() - t0 < 0.5
+            await h.eleven.hears("Teddy, stop that.")
+            assert "stopped" in (await h.eleven.calls("act", move="wave"))["result"]["why"].lower()  # whatever it thinks
+
+            h.hub.engine.stop_t -= 40
+            await h.eleven.hears("Teddy, wave again.")
+            assert (await h.eleven.calls("act", move="wave"))["result"]["ok"]
+    asyncio.run(run())
+
+
+def test_words_for_somebody_else_are_doubted_while_they_are_said(house):
+    async def run():
+        async with house() as h:
+            await h.somebody_says("Teddy, hello.")
+            await soon(lambda: h.hub.voice == "on" and memory().events(("heard",)))
+            h.hub.engine.social = type(h.hub.engine.social)()
+            await h.eleven.send("tentative_user_transcript", user_transcript="Sarah, did you take")
+            doubt = await soon(lambda: [m for m in h.eleven.got if "probably not for you" in m.get("text", "")])
+            assert doubt[0]["type"] == "contextual_update" and "talking to Sarah" in doubt[0]["text"]
+            await h.eleven.send("user_transcript", user_transcript="Sarah, did you take the keys?")
+            await soon(lambda: memory().events(("heard",))[-1]["data"] == {"to_me": False})
+    asyncio.run(run())
+
+
+def test_he_feels_a_hand_and_says_so(house):
+    async def run():
+        async with house() as h:
+            bus.publish("felt.lifted", {"text": "Someone picked me up or is shaking me."}, src="tonyd")
+            felt = await soon(lambda: [m for m in h.eleven.got if "picked me up" in m.get("text", "")])
+            assert felt[0]["type"] == "user_message" and h.hub.voice == "on"  # it woke him, and he may answer
+    asyncio.run(run())
+
+
+def test_requests_and_words_through_the_socket(house):
+    from tonypi.voice.client import VoiceClient
+
+    async def run():
+        async with house() as h:
+            c = VoiceClient(h.sock)
+            await asyncio.to_thread(c.say, "Dinner is ready.")
+            await soon(lambda: h.eleven.read_out == ["Dinner is ready."])  # in his voice, without a conversation
+            assert h.hub.voice == "off"
+            assert "eleven" in (await asyncio.to_thread(c.text, "What is new?"))["told"]
+            got = await soon(lambda: [m for m in h.eleven.got if m["type"] == "user_message"])
+            assert "What is new?" in got[0]["text"] and "written to you" in got[0]["text"]
+            said = [e["text"] for e in memory().events(("said", "heard"))]
+            assert said == ["Dinner is ready.", "What is new?"]
+            st = await asyncio.to_thread(c.status)
+            assert st["session"] == "on" and st["deep_brain"] is False and json.dumps(st)
+    asyncio.run(run())
+
+
+def test_without_any_voice_he_does_not_break(house):
+    async def run():
+        async with house() as h:
+            h.eleven.down = True
+            h.hub.live.account()._next = ("", NEVER)
+            await h.somebody_says("Teddy, are you there?")
+            await soon(lambda: h.hub.wake_failures)
+            assert h.hub.voice == "off" and not h.hub.audio.replaying
+            h.eleven.down = False
+            await asyncio.sleep(0.8)  # until the first words count as over
+            await h.somebody_says("Teddy, hello?")
+            await soon(lambda: h.hub.voice == "on")
+    asyncio.run(run())
