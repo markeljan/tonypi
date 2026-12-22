@@ -253,6 +253,9 @@ starts and doesn't retry: if the bridge was down then, `sudo systemctl restart t
 ## Status / next steps
 See `docs/ROADMAP.md`. Provisioning: `sudo provision/provision.sh` (idempotent; runs once automatically on first boot via
 `tonypi-provision.service`, log in `/var/log/tonypi-provision.log`).
+A new version on the robot: `tools/update.sh [branch or commit]` (refuses while he moves, keeps masked units masked, says
+how to go back; from another computer `ssh pi@tonypi.local bash -s < tools/update.sh`). `tools/health.py` checks every
+part of him and only looks.
 
 ## Dev
 - `uv sync` then `uv run pytest`. Python package lives in `src/tonypi`.

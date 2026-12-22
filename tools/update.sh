@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# On the robot, as pi: bring Tony to the newest version and start him again. It restarts his body program, so his human
+# has said yes, and whatever he is doing is over: nobody catches him meanwhile.
+#
+#   tools/update.sh [branch or commit]      default: main. It ends with a check of every part and how to go back.
+#
+# New packages from apt and Homebridge are a matter for provision/provision.sh. From another computer, also when he does
+# not have this file yet:  ssh pi@tonypi.local bash -s < tools/update.sh
+set -euo pipefail
+
+running() { systemctl is-active -q "$1"; }
+
+main() {
+  cd "${TONYPI_REPO:-/home/pi/tonypi}"
+  local want=${1:-main} before unit to voice=
+  before=$(git rev-parse --short HEAD)
+
+  if grep -qs tonypi-voice /proc/self/cgroup; then # his own brain runs this, and it would end with the voice below
+    exec sudo systemd-run --collect --unit=tonypi-update --uid=pi "$PWD/tools/update.sh" "$want"
+  fi
+  if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
+    echo "Somebody changed files here. Commit them on a branch first:"
+    git status --short --untracked-files=no
+    exit 1
+  fi
+  .venv/bin/python - <<'PY'
+import sys
+
+from tonypi.tonyd.client import TonydClient, TonydError
+
+try:
+    s = TonydClient().state()
+except TonydError:
+    sys.exit()  # his body program is not running, so there is nothing to interrupt
+if s["busy"] or s["torque_on"]:
+    sys.exit("Not now: he is moving or his motors are on.")
+PY
+
+  git fetch -q origin
+  if git show-ref -q --verify "refs/remotes/origin/$want"; then
+    git switch -q "$want"
+    git merge -q --ff-only "origin/$want"
+  else
+    git switch -q --detach "$want"
+  fi
+  uv sync -q --all-extras
+  .venv/bin/tonypi-sim install > /dev/null || echo "the simulator's model was not updated (network?)"
+
+  for unit in provision/systemd/*.service; do
+    to=${TONYPI_UNITS:-/etc/systemd/system}/${unit##*/}
+    if [[ -L $to ]]; then
+      echo "stays masked: ${unit##*/}"
+    elif ! cmp -s "$unit" "$to"; then
+      sudo install -m 0644 "$unit" "$to"
+      echo "new: ${unit##*/}"
+    fi
+  done
+  sudo systemctl daemon-reload
+  sudo systemctl enable -q tonypi-tonyd tonypi-lab tonypi-dream tonypi-mcp
+
+  if running tonypi-voice; then # when he was muted on purpose he stays muted
+    voice=on
+    sudo systemctl stop tonypi-voice
+  fi
+  sudo systemctl restart tonypi-tonyd
+  sudo systemctl restart tonypi-lab tonypi-dream tonypi-mcp
+  if running tonypi-home; then sudo systemctl restart tonypi-home; fi
+  if [[ $voice ]]; then sudo systemctl start tonypi-voice; fi
+
+  echo "$before -> $(git rev-parse --short HEAD). To go back: tools/update.sh $before"
+  if [[ -f tools/health.py ]]; then .venv/bin/python tools/health.py --wait 90; fi
+}
+
+main "$@" < /dev/null
