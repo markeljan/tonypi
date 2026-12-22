@@ -117,8 +117,12 @@ def _observe(mem: Memory, asker, now: float, batch: list[dict]) -> dict:
         known += "\n\n## Older, possibly related\n" + "\n".join(f"- [{h['id']}] {h['text']}" for h in faded)
     prompt = (f"It is {datetime.fromtimestamp(now):%A %d %B %Y, %H:%M}.\n\n# NOTES\n\n{known or 'None yet.'}\n\n"
               "# EVENTS\n\n" + "\n".join(_line(e, now) for e in batch))
+    forgot = mem.get("forgot")
     got = asker(prompt, schema=NOTES_SCHEMA, job="note", system=(ROLES / "observer.md").read_text(), timeout=180)
-    done = apply_notes(mem, got, batch, now)
+    with mem.writing():
+        done = apply_notes(mem, got, batch, now) if mem.get("forgot") == forgot else None
+    if done is None:  # what he was asked to forget meanwhile may be in the answer
+        return _observe(mem, asker, now, mem.unnoted())
     log.info("read %d events: %s", len(batch), done)
     return done
 
@@ -184,7 +188,10 @@ def _sleep(mem: Memory, asker, now: float) -> dict:
         f"{', due ' + when.stamp(n['due'], now) if n['due'] else ''}: {n['text']}" for n in sorted(
             shown, key=lambda n: int(n["id"][1:]))) + "\n\n# DAY\n\n" + ("\n".join(reversed(lines)) or "Nothing.")
         + "\n\n# GOALS\n\n" + "\n".join(store.goal_line(g) for g in store.list_goals(store.OPEN)))
+    forgot = mem.get("forgot")
     got = asker(prompt, schema=SLEEP_SCHEMA, job="sleep", system=(ROLES / "sleep.md").read_text(), timeout=600)
+    if mem.get("forgot") != forgot:  # what he was asked to forget meanwhile may be in the answer
+        return _sleep(mem, asker, now)
     done = apply_sleep(mem, got, now)
     mem.put("slept", str(now))
     mem.backup()

@@ -67,7 +67,10 @@ class Mind(threading.Thread):
         self.not_before = 0.0  # no model call until then
 
     def run(self) -> None:
-        import_old(self.mem)
+        try:
+            import_old(self.mem)
+        except Exception:  # an old file that cannot be read must not keep him from remembering; next start tries again
+            log.exception("the old logs")
         with bus.subscribe(*KEEP, on_event=self.notice):
             while not self.done.wait(TICK_S):
                 try:

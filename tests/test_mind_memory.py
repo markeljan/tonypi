@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 
 from tonypi.mind import when
-from tonypi.mind.memory import Memory, alike, clean, memory, remember_event, tell
+from tonypi.mind.memory import Memory, _forms, _stem, alike, clean, memory, remember_event, tell
 
 NOW = datetime(2026, 12, 22, 15, 30).timestamp()  # a Tuesday
 H, D = 3600, 86400
@@ -40,6 +40,8 @@ def span(text):
     ("in October", "10-01 00:00", "11-01 00:00"),
     ("what is on tomorrow morning", "12-23 05:00", "12-23 12:00"),
     ("next week", "12-28 00:00", "01-04 00:00"),
+    ("do I have anything on Thursday?", "12-24 00:00", "12-25 00:00"),
+    ("what plans did we make on Thursday", "12-17 00:00", "12-18 00:00"),
 ])
 def test_time_phrases(text, start, end):
     assert span(text)[0] == (start, end)
@@ -57,6 +59,13 @@ def test_telling_when():
     assert when.ago(NOW - 21 * D, NOW) == "3 weeks ago"
     assert when.ago(NOW + 2 * H, NOW) == "in 2 hours"
     assert when.stamp(NOW - 60, NOW) == "15:29" and when.stamp(NOW - D, NOW) == "Mon 21 Dec 15:30"
+
+
+def test_words_in_other_forms():
+    for family in ("like likes liked liking", "city cities", "try tries tried trying", "stop stopped stopping", "use used",
+                   "meeting meetings meet meets", "glass glasses", "movie movies", "need needs needed", "ring rings"):
+        assert len({_stem(w) for w in family.split()}) == 1, family
+    assert set(_forms("making")) == {"making", "make", "made"} and set(_forms("mad")) == {"mad"}
 
 
 def test_a_repeated_event_is_one_entry(m):
@@ -107,6 +116,7 @@ def test_the_same_note_twice_is_confirmed(m):
     n = m.notes()[0]
     assert (n["weight"], n["uses"], n["evidence"]) == (3, 1, [1, 9])
     assert m.note("He has a meeting at 7", kind="promise") != m.note("He has a meeting at 8", kind="promise")
+    assert m.note("He does not drink his coffee black", now=NOW) != a  # the opposite is no confirmation
 
 
 def test_working_memory_keeps_what_matters(m):

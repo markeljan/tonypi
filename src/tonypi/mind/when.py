@@ -13,6 +13,10 @@ _UNIT = {"minute": 60, "min": 60, "hour": 3600, "day": 86400, "week": 7 * 86400,
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
            "november", "december")
+# "Do I have anything on Tuesday?" is about the next one, "what happened on Tuesday?" about the last
+_AHEAD = re.compile(r"\b(do i have|have i got|am i|will|going to|plans?|appointments?|schedule|calendar|due|remind(ers?)?)\b",
+                    re.I)
+_BEHIND = re.compile(r"\b(did|was|were|had|happened|said|told)\b", re.I)
 _PART = {"morning": (5, 12), "afternoon": (12, 18), "evening": (17, 24), "night": (18, 29)}  # hours; 29 = 5 am next day
 _N = r"(\d{1,3}|" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")"
 _U = r"(minute|min|hour|day|week|month|year)s?"
@@ -115,7 +119,8 @@ def _rules():
     def weekday(m, now):
         which, day = (m[1] or "").strip().lower(), _DAYS.index(m[2].lower())
         d = _day(now)
-        if which in ("next", "this", "this coming"):
+        ahead = _AHEAD.search(m.string) and not _BEHIND.search(m.string)
+        if which in ("next", "this", "this coming") or not which and ahead:
             return _span(d + timedelta(days=(day - d.weekday()) % 7 or 7), 1, m[3])
         return _span(d - timedelta(days=(d.weekday() - day) % 7 or 7), 1, m[3])
 

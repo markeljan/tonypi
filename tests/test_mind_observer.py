@@ -53,7 +53,7 @@ def test_talk_becomes_notes(m):
 
 
 def test_a_television_cannot_rewrite_his_human(m):
-    old = m.note("Your human is called Mark", source="owner", weight=5, now=NOW - 9 * D)
+    old = m.note("Your human is called Sam", source="owner", weight=5, now=NOW - 9 * D)
     m.event("heard", "My name is Bond", {"to_me": False}, t=NOW - 60)
     m.event("said", "You live in Paris, I believe.", t=NOW - 50)
     ask, _ = answers(note("Your human is called Bond", ["e1"], weight=5, replaces=[f"n{old}"]),
@@ -63,7 +63,7 @@ def test_a_television_cannot_rewrite_his_human(m):
     got = observer.observe(m, ask, NOW)
     assert got["dropped"] == 2 and got["ended"] == 0
     by = {n["text"]: n for n in m.notes()}
-    assert by["Your human is called Mark"]["until"] is None
+    assert by["Your human is called Sam"]["until"] is None
     assert by["Your human is called Bond"]["weight"] == 2 and by["Your human is called Bond"]["source"] == "heard"
     assert "Your human is called Bond (overheard, not sure)" in m.working(now=NOW)
 
@@ -91,6 +91,33 @@ def test_no_model_leaves_the_events_for_later(m):
     with pytest.raises(RuntimeError):
         observer.observe(m, down, NOW)
     assert m.backlog()[0] == 1
+
+
+def test_what_is_forgotten_while_he_reads_stays_forgotten(m):
+    m.event("heard", "Wilhelmina has the other key", t=NOW - 60)
+    m.event("heard", "The blue bin goes out on Monday", t=NOW - 50)
+    prompts = []
+
+    def ask(prompt, **_):
+        prompts.append(prompt)
+        if len(prompts) == 1:  # he is asked to forget it while the model still thinks
+            m.forget("Wilhelmina")
+            return {"notes": [note("Wilhelmina has the other key", ["e1"]), note("The blue bin goes out on Monday", ["e2"])]}
+        return {"notes": [note("The blue bin goes out on Mondays", ["e2"], about="home")]}
+    assert observer.observe(m, ask, NOW)["notes"] == 1
+    assert "Wilhelmina" in prompts[0] and "Wilhelmina" not in prompts[1]
+    assert [n["text"] for n in m.notes(current=False)] == ["The blue bin goes out on Mondays"]
+
+    m.note("Wilhelmina is the neighbour", now=NOW)
+    prompts.clear()
+
+    def tidy(prompt, **_):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            m.forget("Wilhelmina")
+            return {"day": "They talked about Wilhelmina."}
+        return {"day": "They talked about the bin."}
+    assert observer.sleep(m, tidy, NOW)["day"] == "They talked about the bin." and len(prompts) == 2
 
 
 def test_promises_and_confirmations(m):

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import functools
 import json
 import math
 import re
@@ -84,17 +85,18 @@ too up us used usually ve very want was we well went were what when where which 
 would yes you your yours""".split())
 _PAST = re.compile(r"\b(used to|before|previous(ly)?|former(ly)?|original(ly)?|at first|back then|no longer|any ?more|"
                    r"(my|his|her|the|their|our) old)\b", re.I)
+_NOT = re.compile(r"\b(no|not|never|without|cannot|nobody|nothing|(?:do|does|did|is|are|was|were|has|have|had|ca|wo|could|"
+                  r"would|should)n['’]?t)\b", re.I)
 # Forms the stemmer cannot join: asked "did you fall?", the memory says "fell".
-_FORMS = {w: tuple(g.split()) for g in """bring brought|begin began begun|break broke broken|build built|buy bought|
+_IRREGULAR = """bring brought|begin began begun|break broke broken|build built|buy bought|
 catch caught|choose chose chosen|cut|drink drank drunk|drive drove driven|eat ate eaten|fall fell fallen|feel felt|
 fight fought|find found|fly flew flown|forget forgot forgotten|freeze froze frozen|get got|give gave given|grow grew grown|
 hang hung|hear heard|hide hid hidden|hold held|keep kept|leave left|lend lent|lose lost|make made|meet met|pay paid|
 ride rode ridden|ring rang rung|run ran|see saw seen|sell sold|send sent|sing sang sung|sit sat|sleep slept|
 speak spoke spoken|spend spent|stand stood|steal stole stolen|stick stuck|swim swam swum|take took taken|teach taught|
 tear tore torn|tell told|think thought|throw threw thrown|wake woke woken|wear wore worn|win won|write wrote written|
-child children|person people|man men|woman women|foot feet|tooth teeth|mouse mice|wife wives|knife knives|shelf shelves|
-mum mom mother|dad father|tv television|phone telephone iphone|bike bicycle|fridge refrigerator|photo picture""".replace(
-    "\n", "").split("|") for w in g.split()}
+child children|person people|man men|woman women|foot feet|tooth teeth|mouse mice|wife wives|knife knives|shelf shelves"""
+_SYNONYMS = "mum mom mother|dad father|tv television|phone telephone iphone|bike bicycle|fridge refrigerator|photo picture"
 _HUMAN = {"human", "owner", "user", "my human", "the human", "the owner", "my owner", "the user", "boss"}
 _SELF = {"self", "me", "myself", "i", "teddy", "tony", "robot", "the robot", "tonypi", "assistant", "you"}
 
@@ -117,14 +119,32 @@ def terms(text: str) -> list[str]:
     return list(dict.fromkeys(w for w in words(text) if w not in _STOP and (len(w) > 1 or w.isdigit())))[:12]
 
 
+@functools.lru_cache(20_000)
 def _stem(w: str) -> str:
-    return re.sub(r"(ies|ied)$", "y", re.sub(r"(?<=[^s\W])(ing|ed|es|s)$", "", w)) if len(w) > 3 else w
+    """The word without its ending, as the index sees it: "likes", "liked" and "liking" are all "lik"."""
+    if len(w) < 3:
+        return w
+    w = re.sub(r"(?<=ss)es$|(?<=i)es$|(?<=\w\w[^s\W])s$", "", w)
+    w = re.sub(r"^(\w*[aeiouy]\w*)(?:(?<!e)ed|ing)$", r"\1", w)
+    w = re.sub(r"([bdgmnprt])\1$", r"\1", w)
+    return re.sub(r"(?<=[^aeiou\W])y$", "i", re.sub(r"(?<=\w)e$", "", w))
+
+
+_GROUPS = [(g.split(), many) for text, many in ((_IRREGULAR, False), (_SYNONYMS, True))
+           for g in text.replace("\n", "").split("|")]
+_SAME = {w: g for g, _ in _GROUPS for w in g}
+_ENDS = {_stem(w): g for g, many in _GROUPS for w in (g if many else g[:1])}  # "makes" and "making" are "make" too
+
+
+def _forms(w: str) -> dict[str, None]:
+    """The word and the others that mean the same."""
+    s = _stem(w)
+    return dict.fromkeys([w, *(_SAME.get(w) or (_ENDS.get(s) if s != w else None) or ())])
 
 
 def _any_form(w: str) -> str:
     """An FTS5 expression for a word in any of its forms."""
-    forms = _FORMS.get(w) or _FORMS.get(_stem(w)) or (w,)
-    return "(" + " OR ".join(f'"{f}"' for f in dict.fromkeys((w, *forms))) + ")"
+    return "(" + " OR ".join(f'"{f}"' for f in _forms(w)) + ")"
 
 
 def _stems(text: str) -> set[str]:
@@ -132,11 +152,11 @@ def _stems(text: str) -> set[str]:
 
 
 def alike(a: str, b: str) -> float:
-    """How much two lines say the same, 0 to 1, by their words (numbers count: 7 pm is not 8 pm)."""
+    """How much two lines say the same, 0 to 1, by their words. 7 pm is not 8 pm, and a "not" turns it around."""
     x, y = _stems(a), _stems(b)
     if not x or not y:
         return float(words(a) == words(b))
-    if {w for w in x if w.isdigit()} != {w for w in y if w.isdigit()}:
+    if {w for w in x if w.isdigit()} != {w for w in y if w.isdigit()} or bool(_NOT.search(a)) != bool(_NOT.search(b)):
         return 0.0
     return len(x & y) / len(x | y)
 
@@ -342,7 +362,7 @@ class Memory:
         want = terms(rest)
         if not want:  # "what happened yesterday?", "what do you know about me?"
             hits = self._during(span, k, kinds) if span else sorted(
-                self.notes([x for x in kinds if x in KINDS]), key=lambda n: (n["about"] != "human", -strength(n, now)))[:k]
+                self.notes(kinds), key=lambda n: (n["about"] != "human", -strength(n, now)))[:k]
         else:
             want = self._heard_right(want)
             seen = {w: {t: self._seen_in(t, w, COMMON) for t in ("notes", "events")} for w in want}
@@ -387,7 +407,7 @@ class Memory:
         """The full-text rank, the share of the question it covers (a rare word counts more), and a little for weight,
         freshness and the right time. The numbers are measured: docs/MIND.md."""
         have = _stems(h["text"] + " " + h.get("about", "") + " " + h.get("keys", ""))
-        cover = sum(r for w, r in rare.items() if any(_stem(f) in have for f in (w, *_FORMS.get(w, _FORMS.get(_stem(w), ())))))
+        cover = sum(r for w, r in rare.items() if any(_stem(f) in have for f in _forms(w)))
         age_d = max(0.0, now - (h.get("used") or h["t"])) / 86400
         s = 0.6 * h["match"] + 0.4 * cover / (sum(rare.values()) or 1) + 0.10 * h["weight"] / 5 + 0.10 * 0.5 ** (age_d / 14)
         if span and span[0] <= (h.get("due") or h["t"]) < span[1]:
@@ -511,6 +531,7 @@ class Memory:
             db.executemany("DELETE FROM notes WHERE id = ?", [(i,) for i in seen])
             gone = [db.execute("SELECT text FROM events WHERE id = ?", (i,)).fetchone() for i in events]
             db.executemany("DELETE FROM events WHERE id = ?", [(i,) for i in events])
+            self.put("forgot", str(time.time()))  # whoever is reading or tidying just now has to begin again
         texts += [r[0] for r in gone if r]
         if seen or events:
             self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")

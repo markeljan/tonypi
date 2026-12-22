@@ -180,10 +180,10 @@ def cmd_models(args) -> int:
     except (OSError, RuntimeError):
         jobs = status()
 
-    def tell(r: dict) -> str:
+    def line(r: dict) -> str:
         state = r["missing"] or (f"rests: {r['resting']}" if r["resting"] else f"{r['seconds']:.1f} s" if r["seconds"] else "")
         return r["route"] + (f" ({state})" if state else "")
-    _out(args, jobs, "\n".join(f"{j['job']:6s} " + ", ".join(map(tell, j["routes"])) for j in jobs))
+    _out(args, jobs, "\n".join(f"{j['job']:6s} " + ", ".join(map(line, j["routes"])) for j in jobs))
     return 0
 
 

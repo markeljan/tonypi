@@ -1,5 +1,6 @@
 # The deep half of Teddy's mind (src/tonypi/voice/live.py, docs/BRAIN.md): this Codex app-server runs thread L, background
-# tasks and autonomy sessions, and GPT-Live when that is his voice. Live copy: ~/.config/tonypi/codex-live/config.toml (keep both identical).
+# tasks and autonomy sessions, and GPT-Live when that is his voice. Live copy: ~/.config/tonypi/codex-live/config.toml (keep
+# both identical).
 # Full access is intended by the owner. Auth: access token shared from Hermes by tools/share_chatgpt_login.py
 # (placeholder refresh_token): never run codex login/logout here.
 cli_auth_credentials_store = "file"
