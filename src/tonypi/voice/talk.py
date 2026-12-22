@@ -143,7 +143,8 @@ class Talk:
     def prompt(self, why: str = "") -> str:
         """What hardly changes comes first: providers keep the beginning of a prompt in a cache."""
         now = f"It is {time.strftime('%A %d %B %Y, %H:%M')}. {self.body.context()}"
-        return soul.prompt("voice", moves_text(self.body), working_memory(MEMORY_CHARS, ids=True),
+        know = working_memory(MEMORY_CHARS, ids=True)
+        return soul.prompt("voice", moves_text(self.body), f"# What you know now\n\n{know}" if know else "",
                            f"# Now\n\n{now}" + (f" You are listening because: {why}." if why else ""))
 
     async def tell(self, text: str, answer: bool = True) -> None:

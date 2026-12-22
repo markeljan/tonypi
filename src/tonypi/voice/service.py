@@ -215,7 +215,7 @@ class Hub:
             return
         self.last_switch_t = time.monotonic()
         if target == "live":  # this service is live mode
-            self.say("I'm already in live mode.")
+            self.say("I am already here.")
             return
         log.info("switching brain to %s", target)
         self.say(f"Switching to {SWITCH_LABEL[target]}.")
@@ -500,7 +500,7 @@ class Hub:
         elif self.live.up:
             asyncio.create_task(self._ask_brain(text))
         else:
-            self.say("My live brain is offline right now. Say: switch to local, for my local brain.")
+            self.say("I cannot reach my mind right now. Say, switch to local, for the small brain I carry with me.")
 
     async def _ask_brain(self, text: str) -> None:
         try:

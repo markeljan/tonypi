@@ -1861,10 +1861,12 @@ voice = [
     { name = "aiortc" },
     { name = "anthropic" },
     { name = "google-genai" },
+    { name = "httpx2" },
     { name = "pillow" },
     { name = "piper-tts" },
     { name = "sentencepiece" },
     { name = "sherpa-onnx" },
+    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -1883,6 +1885,7 @@ requires-dist = [
     { name = "google-genai", marker = "extra == 'agent'", specifier = ">=3.8.0" },
     { name = "google-genai", marker = "extra == 'gemini'", specifier = ">=3.8.0" },
     { name = "google-genai", marker = "extra == 'voice'", specifier = ">=3.8.0" },
+    { name = "httpx2", marker = "extra == 'voice'", specifier = ">=2.18.1" },
     { name = "mcp", marker = "extra == 'agent'", specifier = ">=2.3" },
     { name = "mink", marker = "extra == 'simulation'", specifier = ">=1.4.0" },
     { name = "mujoco", marker = "extra == 'lab'", specifier = ">=4.1.0" },
@@ -1903,6 +1906,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'lab'", specifier = ">=0.56.0" },
     { name = "websockets", marker = "extra == 'home'", specifier = ">=17.4" },
     { name = "websockets", marker = "extra == 'lab'", specifier = ">=17.4" },
+    { name = "websockets", marker = "extra == 'voice'", specifier = ">=17.4" },
     { name = "zeroconf", marker = "extra == 'home'", specifier = ">=0.150" },
 ]
 provides-extras = ["vision", "gemini", "agent", "simulation", "lab", "voice", "home"]

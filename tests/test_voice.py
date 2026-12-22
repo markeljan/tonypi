@@ -162,7 +162,7 @@ def test_switch_to_local_starts_the_agent_and_switch_to_live_only_acks(monkeypat
         await asyncio.sleep(3.2)
     asyncio.run(run())
     assert switched == ["local"]
-    assert said == ["I'm already in live mode.", "Switching to the local agent."]
+    assert said == ["I am already here.", "Switching to the local agent."]
 
 
 def test_stop_is_an_engine_intent_not_a_keyword_override(monkeypatch):

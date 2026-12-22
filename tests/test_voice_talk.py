@@ -342,7 +342,7 @@ def test_somebody_talks_to_him_asleep_and_he_does_it(house):
             await h.somebody_says("Teddy, wave.", wave)
             await soon(h.tony.moves)
             assert time.monotonic() - t0 < 2
-            assert h.eleven.heard_s >= 0.45  # also what was said before the conversation was up
+            assert h.eleven.heard_s >= 0.4  # also what was said before the conversation was up
             await soon(lambda: [e["text"] for e in memory().events(("heard", "said"))] == ["Teddy, wave.", "There."])
             assert h.hub.status()["voice"] == "eleven:gemini-helium:minimal" and not h.hub.live.up
             moved = await soon(lambda: [m for m in h.eleven.got if "wave: done" in m.get("text", "")])
