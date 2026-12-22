@@ -41,7 +41,7 @@ from tonypi.core.feed import BodyFeed, BodyState, Eye
 from tonypi.mind import models
 from tonypi.mind.loop import Mind
 from tonypi.tonyd.client import TonydClient, TonydError
-from tonypi.voice import SOCK
+from tonypi.voice import SOCK, eleven
 from tonypi.voice.audio import CHUNK_S, MIC_RATE, NEVER, Audio, resample
 from tonypi.voice.live import LiveBrain
 
@@ -59,6 +59,7 @@ READY_EVERY_S = 60
 RETRY_S = 120  # the deep brain, or the cloud voice while the local ears stand in
 WAKE_FAILS_LOCAL = 2  # failed starts in a row before the local ears take over
 BODY_POLL_S = 0.05
+EARS_STAY_S = 10  # the second pair of ears goes this long after it was last needed
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
 LOOK_GAP_S = {"gemini": 8, "anthropic": 8}  # between two looks by a model; a subscription's route gets a minute
 SOMEONE_NEAR_S = 900
@@ -98,6 +99,7 @@ class Hub:
         self.senses = False  # the engine hears the microphone: a voice may go to sleep, somebody talking wakes it
         self.wakes = 0  # times the engine woke the voice (status, tests)
         self.last_heard_t = self.last_wake_t = self.last_stop_t = self.last_switch_t = NEVER
+        self.last_stop_latched = False
         self.unlatching: threading.Thread | None = None
         self.wake_failures = self.brain_failures = 0  # in a row
         self.next_retry_t = NEVER
@@ -143,9 +145,9 @@ class Hub:
         self._tonyd("turning the head", lambda c: c.call("head", pan_deg=pan_deg, tilt_deg=None))
 
     def stop_body(self, why: str, latch: bool = True) -> None:
-        if time.monotonic() - self.last_stop_t < 3:
+        if time.monotonic() - self.last_stop_t < 3 and (self.last_stop_latched or not latch):
             return
-        self.last_stop_t = time.monotonic()
+        self.last_stop_t, self.last_stop_latched = time.monotonic(), latch
         log.warning("stop (%s): stopping tonyd directly%s", why, " with a latch" if latch else "")
         self._tonyd("stop", lambda c: c.stop(latch=latch))
         asyncio.create_task(self.live.interrupt_all(body_only=True))  # no brain may carry on moving
@@ -421,6 +423,32 @@ class Hub:
             if s := self.body_now():
                 self.engine.on_body(s.busy, s.held)
 
+    async def read_along(self) -> None:
+        """A second pair of ears for the engine, while his body moves or an ElevenLabs conversation goes on. It has the
+        words while they are still being said: "stop" counts at once, and words for somebody else are doubted before he
+        answers them. The agent itself tells them only when the turn is over (GPT-Live and Google's voice do not wait),
+        and a body that moves by itself may have no conversation at all."""
+        needed_t, broke = NEVER, 0
+
+        def needed() -> bool:
+            nonlocal needed_t
+            talk = self.live.talk
+            if self.engine.body_active() or (talk and talk.route.via == "eleven"):
+                needed_t = time.monotonic()
+            return time.monotonic() - needed_t < EARS_STAY_S
+
+        while not models.missing("eleven"):
+            await asyncio.sleep(BODY_POLL_S)
+            if not needed():
+                continue
+            t0 = time.monotonic()
+            try:
+                await eleven.read_along(self.audio, self.engine.on_partial, needed)
+            except Exception as e:
+                broke = 1 if time.monotonic() - t0 > 10 else min(broke + 1, 7)
+                log.warning("nobody reads along (%s: %s)", type(e).__name__, e)
+                await asyncio.sleep(0.25 * 2 ** broke)  # 0.5 s, 1 s ... 32 s
+
     async def watch_eyes(self) -> None:
         """What changes in front of him costs nothing to notice; then a model looks what it is."""
         eye = Eye("head")
@@ -597,7 +625,8 @@ class Hub:
         Mind(self.remind).start()
         if self.live.was_restarted():
             self.say("I'm back.")
-        await asyncio.gather(self.serve(), self.keep_brain(), self.keep_voice(), self.watch_body(), self.watch_eyes())
+        await asyncio.gather(self.serve(), self.keep_brain(), self.keep_voice(), self.watch_body(), self.watch_eyes(),
+                             self.read_along())
 
 
 def main() -> None:

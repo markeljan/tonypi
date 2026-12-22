@@ -211,6 +211,17 @@ def test_the_replay_of_a_stop_does_not_stop_again(monkeypatch):
     asyncio.run(run())
 
 
+def test_a_pause_does_not_hold_back_the_stop_that_latches(monkeypatch):
+    async def run():
+        hub = service.Hub()
+        body = _body(monkeypatch, hub)
+        for why, latch in (("startled", False), ("held", False), ("heard 'Stop'", True), ("heard 'Stop.'", True)):
+            hub.stop_body(why, latch)
+            await asyncio.sleep(0.05)
+        assert body.asked == [("stop", False), ("stop", True)]
+    asyncio.run(run())
+
+
 def test_nothing_but_the_owner_asking_again_lifts_the_latch(monkeypatch):
     async def run():
         hub = service.Hub()

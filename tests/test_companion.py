@@ -170,6 +170,33 @@ def test_engine_stops_moving_body_on_partial_and_idle_only_when_meant():
     assert ("stop", True) in fx.calls
 
 
+def test_engine_hears_the_stop_that_follows_a_shout():
+    """The shout only paused him, and he is still already when the word is known: it latches all the same."""
+    c, fx = Clock(), Fx()
+    e = CompanionEngine(fx, clock=c)
+    fx.state["busy"] = True
+    for level in [300] * 50 + [30000] * 12:
+        c.t += 0.02
+        e.on_mic(chunk(level))
+    fx.state["busy"] = False
+    e.on_partial("Stop")
+    c.t += 0.6
+    e.on_utterance("Stop!")
+    assert [x for x in fx.calls if x[0] == "stop"] == [("stop", False), ("stop", True)]
+
+
+def test_engine_does_not_wait_for_the_end_of_an_utterance_that_nobody_reports():
+    """The second pair of ears heard "stop", the conversation made nothing of it. The next request still counts."""
+    c, fx = Clock(), Fx()
+    e = CompanionEngine(fx, clock=c)
+    fx.state["busy"] = True
+    e.on_partial("Stop")
+    fx.state.update(busy=False, latched=True)
+    c.t += 10
+    e.on_utterance("Teddy, wave.")
+    assert fx.kinds() == ["stop", "unlatch", "attention"]
+
+
 def test_engine_doubts_words_for_somebody_else_while_they_are_said():
     c, fx = Clock(), Fx()
     e = CompanionEngine(fx, clock=c)

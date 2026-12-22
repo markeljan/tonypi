@@ -32,6 +32,7 @@ STARTLE = os.environ.get("TONYPI_STARTLE", "1") == "1"  # a sudden shout pauses 
 GESTURES = ("wav", "point", "beckon", "call")
 HELD_S = 0.5  # tonyd forgets that he is held the moment a move of his own starts
 DOUBT_WORDS = 3  # an utterance is judged from this many words on, while it is still being said
+EARLY_STOP_S = 6.0  # a stop on the first words belongs to the utterance that ends within this time
 NEVER = -1e9
 
 
@@ -56,9 +57,9 @@ class CompanionEngine:
         self.social = Social()
         self.held_t = NEVER  # somebody had him in their hands
         self.motion = MotionDetector()
-        self.stop_in_utterance = False  # this utterance already stopped the body
-        self.doubted = False  # ... was already judged not to be for him
-        self.stop_t = NEVER
+        self.early_stop_t = NEVER  # the first words of an utterance stopped the body
+        self.doubted = False  # ... were already judged not to be for him
+        self.stop_t, self.stop_latched = NEVER, False
         self.last_notice_t = NEVER
         self.notices: dict[str, float] = {}
         self.last_look_t = NEVER
@@ -82,11 +83,16 @@ class CompanionEngine:
         b = self._body()
         return bool(b.get("busy") or b.get("body_work"))
 
+    def _moving(self) -> bool:
+        """He moves, or a pause without a latch (a shout, hands on him) ended it only just now: the word "stop" may come a
+        moment after the shout."""
+        return self.body_active() or (not self.stop_latched and self.clock() - self.stop_t < 3.0)
+
     def _stop(self, why: str, latch: bool = True) -> None:
         now = self.clock()
-        if now - self.stop_t < 2.0:
+        if now - self.stop_t < 2.0 and (self.stop_latched or not latch):
             return
-        self.stop_t = now
+        self.stop_t, self.stop_latched = now, latch
         self._event("stop", why=why, latch=latch)
         self.fx.stop_body(why, latch)
 
@@ -147,8 +153,8 @@ class CompanionEngine:
         """The utterance so far: a stop at its start stops a moving body at once (before the utterance ends), and words
         that are probably not for Tony are doubted before the voice answers them."""
         if STOP_WORDS.match(text_so_far or ""):
-            if not self.stop_in_utterance and self.body_active():
-                self.stop_in_utterance = True
+            if self._moving():
+                self.early_stop_t = self.clock()
                 self._stop(f"heard {text_so_far.strip()!r} while moving")
         elif not self.doubted and len((text_so_far or "").split()) >= DOUBT_WORDS:
             v = judge(text_so_far, self.social, self.clock(), ambient_db=self.hearing.ambient_db)
@@ -163,16 +169,17 @@ class CompanionEngine:
         seg = self.hearing.last if source in ("mic", "local_asr") else None
         v = judge(text, self.social, now, source=source, loud_db=None if seg is None else seg.peak_db,
                   ambient_db=self.hearing.ambient_db)
+        stopped = now - self.early_stop_t < EARLY_STOP_S  # already, on its first words
         if v.stop:
             # moving: any stop stops (safety first). Idle: only one meant for Tony; a doubtful one goes to the brain
             # with the verdict, like any other words
-            if not self.stop_in_utterance and (self.body_active() or v.addressed == "yes"):
+            if not stopped and (self._moving() or v.addressed == "yes"):
                 self._stop(f"heard {v.text!r} ({v.addressed})")
         elif (v.addressed == "yes" and source in ("mic", "local_asr", "typed") and not replayed_stop
-              and not self.stop_in_utterance and not STOP_ANY.search(v.text) and self._body().get("latched")):
+              and not stopped and not STOP_ANY.search(v.text) and self._body().get("latched")):
             self._event("unlatch", text=v.text)
             self.fx.unlatch(f"owner spoke to Tony: {v.text!r}")
-        self.stop_in_utterance = self.doubted = False
+        self.early_stop_t, self.doubted = NEVER, False
         if v.addressed == "yes":
             self.social.addressed_t, self.social.ambient_since = now, None
             self.hearing.dishabituate()

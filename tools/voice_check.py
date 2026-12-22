@@ -8,6 +8,7 @@
 The real provider and the voice service's own code, but the microphone is a recording, the loudspeaker a stop watch and
 the body a stand-in that says yes to every move and moves nothing. His memory is an empty one with three made-up notes.
 Times count from the end of what was said to him. What the sound card and the room add is not in them: 0.1 to 0.2 s.
+"ears" is when the first word is known to the second pair of ears (they need the key): below zero is before the end.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ LINES = ["Teddy, what are you doing?", "Wave at me.", "What do you see?", "Walk 
          "What is the weather like tomorrow?", "I had a really bad day.", "I am going to bed."]
 NOTES = ["Your human is called Sam.", "Sam's car makes a grinding noise when braking.", "Sam is allergic to peanuts."]
 PATIENCE_S = 8  # for an answer to begin
+PAUSE_S = 1.5  # this long without a word and he has finished
 
 
 class StopWatch:
@@ -69,7 +71,8 @@ class Body:
         return "You are standing, still."
 
     def call_tool(self, name: str, args: dict) -> dict:
-        return {"ok": True, **{"act": {"started": True}, "stop": {"stopped": True}, "feel": {"feeling": self.context()},
+        return {"ok": True, **{"act": {"doing": args.get("move"), "job": 1, "takes_about_s": 3}, "stop": {"stopped": True},
+                               "feel": {"feeling": self.context()},
                                "see": {"jpeg": b"", "eye": "head", "age_s": 0.1}}.get(name, {})}
 
     def close(self) -> None:
@@ -128,7 +131,7 @@ def make(brain: Brain, route: models.Route, address: str, log):
     call = talk.call
 
     async def timed(call_id: str, name: str, args: dict | None) -> None:
-        brain.note("tool", f"{name}({', '.join(str(v) for v in (args or {}).values())})")
+        brain.note("acts", f"{name}({', '.join(str(v) for v in (args or {}).values())})")
         await call(call_id, name, args)
     talk.call, talk.body = timed, Body()
     talk.look_at = lambda *a: {"you_see": "A shelf with about ten books, a small cactus and a photo frame."}
@@ -172,35 +175,41 @@ async def check(args) -> None:
     audio, speaker = brain.audio, brain.audio.speaker
     talk = make(brain, route, args.address, open(args.log, "w") if args.log else None)
     lines = [(line, await record(line, talk)) for line in args.lines or LINES]
-    mic, t0 = asyncio.create_task(microphone(audio)), time.monotonic()
+    tasks, t0 = [asyncio.create_task(microphone(audio))], time.monotonic()
     await talk.start()
     print(f"{route}: listening after {time.monotonic() - t0:.2f} s\n")
-    print(f"{'said to him':<44} {'heard':>6} {'acts':>6} {'speaks':>6}  what he did and said")
+    if not models.missing("eleven"):
+        from tonypi.voice.eleven import read_along
+        tasks.append(asyncio.create_task(read_along(audio, lambda words: brain.note("ears", words), lambda: True)))
+    columns = ("ears", "heard", "acts", "speaks")
+    print(f"{'said to him':<44} " + " ".join(f"{c:>6}" for c in columns) + "  what he did and said")
     rows = []
     for line, sound in lines:
         brain.now, speaker.first = {}, 0.0
         audio.inject += sound.tobytes()
         while audio.inject:
             await asyncio.sleep(0.005)
-        end = time.monotonic()
-        while time.monotonic() - end < PATIENCE_S and not talk.over.is_set():
+        end, now = time.monotonic(), brain.now
+        while not talk.over.is_set():
             await asyncio.sleep(0.01)
-            if speaker.first and time.monotonic() > speaker.until + 1.5:
+            if not talk.calls and time.monotonic() > (speaker.until + PAUSE_S if speaker.first else end + PATIENCE_S):
                 break
-        now = brain.now
-        took = {k: now[f"{k}_t"] - end if f"{k}_t" in now else None for k in ("heard", "tool")}
-        took["speaks"] = speaker.first - end if speaker.first else None
-        rows.append(took)
-        print(f"{line:<44} " + " ".join(f"{took[k]:6.2f}" if took[k] is not None else "     -" for k in took) +
-              f"  {now.get('tool', '')} {' '.join(now.get('said', ['(silent)']))}" +
+        now["speaks_t"] = speaker.first or None
+        rows.append({c: now[f"{c}_t"] - end if now.get(f"{c}_t") else None for c in columns})
+        print(f"{line:<44} " + " ".join("     -" if t is None else f"{t:6.2f}" for t in rows[-1].values()) +
+              f"  {now.get('acts', '')} {' '.join(now.get('said', ['(silent)']))}" +
               (f"   [he heard: {now['heard']}]" if now.get("heard") else "   [he heard nothing]"), flush=True)
         if talk.over.is_set():
             print("the conversation ended")
             break
-    for k in ("heard", "tool", "speaks"):
-        if got := [r[k] for r in rows if r[k] is not None]:
-            print(f"{k:<7} median {statistics.median(got):.2f} s, worst {max(got):.2f} s, {len(got)} times")
-    mic.cancel()
+    for c in columns:
+        if got := [r[c] for r in rows if r[c] is not None]:
+            print(f"{c:<7} median {statistics.median(got):.2f} s, worst {max(got):.2f} s, {len(got)} times")
+    for t in tasks:
+        t.cancel()
+    for e in await asyncio.gather(*tasks, return_exceptions=True):
+        if not isinstance(e, asyncio.CancelledError):
+            print(f"{type(e).__name__}: {e}")
     await talk.close()
 
 

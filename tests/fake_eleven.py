@@ -1,4 +1,5 @@
-"""ElevenLabs as far as he uses it: the REST calls through a mock transport, the conversation over a real WebSocket."""
+"""ElevenLabs as far as he uses it: the REST calls through a mock transport, the conversation and the second pair of ears
+over real WebSockets."""
 import asyncio
 import base64
 import json
@@ -29,6 +30,8 @@ class FakeEleven:
         self.prompt = ""
         self.heard_s = 0.0  # loud audio
         self.answers: list = []  # one coroutine function per utterance: async def answer(fake)
+        self.saying = ""  # the words that are being said while the microphone is loud, for the second pair of ears
+        self.ears: list = []  # their connections
         self.ws = None
         self.http = httpx2.AsyncClient(base_url="http://eleven", transport=httpx2.MockTransport(self._rest))
 
@@ -76,6 +79,8 @@ class FakeEleven:
         self.server.close()
 
     async def _talk(self, ws) -> None:
+        if ws.request.path.startswith("/v1/speech-to-text/realtime?"):
+            return await self._read_along(ws)
         self.ws, quiet, speaking = ws, 0, False
         first = json.loads(await ws.recv())
         assert first["type"] == "conversation_initiation_client_data"
@@ -95,11 +100,28 @@ class FakeEleven:
                 if self.answers:
                     asyncio.create_task(self.answers.pop(0)(self))
 
+    async def _read_along(self, ws) -> None:
+        """A word takes 0.3 s to say and is known 0.15 s later."""
+        self.ears.append(ws)
+        await ws.send(json.dumps({"message_type": "session_started", "session_id": "e1"}))
+        loud = quiet = 0.0
+        async for raw in ws:
+            m = json.loads(raw)
+            assert m["message_type"] == "input_audio_chunk" and m["sample_rate"] == 16_000 and not m["commit"]
+            x = np.frombuffer(base64.b64decode(m["audio_base_64"]), np.int16)
+            if np.abs(x).max() > LOUD:
+                loud, quiet = loud + len(x) / 16_000, 0.0
+                words = self.saying.split()[:int((loud - 0.15) / 0.3)] if loud > 0.15 else []
+                await ws.send(json.dumps({"message_type": "partial_transcript", "text": " ".join(words)}))
+            elif loud and (quiet := quiet + len(x) / 16_000) >= 0.3:
+                loud = 0.0
+                await ws.send(json.dumps({"message_type": "committed_transcript", "text": self.saying}))
+
     async def send(self, kind: str, **ev) -> None:
         await self.ws.send(json.dumps({"type": kind, f"{kind}_event": ev}))
 
     async def hears(self, text: str) -> None:
-        await self.send("tentative_user_transcript", user_transcript=text)
+        """The agent tells the words only when the turn is over."""
         await self.send("user_transcript", user_transcript=text)
 
     async def speaks(self, text: str, seconds: float = 0.2, event_id: int = 1) -> None:

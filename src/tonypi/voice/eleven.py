@@ -2,7 +2,8 @@
 
 `Account` keeps the agent in the owner's workspace the way this file describes it (the voice, the model that thinks, the
 tools, the settings) and says exact words in the same voice. `ElevenTalk` is one conversation with it. What he remembers and
-how his body is goes along with each conversation; it is not stored in the agent.
+how his body is goes along with each conversation; it is not stored in the agent. `read_along` is a second pair of ears for
+the words while they are still being said, which the agent keeps to itself until the turn is over.
 
 It needs ELEVENLABS_API_KEY. His voice is the one called Teddy in that workspace, or ELEVENLABS_VOICE_ID.
 """
@@ -16,6 +17,8 @@ import json
 import logging
 import os
 import time
+from collections.abc import Callable
+from urllib.parse import urlencode
 
 import httpx2
 from websockets.asyncio.client import connect
@@ -23,7 +26,7 @@ from websockets.asyncio.client import connect
 from tonypi.brain import live_dir
 from tonypi.mind import soul
 from tonypi.mind.models import Route
-from tonypi.voice.audio import MIC_RATE, Speaker
+from tonypi.voice.audio import MIC_RATE, Audio, Speaker
 from tonypi.voice.talk import TOOLS, Talk
 
 log = logging.getLogger("tonypi.voice.eleven")
@@ -31,12 +34,14 @@ log = logging.getLogger("tonypi.voice.eleven")
 API = os.environ.get("ELEVENLABS_URL", "https://api.elevenlabs.io")
 NAME = "Teddy (TonyPi)"  # the agent, in the owner's workspace
 SPEECH = "eleven_v4_turbo"
+EARS = "scribe_v3_live"
+BACKUP = "gemini-helium"  # thinks for the voice when its model has not begun to answer after 2 s
 OUT_RATE = 24_000
 ADDRESS_S = 600  # the address of a conversation can be used for 15 minutes
 SILENT = "Stay silent. Use it whenever nothing needs saying: the words were not meant for you (a television, people talking " \
          "to each other), or silence is the better answer."
-EVENTS = ["conversation_initiation_metadata", "ping", "audio", "interruption", "tentative_user_transcript",
-          "user_transcript", "agent_response", "agent_response_correction", "client_tool_call", "client_error"]
+EVENTS = ["conversation_initiation_metadata", "ping", "audio", "interruption", "user_transcript", "agent_response",
+          "agent_response_correction", "client_tool_call", "client_error"]
 
 
 class Gone(RuntimeError):
@@ -59,13 +64,14 @@ def agent_config(voice: str, route: Route, tool_ids: list[str]) -> dict:
     return {"name": NAME, "tags": ["tonypi"], "conversation_config": {
         "agent": {"first_message": "", "language": "en", "prompt": {
             "prompt": soul.prompt("voice"), "llm": route.model, "reasoning_effort": route.effort or None,
+            "backup_llm_config": {"preference": "override", "order": [BACKUP]}, "cascade_timeout_seconds": 2,
             "temperature": None, "tool_ids": tool_ids, "ignore_default_personality": True, "built_in_tools": {
                 "skip_turn": {"type": "system", "name": "skip_turn", "description": SILENT,
                               "params": {"system_tool_type": "skip_turn", "wait_timeout_secs": -1}}}}},
         # he answers quickly, and never speaks up only because it is quiet
         "turn": {"turn_timeout": -1, "silence_end_call_timeout": -1, "turn_eagerness": "eager", "speculative_turn": True,
                  "spelling_patience": "off"},
-        "asr": {"quality": "high", "provider": "scribe_v3_live", "user_input_audio_format": f"pcm_{MIC_RATE}",
+        "asr": {"quality": "high", "provider": EARS, "user_input_audio_format": f"pcm_{MIC_RATE}",
                 "keywords": ["Teddy", "Tony"]},
         "vad": {"background_voice_detection": False},  # people talk to him from across the room
         "tts": {"model_id": SPEECH, "voice_id": voice, "agent_output_audio_format": f"pcm_{OUT_RATE}"},
@@ -239,8 +245,6 @@ class ElevenTalk(Talk):
                 self.audio.speaker.say(base64.b64decode(ev["audio_base_64"]), self.rate)
         elif kind == "ping":
             await self._send(type="pong", event_id=ev["event_id"])
-        elif kind == "tentative_user_transcript":
-            self.hearing(next((v for k, v in ev.items() if k.endswith("transcript")), ""))
         elif kind == "user_transcript":
             self.heard(ev["user_transcript"])
         elif kind == "agent_response":
@@ -254,3 +258,39 @@ class ElevenTalk(Talk):
             self.go(self.call(ev["tool_call_id"], ev["tool_name"], ev.get("parameters")))
         elif kind == "client_error":
             log.warning("ElevenLabs: %s", json.dumps(m)[:500])
+
+
+async def read_along(audio: Audio, words: Callable[[str], None], needed: Callable[[], bool]) -> None:
+    """Tell `words` what somebody has said so far, again and again while they talk; every pause of 0.3 s begins a new
+    utterance. Ends when it is not `needed` any more, and raises when ElevenLabs does."""
+    mic: asyncio.Queue[bytes] = asyncio.Queue()
+    for chunk in list(audio.ring)[-25:]:  # what is being said just now, while the connection opens
+        mic.put_nowait(chunk)
+    audio.mic_listeners.append(mic.put_nowait)
+    how = urlencode({"model_id": EARS, "audio_format": f"pcm_{MIC_RATE}", "language_code": "en",
+                     "commit_strategy": "vad", "vad_silence_threshold_secs": 0.3})
+
+    async def listen() -> None:
+        while needed():
+            pcm = b"".join([await mic.get() for _ in range(3)])
+            await ws.send(json.dumps({"message_type": "input_audio_chunk", "commit": False, "sample_rate": MIC_RATE,
+                                      "audio_base_64": base64.b64encode(pcm).decode()}))
+        await ws.close()
+
+    try:
+        async with connect(f"{API.replace('http', 'ws', 1)}/v1/speech-to-text/realtime?{how}",
+                           additional_headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]}, open_timeout=5,
+                           ping_interval=5, ping_timeout=5, compression=None) as ws:
+            listening = asyncio.create_task(listen())
+            try:
+                async for raw in ws:
+                    m = json.loads(raw)
+                    if m.get("error"):
+                        raise RuntimeError(f"ElevenLabs {m.get('message_type')}: {m['error']}")
+                    if text := (m.get("text") or "").strip():
+                        words(text)
+            finally:
+                listening.cancel()
+                await asyncio.gather(listening, return_exceptions=True)
+    finally:
+        audio.mic_listeners.remove(mic.put_nowait)

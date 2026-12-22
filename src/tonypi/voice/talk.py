@@ -222,6 +222,7 @@ class Talk:
         got = self.body.call_tool(name, {k: v for k, v in args.items() if v not in (None, "")})
         if name == "act" and got["ok"]:
             self.jobs.add(got.get("job"))
+            got["finished"] = False  # some models say "Done." when it has only begun
         if name == "daydream" and got["ok"]:
             self.dreaming = True
         if name == "see" and got["ok"]:

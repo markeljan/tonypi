@@ -117,12 +117,13 @@ def test_a_conversation_from_words_to_move_to_answer(tony, monkeypatch):
             await e.hears("Teddy, wave.")
             got = await e.calls("act", move="wave")
             assert got["result"]["ok"] and not got["is_error"] and got["result"]["job"] in t.jobs
+            assert got["result"]["finished"] is False
             assert await asyncio.to_thread(until, tony.moves)
             await e.speaks("There. I waved.")
             await soon(lambda: b.audio.speaker.queue)
             assert ("said", "There. I waved.") not in b.log  # it has not been heard yet
             await soon(lambda: ("said", "There. I waved.") in b.log)
-            assert b.log[:2] == [("hearing", "Teddy, wave."), ("heard", "Teddy, wave.")]
+            assert b.log[0] == ("heard", "Teddy, wave.")
 
             got = await e.calls("act", move="fly")  # not a move of his: he is told why
             assert got["is_error"] and got["result"]["why"]
@@ -295,6 +296,7 @@ def house(tony, monkeypatch):
 
         async def __aenter__(self):
             self.eleven = await FakeEleven().__aenter__()
+            monkeypatch.setattr(eleven, "API", f"http://127.0.0.1:{self.eleven.port}")
             self.hub = hub = service.Hub()
             hub.live._account = Account(ROUTE, self.eleven.http)
             self.sock = str(tony.d.run_dir / "voice.sock")
@@ -324,7 +326,7 @@ def house(tony, monkeypatch):
                 if then:
                     await then(e)
             self.eleven.answers.append(answer)
-            self.level = 6000
+            self.eleven.saying, self.level = text, 6000
             await asyncio.sleep(seconds)
             self.level = 200
     return House
@@ -375,15 +377,19 @@ def test_stop_does_not_wait_for_a_model_and_a_new_request_lifts_it(house):
                 assert (await e.calls("act", move="wave", count=5))["result"]["ok"]
             await h.somebody_says("Teddy, wave.", wave)
             await soon(lambda: h.hub.body_now().busy)
+            await asyncio.sleep(0.6)
 
-            await h.eleven.send("tentative_user_transcript", user_transcript="Teddy, stop")
-            t0 = time.monotonic()
+            async def wave_again(e):  # whatever the model thinks
+                assert "stopped" in (await e.calls("act", move="wave"))["result"]["why"].lower()
+                refused.set()
+            refused, t0 = asyncio.Event(), time.monotonic()
+            said = asyncio.create_task(h.somebody_says("Stop that right now, please.", wave_again, seconds=1.5))
             await soon(lambda: h.hub.body_now().latched and not h.hub.body_now().busy)
-            assert time.monotonic() - t0 < 0.5
-            await h.eleven.hears("Teddy, stop that.")
-            assert "stopped" in (await h.eleven.calls("act", move="wave"))["result"]["why"].lower()  # whatever it thinks
+            assert time.monotonic() - t0 < 0.8 and not said.done()  # in the middle of the sentence
+            await asyncio.wait_for(refused.wait(), 5)
+            assert h.hub.body_now().latched
 
-            h.hub.engine.stop_t -= 40
+            h.hub.engine.stop_t -= 40  # long after the first words were replayed
             await h.eleven.hears("Teddy, wave again.")
             assert (await h.eleven.calls("act", move="wave"))["result"]["ok"]
     asyncio.run(run())
@@ -395,11 +401,27 @@ def test_words_for_somebody_else_are_doubted_while_they_are_said(house):
             await h.somebody_says("Teddy, hello.")
             await soon(lambda: h.hub.voice == "on" and memory().events(("heard",)))
             h.hub.engine.social = type(h.hub.engine.social)()
-            await h.eleven.send("tentative_user_transcript", user_transcript="Sarah, did you take")
+            await asyncio.sleep(0.6)
+            said = asyncio.create_task(h.somebody_says("Sarah, did you take the keys?", seconds=1.8))
             doubt = await soon(lambda: [m for m in h.eleven.got if "probably not for you" in m.get("text", "")])
-            assert doubt[0]["type"] == "contextual_update" and "talking to Sarah" in doubt[0]["text"]
-            await h.eleven.send("user_transcript", user_transcript="Sarah, did you take the keys?")
+            assert doubt[0]["type"] == "contextual_update" and "talking to Sarah" in doubt[0]["text"] and not said.done()
             await soon(lambda: memory().events(("heard",))[-1]["data"] == {"to_me": False})
+    asyncio.run(run())
+
+
+def test_the_second_pair_of_ears_is_there_when_he_moves_without_a_conversation(house, monkeypatch):
+    from tonypi.voice import service
+
+    monkeypatch.setattr(service, "EARS_STAY_S", 0.5)
+
+    async def run():
+        async with house() as h:
+            await asyncio.sleep(0.3)
+            assert not h.eleven.ears  # nobody listens in while he sits still and nobody talks to him
+            await asyncio.to_thread(h.tony.c.call, "act", move="wave", count=5)
+            await soon(lambda: h.eleven.ears)
+            await h.eleven.ears[0].close(1011)  # they break off ...
+            await soon(lambda: len(h.eleven.ears) == 2)  # ... and come back
     asyncio.run(run())
 
 
