@@ -24,13 +24,14 @@ from tonypi.agent import vision
 from tonypi.agent.body_link import BodyLink
 from tonypi.agent.brain import STOP_RE, Brain, debug_command
 from tonypi.agent.speech import Listener, Speaker
+from tonypi.core import paths
 from tonypi.switch import LABEL, parse_switch, request_switch
 
 log = logging.getLogger("tonypi.agent")
-SOCK = os.environ.get("TONYPI_SOCK", "/run/tonypi/agent.sock")
+SOCK = os.environ.get("TONYPI_SOCK") or str(paths.run_dir() / "agent.sock")
 
 
-ROBOT_LOCK = "/run/lock/tonypi-robot.lock"
+ROBOT_LOCK = str(paths.robot_lock())
 
 
 def robot_reserved() -> bool:

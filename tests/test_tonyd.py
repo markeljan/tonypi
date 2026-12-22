@@ -1,7 +1,9 @@
 """The body daemon on a simulated board: the real driver, protocol and servo timing, no physics."""
 
+import contextlib
 import json
 import math
+import os
 import subprocess
 import sys
 import threading
@@ -18,7 +20,7 @@ from tonypi.core import bus
 from tonypi.core.feed import BodyFeed
 from tonypi.core.paths import run_dir
 from tonypi.tonyd import server
-from tonypi.tonyd.client import TonydError
+from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.tonyd.senses import Senses
 from tonypi.tonyd.skills import SKILLS
 from tonypi.tonyd.studio import Studio, StudioError
@@ -92,18 +94,22 @@ def test_told_to_end_in_the_middle_of_a_move_he_goes_limp(tony, caplog):
     tony.c.play(frames(900, ms=5000), wait=False)
     until(lambda: tony.torque() == 16)
     tony.d.close()
-    assert tony.torque() == 0 and tony.d.recent[-1]["state"] == "cancelled"
+    until(lambda: tony.torque() == 0)
+    assert tony.d.recent[-1]["state"] == "cancelled"
     assert not [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
     assert not {"servo-reader", "worker", "housekeeping", "postman", "neck"} & {t.name for t in threading.enumerate()}
 
 
-def test_systemctl_stop_ends_him_without_an_error():
+def test_a_simulated_tony_keeps_to_his_own_folder_and_systemctl_stop_ends_him_without_an_error(tmp_path):
     p = subprocess.Popen([sys.executable, "-m", "tonypi.tonyd.server", "--sim", "--puppet"], text=True,
-                         stderr=subprocess.PIPE)
+                         stderr=subprocess.PIPE, env={**os.environ, "HOME": str(tmp_path)})
     try:
         until((run_dir() / "tonyd.sock").exists, 20)
+        with contextlib.closing(TonydClient()) as c:
+            assert c.play(frames(520, 500))["state"] == "done"
         p.terminate()
         assert "Traceback" not in p.communicate(timeout=10)[1] and p.returncode == 0
+        assert len((run_dir() / "user/jobs.jsonl").read_text().splitlines()) == 1 and not list(tmp_path.iterdir())
     finally:
         p.kill()
 

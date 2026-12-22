@@ -26,12 +26,12 @@ from pathlib import Path
 
 import numpy as np
 
+from tonypi.core.paths import user_dir
 from tonypi.motion.body_model import range_deg
 
 from .joints import JOINTS, resolve
 
-USER_DIR = Path(os.environ.get("TONYPI_USER_DIR", Path.home() / ".local/share/tonypi"))
-LAB_DIR = Path(os.environ.get("TONYPI_LAB_DIR", USER_DIR / "lab"))
+LAB_DIR = Path(os.environ.get("TONYPI_LAB_DIR") or user_dir() / "lab")
 COUNTS_PER_RAD = 1000 / math.radians(240)  # Hiwonder LX bus servos: 1000 counts over 240 degrees
 RANGE_MARGIN_DEG = 3.0
 

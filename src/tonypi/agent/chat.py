@@ -13,7 +13,9 @@ import socket
 import sys
 import threading
 
-SOCK = os.environ.get("TONYPI_SOCK", "/run/tonypi/agent.sock")
+from tonypi.core import paths
+
+SOCK = os.environ.get("TONYPI_SOCK") or str(paths.run_dir() / "agent.sock")
 DIM, BOLD, CYAN, YELLOW, RESET = "\033[2m", "\033[1m", "\033[36m", "\033[33m", "\033[0m"
 
 

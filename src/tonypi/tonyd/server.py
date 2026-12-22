@@ -39,10 +39,9 @@ import time
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from tonypi.brain import JOBS_LOG
 from tonypi.core import bus
 from tonypi.core.feed import UNKNOWN, BodyFeedWriter, BodyState, flags
-from tonypi.core.paths import run_dir
+from tonypi.core.paths import run_dir, user_dir
 from tonypi.motion import neck
 from tonypi.motion.catalog import is_promoted
 from tonypi.simulation.catalog import digest
@@ -67,6 +66,7 @@ WATCH_S = 20
 IDLE_HOT_C = 80
 WARN_EVERY_S = 300
 KEEP_JOBS = 200  # finished job records answered by the `job` op
+JOBS_LOG = Path(os.environ.get("TONYPI_JOBS_LOG") or user_dir() / "jobs.jsonl")
 TRACE_DIR = JOBS_LOG.parent / "traces"
 TRACE_HZ, KEEP_TRACES = 50, 300
 RESTING_S = 300  # nothing happened this long: "resting", the time to dream and tidy up
@@ -907,14 +907,15 @@ def main() -> None:
     ap.add_argument("--no-camera", action="store_true")
     ap.add_argument("--device", default="/dev/ttyAMA0")
     ap.add_argument("--sim", action="store_true", help="a simulated Tony instead of the robot; set TONYPI_RUN_DIR to a "
-                    "private folder here and in whatever talks to it (default /tmp/tonypi-sim)")
+                    "folder of his own, here and in whatever talks to him")
     ap.add_argument("--start", default="standing", help="with --sim: standing, on_back, face_down, on_side")
     ap.add_argument("--puppet", action="store_true", help="with --sim: no physics, joints just go where they are told")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     device = args.device
     if args.sim:
-        os.environ.setdefault("TONYPI_RUN_DIR", "/tmp/tonypi-sim")
+        if not os.environ.get("TONYPI_RUN_DIR"):
+            ap.error("a simulated Tony needs a folder of his own: TONYPI_RUN_DIR=/tmp/tonypi-sim")
         device = simulated_board(args.start, args.puppet)
         log.info("simulated Tony; talk to him with TONYPI_RUN_DIR=%s", os.environ["TONYPI_RUN_DIR"])
     sys.setswitchinterval(0.0005)  # the balance thread gets its turn 10 times sooner than by default

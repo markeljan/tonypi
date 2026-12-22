@@ -1,4 +1,4 @@
-"""Where Tony's files live. TONYPI_RUN_DIR and TONYPI_USER_DIR move them, so a simulated Tony never meets the real one."""
+"""Where Tony's files live. TONYPI_RUN_DIR moves them all, so a simulated Tony never meets the real one."""
 
 from __future__ import annotations
 
@@ -19,5 +19,19 @@ def run_dir() -> Path:
 
 
 def user_dir() -> Path:
-    """Tony's own data (moves, calibration, job log): survives reboots and reinstalls."""
-    return Path(os.environ.get("TONYPI_USER_DIR", Path.home() / ".local/share/tonypi"))
+    """Tony's own data (moves, calibration, job log, what he learned about his body): survives reboots and reinstalls.
+    A run dir of one's own has its own: how strong a simulated Tony's servos are is nothing the real one should learn."""
+    if env := os.environ.get("TONYPI_USER_DIR"):
+        return Path(env)
+    if env := os.environ.get("TONYPI_RUN_DIR"):
+        return Path(env) / "user"
+    return Path.home() / ".local/share/tonypi"
+
+
+def robot_lock() -> Path:
+    """Held (flock) by whoever needs the body for a while: a learning batch, a self-made move, a test by hand."""
+    if env := os.environ.get("TONYPI_ROBOT_LOCK"):
+        return Path(env)
+    if env := os.environ.get("TONYPI_RUN_DIR"):
+        return Path(env) / "robot.lock"
+    return Path("/run/lock/tonypi-robot.lock")

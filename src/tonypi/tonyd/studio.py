@@ -16,14 +16,14 @@ and session sees the same live robot. tonyd still guards whatever is played: sto
 from __future__ import annotations
 
 import json
-import os
 import re
 import threading
 from pathlib import Path
 
+from tonypi.core.paths import user_dir
 from tonypi.motion.library import DATA_DIR, Frame, Motion
 
-USER_DIR = Path(os.environ.get("TONYPI_USER_DIR", Path.home() / ".local/share/tonypi"))
+USER_DIR = user_dir()
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 SERVO_IDS = range(1, 17)
 OPTIONAL_IDS = {17, 18}  # grippers on the Pro variant only; ignored here

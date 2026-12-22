@@ -125,4 +125,6 @@ TONYPI_RUN_DIR=/tmp/tonypi-sim uv run tonypi-lab dream
 ```
 
 This is the real daemon on a simulated board with a body in MuJoCo: he sways, falls, gets up, gets warm. `--puppet`
-leaves out the physics. Everything lives in `TONYPI_RUN_DIR`, so it never meets the real robot (`/run/tonypi`).
+leaves out the physics. Everything of his lives in `TONYPI_RUN_DIR`, also what the real one keeps in
+`~/.local/share/tonypi` (`user/`: job log, self-made moves, what he learned about his body), so the two never meet. To
+give him the real one's moves and calibration, copy them there, or point `TONYPI_USER_DIR` at a copy.
