@@ -229,6 +229,8 @@ def test_the_real_tony_keeps_his_places_and_a_simulated_one_has_his_own(monkeypa
     for name in ("TONYPI_USER_DIR", "TONYPI_ROBOT_LOCK", "TONYPI_RUN_DIR"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", "/home/pi")
-    assert [str(paths.user_dir()), str(paths.robot_lock())] == ["/home/pi/.local/share/tonypi", "/run/lock/tonypi-robot.lock"]
+    for name in ("", "/run/tonypi", "/run/tonypi/"):  # not set, or the real one named by hand: a reboot empties it
+        monkeypatch.setenv("TONYPI_RUN_DIR", name)
+        assert [str(paths.user_dir()), str(paths.robot_lock())] == ["/home/pi/.local/share/tonypi", "/run/lock/tonypi-robot.lock"]
     monkeypatch.setenv("TONYPI_RUN_DIR", "/tmp/sim")
     assert [str(paths.user_dir()), str(paths.robot_lock())] == ["/tmp/sim/user", "/tmp/sim/robot.lock"]

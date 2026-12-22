@@ -659,23 +659,26 @@ def provisional_library() -> dict:
 
 @_tool()
 def say(text: str) -> dict:
-    """Speak out loud through Tony's speaker (interrupts nothing; returns as soon as speaking starts)."""
+    """Speak out loud through Tony's speaker. It interrupts nobody: while somebody talks, the words come right after. An
+    error means that nothing was said."""
     if not text.strip() or len(text) > 2000:
         raise ToolError("speech must contain 1..2000 characters")
     errors = []
     for name in ("voice.sock", "agent.sock"):  # live mode (tonypi-voice) first, then the local fallback agent
         path = str(run_dir() / name)
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(5)
-        try:
-            s.connect(path)
-            s.sendall((json.dumps({"op": "say", "text": text}) + "\n").encode())
-            s.makefile("r").readline()
-            return {"said": text}
-        except OSError as e:
-            errors.append(f"{path}: {e}")
-        finally:
-            s.close()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(5)
+            try:
+                s.connect(path)
+                s.sendall((json.dumps({"op": "say", "text": text}) + "\n").encode())
+                line = s.makefile("r").readline()
+            except OSError as e:
+                errors.append(f"{path}: {e}")
+                continue
+        answer = json.loads(line) if line else {"ok": False}
+        if answer.get("ok") is False:  # he has heard it, so the other one must not say it too
+            raise ToolError(answer.get("error") or "nothing was said: his voice went away")
+        return {"said": text} if answer.get("spoken", True) else {"saying": text, "when": "as soon as nobody is talking"}
     raise ToolError("no speech service reachable (" + "; ".join(errors) + ")")
 
 
