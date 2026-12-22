@@ -1,12 +1,15 @@
-"""The Lab: one object that owns calibration, the MuJoCo world, the live viewer sim, the move library and the robot
-link. The dashboard, the Claude agent, the MCP tools and the CLI all call these methods, so every path to the body
-goes through the same simulate-then-gate-then-run sequence."""
+"""The Lab: one object that owns calibration, the MuJoCo world, the live picture, the move library, what Tony believes
+about the world he is in, and the link to the robot. The dashboard, the Claude agent, the MCP tools and the CLI all
+call these methods, so every path to the body goes through the same simulate, judge, run."""
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 import uuid
+
+from tonypi.core.feed import BodyFeed
 
 from . import calibration as calib
 from . import gate
@@ -14,7 +17,12 @@ from .calibration import LAB_DIR, Calibration
 from .joints import JOINTS, resolve, table
 from .library import Library
 from .moves import MoveError, compile_move, mirror_move, validate
+from .physics import LYING
 from .robot import NoRobot, RobotError
+from .sim import LiveSim, torso_up
+from .worlds import Belief
+
+OTHER_WORLDS, HOLDS_UP = 12, 0.75  # a move has to pass in this share of a dozen likely worlds too
 
 
 class LabError(ValueError):
@@ -27,11 +35,9 @@ class Lab:
         self.robot = robot or NoRobot()
         self.cal = cal or Calibration.load(root / "calibration.json")
         self.library = Library(root)
-        self.live = None
-        if live:
-            from .sim import LiveSim
-
-            self.live = LiveSim(world)
+        self.belief = Belief(root / "belief.json")
+        self.feed = BodyFeed() if self.robot.available else None
+        self.live = LiveSim(world, self.body) if live else None
         self.listeners: list = []
         self.range_recorder = None
         self.fit_samples: list[dict] = []
@@ -64,6 +70,20 @@ class Lab:
             return None
         return {s: self.cal.to_deg(s, raw[s]) for s in JOINTS}
 
+    def body(self) -> dict | None:
+        """The real robot right now: pose (degrees per servo), up (torso frame, None = standing), heading, head."""
+        try:
+            pose = self.body_pose()
+        except (RobotError, RuntimeError, OSError):
+            return None
+        if pose is None:
+            return None
+        s = self.feed.latest(max_age=1.0)
+        if s is None:
+            return {"pose": pose, "up": None, "heading": 0.0, "head": None}
+        return {"pose": pose, "up": torso_up(s.up) if s.tilt > gate.UPRIGHT_DEG else None, "heading": s.heading,
+                "head": None if any(x != x for x in s.head) else s.head}
+
     def status(self) -> dict:
         out = {"robot": self.robot.available and self.robot.ping(), "calibration": self.cal.summary()}
         if out["robot"]:
@@ -79,24 +99,29 @@ class Lab:
 
     # ---- simulate ---------------------------------------------------------------------------------------------------
 
-    def start_pose(self, start) -> tuple[dict[int, float], str]:
+    def start_pose(self, start, move: dict | None = None) -> tuple[dict[int, float], tuple | None, str]:
+        """(joint degrees, up direction or None when standing, where it came from). start: "auto" (the real body, or
+        home without one), "current", home or another saved pose, face_down, on_back, on_side, or all 16 joints."""
         self.cal.refresh()
         if isinstance(start, dict):
             pose = {resolve(k).sid: float(v) for k, v in start.items()}
             if set(pose) != set(JOINTS):
                 raise LabError("an explicit start pose needs all 16 joints")
-            return pose, "given"
+            return pose, None, "given"
         if start in (None, "auto", "current"):
-            pose = self.body_pose() if self.robot.available and self.robot.ping() else None
-            if pose is not None:
-                return pose, "measured body pose"
+            real = self.body() if self.robot.available and self.robot.ping() else None
+            if real is not None:
+                return real["pose"], real["up"], "measured body pose"
             if start == "current":
                 raise LabError("no measured body pose (robot not connected or a servo did not answer)")
             start = "home"
+        if start == "home" and move and move["limits"].get("objective") == "recover":
+            start = "on_back" if "back" in move["name"] else "face_down"
         poses = self.library.poses()
-        if start not in poses:
-            raise LabError(f"unknown start pose {start!r}; known: {sorted(poses)}")
-        return {int(k): float(v) for k, v in poses[start].items()}, f"pose {start}"
+        if start not in poses and start not in LYING:
+            raise LabError(f"unknown start pose {start!r}; known: {sorted([*poses, *LYING])}")
+        pose = poses[start if start in poses else "home"]
+        return {int(k): float(v) for k, v in pose.items()}, LYING.get(start), f"pose {start}"
 
     def resolve_move(self, move=None, name: str | None = None) -> dict:
         if (move is None) == (name is None):
@@ -106,16 +131,19 @@ class Lab:
     def simulate(self, move=None, name: str | None = None, start="auto", show: bool = True,
                  render: bool = False) -> dict:
         m = self.resolve_move(move, name)
-        pose, source = self.start_pose(start)
+        pose, up, source = self.start_pose(start, m)
         compiled = compile_move(m, self.cal, pose)
         report = {"id": uuid.uuid4().hex[:12], "t": time.strftime("%Y-%m-%dT%H:%M:%S"), "start_source": source,
                   "compiled": compiled, "digest": compiled["digest"]}
         if compiled["errors"]:
             physics = None
-            rows = gate.checks(compiled, _empty_physics()) [:1]
+            rows = [{"check": "compiles", "ok": False, "value": len(compiled["errors"]), "limit": 0, "severity": "block",
+                     "why": "; ".join(compiled["errors"][:4])}]
         else:
-            physics = self.world.evaluate(compiled, render=render)
+            physics = self.world.evaluate(compiled, up, render=render)
             rows = gate.checks(compiled, physics)
+            if gate.verdict(rows)["passed"]:
+                rows.append(self._elsewhere(compiled, up))
         report.update(physics=physics or _empty_physics(), checks=rows, verdict=gate.verdict(rows))
         images = list((physics or {}).get("images") or [])
         self.library.save_report(report)
@@ -125,6 +153,16 @@ class Lab:
         self.emit("sim", move=m["name"], report=report["id"], passed=report["verdict"]["passed"],
                   summary=report["verdict"]["summary"])
         return self.brief(report) | ({"images_b64": images} if render else {})
+
+    def _elsewhere(self, compiled: dict, up) -> dict:
+        """The same move where the floor, the servos and the joints are a bit different, as they always are."""
+        trace = self.world.run([compiled] * OTHER_WORLDS, self.belief.worlds(OTHER_WORLDS, seed=1), [up] * OTHER_WORLDS)
+        verdicts = [gate.verdict(gate.checks(compiled, r)) for r in self.world.judged(trace)]
+        n, why = sum(v["passed"] for v in verdicts), [w for v in verdicts for w in v["blocked_by"]]
+        return {"check": "holds up in other worlds", "ok": n >= HOLDS_UP * OTHER_WORLDS, "value": f"{n} of {OTHER_WORLDS}",
+                "limit": f"{math.ceil(HOLDS_UP * OTHER_WORLDS)} of {OTHER_WORLDS}", "severity": "block",
+                "why": "with another floor, weaker servos or joints a degree off it breaks: " + ", ".join(
+                    f"{w} ({why.count(w)}x)" for w in sorted(set(why), key=why.count, reverse=True)[:3]) if why else ""}
 
     @staticmethod
     def brief(report: dict) -> dict:
@@ -243,7 +281,7 @@ class Lab:
             return self._saved(f"speed of {resolve(joint).name}", calib.measure_speed(self.cal, self.robot, joint))
 
     def cal_fit_sample(self) -> dict:
-        st = self.robot.state(fresh=True)
+        st = self.robot.state()
         if st.get("tilt_deg") is None or st.get("lying"):
             raise LabError("Tony must be standing with a working IMU")
         sample = {"raw": {str(k): v for k, v in self.robot.joints_raw().items()}, "tilt_deg": st["tilt_deg"]}
@@ -271,9 +309,7 @@ class Lab:
 
 def _empty_physics() -> dict:
     return {"finite": False, "max_tilt_deg": 0, "end_tilt_deg": 0, "ground_contacts": [], "self_collisions": [],
-            "feet_on_ground_at_end": 0, "torque_saturation_s": 0, "saturated_joint": None, "end_tracking_error_deg": 0,
-            "airborne_s": 0, "displacement_m": 0, "yaw_deg": 0, "min_support_margin_mm": None, "keyframe_lag_deg": [],
-            "trajectory": [], "end_joints_deg": {}, "peak_joint_speed_dps": 0, "sim_seconds": 0}
+            "trajectory": [], "end_joints_deg": {}}
 
 
 __all__ = ["Lab", "LabError", "MoveError", "RobotError"]

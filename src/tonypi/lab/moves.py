@@ -15,9 +15,11 @@ A move is JSON, angles in simulator degrees per named joint (see joints.MEANING 
 - `symmetric: true` copies every left/right joint to its mirror (both arms up); `mirror_of` names a saved move to
   reflect (left_arm_up -> right_arm_up), see `mirror_move`.
 - `limits`: what the simulation gate accepts: `max_tilt_deg` (default 20, up to 45), `allow_ground_contact`
-  (kneeling, sitting, lying), `locomotion` (feet may travel; refused while tethered).
+  (kneeling, sitting, lying), `locomotion` (feet may travel; refused while tethered), `objective`: "recover" for a
+  get-up, which starts on the floor, may roll and push off anywhere, and has to end standing.
 
-Compilation never clamps: an angle outside the calibrated range or a step faster than the servo is an error.
+Compilation never clamps: an angle outside the calibrated range or a step faster than the servo is an error (half a
+degree over is taken as rounding).
 """
 
 from __future__ import annotations
@@ -35,6 +37,8 @@ MAX_SECONDS = 60
 MAX_FRAMES = 400
 SMOOTH_STEP_MS = 60
 SPEC_SPEED_DPS = 300.0  # LX-824HV no-load ~0.2 s / 60 deg; a measured speed_dps overrides it
+ROUNDING_DEG = 0.5
+OBJECTIVES = ("stable", "recover")
 
 
 class MoveError(ValueError):
@@ -85,6 +89,9 @@ def validate(move: dict) -> dict:
     tilt = limits.get("max_tilt_deg", 20)
     if not isinstance(tilt, (int, float)) or not 5 <= tilt <= 45:
         raise MoveError("limits.max_tilt_deg must be 5..45")
+    objective = limits.get("objective", "stable")
+    if objective not in OBJECTIVES:
+        raise MoveError(f"limits.objective is one of {', '.join(OBJECTIVES)}")
     ret_ms = move.get("return_ms", 900)
     if not isinstance(ret_ms, (int, float)) or not 100 <= ret_ms <= 5000:
         raise MoveError("return_ms must be 100..5000")
@@ -92,7 +99,8 @@ def validate(move: dict) -> dict:
             "relative": bool(move.get("relative", False)), "symmetric": bool(move.get("symmetric", False)),
             "return_to_start": bool(move.get("return_to_start", False)), "return_ms": int(ret_ms),
             "limits": {"max_tilt_deg": float(tilt), "allow_ground_contact": bool(limits.get("allow_ground_contact", False)),
-                       "locomotion": bool(limits.get("locomotion", False))},
+                       "locomotion": bool(limits.get("locomotion", False)),
+                       **({"objective": objective} if objective != "stable" else {})},
             "tags": [str(t)[:30] for t in (move.get("tags") or [])][:10],
             "author": str(move.get("author", ""))[:80]}
 
@@ -153,13 +161,16 @@ def compile_move(move: dict, cal: Calibration, start_deg: dict[int, float]) -> d
         targets.append((m["return_ms"], dict(start), "smooth"))
 
     errors, frames_deg = [], []
+    ranges = {s: cal.limits_deg(s) for s in JOINTS}
     prev = dict(start)
     for i, (ms, pose, ease) in enumerate(targets):
-        for s, v in pose.items():
-            lo, hi = cal.limits_deg(s)
-            if not lo - 1e-6 <= v <= hi + 1e-6:
-                errors.append(f"step {i}: {JOINTS[s].name} = {v:.1f} deg is outside its calibrated range "
-                              f"[{lo:.1f}, {hi:.1f}]")
+        for s, v in list(pose.items()):
+            if v != start[s]:  # where a joint already is, it may stay
+                lo, hi = ranges[s]
+                if not lo - ROUNDING_DEG <= v <= hi + ROUNDING_DEG:
+                    errors.append(f"step {i}: {JOINTS[s].name} = {v:.1f} deg is outside its calibrated range "
+                                  f"[{lo:.1f}, {hi:.1f}]")
+                v = pose[s] = min(hi, max(lo, v))
             speed = cal.joint(s).get("speed_dps") or SPEC_SPEED_DPS
             need = abs(v - prev[s]) / (ms / 1000) * (1.6 if ease == "smooth" else 1.0)  # cosine peak = pi/2 x mean
             if need > 0.9 * speed and abs(v - prev[s]) > 2:

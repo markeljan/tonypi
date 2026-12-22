@@ -1,14 +1,14 @@
 """Many futures at once: N simulated Tonys playing timed servo moves in parallel on MuJoCo's native threads.
 
-A move runs here about 20 times faster than stepping MuJoCo from Python, because Python only touches the simulation
+A move runs here about 10 times faster than stepping MuJoCo from Python, because Python only touches the simulation
 where a servo frame starts or ends: everything between goes to `mujoco.rollout` as one block, and tilt, contacts,
 torque and tracking come back as arrays from sensors added to the model in memory (the pinned files stay untouched).
 
 A frame does what an LX bus servo does with a timed move: from where the joint is now, at constant speed, to the
 target in the given time.
 
-`World` (sim.py) uses this for the gate. The daydreamer runs whole populations of moves with it, and `variants()`
-gives each of them other floors, weights and servo strengths, so what it finds does not only work in one exact world.
+`World` (sim.py) uses this for the gate, `check.py` and the daydreamer for whole populations of moves. Each run has its
+own `Variant` of the world (worlds.py draws them), so what works here does not only work in one exact world.
 """
 
 from __future__ import annotations
@@ -27,6 +27,8 @@ from .joints import JOINTS
 SIDS = sorted(JOINTS)
 MARGIN_DIRS = np.stack([np.cos(a := np.arange(64) * 2 * math.pi / 64), np.sin(a)])  # support margin, 64 directions
 FORCE_FULL = 0.98  # a servo at this share of its torque limit counts as saturated
+LYING = {"face_down": (0, 1, 0), "on_back": (0, -1, 0), "on_side": (1, 0, 0)}  # which way is up, torso frame
+LIMP_FRICTION = 0.35  # N m a servo resists with torque off. Estimate: enough to stand limp, which Tony does
 
 
 @dataclass(frozen=True)
@@ -152,6 +154,14 @@ class Physics:
             m.opt.gravity[:] = (g * x, g * y, -g * math.sqrt(1 - x * x - y * y))
         return m
 
+    def limp(self, model):
+        """The same world with the servos off: the joints only rub."""
+        m = copy.copy(model)
+        m.actuator_gainprm[self.act, 0] = 0
+        m.actuator_biasprm[self.act, 1:3] = 0
+        m.dof_frictionloss[self.dadr] = LIMP_FRICTION
+        return m
+
     # ---- starting points --------------------------------------------------------------------------------------------
 
     def place(self, d, joints_rad: np.ndarray, up=None, model=None) -> None:
@@ -206,14 +216,30 @@ class Physics:
         return out
 
     def settle(self, joints_rad: np.ndarray, worlds: list[Variant], models: list, up=None, seconds: float = 0.4) -> np.ndarray:
-        """States [world, nstate] after standing (or lying) in this pose for a moment in each world."""
+        """States [world, nstate] after holding a pose for a moment in each world. joints_rad: one pose or one per
+        world, as Tony's encoders read it; up: the same for the world's up direction in the torso frame (default:
+        standing)."""
+        n = len(worlds)
+        joints = np.broadcast_to(np.asarray(joints_rad, float), (n, 16))
+        ups = [None] * n if up is None else np.broadcast_to(np.asarray(up, float), (n, 3))
         starts = []
-        for v, m in zip(worlds, models):
+        for v, m, q, u in zip(worlds, models, joints, ups):
             d = self.mj.MjData(m)
-            self.place(d, joints_rad + np.radians(v.offsets), up, m)
+            self.place(d, q + np.radians(v.offsets), u, m)
             starts.append(self.state_of(d, m))
-        hold = Program(np.array([max(1, round(seconds / self.dt))]), np.asarray(joints_rad)[None])
-        return self.run(np.array(starts), [hold] * len(worlds), worlds, models, settle_s=0).state[:, -1]
+        end = np.array([max(1, round(seconds / self.dt))])
+        return self.run(np.array(starts), [Program(end, q[None]) for q in joints], worlds, models, settle_s=0).state[:, -1]
+
+    def falls(self, joints_rad: np.ndarray, worlds: list[Variant], models: list, rng, seconds: float = 2.0) -> np.ndarray:
+        """States after Tony, limp, was knocked over from this pose in a random direction: how he lies on the floor."""
+        n = len(worlds)
+        states = self.settle(joints_rad, worlds, models, seconds=0.1)
+        a, push = rng.uniform(0, 2 * math.pi, n), rng.uniform(3.0, 6.0, n)
+        states[:, self.v0 + 3] += push * np.cos(a)  # rad/s about the torso's own level axes
+        states[:, self.v0 + 4] += push * np.sin(a)
+        end = np.array([1])
+        rest = [Program(end, np.zeros((1, 16)))] * n
+        return self.run(states, rest, worlds, [self.limp(m) for m in models], settle_s=seconds).state[:, -1]
 
     # ---- running ----------------------------------------------------------------------------------------------------
 
@@ -262,6 +288,9 @@ class Trace:
         self.p, self.programs, self.worlds, self.starts = physics, programs, worlds, starts
         self.state, self.sensors, self.final_goal = state, sensors, final_goal
         self.finite = np.isfinite(state).all((1, 2))
+        self.models: list = []  # sim.World fills these in: the model of each run, body parts that overlapped at the
+        self.overlaps: list[dict[str, float]] = [{}] * len(programs)  # start, and which of them the move pressed
+        self.pressed: list[set[str]] = [set()] * len(programs)  # clearly deeper
 
     def __getitem__(self, name: str) -> np.ndarray:
         return self.sensors[:, :, self.p.sensor[name]]
@@ -303,22 +332,40 @@ class Trace:
         gap = (reach - com @ MARGIN_DIRS).min(-1)
         return np.where(np.isfinite(gap), gap, np.inf).min(1)
 
+    @property
+    def up(self) -> np.ndarray:
+        """Which way is up in board axes [run, step, 3]: what the IMU reads at rest (standing = (-1, 0, 0))."""
+        w, x, y, z = np.moveaxis(self.qpos[..., 3:7], -1, 0)
+        return np.stack([-(1 - 2 * (x * x + y * y)), -2 * (x * z - w * y), 2 * (y * z + w * x)], -1)
+
+    def lag(self) -> np.ndarray:
+        """Largest distance (degrees) of a joint from its target when a keyframe ends [run]."""
+        out, q = np.zeros(len(self.programs)), self.joints
+        for i, p in enumerate(self.programs):
+            if p.keys:
+                out[i] = np.degrees(np.abs(q[i, p.ends[p.keys] - 1] - p.goals[p.keys])).max()
+        return out
+
     def measures(self) -> dict[str, np.ndarray]:
-        """The gate's numbers for every run at once."""
+        """What the gate judges (gate.checks), for every run at once."""
         p, dt = self.p, self.p.dt
         tilt, feet = self.tilt, self.feet()
-        full = (np.abs(self["force"]) >= FORCE_FULL * p.torque_limit * np.array([w.strength for w in self.worlds])[:, None, None]).any(-1)
+        limit = p.torque_limit * np.array([w.strength for w in self.worlds])[:, None, None]
+        full = (np.abs(self["force"]) >= FORCE_FULL * limit).any(-1)
         count = np.cumsum(full, 1)
-        run = count - np.maximum.accumulate(np.where(full, 0, count), 1)
+        in_a_row = count - np.maximum.accumulate(np.where(full, 0, count), 1)
         other = self["floor_any"][..., 0] - self["l_foot"][..., 0] - self["r_foot"][..., 0]
         moved = self["com"][:, -1, :2] - self["com"][:, 0, :2]
+        end = self.state[:, -1]
         return {
             "finite": self.finite, "max_tilt_deg": tilt.max(1), "end_tilt_deg": tilt[:, -1],
-            "ground": (other > 0).any(1), "self": (self["self"][..., 0] > 0).any(1),
-            "torque_saturation_s": run.max(1) * dt, "airborne_s": (~feet.any(-1)).sum(1) * dt,
+            "ground_contacts": (other > 0).any(1), "end_ground_contacts": other[:, -1] > 0,
+            "self_collisions": (self["self"][..., 0] > 0).any(1),
+            "torque_saturation_s": in_a_row.max(1) * dt, "airborne_s": (~feet.any(-1)).sum(1) * dt,
             "feet_on_ground_at_end": feet[:, -1].sum(-1),
-            "end_tracking_error_deg": np.degrees(np.abs(self.state[:, -1, p.q0 + p.qadr] - self.final_goal)).max(1),
-            "displacement_m": np.linalg.norm(moved, axis=1), "moved_m": moved, "yaw_deg": self.yaw()[:, -1],
+            "end_tracking_error_deg": np.degrees(np.abs(end[:, p.q0 + p.qadr] - self.final_goal)).max(1),
+            "displacement_m": np.linalg.norm(moved, axis=1), "forward_m": -moved[:, 1], "left_m": moved[:, 0],
+            "yaw_deg": self.yaw()[:, -1], "end_speed_m_s": np.linalg.norm(end[:, p.v0:p.v0 + 3], axis=1),
             "peak_joint_speed_dps": np.degrees(np.abs(self.state[:, :, p.v0 + p.dadr])).max((1, 2)),
-            "end_speed_m_s": np.linalg.norm(self.state[:, -1, p.v0:p.v0 + 3], axis=1),
+            "min_support_margin_mm": self.margin() * 1000, "keyframe_lag_deg": self.lag(),
         }

@@ -24,6 +24,10 @@ import threading
 import time
 from pathlib import Path
 
+import numpy as np
+
+from tonypi.motion.body_model import range_deg
+
 from .joints import JOINTS, resolve
 
 USER_DIR = Path(os.environ.get("TONYPI_USER_DIR", Path.home() / ".local/share/tonypi"))
@@ -36,21 +40,8 @@ DEFAULT_ZERO = {1: 498, 2: 479, 3: 247, 4: 413, 5: 508, 6: 500, 7: 870, 8: 664,
                 9: 495, 10: 515, 11: 762, 12: 584, 13: 500, 14: 516, 15: 129, 16: 337}
 DEFAULT_SIGN = {1: 1, 2: 1, 3: 1, 4: -1, 5: -1, 6: -1, 7: -1, 8: 1,
                 9: 1, 10: -1, 11: -1, 12: 1, 13: -1, 14: -1, 15: -1, 16: -1}
-# Model joint ranges (radians) of the pinned PAB47 model, in degrees; a move never leaves these.
-MODEL_RANGE_DEG = {
-    "hip_roll": {"l": (-125.0, 58.0), "r": (-58.0, 125.0)}, "hip_pitch": (-62.2, 114.0), "knee": (-120.0, 125.0),
-    "ankle_pitch": (-81.6, 112.8), "ankle_roll": (-125.0, 125.0), "shoulder_pitch": (-174.0, 58.6),
-    "shoulder_roll": {"l": (-101.0, 162.0), "r": (-162.0, 101.0)}, "elbow": {"l": (-114.0, 125.0), "r": (-125.0, 114.0)},
-}
-
 class CalibrationError(ValueError):
     pass
-
-
-def _model_range(sid: int) -> tuple[float, float]:
-    j = JOINTS[sid]
-    r = MODEL_RANGE_DEG[j.part]
-    return r[j.sim[0]] if isinstance(r, dict) else r
 
 
 def default_joint(sid: int) -> dict:
@@ -127,7 +118,7 @@ class Calibration:
 
     def limits_deg(self, sid: int) -> tuple[float, float]:
         """Allowed angles: model range ∩ servo 0..1000 ∩ measured range (with margin)."""
-        lo, hi = _model_range(sid)
+        lo, hi = range_deg(JOINTS[sid].sim)
         a, b = sorted((self.to_deg(sid, 0), self.to_deg(sid, 1000)))
         lo, hi = max(lo, a), min(hi, b)
         j = self.joint(sid)
@@ -330,37 +321,31 @@ def measure_speed(cal: Calibration, robot, key, deg: float = 20.0) -> dict:
 
 def fit_to_simulation(cal: Calibration, sim, samples: list[dict], ids=None, span: int = 30) -> dict:
     """Calibrate with MuJoCo: each sample is a standing pose (raw counts) with Tony's measured torso tilt. For the
-    chosen leg joints, search zero offsets (± span counts, coordinate descent) that make the simulator's settled
-    tilt match the IMU. Returns the fit; the caller decides to save it."""
+    chosen leg joints, search zero offsets (± span counts) that make the simulator's settled tilt match the IMU.
+    Returns the fit; the caller decides to save it."""
     if len(samples) < 2:
         raise CalibrationError("need at least 2 measured poses (raw + tilt_deg)")
     ids = [resolve(i).sid for i in (ids or (2, 4, 10, 12))]  # ankle and hip pitch move the torso tilt most
+    want = np.array([float(s["tilt_deg"]) for s in samples])
+
+    def losses(cals: list[Calibration]) -> np.ndarray:
+        poses = [{int(k): c.to_deg(int(k), v) for k, v in s["raw"].items()} for c in cals for s in samples]
+        return ((np.reshape(sim.settled_tilt(poses), (len(cals), -1)) - want) ** 2).mean(1)
+
     trial = cal.copy()
-
-    def loss(c: Calibration) -> float:
-        err = 0.0
-        for s in samples:
-            pose = {int(k): c.to_deg(int(k), v) for k, v in s["raw"].items()}
-            err += (sim.settled_tilt(pose) - float(s["tilt_deg"])) ** 2
-        return err / len(samples)
-
-    best = loss(trial)
-    start = best
+    best = start = float(losses([trial])[0])
     for step in (16, 8, 4, 2):
-        improved = True
-        while improved:
-            improved = False
+        while True:  # every single step at once, take the best one
+            options = []
             for sid in ids:
-                for d in (-step, step):
-                    z = trial.joint(sid)["zero"]
-                    if abs(z + d - cal.joint(sid)["zero"]) > span:
-                        continue
-                    trial.set_joint(sid, zero=z + d)
-                    value = loss(trial)
-                    if value + 1e-6 < best:
-                        best, improved = value, True
-                    else:
-                        trial.set_joint(sid, zero=z)
+                for z in (trial.joint(sid)["zero"] - step, trial.joint(sid)["zero"] + step):
+                    if abs(z - cal.joint(sid)["zero"]) <= span and 0 <= z <= 1000:
+                        options.append(trial.copy())
+                        options[-1].set_joint(sid, zero=z)
+            got = losses(options) if options else np.array([math.inf])
+            if got.min() > best - 1e-6:
+                break
+            best, trial = float(got.min()), options[int(got.argmin())]
     offsets = {JOINTS[sid].name: trial.joint(sid)["zero"] - cal.joint(sid)["zero"] for sid in ids}
     return {"rms_tilt_error_before_deg": round(math.sqrt(start), 2),
             "rms_tilt_error_after_deg": round(math.sqrt(best), 2), "zero_offsets_counts": offsets,

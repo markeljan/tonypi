@@ -78,11 +78,11 @@ def test_measures_see_a_fall_and_worlds_differ():
     starts = P.settle(np.zeros(16), worlds, models)
     good = P.run(starts, [_program(SQUAT)] * 3, worlds, models)
     m = good.measures()
-    assert not m["ground"].any() and not m["self"].any() and (m["end_tilt_deg"] < 12).all()
+    assert not m["ground_contacts"].any() and not m["self_collisions"].any() and (m["end_tilt_deg"] < 12).all()
     assert (m["feet_on_ground_at_end"] == 2).all() and (good.margin() > 0).all()
     assert m["max_tilt_deg"][0] != pytest.approx(m["max_tilt_deg"][1], abs=0.2)
     bad = P.run(starts, [_program(TIP)] * 3, worlds, models).measures()
-    assert bad["ground"].any() and bad["max_tilt_deg"].max() > 45  # toes down on both feet: he goes over
+    assert bad["ground_contacts"].any() and bad["max_tilt_deg"].max() > 45  # toes down on both feet: he goes over
 
 
 def test_lying_starts_rest_on_the_floor():
@@ -95,3 +95,19 @@ def test_lying_starts_rest_on_the_floor():
         P.mj.mj_forward(P.model, d)
         assert -0.01 < P._lowest(P.model, d) < 0.01, face
         assert abs(d.xmat[P.torso, 8]) < 0.35, face  # the torso lies flat
+
+
+def test_falls_end_lying_and_the_imu_direction_tells_how():
+    from tonypi.lab.physics import Program
+    from tonypi.lab.worlds import sample
+
+    worlds = sample(24, seed=3)
+    models = [P.variant(w) for w in worlds]
+    down = P.falls(np.zeros(16), worlds, models, np.random.default_rng(0))
+    still = P.run(down, [Program(np.array([1]), np.zeros((1, 16)))] * 24, worlds, [P.limp(m) for m in models], settle_s=0.05)
+    assert (still.tilt[:, -1] > 60).all()
+    up = still.up[:, -1]
+    assert np.allclose(np.linalg.norm(up, axis=1), 1) and (up[:, 2] > 0.4).any() and (up[:, 2] < -0.4).any()
+    acc = np.stack([-still["acc"][:, -1, 2], -still["acc"][:, -1, 0], still["acc"][:, -1, 1]], 1) / 9.81
+    calm = np.abs(np.linalg.norm(acc, axis=1) - 1) < 0.05  # at rest the accelerometer reads the same direction
+    assert calm.sum() > 12 and np.allclose(acc[calm], up[calm], atol=0.15)

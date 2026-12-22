@@ -41,7 +41,6 @@ READ_S = 0.0018  # one servo read on the bus; with the way there and back 2-2.8 
 MOVE_S, SHORT_S = 0.00087, 0.00052  # a move (10 bytes) and any other command (6 bytes) on the 115200 baud servo bus
 IMU_S, BATTERY_S = 1 / 102, 0.1
 MAX_SPEED = 1250.0  # counts/s (300 deg/s)
-LIMP_FRICTION = 0.35  # N m a servo resists with torque off. Estimate: enough to stand limp, which Tony does
 IDS = range(1, 17)
 
 
@@ -112,16 +111,16 @@ class Puppet:
 class Physical:
     """Tony in MuJoCo, stepped in real time by the emulator's clock. `cal` is this robot's true calibration."""
 
-    STARTS = {"standing": None, "on_back": (0, -1, 0), "face_down": (0, 1, 0), "on_side": (1, 0, 0)}  # up, torso frame
+    STARTS = ("standing", "on_back", "face_down", "on_side")
 
     def __init__(self, start: str = "standing", cal=None) -> None:
         import numpy as np
 
         from tonypi.lab.calibration import Calibration
-        from tonypi.lab.physics import SIDS, Physics, Variant
+        from tonypi.lab.physics import LIMP_FRICTION, LYING, SIDS, Physics, Variant
         from tonypi.lab.sim import model_path
 
-        self.np, self.sids = np, SIDS
+        self.np, self.sids, self.limp_friction, self.lying = np, SIDS, LIMP_FRICTION, LYING
         self.cal = cal or Calibration()
         self.p = Physics(model_path(), threads=1)
         self.model = m = self.p.variant(Variant())
@@ -138,7 +137,7 @@ class Physical:
 
     def place(self, start: str) -> None:
         """Put him down in his home pose: servos that were on keep holding it, limp ones stay limp."""
-        self.p.place(self.d, self.np.zeros(16), self.STARTS[start], self.model)
+        self.p.place(self.d, self.np.zeros(16), self.lying.get(start), self.model)
         for i, c in self.pos.items():
             self.servos.hold(i, self._t, c)
 
@@ -161,7 +160,7 @@ class Physical:
                 a, dof, on = self.p.act[k], self.p.dadr[k], self.servos.on[s]
                 m.actuator_gainprm[a, 0] = gain[a] if on else 0.0
                 m.actuator_biasprm[a, 1:3] = bias[a] if on else 0.0
-                m.dof_frictionloss[dof] = friction[dof] if on else LIMP_FRICTION
+                m.dof_frictionloss[dof] = friction[dof] if on else self.limp_friction
                 d.ctrl[a] = (self.servos.setpoint(s, self._t) - self.zero[k]) / (self.sign[k] * self.per_rad[k])
             d.xfrc_applied[self.p.torso, :3] = 0
             if self._push is not None:
@@ -355,7 +354,7 @@ def tonys_eeprom() -> dict[int, dict]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--start", default="standing", choices=list(Physical.STARTS))
+    ap.add_argument("--start", default="standing", choices=Physical.STARTS)
     ap.add_argument("--puppet", action="store_true", help="no physics (no MuJoCo needed)")
     ap.add_argument("--battery-mv", type=int, default=11_800)
     args = ap.parse_args()

@@ -1,0 +1,106 @@
+"""Which world is Tony in? Nobody knows exactly: how slippery the rug is, how strong his servos are today, how far his
+joints are off. So a move is tried in many worlds, and `Belief` learns from his real moves which of them are likely.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+from .physics import SIDS, Variant
+
+# What stays the same from move to move: (typical, spread) before anything was measured.
+FIELDS = {"friction": (0.95, 0.2), "mass": (1.02, 0.04), "strength": (0.9, 0.07), "stiffness": (0.95, 0.1),
+          "lean": (0.0, 1.5), "roll": (0.0, 1.0)}  # lean, roll: degrees both ankles are off, forward and sideways
+LOW = np.array([0.4, 0.9, 0.7, 0.6, -5, -4])
+HIGH = np.array([1.5, 1.2, 1.1, 1.3, 5, 4])
+JOINT_ERROR_DEG = 1.2  # each joint, different every time (play in the gears, a rough zero)
+SLOPE_DEG = 1.5  # the floor under him
+
+
+def prior(n: int, rng) -> np.ndarray:
+    """[n, 6] worlds as he would guess them knowing nothing."""
+    typical, spread = np.array(list(FIELDS.values())).T
+    return np.clip(typical + spread * rng.standard_normal((n, len(FIELDS))), LOW, HIGH)
+
+
+def variant(row, rng=None) -> Variant:
+    """One world. With rng also what changes from moment to moment: the slope and the error of each joint."""
+    friction, mass, strength, stiffness, lean, roll = (float(v) for v in row)
+    off = dict.fromkeys(SIDS, 0.0) if rng is None else dict(zip(SIDS, rng.normal(0, JOINT_ERROR_DEG, 16)))
+    for sid in (2, 10):
+        off[sid] += lean
+    for sid in (1, 9):
+        off[sid] += roll
+    slope = (0.0, 0.0) if rng is None else tuple(rng.normal(0, SLOPE_DEG, 2))
+    return Variant(friction, mass, strength, stiffness, slope, tuple(off[s] for s in SIDS))
+
+
+def sample(n: int, seed: int = 0) -> list[Variant]:
+    """n worlds to try a move in; the same seed gives the same ones."""
+    rng = np.random.default_rng(seed)
+    return [variant(row, rng) for row in prior(n, rng)]
+
+
+class Belief:
+    """A few hundred candidate worlds, each as likely as his real moves make it (a particle filter)."""
+
+    def __init__(self, path: Path | None = None, n: int = 256, seed: int = 0) -> None:
+        self.path, self.rng = path, np.random.default_rng(seed)
+        self.rows, self.seen = prior(n, self.rng), 0
+        self.weights = np.full(n, 1 / n)
+        if path is not None and path.exists():
+            try:
+                got = json.loads(path.read_text())
+                if got["fields"] == list(FIELDS):
+                    self.rows, self.weights, self.seen = np.array(got["rows"]), np.array(got["weights"]), got["seen"]
+            except (ValueError, KeyError, TypeError):
+                pass  # a damaged file: start from the guess again
+
+    def worlds(self, n: int, seed: int | None = None, open_minded: float = 0.3) -> list[Variant]:
+        """n likely worlds (with a seed the same ones every time). A share comes from the first guess, so he never
+        trains for one world only."""
+        rng, guess = self.rng if seed is None else np.random.default_rng(seed), int(round(n * open_minded))
+        rows = np.concatenate([self.rows[self._draw(n - guess, rng)], prior(guess, rng)])
+        return [variant(r, rng) for r in rows]
+
+    def suspects(self, n: int) -> tuple[np.ndarray, list[Variant]]:
+        """n candidates to compare with a real move: their numbers (for `learn`) and the worlds."""
+        idx = np.unique(self._draw(n, self.rng))
+        return idx, [variant(self.rows[i]) for i in idx]
+
+    def _draw(self, n: int, rng) -> np.ndarray:
+        """Indices in proportion to the weights, spread evenly."""
+        at = (rng.random() + np.arange(n)) / max(1, n)
+        return np.searchsorted(np.cumsum(self.weights), at).clip(0, len(self.rows) - 1)
+
+    def learn(self, idx: np.ndarray, error: np.ndarray) -> None:
+        """error[i]: how far world idx[i] was from what really happened, in units of the usual noise."""
+        likely = np.exp(-0.5 * np.minimum(np.nan_to_num(error, nan=6.0), 6.0) ** 2) + 1e-3
+        self.weights[idx] *= likely / likely.mean()
+        self.weights /= self.weights.sum()
+        self.seen += 1
+        if 1 / (self.weights ** 2).sum() < len(self.rows) / 2:  # few are left: more of the likely ones, slightly varied
+            spread = np.array([s for _, s in FIELDS.values()])
+            self.rows = np.clip(self.rows[self._draw(len(self.rows), self.rng)]
+                                + 0.15 * spread * self.rng.standard_normal(self.rows.shape), LOW, HIGH)
+            self.weights[:] = 1 / len(self.rows)
+        self.save()
+
+    def save(self) -> None:
+        if self.path is not None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"fields": list(FIELDS), "seen": self.seen, "rows": self.rows.round(4).tolist(),
+                                       "weights": self.weights.round(7).tolist()}))
+            tmp.replace(self.path)
+
+    def summary(self) -> dict:
+        """What he believes: per property the mean and the spread, beside the first guess."""
+        mean = self.weights @ self.rows
+        sd = np.sqrt(self.weights @ (self.rows - mean) ** 2)
+        return {"moves_seen": self.seen, **{k: {"believes": round(float(m), 2), "give_or_take": round(float(s), 2),
+                                                "first_guess": g} for (k, (g, _)), m, s in zip(FIELDS.items(), mean, sd)}}
+

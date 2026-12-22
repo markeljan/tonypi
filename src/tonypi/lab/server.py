@@ -11,7 +11,7 @@ gate; it never skips it. STOP is always enabled.
 from __future__ import annotations
 
 import asyncio
-import base64
+import itertools
 import json
 import secrets
 import threading
@@ -160,8 +160,8 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         b = await body(request)
 
         def reset():
-            pose, source = lab.start_pose(b.get("start", "home"))
-            lab.live.reset(pose)
+            pose, up, source = lab.start_pose(b.get("start", "home"))
+            lab.live.reset(pose, up)
             return {"reset": source}
         return await call(reset)
 
@@ -216,12 +216,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         b = await body(request)
         pan, tilt = float(b.get("pan", 0)), float(b.get("tilt", 0))
 
-        def go():
-            out = lab.robot.head(pan, tilt)
-            if lab.live:
-                lab.live.set_head((pan, tilt))
-            return out
-        return await call(go)
+        return await call(lab.robot.head, pan, tilt)
 
     async def api_console(request):
         b = await body(request)
@@ -350,26 +345,17 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         hub.loop = asyncio.get_running_loop()
 
         async def sender():
-            tick = 0
-            while True:
-                frame = lab.live.frame() if lab.live else None
-                if frame:
-                    await websocket.send_text(json.dumps({"event": "frame", **frame}))
+            for tick in itertools.count():
+                if lab.live:
+                    await websocket.send_text(json.dumps({"event": "frame", **await asyncio.to_thread(lab.live.frame)}))
                 while not q.empty():
                     await websocket.send_text(json.dumps(q.get_nowait(), default=str))
-                tick += 1
-                if tick % 6 == 0 and lab.robot.available:  # ~5 Hz: measured pose -> ghost; ~1 Hz state
+                if tick % 30 == 0 and lab.robot.available:
                     try:
-                        pose = await asyncio.to_thread(lab.body_pose)
-                        lab.live.set_ghost(pose)
-                        st = await asyncio.to_thread(lab.robot.state)
-                        lab.live.set_head(_commanded_head(st))
-                        if tick % 30 == 0:
-                            await websocket.send_text(json.dumps({"event": "robot", "state": st}, default=str))
+                        state = {"state": await asyncio.to_thread(lab.robot.state)}
                     except Exception as e:
-                        lab.live.set_ghost(None)
-                        if tick % 30 == 0:
-                            await websocket.send_text(json.dumps({"event": "robot", "error": str(e)}))
+                        state = {"error": str(e)}
+                    await websocket.send_text(json.dumps({"event": "robot", **state}, default=str))
                 await asyncio.sleep(1 / 30)
 
         task = asyncio.create_task(sender())
@@ -424,14 +410,6 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         WebSocketRoute("/ws", ws), Mount("/static", StaticFiles(directory=WEB), name="static"),
     ]
     return Starlette(routes=routes, middleware=[Middleware(Auth)] if token else [])
-
-
-def _commanded_head(state: dict) -> tuple[float, float] | None:
-    """tonyd's head angles are what it last commanded (PWM servos have no feedback); unknown until it moves the head."""
-    head = (state.get("head") or {}).get("head_deg") or {}
-    if "pan" not in head:
-        return None
-    return float(head.get("pan", 0.0)), float(head.get("tilt", 0.0))
 
 
 def lab_token(root: Path) -> str:

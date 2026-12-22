@@ -1,12 +1,8 @@
-"""MuJoCo for the lab: a deterministic gate evaluation per move, and a live world the dashboard watches.
+"""Tony's world in MuJoCo: `World` answers what a move would do, `LiveSim` is the picture the dashboard shows.
 
-The model is the pinned PAB47/TonyPi MJCF (`tonypi-sim install`, or TONYPI_LAB_MODEL=/path/scene.xml). Joint angles
-here are the model's own (radians inside, degrees at the edges) and come from `calibration.py`.
-
-Gate physics follow the servos: each frame moves its targets linearly from where the joints are toward the frame
-targets over the frame time (what an LX bus servo does with a timed move), and the final pose is held for a settle
-period. The world reports tilt, support margin, ground and self contacts, torque saturation, joint tracking and a
-30 Hz trajectory the dashboard can replay.
+The body is the pinned PAB47/TonyPi model (`tonypi-sim install`, or TONYPI_LAB_MODEL=/path/scene.xml) with the
+corrections of motion/body_model.py. Joint angles are the model's own, degrees at the edges; calibration.py turns servo
+counts into them. All the physics runs in physics.py.
 """
 
 from __future__ import annotations
@@ -17,14 +13,18 @@ import math
 import os
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 
 from .joints import JOINTS
+from .physics import SIDS, Physics, Program, Trace, Variant, build
 
 SAMPLE_HZ = 30
 OVERLAP_GROWTH_M = 0.004  # a start-pose overlap may press this much deeper before it counts as a collision
+BODIES = ("torso", "head_tilt", "l_gripper", "r_gripper", "l_ankle_roll", "r_ankle_roll")
+DIGITS = {"deg": 2, "dps": 1, "mm": 1, "s": 3, "m": 4}
 
 
 def model_path() -> Path:
@@ -52,529 +52,336 @@ def ensure_gl() -> None:
         os.environ["MUJOCO_GL"] = "egl"
 
 
+def radians(pose_deg: dict[int, float]) -> np.ndarray:
+    return np.radians([pose_deg.get(s) or 0.0 for s in SIDS])
+
+
+def torso_up(board_up) -> tuple[float, float, float]:
+    """The world's up direction, from board axes (the IMU, BodyState.up) to the torso frame of the model."""
+    x, y, z = board_up
+    return -y, z, -x
+
+
 class World:
-    """Shared, read-only model plus helpers. Every evaluation makes its own MjData, so they can run in parallel."""
+    """One simulated Tony. Threads may share it: simulations take turns, each on all of its cores."""
 
-    def __init__(self, path: Path | None = None) -> None:
-        import mujoco as mj
-
-        self.mj = mj
+    def __init__(self, path: Path | None = None, threads: int | None = None) -> None:
         self.path = Path(path or model_path())
         if not self.path.is_file():
             raise FileNotFoundError(f"no MuJoCo model at {self.path}; run `uv run --extra lab tonypi-sim install` "
                                     "or set TONYPI_LAB_MODEL")
-        self.model = mj.MjModel.from_xml_path(str(self.path))
-        m = self.model
-        jid = lambda n: mj.mj_name2id(m, mj.mjtObj.mjOBJ_JOINT, n)
-        aid = lambda n: mj.mj_name2id(m, mj.mjtObj.mjOBJ_ACTUATOR, n)
-        self.sids = sorted(JOINTS)
-        self.qadr = np.array([m.jnt_qposadr[jid(JOINTS[s].sim)] for s in self.sids])
-        self.dadr = np.array([m.jnt_dofadr[jid(JOINTS[s].sim)] for s in self.sids])
-        self.act = np.array([aid(JOINTS[s].sim) for s in self.sids])
-        if min(self.act) < 0 or min(self.qadr) < 0:
-            raise ValueError("model does not have Tony's 16 body joints/actuators")
-        self.all_act = np.arange(m.nu)
-        self.torso = mj.mj_name2id(m, mj.mjtObj.mjOBJ_BODY, "torso")
-        self.floor = mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM, "floor")
-        self.soles = {mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM, f"{s}_ankle_roll_sole") for s in ("l", "r")}
-        self.sole_sites = [mj.mj_name2id(m, mj.mjtObj.mjOBJ_SITE, f"{s}_ankle_roll_site") for s in ("l", "r")]
+        self.physics = p = Physics(self.path, threads)
+        self.mj, self.model = p.mj, p.model
+        mj, m = self.mj, self.model
         self.visual = [g for g in range(m.ngeom) if m.geom_group[g] == 2 and m.geom_type[g] == mj.mjtGeom.mjGEOM_MESH]
-        self.forcerange = m.actuator_forcerange[self.act].copy()
-        self.home = mj.mj_name2id(m, mj.mjtObj.mjOBJ_KEY, "home")
-        # Head (PWM servos, no position feedback on the real robot): shown from tonyd's last commanded angles.
-        hj = [jid(n) for n in ("head_pan", "head_tilt")]
-        self.head_qadr = [int(m.jnt_qposadr[j]) for j in hj] if min(hj) >= 0 else []
-        self.head_range = [tuple(m.jnt_range[j]) for j in hj] if self.head_qadr else []
-        ha = [aid(n) for n in ("head_pan", "head_tilt")]
-        self.head_act = ha if min(ha) >= 0 else []
+        # The head's PWM servos have no sensor: it is drawn where tonyd last told it to go.
+        joints = [mj.mj_name2id(m, mj.mjtObj.mjOBJ_JOINT, n) for n in ("head_pan", "head_tilt")]
+        self.head_qadr = [int(m.jnt_qposadr[j]) for j in joints] if min(joints) >= 0 else []
+        self.head_range = [tuple(m.jnt_range[j]) for j in joints] if self.head_qadr else []
+        self._lock = threading.Lock()
+        self._models: dict[frozenset, object] = {frozenset(): m}
 
-    # ---- state helpers ---------------------------------------------------------------------------------------------
+    # ---- what would happen ------------------------------------------------------------------------------------------
 
-    def head_rad(self, pan_deg: float, tilt_deg: float) -> list[float]:
-        """tonyd head degrees (pan + = left, tilt + = up) -> model joint radians (pan about +z = left; tilt about +x
-        = down, so negated), clamped to the model's range (pan +-45 deg, tilt -30..+52 deg down)."""
-        out = []
-        for v, (lo, hi) in zip((math.radians(pan_deg), -math.radians(tilt_deg)), self.head_range):
-            out.append(min(hi, max(lo, v)))
+    def run(self, compiled: list[dict], worlds: list[Variant] | None = None, ups: list | None = None,
+            settle_s: float = 1.0) -> Trace:
+        """Play compiled moves (moves.compile_move) side by side, each from its own start pose in its own world.
+        ups: the world's up direction in the torso frame where Tony is not standing.
+
+        Body parts that overlap in the start pose already (usually a measured pose under a rough calibration: the
+        model's shapes are fatter than the real parts) do not push on each other in that run. Otherwise the simulation
+        shoves the legs apart and the hip servos fight a collision the real robot does not have. `Trace.overlaps` has
+        the pairs and how deep they start."""
+        p, n = self.physics, len(compiled)
+        worlds = worlds or [Variant()] * n
+        ups = ups or [None] * n
+        starts = np.array([radians(c["start_deg"]) for c in compiled])
+        probe, overlaps = self.mj.MjData(self.model), []
+        for q, up, w in zip(starts, ups, worlds):
+            p.place(probe, q + np.radians(w.offsets), up)
+            overlaps.append(self._overlaps(probe))
+        with self._lock:
+            models = [p.variant(w, self._without(frozenset(o))) for w, o in zip(worlds, overlaps)]
+            up = None if all(u is None for u in ups) else [(0, 0, 1) if u is None else u for u in ups]
+            begin = p.settle(starts, worlds, models, up)
+            trace = p.run(begin, [Program.of(c["frames_deg"], p.dt) for c in compiled], worlds, models, settle_s)
+        trace.overlaps, trace.models = overlaps, models
+        trace.pressed = [self._pressed(trace, i) for i in range(n)]
+        return trace
+
+    def judged(self, trace: Trace) -> list[dict]:
+        """The gate's numbers of each run as plain dicts."""
+        got = trace.measures()
+        rows = [{k: _tidy(k, v[i]) for k, v in got.items()} for i in range(len(trace.programs))]
+        for i, row in enumerate(rows):
+            row["start_overlaps"] = sorted(trace.overlaps[i])
+            row["self_collisions"] |= bool(trace.pressed[i])
+        return rows
+
+    def evaluate(self, compiled: dict, up=None, settle_s: float = 1.0, render: bool = False,
+                 sample_hz: int = SAMPLE_HZ) -> dict:
+        """One move in the unchanged world, with everything a person or a model wants to know about it."""
+        trace = self.run([compiled], ups=[up], settle_s=settle_s)
+        out = self.judged(trace)[0]
+        ground, touching = self._names(trace, 0)
+        out["ground_contacts"], out["self_collisions"] = sorted(ground), sorted(touching | trace.pressed[0])
+        force = np.abs(trace["force"][0]) / self.physics.torque_limit
+        full = force.max(0) >= 0.98
+        out["saturated_joint"] = JOINTS[SIDS[int(np.argmax((force >= 0.98).sum(0)))]].name if full.any() else None
+        q, dt = trace.qpos[0], self.physics.dt
+        steps = np.unique(np.round(np.arange(0, len(q) * dt, 1 / sample_hz) / dt).astype(int).clip(0, len(q) - 1))
+        rows = np.concatenate([(steps * dt)[:, None], q[steps, :7], q[steps][:, self.physics.qadr]], 1)
+        out["trajectory"] = [[round(float(x), 4) for x in row] for row in rows] if out["finite"] else []
+        out["end_joints_deg"] = {s: round(float(v), 2) for s, v in zip(SIDS, np.degrees(q[-1, self.physics.qadr]))}
+        out["end_bodies_m"] = self.bodies(trace)[0]
+        out["sim_seconds"] = round(len(q) * dt, 3)
+        out["images"] = self._pictures(trace) if render else []
         return out
 
-    def set_head(self, d, pan_deg: float, tilt_deg: float, ctrl: bool = True) -> None:
-        if not self.head_qadr:
-            return
-        q = self.head_rad(pan_deg, tilt_deg)
-        for adr, v in zip(self.head_qadr, q):
-            d.qpos[adr] = v
-        if ctrl and self.head_act:
-            d.ctrl[self.head_act] = q
-        self.mj.mj_forward(self.model, d)
+    def bodies(self, trace: Trace) -> list[dict[str, list[float]]]:
+        """Where the parts end, in metres from where his centre of mass began (+x his left, -y forward, z up)."""
+        mj, m, d, out = self.mj, self.model, self.mj.MjData(self.model), []
+        ids = {b: mj.mj_name2id(m, mj.mjtObj.mjOBJ_BODY, b) for b in BODIES}
+        for i in range(len(trace.programs)):
+            origin = np.r_[trace["com"][i, 0, :2], 0]
+            d.qpos[:] = np.nan_to_num(trace.qpos[i, -1])
+            mj.mj_kinematics(m, d)
+            out.append({b: [round(float(x), 4) for x in d.xpos[k] - origin] for b, k in ids.items()})
+        return out
 
-    def new_data(self):
-        d = self.mj.MjData(self.model)
-        self.mj.mj_resetDataKeyframe(self.model, d, self.home)
-        return d
+    def settled_tilt(self, poses_deg: list[dict[int, float]], seconds: float = 1.2) -> list[float]:
+        """How far the torso leans after holding each pose on the floor (calibration compares it with the IMU)."""
+        n = len(poses_deg)
+        worlds, models = [Variant()] * n, [self.model] * n
+        with self._lock:
+            end = self.physics.settle(np.array([radians(q) for q in poses_deg]), worlds, models, seconds=seconds)
+        x, y = end[:, self.physics.q0 + 4], end[:, self.physics.q0 + 5]
+        return [float(t) for t in np.degrees(np.arccos(np.clip(1 - 2 * (x * x + y * y), -1, 1)))]
 
-    def place(self, d, pose_deg: dict[int, float], model=None) -> None:
-        """Set joint angles, keep the torso upright, and lower the body so the lowest sole touches the floor."""
-        mj, m = self.mj, model if model is not None else self.model
-        mj.mj_resetDataKeyframe(m, d, self.home)
-        for i, s in enumerate(self.sids):
-            if pose_deg.get(s) is not None:
-                d.qpos[self.qadr[i]] = math.radians(pose_deg[s])
-        mj.mj_kinematics(m, d)
-        bottom = min(self._sole_corners(d)[:, 2])
-        d.qpos[2] -= bottom - 0.0005
-        d.qvel[:] = 0
-        d.ctrl[self.act] = d.qpos[self.qadr]
-        mj.mj_forward(m, d)
+    # ---- contacts by name -------------------------------------------------------------------------------------------
 
     def _pair(self, g1: int, g2: int) -> str:
         mj, m = self.mj, self.model
-        a = mj.mj_id2name(m, mj.mjtObj.mjOBJ_BODY, m.geom_bodyid[g1])
-        b = mj.mj_id2name(m, mj.mjtObj.mjOBJ_BODY, m.geom_bodyid[g2])
-        return " x ".join(sorted((a, b)))
+        return " x ".join(sorted(mj.mj_id2name(m, mj.mjtObj.mjOBJ_BODY, m.geom_bodyid[g]) for g in (g1, g2)))
 
-    def _model_excluding(self, pairs: frozenset[str]):
-        """The model with contacts between these body pairs ("a x b") turned off; same ids and sizes. Cached."""
-        if not pairs:
-            return self.model
-        cache = self.__dict__.setdefault("_excluded", {})
-        if pairs not in cache:
-            spec = self.mj.MjSpec.from_file(str(self.path))
-            for pair in sorted(pairs):
+    def _overlaps(self, d) -> dict[str, float]:
+        """Body pair -> how deep it overlaps (negative metres), the floor left out."""
+        out: dict[str, float] = {}
+        for c in d.contact[:d.ncon]:
+            if self.physics.floor not in (c.geom1, c.geom2) and c.dist < 0:
+                pair = self._pair(int(c.geom1), int(c.geom2))
+                out[pair] = min(out.get(pair, 0.0), float(c.dist))
+        return out
+
+    def _without(self, pairs: frozenset[str]):
+        """The model without contacts between these pairs of parts; same ids and sizes."""
+        if pairs not in self._models:
+            spec = build(self.path)
+            for pair in pairs:
                 a, b = pair.split(" x ")
                 spec.add_exclude(bodyname1=a, bodyname2=b)
             mj, m = self.mj, self.model
             for p in list(spec.pairs):  # explicit <pair>s (the soles) ignore <exclude>
-                g1, g2 = (mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM, n) for n in (p.geomname1, p.geomname2))
-                if self._pair(g1, g2) in pairs:
+                if self._pair(*(mj.mj_name2id(m, mj.mjtObj.mjOBJ_GEOM, g) for g in (p.geomname1, p.geomname2))) in pairs:
                     spec.delete(p)
-            if len(cache) > 32:
-                cache.clear()
-            cache[pairs] = spec.compile()
-        return cache[pairs]
+            if len(self._models) > 32:
+                self._models = {frozenset(): m}
+            self._models[pairs] = spec.compile()
+        return self._models[pairs]
 
-    def _pair_geoms(self, pair: str) -> list[tuple[int, int]]:
-        mj, m = self.mj, self.model
-        a, b = (mj.mj_name2id(m, mj.mjtObj.mjOBJ_BODY, n) for n in pair.split(" x "))
-        ga = [g for g in range(m.ngeom) if m.geom_bodyid[g] == a and (m.geom_contype[g] or m.geom_conaffinity[g])]
-        gb = [g for g in range(m.ngeom) if m.geom_bodyid[g] == b and (m.geom_contype[g] or m.geom_conaffinity[g])]
-        return [(x, y) for x in ga for y in gb
-                if (m.geom_contype[x] & m.geom_conaffinity[y]) or (m.geom_contype[y] & m.geom_conaffinity[x])]
-
-    def _min_distance(self, m, d, geoms: list[tuple[int, int]]) -> float:
-        fromto = np.zeros(6)
-        return min((self.mj.mj_geomDistance(m, d, x, y, 0.05, fromto) for x, y in geoms), default=0.0)
-
-    def _self_overlaps(self, d) -> dict[str, float]:
-        """Body pair -> deepest penetration (negative metres) among non-floor contacts right now."""
-        out: dict[str, float] = {}
-        for c in d.contact[:d.ncon]:
-            g1, g2 = int(c.geom1), int(c.geom2)
-            if self.floor in (g1, g2) or c.dist >= 0:
-                continue
-            pair = self._pair(g1, g2)
-            out[pair] = min(out.get(pair, 0.0), float(c.dist))
+    def _pressed(self, trace: Trace, i: int) -> set[str]:
+        """The start overlaps that a move pressed clearly deeper."""
+        if not (found := trace.overlaps[i]) or not trace.finite[i]:
+            return set()
+        mj, m, d, fromto, out = self.mj, self.model, self.mj.MjData(self.model), np.zeros(6), set()
+        solid = [g for g in range(m.ngeom) if m.geom_contype[g] or m.geom_conaffinity[g]]
+        part = lambda name: [g for g in solid if m.geom_bodyid[g] == mj.mj_name2id(m, mj.mjtObj.mjOBJ_BODY, name)]
+        pairs = {pair: [(x, y) for x in part(pair.split(" x ")[0]) for y in part(pair.split(" x ")[1])
+                        if m.geom_contype[x] & m.geom_conaffinity[y] or m.geom_contype[y] & m.geom_conaffinity[x]]
+                 for pair in found}
+        for q in trace.qpos[i, ::4]:
+            d.qpos[:] = q
+            mj.mj_kinematics(m, d)
+            for pair, geoms in pairs.items():
+                depth = min((mj.mj_geomDistance(m, d, x, y, 0.05, fromto) for x, y in geoms), default=0.0)
+                if depth < found[pair] - OVERLAP_GROWTH_M:
+                    out.add(pair)
         return out
 
-    def _sole_corners(self, d, which=(0, 1)) -> np.ndarray:
-        pts = []
-        for k in which:
-            site = self.sole_sites[k]
-            size = self.model.site_size[site]
-            R = d.site_xmat[site].reshape(3, 3)
-            for sx in (-1, 1):
-                for sy in (-1, 1):
-                    pts.append(d.site_xpos[site] + R @ np.array([sx * size[0], sy * size[1], -size[2]]))
-        return np.array(pts)
-
-    def tilt_deg(self, d) -> float:
-        return math.degrees(math.acos(float(np.clip(d.xmat[self.torso, 8], -1, 1))))
-
-    def joints_deg(self, d) -> dict[int, float]:
-        return {s: round(math.degrees(d.qpos[self.qadr[i]]), 2) for i, s in enumerate(self.sids)}
-
-    def support_margin(self, d, feet: list[int]) -> float | None:
-        """Signed distance (m) from the CoM ground projection to the edge of the support polygon (+ = inside)."""
-        if not feet:
-            return None
-        pts = self._sole_corners(d, feet)[:, :2]
-        hull = _hull(pts)
-        com = d.subtree_com[self.torso, :2]
-        return _signed_distance(com, hull)
-
-    # ---- gate evaluation ---------------------------------------------------------------------------------------------
-
-    def evaluate(self, compiled: dict, settle_s: float = 1.0, render: bool = False, sample_hz: int = SAMPLE_HZ) -> dict:
-        """Run compiled frames (moves.compile_move) from their start pose. Pure function of its inputs."""
-        mj = self.mj
-        probe = self.new_data()
-        self.place(probe, compiled["start_deg"])
-        # Overlaps already present in the start pose (usually a measured pose under a rough calibration: the model's
-        # collision capsules are fatter than the real parts) are a baseline, not something the move causes. Those
-        # body pairs get no contact forces in this run (else the sim shoves the legs apart and the hip servos
-        # saturate against a collision the real robot doesn't have); they count as a self-collision only if they
-        # press clearly deeper than at the start.
-        start_overlap = self._self_overlaps(probe)
-        m = self._model_excluding(frozenset(start_overlap))
-        watch = {pair: (self._pair_geoms(pair), dist) for pair, dist in start_overlap.items()}
+    def _names(self, trace: Trace, i: int) -> tuple[set[str], set[str]]:
+        """(parts that touched the floor besides the soles, pairs that touched each other). The sensors only say that
+        it happened; the contacts are computed again at up to 80 of those moments to name them."""
+        ground = trace["floor_any"][i, :, 0] > trace["l_foot"][i, :, 0] + trace["r_foot"][i, :, 0]
+        steps = np.flatnonzero(ground | (trace["self"][i, :, 0] > 0))
+        mj, m, out = self.mj, trace.models[i], (set(), set())
         d = mj.MjData(m)
-        self.place(d, compiled["start_deg"], model=m)
-        dt = m.opt.timestep
-        # Let the body come to rest on the floor holding the start pose.
-        for _ in range(int(0.4 / dt)):
-            mj.mj_step(m, d)
-        start_tilt = self.tilt_deg(d)
-        start_xy = d.subtree_com[self.torso, :2].copy()
-        start_rot = d.xmat[self.torso].reshape(3, 3).copy()
-        targets = d.qpos[self.qadr].copy()
-
-        stats = {"max_tilt": start_tilt, "min_margin": None, "ground": set(), "self": set(), "sat_run": 0.0,
-                 "sat_max_s": 0.0, "sat_joint": None, "max_speed": 0.0, "speed_joint": None, "finite": True,
-                 "airborne_s": 0.0, "min_com_z": float("inf")}
-        traj, track, images = [], [], []
-        next_sample = [0.0]
-        renderer = None
-        if render:
-            try:
-                ensure_gl()
-                renderer = mj.Renderer(m, height=240, width=320)
-            except Exception:
-                renderer = None
-
-        def sample():
-            if not (np.isfinite(d.qpos).all() and np.isfinite(d.qvel).all()):
-                stats["finite"] = False
-                return
-            tilt = self.tilt_deg(d)
-            stats["max_tilt"] = max(stats["max_tilt"], tilt)
-            stats["min_com_z"] = min(stats["min_com_z"], float(d.subtree_com[self.torso, 2]))
-            for pair, (geoms, base) in watch.items():
-                if self._min_distance(m, d, geoms) < base - OVERLAP_GROWTH_M:
-                    stats["self"].add(pair)
-            feet = set()
+        for k in steps[np.linspace(0, len(steps) - 1, min(80, len(steps))).astype(int)] if len(steps) else ():
+            d.qpos[:] = trace.qpos[i, max(0, k - 1)]  # sensors describe the state a step started from
+            mj.mj_fwdPosition(m, d)
             for c in d.contact[:d.ncon]:
                 g1, g2 = int(c.geom1), int(c.geom2)
-                if self.floor in (g1, g2):
-                    g = g2 if g1 == self.floor else g1
-                    if g in self.soles:
-                        feet.add(0 if mj.mj_id2name(m, mj.mjtObj.mjOBJ_GEOM, g).startswith("l") else 1)
-                    else:
-                        stats["ground"].add(mj.mj_id2name(m, mj.mjtObj.mjOBJ_GEOM, g))
+                if self.physics.floor in (g1, g2):
+                    g = g2 if g1 == self.physics.floor else g1
+                    if g not in self.physics.soles:
+                        out[0].add(mj.mj_id2name(m, mj.mjtObj.mjOBJ_BODY, m.geom_bodyid[g]))
                 elif c.dist < 0:
-                    stats["self"].add(self._pair(g1, g2))
-            if feet:
-                margin = self.support_margin(d, sorted(feet))
-                if stats["min_margin"] is None or margin < stats["min_margin"]:
-                    stats["min_margin"] = margin
-            else:
-                stats["airborne_s"] += dt
-            force = d.actuator_force[self.act]
-            sat = np.abs(force) >= 0.98 * np.abs(self.forcerange[:, 1])
-            if sat.any():
-                stats["sat_run"] += dt
-                if stats["sat_run"] > stats["sat_max_s"]:
-                    stats["sat_max_s"] = stats["sat_run"]
-                    stats["sat_joint"] = JOINTS[self.sids[int(np.argmax(np.abs(force)))]].name
-            else:
-                stats["sat_run"] = 0.0
-            speed = np.abs(d.qvel[self.dadr])
-            if speed.max() > stats["max_speed"]:
-                stats["max_speed"] = float(speed.max())
-                stats["speed_joint"] = JOINTS[self.sids[int(np.argmax(speed))]].name
-            if d.time >= next_sample[0]:
-                traj.append([round(float(d.time), 3)] + [round(float(x), 4) for x in d.qpos[:7]]
-                            + [round(float(x), 4) for x in d.qpos[self.qadr]])
-                next_sample[0] += 1.0 / sample_hz
+                    out[1].add(self._pair(g1, g2))
+        return out
 
-        t0 = d.time
-        for n, frame in enumerate(compiled["raw_frames"]):
-            goal = np.array([math.radians(compiled["frames_deg"][n]["pose"][s]) for s in self.sids])
-            begin = d.qpos[self.qadr].copy()
-            steps = max(1, math.ceil(frame["ms"] / 1000 / dt))
-            for k in range(steps):
-                f = min(1.0, (k + 1) / steps)
-                targets = begin + (goal - begin) * f
-                d.ctrl[self.act] = targets
-                mj.mj_step(m, d)
-                sample()
-                if not stats["finite"]:
-                    break
-            if not stats["finite"]:
-                break
-            if n + 1 == len(compiled["raw_frames"]) or compiled["frames_deg"][n].get("key"):
-                track.append(round(float(np.degrees(np.abs(d.qpos[self.qadr] - goal)).max()), 2))
-            if renderer is not None and (n == len(compiled["raw_frames"]) - 1 or n % max(1, len(compiled["raw_frames"]) // 3) == 0):
-                images.append(self._render(renderer, d))
-        for _ in range(int(settle_s / dt)):
-            if not stats["finite"]:
-                break
-            d.ctrl[self.act] = targets
-            mj.mj_step(m, d)
-            sample()
-        if renderer is not None:
-            images.append(self._render(renderer, d))
-            renderer.close()
-        end_rot = d.xmat[self.torso].reshape(3, 3)
-        yaw = math.degrees(math.atan2(end_rot[1, 0], end_rot[0, 0]) - math.atan2(start_rot[1, 0], start_rot[0, 0]))
-        feet_end = set()
-        for c in d.contact[:d.ncon]:
-            for g in (int(c.geom1), int(c.geom2)):
-                if g in self.soles:
-                    feet_end.add(g)
-        return {
-            "finite": stats["finite"], "start_tilt_deg": round(start_tilt, 2),
-            "max_tilt_deg": round(stats["max_tilt"], 2), "end_tilt_deg": round(self.tilt_deg(d), 2),
-            "min_support_margin_mm": None if stats["min_margin"] is None else round(stats["min_margin"] * 1000, 1),
-            "ground_contacts": sorted(stats["ground"]), "self_collisions": sorted(stats["self"]),
-            "start_overlaps": sorted(start_overlap),
-            "torque_saturation_s": round(stats["sat_max_s"], 3), "saturated_joint": stats["sat_joint"],
-            "peak_joint_speed_dps": round(math.degrees(stats["max_speed"]), 1), "fastest_joint": stats["speed_joint"],
-            "keyframe_lag_deg": track,
-            "end_tracking_error_deg": round(float(np.degrees(np.abs(d.qpos[self.qadr] - targets)).max()), 2),
-            "airborne_s": round(stats["airborne_s"], 3), "feet_on_ground_at_end": len(feet_end),
-            "displacement_m": round(float(np.linalg.norm(d.subtree_com[self.torso, :2] - start_xy)), 4),
-            "yaw_deg": round((yaw + 180) % 360 - 180, 1),
-            "end_speed_m_s": round(float(np.linalg.norm(d.qvel[:3])), 4),
-            "end_joints_deg": self.joints_deg(d), "sim_seconds": round(float(d.time - t0), 3),
-            "end_bodies_m": {b: [round(float(x), 4) for x in (d.xpos[self.mj.mj_name2id(m, self.mj.mjtObj.mjOBJ_BODY, b)]
-                                                                - np.r_[start_xy, 0])]
-                             for b in ("torso", "head_tilt", "l_gripper", "r_gripper", "l_ankle_roll", "r_ankle_roll")},
-            "trajectory": traj, "images": images,
-        }
+    # ---- pictures ---------------------------------------------------------------------------------------------------
 
-    def _render(self, renderer, d) -> str:
-        cam = self.mj.MjvCamera()
-        cam.lookat[:] = d.subtree_com[self.torso]
-        cam.distance, cam.azimuth, cam.elevation = 0.9, 120, -12
-        renderer.update_scene(d, camera=cam)
+    def _pictures(self, trace: Trace) -> list[str]:
+        """Five moments as JPEG (base64), or none where OpenGL is missing."""
+        mj, m, out = self.mj, self.model, []
+        try:
+            ensure_gl()
+            renderer = mj.Renderer(m, height=240, width=320)
+        except Exception:
+            return out
         from PIL import Image
 
-        buf = io.BytesIO()
-        Image.fromarray(renderer.render()).save(buf, format="JPEG", quality=80)
-        return base64.b64encode(buf.getvalue()).decode()
-
-    def settled_tilt(self, pose_deg: dict[int, float], seconds: float = 1.2) -> float:
-        """Static calibration probe: hold a pose on the floor and report where the torso settles."""
-        d = self.new_data()
-        self.place(d, pose_deg)
-        for _ in range(int(seconds / self.model.opt.timestep)):
-            self.mj.mj_step(self.model, d)
-        return self.tilt_deg(d)
-
-    # ---- dashboard geometry -----------------------------------------------------------------------------------------
+        d, cam = mj.MjData(m), mj.MjvCamera()
+        for k in np.linspace(0, trace.qpos.shape[1] - 1, 5).astype(int):
+            d.qpos[:] = trace.qpos[0, k]
+            mj.mj_fwdPosition(m, d)
+            cam.lookat[:] = d.subtree_com[self.physics.torso]
+            cam.distance, cam.azimuth, cam.elevation = 0.9, 120, -12
+            renderer.update_scene(d, camera=cam)
+            buf = io.BytesIO()
+            Image.fromarray(renderer.render()).save(buf, format="JPEG", quality=80)
+            out.append(base64.b64encode(buf.getvalue()).decode())
+        renderer.close()
+        return out
 
     def mesh_payload(self) -> dict:
         """Visual meshes once (vertices already in each geom's frame), base64 float32/int32 for the browser."""
-        m = self.model
-        meshes = {}
+        mj, m, meshes = self.mj, self.model, {}
         for g in self.visual:
             mid = int(m.geom_dataid[g])
-            if mid in meshes:
-                continue
-            va, vn = m.mesh_vertadr[mid], m.mesh_vertnum[mid]
-            fa, fn = m.mesh_faceadr[mid], m.mesh_facenum[mid]
+            va, vn, fa, fn = m.mesh_vertadr[mid], m.mesh_vertnum[mid], m.mesh_faceadr[mid], m.mesh_facenum[mid]
             meshes[mid] = {"v": base64.b64encode(m.mesh_vert[va:va + vn].astype(np.float32).tobytes()).decode(),
                            "f": base64.b64encode(m.mesh_face[fa:fa + fn].astype(np.int32).tobytes()).decode()}
         geoms = [{"id": g, "mesh": int(m.geom_dataid[g]), "rgba": [round(float(x), 3) for x in m.geom_rgba[g]],
-                  "body": self.mj.mj_id2name(m, self.mj.mjtObj.mjOBJ_BODY, m.geom_bodyid[g])} for g in self.visual]
+                  "body": mj.mj_id2name(m, mj.mjtObj.mjOBJ_BODY, m.geom_bodyid[g])} for g in self.visual]
         return {"meshes": meshes, "geoms": geoms}
 
     def geom_poses(self, d) -> list[float]:
-        out = []
-        q = np.zeros(4)
+        out, q = [], np.zeros(4)
         for g in self.visual:
             self.mj.mju_mat2Quat(q, d.geom_xmat[g])
-            out.extend(round(float(x), 5) for x in d.geom_xpos[g])
-            out.extend(round(float(x), 5) for x in q)
+            out.extend(round(float(x), 5) for x in (*d.geom_xpos[g], *q))
         return out
+
+    def turn_head(self, d, pan_deg: float, tilt_deg: float) -> None:
+        """tonyd's head degrees (pan + = left, tilt + = up) onto the model (tilt + = down), within its range."""
+        for adr, v, (lo, hi) in zip(self.head_qadr, (math.radians(pan_deg), -math.radians(tilt_deg)), self.head_range):
+            d.qpos[adr] = min(hi, max(lo, v))
+
+
+def _tidy(name: str, value):
+    """A numpy scalar as a short plain number."""
+    if value.dtype.kind != "f":
+        return value.item()
+    v = value.item()
+    return round(v, DIGITS.get(name.rsplit("_", 1)[-1], 4)) if math.isfinite(v) else None
 
 
 class LiveSim:
-    """The world the dashboard watches: steps in real time in its own thread, plays moves and replays, holds a pose
-    from the joint sliders, and keeps a kinematic ghost of the real robot's measured joints for comparison."""
+    """What the dashboard shows. The solid Tony is the simulation: it holds the pose from the sliders, or replays what
+    the gate or a dream just computed. The blue one beside it is the real robot, right now, from the body feed."""
 
-    def __init__(self, world: World) -> None:
-        self.world = world
-        self.d = world.new_data()
-        self.ghost = world.new_data()
-        self.ghost_pose: dict[int, float] | None = None
-        self.head: tuple[float, float] | None = None  # tonyd's commanded head (deg); None = unknown since startup
+    def __init__(self, world: World, body: Callable[[], dict | None] = lambda: None) -> None:
+        self.world, self.body = world, body  # body(): {"pose", "up", "heading", "head"} of the real robot, or None
+        self.d = world.mj.MjData(world.model)
+        self.ghost = world.mj.MjData(world.model)
         self.lock = threading.Lock()
-        self.queue: list[tuple[float, np.ndarray]] = []  # (duration s, goal rad)
-        self.replay: list[list[float]] | None = None
-        self.replay_t0 = 0.0
-        self.paused = False
         self.status = "idle"
-        self.version = 0
-        world.place(self.d, {s: 0.0 for s in JOINTS})
-        self._targets = self.d.qpos[world.qadr].copy()
-        self._seg: tuple[float, float, np.ndarray, np.ndarray] | None = None
-        self.viewers = 0  # dashboards watching; with none and nothing to play, the world sleeps (Pi CPU)
+        self.viewers = 0  # dashboards watching; with none, nothing is computed
         self.running = True
+        self._replay: tuple[float, np.ndarray] | None = None  # (started, rows of World.evaluate's trajectory)
+        self._ramp = (0.0, 0.0, np.zeros(16), np.zeros(16))  # from (sim time), seconds, from pose, to pose
+        self.reset()
         threading.Thread(target=self._loop, name="lab-sim", daemon=True).start()
 
-    def reset(self, pose_deg: dict[int, float] | None = None) -> None:
+    def reset(self, pose_deg: dict[int, float] | None = None, up=None) -> None:
+        q = radians(pose_deg or {})
         with self.lock:
-            self.queue.clear()
-            self._seg, self.replay = None, None
-            self.world.place(self.d, pose_deg or {s: 0.0 for s in JOINTS})
-            if self.head is not None:
-                self.world.set_head(self.d, *self.head)
-            self._targets = self.d.qpos[self.world.qadr].copy()
-            self.status = "idle"
+            self.world.physics.place(self.d, q, up)
+            self._replay, self._ramp, self.status = None, (self.d.time, 0.0, q, q), "idle"
 
     def show_pose(self, pose_deg: dict[int, float], seconds: float = 0.6) -> None:
-        goal = self._targets.copy()
-        for i, s in enumerate(self.world.sids):
-            if pose_deg.get(s) is not None:
-                goal[i] = math.radians(pose_deg[s])
         with self.lock:
-            self.replay = None
-            self.queue = [(max(0.05, seconds), goal)]
-            self.status = "posing"
+            now = self._target()
+            goal = np.array([math.radians(pose_deg[s]) if pose_deg.get(s) is not None else now[k]
+                             for k, s in enumerate(SIDS)])
+            self._replay, self._ramp, self.status = None, (self.d.time, max(0.05, seconds), now, goal), "posing"
 
-    def play(self, compiled: dict) -> None:
-        """Run a compiled move live, from its start pose."""
-        with self.lock:
-            self.world.place(self.d, compiled["start_deg"])
-            if self.head is not None:
-                self.world.set_head(self.d, *self.head)
-            self._targets = self.d.qpos[self.world.qadr].copy()
-            self.replay, self._seg = None, None
-            self.queue = [(f["ms"] / 1000, np.radians([f["pose"][s] for s in self.world.sids]))
-                          for f in compiled["frames_deg"]]
-            self.status = f"playing {compiled['move']['name']}"
-
-    def play_trajectory(self, traj: list[list[float]], label: str = "replay") -> None:
-        """Kinematic replay of a gate evaluation's recorded trajectory (exactly what the gate saw)."""
-        with self.lock:
-            self.queue.clear()
-            self._seg = None
-            self.replay, self.replay_t0 = traj, time.monotonic()
-            self.status = label
-
-    def set_ghost(self, pose_deg: dict[int, float | None] | None) -> None:
-        if pose_deg is None or any(v is None for v in pose_deg.values()):
-            self.ghost_pose = None
-            return
-        self.ghost_pose = pose_deg
-        with self.lock:
-            self.world.place(self.ghost, pose_deg)
-            self.ghost.qpos[0] += 0.25  # stand the ghost beside the simulated robot
-            if self.head is not None:
-                self.world.set_head(self.ghost, *self.head)
-
-    def set_head(self, head: tuple[float, float] | None) -> None:
-        """tonyd's commanded head angles (it has no head sensor) -> the simulated robot and the ghost."""
-        if head == self.head:
-            return
-        self.head = head
-        pan, tilt = head if head is not None else (0.0, 0.0)
-        with self.lock:
-            self.world.set_head(self.d, pan, tilt)
-            if self.ghost_pose is not None:
-                self.world.set_head(self.ghost, pan, tilt, ctrl=False)
+    def play_trajectory(self, rows: list[list[float]], label: str = "replay") -> None:
+        """Exactly what was computed, at the speed it would really happen."""
+        if rows:
+            with self.lock:
+                self._replay, self.status = (time.monotonic(), np.array(rows, float)), label
 
     def joints_deg(self) -> dict[int, float]:
         with self.lock:
-            return self.world.joints_deg(self.d)
+            return {s: round(float(v), 2) for s, v in zip(SIDS, np.degrees(self.d.qpos[self.world.physics.qadr]))}
 
     def frame(self) -> dict:
+        w, d, real = self.world, self.d, self.body()
+        head = (real or {}).get("head")
         with self.lock:
-            out = {"t": round(float(self.d.time), 3), "status": self.status, "tilt_deg": round(self.world.tilt_deg(self.d), 1),
-                   "poses": self.world.geom_poses(self.d), "joints": self.world.joints_deg(self.d),
-                   "head": None if self.head is None else {"pan": self.head[0], "tilt": self.head[1],
-                                                           "source": "commanded (no head sensor)"}}
-            if self.ghost_pose is not None:
-                out["ghost"] = self.world.geom_poses(self.ghost)
+            if self._replay is not None:
+                self._show_replay()
+            if head is not None:
+                w.turn_head(d, *head)
+                w.mj.mj_kinematics(w.model, d)
+            tilt = math.degrees(math.acos(max(-1.0, min(1.0, float(d.xmat[w.physics.torso, 8])))))
+            out = {"t": round(float(d.time), 3), "status": self.status, "tilt_deg": round(tilt, 1),
+                   "poses": w.geom_poses(d), "head": None if head is None else {"pan": head[0], "tilt": head[1]},
+                   "joints": {s: round(float(v), 2) for s, v in zip(SIDS, np.degrees(d.qpos[w.physics.qadr]))}}
+        if real is not None:
+            out["ghost"] = self._mirror(real)
         return out
 
-    def _loop(self) -> None:
-        mj, m = self.world.mj, self.world.model
-        dt = m.opt.timestep
-        last = time.monotonic()
-        while self.running:
-            now = time.monotonic()
-            if self.viewers == 0 and not self.queue and self._seg is None and self.replay is None:
-                time.sleep(0.2)
-                last = time.monotonic()
-                continue
-            steps = min(50, int((now - last) / dt))
-            if steps == 0:
-                time.sleep(dt)
-                continue
-            last += steps * dt
-            with self.lock:
-                if self.paused:
-                    continue
-                if self.replay is not None:
-                    self._replay_step(now)
-                    continue
-                for _ in range(steps):
-                    self._advance(dt)
-                    mj.mj_step(m, self.d)
-                if not np.isfinite(self.d.qpos).all():
-                    self.world.place(self.d, {s: 0.0 for s in JOINTS})
-                    self.status = "physics blew up; reset"
+    def _mirror(self, real: dict) -> list[float]:
+        """The real robot as it stands or lies, a hand's width beside the simulated one."""
+        w, g, half = self.world, self.ghost, math.radians(real.get("heading") or 0.0) / 2
+        w.physics.place(g, radians(real["pose"]), real.get("up"))
+        turned = np.zeros(4)
+        w.mj.mju_mulQuat(turned, np.array([math.cos(half), 0, 0, math.sin(half)]), g.qpos[3:7].copy())
+        g.qpos[3:7] = turned
+        g.qpos[:2] = 0.25, 0.0
+        if real.get("head") is not None:
+            w.turn_head(g, *real["head"])
+        w.mj.mj_kinematics(w.model, g)
+        return w.geom_poses(g)
 
-    def _advance(self, dt: float) -> None:
-        if self._seg is None and self.queue:
-            dur, goal = self.queue.pop(0)
-            self._seg = (0.0, dur, self.d.qpos[self.world.qadr].copy(), goal)
-        if self._seg is not None:
-            t, dur, begin, goal = self._seg
-            t += dt
-            self._targets = begin + (goal - begin) * min(1.0, t / dur)
-            self._seg = None if t >= dur else (t, dur, begin, goal)
-            if self._seg is None and not self.queue:
-                self.status = "holding"
-        self.d.ctrl[self.world.act] = self._targets
+    def _target(self) -> np.ndarray:
+        t0, seconds, a, b = self._ramp
+        return a + (b - a) * (1.0 if seconds <= 0 else min(1.0, (self.d.time - t0) / seconds))
 
-    def _replay_step(self, now: float) -> None:
-        t = now - self.replay_t0
-        traj = self.replay
-        row = next((r for r in traj if r[0] - traj[0][0] >= t), None)
-        if row is None:
-            row, self.replay = traj[-1], None
-            self.status = "replay finished"
-        self.d.qpos[:7] = row[1:8]
-        self.d.qpos[self.world.qadr] = row[8:]
-        self.d.qvel[:] = 0
-        self._targets = self.d.qpos[self.world.qadr].copy()
+    def _show_replay(self) -> None:
+        started, rows = self._replay
+        k = int(np.searchsorted(rows[:, 0] - rows[0, 0], time.monotonic() - started))
+        row = rows[min(k, len(rows) - 1)]
+        self.d.qpos[:7], self.d.qpos[self.world.physics.qadr], self.d.qvel[:] = row[1:8], row[8:], 0
         self.world.mj.mj_forward(self.world.model, self.d)
+        if k >= len(rows):
+            q = row[8:].copy()
+            self._replay, self._ramp, self.status = None, (self.d.time, 0.0, q, q), "replay finished"
 
-
-def _hull(pts: np.ndarray) -> np.ndarray:
-    pts = sorted(set(map(tuple, np.round(pts, 6))))
-    if len(pts) <= 2:
-        return np.array(pts)
-
-    def cross(o, a, b):
-        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-
-    lower, upper = [], []
-    for p in pts:
-        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
-            lower.pop()
-        lower.append(p)
-    for p in reversed(pts):
-        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
-            upper.pop()
-        upper.append(p)
-    return np.array(lower[:-1] + upper[:-1])
-
-
-def _signed_distance(p: np.ndarray, hull: np.ndarray) -> float:
-    if len(hull) < 3:
-        return -float(np.min(np.linalg.norm(hull - p, axis=1))) if len(hull) else -1.0
-    inside, best = True, float("inf")
-    n = len(hull)
-    for i in range(n):
-        a, b = hull[i], hull[(i + 1) % n]
-        e = b - a
-        cross = e[0] * (p[1] - a[1]) - e[1] * (p[0] - a[0])
-        if cross < 0:
-            inside = False
-        t = float(np.clip(np.dot(p - a, e) / max(np.dot(e, e), 1e-12), 0, 1))
-        best = min(best, float(np.linalg.norm(p - (a + t * e))))
-    return best if inside else -best
+    def _loop(self) -> None:
+        w, last = self.world, time.monotonic()
+        while self.running:
+            time.sleep(0.01 if self.viewers else 0.2)
+            now = time.monotonic()
+            steps, last = min(50, int((now - last) / w.physics.dt)), now
+            if not self.viewers or self._replay is not None:
+                continue
+            with self.lock:
+                for _ in range(steps):
+                    self.d.ctrl[w.physics.act] = self._target()
+                    w.mj.mj_step(w.model, self.d)
+                broken = not np.isfinite(self.d.qpos).all()
+            if broken:
+                self.reset()

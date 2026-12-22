@@ -55,7 +55,7 @@ class Refiner:
         self.lab, self.objective = lab, objective
         self.move = validate(move)
         self.iterations, self.population, self.sigma0 = int(iterations), int(population), float(sigma_deg)
-        self.start, _ = lab.start_pose(start)
+        self.start, self.up, _ = lab.start_pose(start, self.move)
         self.tune_timing = tune_timing
         self.on_progress = on_progress or (lambda p: None)
         self.rng = np.random.default_rng(seed)
@@ -78,7 +78,7 @@ class Refiner:
         compiled = compile_move(m, self.lab.cal, self.start)
         if compiled["errors"]:
             return -1e5, {"errors": compiled["errors"]}
-        physics = self.lab.world.evaluate(compiled)
+        physics = self.lab.world.evaluate(compiled, self.up)
         v = verdict(checks(compiled, physics))
         return score(self.objective, physics, v["passed"]), {"passed": v["passed"], "verdict": v["summary"],
                                                              "max_tilt_deg": physics["max_tilt_deg"],

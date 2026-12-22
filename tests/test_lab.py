@@ -9,10 +9,11 @@ import time
 import pytest
 
 from tonypi.lab import gate
-from tonypi.lab.calibration import Calibration, MODEL_RANGE_DEG, RangeRecorder, capture_zero, confirm_sign
+from tonypi.lab.calibration import Calibration, RangeRecorder, capture_zero, confirm_sign
 from tonypi.lab.joints import JOINTS, mirror, resolve
 from tonypi.lab.moves import MoveError, compile_move, mirror_move, validate
 from tonypi.lab.robot import RobotError, RobotLink
+from tonypi.motion.body_model import range_deg
 
 HOME = {s: 0.0 for s in JOINTS}
 ARM_UP = {"name": "left_arm_up", "keyframes": [{"ms": 1500, "pose": {"left_shoulder_pitch": -150}, "hold_ms": 400}],
@@ -158,7 +159,7 @@ def test_symmetric_relative_and_mirror():
 PHYS_OK = {"finite": True, "max_tilt_deg": 3, "end_tilt_deg": 1, "ground_contacts": [], "self_collisions": [],
            "feet_on_ground_at_end": 2, "torque_saturation_s": 0.0, "saturated_joint": None,
            "end_tracking_error_deg": 0.5, "airborne_s": 0, "displacement_m": 0.0, "yaw_deg": 0.0,
-           "min_support_margin_mm": 40, "keyframe_lag_deg": [3], "end_joints_deg": {}}
+           "min_support_margin_mm": 40, "keyframe_lag_deg": 3, "end_ground_contacts": False, "end_speed_m_s": 0.0}
 
 
 def test_gate_checks():
@@ -240,8 +241,7 @@ def test_model_matches_joint_table(world):
     for sid, j in JOINTS.items():
         jid = mj.mj_name2id(m, mj.mjtObj.mjOBJ_JOINT, j.sim)
         lo, hi = np.degrees(m.jnt_range[jid])
-        r = MODEL_RANGE_DEG[j.part]
-        exp = r[j.sim[0]] if isinstance(r, dict) else r
+        exp = range_deg(j.sim)
         assert abs(lo - exp[0]) < 0.2 and abs(hi - exp[1]) < 0.2, j.name
         if j.side == "left":  # mirror sign follows from reflecting the axis across the sagittal (x) plane
             other = JOINTS[j.mirror_sid]
@@ -339,14 +339,18 @@ def test_live_sim_and_mesh_payload(world):
         time.sleep(0.6)
         f = live.frame()
         assert len(f["poses"]) == 7 * len(world.visual) and f["joints"][8] < -60
-        live.set_ghost(HOME)
-        assert "ghost" in live.frame()
-        assert live.frame()["head"] is None
-        live.set_head((30.0, -20.0))  # tonyd: pan + = left, tilt + = up
+        assert "ghost" not in live.frame() and live.frame()["head"] is None
+        real = {"pose": HOME, "up": None, "heading": 90.0, "head": (30.0, -20.0)}  # pan + = left, tilt + = up
+        live.body = lambda: real
+        frame = live.frame()
+        assert len(frame["ghost"]) == len(frame["poses"]) and frame["head"]["pan"] == 30.0
         pan_adr, tilt_adr = world.head_qadr
         assert math.isclose(live.ghost.qpos[pan_adr], math.radians(30), abs_tol=1e-6)
         assert math.isclose(live.ghost.qpos[tilt_adr], math.radians(20), abs_tol=1e-6)  # model tilt + = down
-        assert live.frame()["head"]["pan"] == 30.0
+        assert math.isclose(live.ghost.qpos[3], math.cos(math.radians(45)), abs_tol=1e-6)  # turned left by 90
+        real |= {"up": (0.0, 1.0, 0.0)}  # torso frame: he faces -y, so face down
+        live.frame()
+        assert live.ghost.xpos[world.physics.torso][2] < 0.12
     finally:
         live.running = False
     payload = world.mesh_payload()

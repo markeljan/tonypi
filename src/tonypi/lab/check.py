@@ -1,0 +1,162 @@
+"""Is a move good enough for every day? It is played the way tonyd plays it, in many worlds and from many starts.
+
+    tonypi-lab check data/moves/wave.json                       one move, or a sequence of moves in the same folder
+    tonypi-lab check data/moves/get_up_*.json                   the get-ups together, from real falls
+    tonypi-lab check --write ...                                and store the result in the file as "verified"
+
+tonyd plays a move file only with `verified`, and only while it is exactly the move that was checked (its digest).
+An everyday move has to pass the gate in 9 of 10 worlds. The get-ups have to bring him back on his feet in 19 of 20
+falls within the tries tonyd gives them (motion/recovery.py chooses the get-up, as it does on the robot).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+
+from tonypi.motion.recovery import TRIES, recovery
+
+from . import gate
+from .calibration import Calibration
+from .moves import MoveError, compile_move, move_digest
+from .physics import SIDS, Program
+from .sim import World
+from .worlds import sample
+
+WORLDS = 64
+EVERYDAY, STANDS_UP = 0.9, 0.95  # shares that have to work out
+START_NOISE_DEG = 3.0
+STEPS = 3  # how often the "*" part of a sequence is repeated
+
+
+def load(path: Path) -> dict:
+    """A move file as MoveBook reads it: {"move": ...} or {"sequence": [...]}."""
+    row = json.loads(Path(path).read_text())
+    return row if "move" in row or "sequence" in row else {"move": row, **{
+        k: row[k] for k in ("verified", "ends", "description") if k in row}}
+
+
+def parts(path: Path) -> list[dict]:
+    """The moves a file stands for, in the order they are played."""
+    row, out = load(path), []
+    if "move" in row:
+        return [row["move"]]
+    for name in row["sequence"]:
+        out += parts(path.with_name(name.lstrip("*") + ".json")) * (STEPS if name.startswith("*") else 1)
+    return out
+
+
+def digest(path: Path) -> str:
+    """Of exactly what was checked; a sequence changes with any of its parts."""
+    row = load(path)
+    if "move" in row:
+        return move_digest(row["move"])
+    names = [n.lstrip("*") for n in row["sequence"]]
+    return hashlib.sha256(json.dumps([row["sequence"], [digest(path.with_name(n + ".json")) for n in names]]).encode()).hexdigest()[:20]
+
+
+def joined(moves: list[dict], cal: Calibration, start: dict[int, float]) -> dict:
+    """Several moves as one compiled move. tonyd compiles all of them from the pose before the first one."""
+    done = [compile_move(m, cal, start) for m in moves]
+    limits = dict(done[0]["move"]["limits"])
+    for c in done[1:]:
+        lim = c["move"]["limits"]
+        limits = {**limits, "max_tilt_deg": max(limits["max_tilt_deg"], lim["max_tilt_deg"]),
+                  **{k: limits[k] or lim[k] for k in ("allow_ground_contact", "locomotion")}}
+    return {**done[0], "move": {**done[0]["move"], "limits": limits}, "errors": [e for c in done for e in c["errors"]],
+            "frames_deg": [f for c in done for f in c["frames_deg"]]}
+
+
+def everyday(world: World, path: Path, cal: Calibration, stand: dict[int, float], n: int = WORLDS, seed: int = 0) -> dict:
+    """Share of worlds in which the move passes the gate, what stopped the others, and how far it carries him."""
+    rng, moves = np.random.default_rng(seed), parts(path)
+    starts = [{s: stand[s] + float(e) for s, e in zip(SIDS, rng.normal(0, START_NOISE_DEG, 16))} for _ in range(n)]
+    compiled = [joined(moves, cal, q) for q in starts]
+    if errors := compiled[0]["errors"]:
+        raise MoveError(f"{path.stem}: " + "; ".join(errors[:3]))
+    rows = world.judged(world.run(compiled, sample(n, seed)))
+    verdicts = [gate.verdict(gate.checks(c, r)) for c, r in zip(compiled, rows)]
+    passed = sum(v["passed"] for v in verdicts)
+    why = [w for v in verdicts for w in v["blocked_by"]]
+    mid = lambda k: round(float(np.median([r[k] for r in rows if r["finite"]])), 3)
+    out = {"digest": digest(path), "worlds": n, "passed": passed, "ok": passed >= EVERYDAY * n,
+           "tilt_deg": round(max((r["max_tilt_deg"] for r, v in zip(rows, verdicts) if v["passed"]), default=0), 1),
+           "why_not": {w: why.count(w) for w in sorted(set(why), key=why.count, reverse=True)}}
+    if compiled[0]["move"]["limits"]["locomotion"]:
+        out["travel"] = {"steps": STEPS if "sequence" in load(path) else 1, "forward_m": mid("forward_m"),
+                         "left_m": mid("left_m"), "turn_deg": mid("yaw_deg")}
+    return out
+
+
+def get_ups(world: World, paths: list[Path], cal: Calibration, stand: dict[int, float], n: int = WORLDS, seed: int = 0) -> dict[str, dict]:
+    """Knock him over n times and let the get-ups bring him back, chosen like on the robot. Per move: how often it was
+    tried and worked, and the share of falls that ended on his feet with all of them together."""
+    p, moves = world.physics, {q.stem: load(q)["move"] for q in paths}
+    rng, worlds = np.random.default_rng(seed), sample(n, seed)
+    models = [p.variant(w) for w in worlds]
+    pose = np.radians([stand[s] for s in SIDS]) + np.radians(rng.normal(0, 10, (n, 16)))
+    states = p.falls(pose, worlds, models, rng)
+    tried, worked, up_after = dict.fromkeys(moves, 0), dict.fromkeys(moves, 0), [0] * TRIES
+    todo = np.arange(n)
+    for attempt in range(TRIES):
+        off = np.radians([worlds[i].offsets for i in todo])
+        joints = states[todo][:, p.q0 + p.qadr] - off
+        lying = p.run(states[todo], [Program(np.array([1]), q[None]) for q in joints], [worlds[i] for i in todo],
+                      [models[i] for i in todo], settle_s=0).up[:, -1]
+        compiled, names = [], []
+        for q, u in zip(np.degrees(joints), lying):
+            choice = recovery({"up": tuple(float(x) for x in u), "attempt": attempt}) or [next(iter(moves))]
+            if choice[0] not in moves:
+                raise MoveError(f"motion/recovery.py asks for {choice[0]}; check it together with {', '.join(moves)}")
+            c = compile_move(moves[choice[0]], cal, {s: float(v) for s, v in zip(SIDS, q)})
+            if c["errors"]:
+                raise MoveError(f"{choice[0]}: " + "; ".join(c["errors"][:3]))
+            names.append(choice[0])
+            compiled.append(c)
+        trace = p.run(states[todo], [Program.of(c["frames_deg"], p.dt) for c in compiled], [worlds[i] for i in todo],
+                      [models[i] for i in todo], settle_s=1.0)
+        trace.overlaps, trace.pressed = [{}] * len(todo), [set()] * len(todo)
+        stands = np.array([gate.passes(c, r) for c, r in zip(compiled, world.judged(trace))])
+        for name, ok in zip(names, stands):
+            tried[name] += 1
+            worked[name] += bool(ok)
+        states[todo] = trace.state[:, -1]
+        todo = todo[~stands]
+        up_after[attempt] = n - len(todo)
+        if not len(todo):
+            up_after[attempt:] = [n] * (TRIES - attempt)
+            break
+    return {name: {"digest": digest(q), "worlds": n, "passed": up_after[-1], "ok": up_after[-1] >= STANDS_UP * n and worked[name] > 0,
+                   "up_after_tries": up_after, "tries": tried[name], "tries_that_worked": worked[name]}
+            for q in paths for name in [q.stem]}
+
+
+def stand_pose(folder: Path) -> dict[int, float]:
+    """How he stands between moves: the end of the folder's stand move, else the model's straight pose."""
+    out, path = dict.fromkeys(SIDS, 0.0), folder / "stand.json"
+    if path.exists():
+        c = compile_move(load(path)["move"], Calibration(), out)
+        out = dict(c["frames_deg"][-1]["pose"])
+    return out
+
+
+def check(world: World, paths: list[Path], cal: Calibration | None = None, n: int = WORLDS, seed: int = 0,
+          write: bool = False) -> dict[str, dict]:
+    """Every file with its result; `write` stores it in the files that are good enough."""
+    paths, cal = [Path(p) for p in paths], cal or Calibration()
+    ups = [p for p in paths if "move" in load(p) and (load(p)["move"].get("limits") or {}).get("objective") == "recover"]
+    out = get_ups(world, ups, cal, stand_pose(ups[0].parent), n, seed) if ups else {}
+    for p in paths:
+        if p not in ups:
+            out[p.stem] = everyday(world, p, cal, stand_pose(p.parent), n, seed)
+    if write:
+        for p in paths:
+            if (got := out[p.stem])["ok"]:
+                row = json.loads(p.read_text())
+                row["verified"] = {k: v for k, v in got.items() if k not in ("ok", "why_not")} | {"t": time.strftime("%Y-%m-%d")}
+                p.write_text(json.dumps(row, indent=1) + "\n")
+    return out
