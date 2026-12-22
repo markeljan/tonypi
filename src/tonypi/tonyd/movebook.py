@@ -256,7 +256,7 @@ class MoveBook:
             row, path = self._row(name), self._own(name)
             if path and (name not in rows or self._checked(path)) and not self._promoted(name):
                 rows[name] = {"description": row.get("description") or row.get("move", {}).get("description", ""),
-                              "source": "basic moves"}
+                              "source": "basic moves", "digest": (row.get("verified") or {}).get("digest")}
         out = []
         for name, row in sorted(rows.items()):
             entry = {"name": name, **row}

@@ -557,8 +557,8 @@ class Tonyd:
         softer, and hands that pick him up keep him moving. He gets up by himself, twice in ten minutes at most, and
         never after a stop: then he waits until somebody asks for a move."""
         s = self.body.senses
-        if (busy or self.touch.held or (s.tilt or 0) < LYING_DEG or s.still_for() < 1.0 or self.fall_rate < 120
-                or self.fall_hit < 1.6 or s.still_since - self.upright_t > REST_AFTER_FALL_S):
+        if (busy or self.touch.held or self.body.asleep or (s.tilt or 0) < LYING_DEG or s.still_for() < 1.0
+                or self.fall_rate < 120 or self.fall_hit < 1.6 or s.still_since - self.upright_t > REST_AFTER_FALL_S):
             return
         self.upright_t = -1e9  # deal with it once
         with self.command_lock:

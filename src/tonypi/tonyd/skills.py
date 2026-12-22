@@ -8,7 +8,7 @@ from __future__ import annotations
 SKILLS: dict[str, str] = {
     "wave": "wave hello",
     "bow": "bow politely",
-    "dance": "do a dance routine (about a minute)",
+    "dance": "do a dance (13 seconds)",
     "kung_fu": "kung fu moves",
     "twist": "twist the hips",
     "punch_left": "left uppercut",

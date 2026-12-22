@@ -416,8 +416,10 @@ class Body:
 
     def sleep(self, say: Say) -> bool:
         """Lie down, then switch all servo torque off (they cool down; the agent keeps listening)."""
-        lay = self.lying() or self._motions(["lie_down"], say)
-        self.relax()  # even if lying down was refused or interrupted
+        try:
+            lay = self.lying() or self._motions(self.book.resolve("lie_down"), say)
+        finally:
+            self.relax()  # even if lying down was refused or interrupted
         if not lay:
             return False
         self.board.rgb([(i, 0, 0, 0) for i in (1, 2)])

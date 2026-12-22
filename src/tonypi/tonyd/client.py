@@ -120,6 +120,12 @@ class TonydClient:
                       wait_s=timeout, **kw)
         return r["job"]
 
+    def act(self, move: str, count: int = 1, wait: bool = True, timeout: float = 180, **kw) -> dict:
+        """A move of the library, the way he does it every day: he gets up first when he is lying, and after a fall.
+        kw: label, trace."""
+        return self.call("act", timeout=timeout + 5 if wait else 10, move=move, count=count, wait=wait, wait_s=timeout,
+                         **kw)["job"]
+
     def job(self, job_id: int | None = None) -> dict:
         """A finished job's record (tonyd keeps the last 200; all of them in jobs.jsonl). None = the last one."""
         return self.call("job", id=job_id)["job"]

@@ -264,6 +264,7 @@ def test_a_joint_posed_by_hand_is_where_the_hand_left_it(tony):
     tony.c.play(frames(540, ms=100), wait=True, hold_s=30)
     until(lambda: tony.c.joints()["held"]["8"] == 540)
     tony.c.call("torque", ids=[8], on=False)
+    until(lambda: not tony.puppet.servos.on[8])  # before that it would go back to 540
     tony.puppet.pos[8] = 520.0
     until(lambda: tony.c.joints()["raw"]["8"] == 520)
     assert tony.c.joints()["held"]["8"] == 520  # not the 540 it was told before
