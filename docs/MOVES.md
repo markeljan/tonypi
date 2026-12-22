@@ -8,9 +8,10 @@ still has to confirm.
 |---|---|---|
 | `stand` | `data/moves/`, the same pose as `motion/gait.py` `stand()` | Computed: centre of mass over the middle of the soles |
 | `rest` | `data/moves/` | Down into a low squat that stays up with the motors off; `stand` brings him back up |
+| `lie_down`, `lie_down_front` | `data/moves/` | Onto his hands first, then gently on his back or his front |
 | `get_up_front`, `get_up_back` | `data/moves/`, chosen by `motion/recovery.py` | Hiwonder's moves, tuned in thousands of simulated falls |
 | `walk_forward`, `walk_backward`, `step_left`, `step_right`, `step_in_place`, `turn_left`, `turn_right` | `data/moves/`, steered by `motion/gait.py` `Walk` | A formula that watches the IMU 20 times a second |
-| 35 gestures | `data/moves/` | Designed for this body: arms, waving, pointing, bowing, crouching |
+| 44 gestures | `data/moves/` | Designed for this body: arms, waving, pointing, bowing, squatting, punches, kicks, a dance |
 | Look around | `motion/neck.py` `Neck` | Small steps, each checked with the camera |
 | Hiwonder's 116 originals | `data/original/`, results in `data/original_moves.json` | Recorded by the manufacturer |
 
@@ -90,6 +91,18 @@ Each one straightens the legs into the stand while it begins, and ends in the st
 measured at the start. Joints give way a little under load, so after a dozen gestures in a row he leaned by 20 degrees.
 Any new move should end in `stand()` too.
 
+The kicks are the only ones on one foot: he shifts 43 mm over the standing foot, swings the other one back and forward
+at 0.34 m/s, and puts it down again. 63 (left) and 61 (right) of 64 random worlds; all other gestures pass in all 64.
+
+## Lying down
+
+`lie_down` is `get_up_back` played backwards: he squats, puts both hands down behind him, sits and lies back.
+`lie_down_front` begins like Hiwonder's crawl: squat, lean onto both hands, slide them forward. In 64 of 64 random worlds he
+ends lying, and his centre of mass never comes down faster than 0.13 and 0.22 m/s. Hiwonder's `lie_down` lets him drop at
+0.7 m/s. The gate knows this kind of move (`"limits": {"objective": "lie_down"}`): it has to end lying and may not drop
+faster than 0.4 m/s. tonyd plays it without the tilt guard and does not take it for a fall. The next move first gets him up,
+so `lie_down lie_down_front stand` tries both get-ups without a fall.
+
 ## Getting up
 
 `recovery.py` looks at which side is down and picks the move. In 256 simulated falls (other floors, weaker servos,
@@ -121,8 +134,8 @@ Each one was played 12 times in random worlds:
 - 86 always end on his feet, 30 sometimes, 4 never: `climb_stairs_1` and `down_floor_1` (made for stairs), `stand_up_back`, and
   `lie_down`, which is supposed to end lying.
 - `stand_up_back` never gets him up (0 of 200 falls). The last 8 frames of `sit_ups` do, and `get_up_back` started there.
-- Through the daemon with a simulated Tony, each from a proper stand, 83 of the 84 that are safe worked
-  (`put_down_object` fell).
+- Through the daemon with a simulated Tony, each from a proper stand, 81 to 83 of the 84 that are safe worked in a round:
+  `put_down_object` falls every time, `chest` and `stand_up_front` now and then.
 - `stand_up_front` bends the knees backwards (-59 degrees). That is right for this robot.
 - Both original get-ups together: 36 % of falls end standing after three tries.
 - `go_forward` walks 45 mm/s, the fast one about 70. `back` hardly moves back.
@@ -138,5 +151,6 @@ Nothing on this page has run on Tony yet (22 December 2026). First, with the gen
    measured 12.1 and 30.1.)
 2. How frames reach the servos: `ARRIVE` 0.4 against 1.0, see above.
 3. Joint zeros and directions against the calibration (the model's own values are in use).
-4. `stand`, the gestures, the get-ups, then walking and turning.
+4. `stand` and the gestures; `tools/try_moves.py lie_down lie_down_front stand` for the get-ups; then walking and turning,
+   and the kicks last.
 5. The original moves that end on his feet in simulation.

@@ -2,6 +2,7 @@
 
     uv run python tools/try_moves.py                    # Tony's own moves that passed the simulation
     uv run python tools/try_moves.py --original         # Hiwonder's recordings that end on his feet in simulation
+    uv run python tools/try_moves.py --original chest   # just this one of them
     uv run python tools/try_moves.py wave_left bow      # just these; the name of a move, a skill or a recording
 
 Everything goes through tonyd and its guards, gentlest move first. Before each one Tony has to be on his feet, cool and
@@ -74,7 +75,7 @@ def main() -> int:
     own = {m["name"]: m.get("ms", 0) for m in tonyd.call("moves")["moves"] if m["ok"] and m["source"] == "basic moves"}
     if args.original:
         safe = {n: r for n, r in SIMULATED.items() if len(set(r["stays_up"].split("/"))) == 1}
-        names = sorted(safe, key=lambda n: safe[n]["tilt_deg"])
+        names = args.names or sorted(safe, key=lambda n: safe[n]["tilt_deg"])
     else:
         names = args.names or sorted((n for n in own if not n.startswith("get_up")), key=own.get)  # falls show those
     path = USER_DIR / "trials" / time.strftime("%Y%m%d-%H%M%S.jsonl")
@@ -92,12 +93,14 @@ def main() -> int:
                 job = {"state": "refused", "error": str(e)}
             row = {"move": name, "simulated": SIMULATED.get(name) if args.original else None}
             row |= {k: job.get(k) for k in KEEP}
+            row["ok"] = row["state"] == "done" and bool(row["lying_after"]) == name.startswith("lie_down")
             rows.append(row)
             f.write(json.dumps(row) + "\n")
             f.flush()
             print(f"{n + 1}/{len(names)} {name:28} {row['state']:9} tilt {row['max_tilt_deg']} turn {row['yaw_deg']}"
-                  f"{'  FELL' if row['lying_after'] else ''}{'  ' + row['error'] if row['error'] else ''}", flush=True)
-    good = sum(r["state"] == "done" and not r["lying_after"] for r in rows)
+                  f"{'' if row['ok'] else '  FELL' if row['lying_after'] else '  NO'}"
+                  f"{'  ' + row['error'] if row['error'] else ''}", flush=True)
+    good = sum(r["ok"] for r in rows)
     print(f"{good} of {len(rows)} worked, {len(names) - len(rows)} not tried ({why}). {path}")
     return 0
 
