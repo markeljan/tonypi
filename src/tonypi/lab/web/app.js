@@ -11,6 +11,8 @@ const api = async (path, body, method) => {
   return data;
 };
 const toast = (msg, kind = "") => logEvent({ event: kind || "info", text: msg });
+// Names and descriptions of moves come from models: never into the page as HTML.
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 let JOINTS = [];
 
 // ---------------------------------------------------------------------------------------------------- 3D viewer
@@ -126,6 +128,9 @@ function handleEvent(e) {
   if (e.event === "tool_result") addMsg(e.ok ? "tool" : "error", `← ${e.name} ${e.ok ? (e.preview || "").slice(0, 300) : e.error}`);
   if (e.event === "chat_done") { $("send").disabled = false; refreshMoves(); }
   if (e.event === "sim" || e.event === "library") { refreshReports(); refreshMoves(); }
+  if (e.event === "dreaming") dreamState(e);
+  if (e.event === "dreamed" || e.event === "compared") refreshDreams();
+  if (e.event === "dreamed") refreshMoves();
   if (e.event === "learn") learnProgress(e);
   if (e.event === "learn_done") learnDone(e);
   if (e.event === "body" && e.phase === "refused") toast(`body refused: ${e.error}`, "error");
@@ -209,13 +214,14 @@ async function refreshMoves() {
   for (const m of moves) {
     const row = document.createElement("div"); row.className = "item";
     const sim = m.last_sim ? `<span class="badge ${m.last_sim.passed ? "ok" : "bad"}">sim ${m.last_sim.passed ? "pass" : "fail"}</span>` : "";
-    row.innerHTML = `<span class="name"><b>${m.name}</b> <span class="meta">${m.description || ""}</span></span>${sim}
+    row.innerHTML = `<span class="name"><b>${esc(m.name)}</b> <span class="meta">${esc(m.description)}</span></span>${sim}
       <span class="meta">body ${m.trials.ok}✓ ${m.trials.failed}✗</span>`;
     const btn = (label, fn, cls = "") => { const b = document.createElement("button"); b.textContent = label; b.className = cls;
       b.onclick = () => fn().catch((e) => toast(e.message, "error")); row.appendChild(b); };
     btn("edit", async () => { editor.value = JSON.stringify((await api(`/api/moves/${m.name}`)).move, null, 2); });
     btn("sim", async () => showReport(await api("/api/simulate", { name: m.name, start: $("startPose").value })));
     btn("run", async () => showTry(await api("/api/try", { name: m.name, execute: true })), "warn");
+    if (m.author === "basic") { $("moveList").appendChild(row); continue; }  // Tony's own library: not to be changed here
     btn("mirror", async () => { const n = prompt("name of the mirrored move", m.name.replace("left", "TMP").replace("right", "left").replace("TMP", "right"));
       if (n) await api(`/api/moves/${m.name}/mirror`, { new_name: n }); refreshMoves(); });
     btn("×", async () => { if (confirm(`delete ${m.name}? (kept in lab/deleted)`)) { await api(`/api/moves/${m.name}`, undefined, "DELETE"); refreshMoves(); } });
@@ -223,7 +229,7 @@ async function refreshMoves() {
     $("learnMove").insertAdjacentHTML("beforeend", `<option>${m.name}</option>`);
   }
   const sel = $("startPose"), cur = sel.value;
-  sel.innerHTML = `<option value="auto">start: body pose (or home)</option>` +
+  sel.innerHTML = `<option value="auto">start: body pose (or stand)</option>` +
     Object.keys(poses).map((p) => `<option value="${p}">start: ${p}</option>`).join("");
   if (cur) sel.value = cur;
 }
@@ -232,11 +238,11 @@ function showReport(r) {
   const checks = (r.failed_checks || []).map((c) =>
     `<tr><td class="${c.severity === "block" ? "bad" : "warn"}">${c.severity}</td><td>${c.check}</td><td>${JSON.stringify(c.value)}</td><td>${JSON.stringify(c.limit)}</td><td>${c.why || ""}</td></tr>`).join("");
   const m = r.metrics || {};
-  $("report").innerHTML = `<div class="verdict ${r.passed ? "ok" : "bad"}">${r.move}: ${r.verdict}</div>
+  $("report").innerHTML = `<div class="verdict ${r.passed ? "ok" : "bad"}">${esc(r.move)}: ${esc(r.verdict)}</div>
     <div class="hint">report ${r.report_id} · ${r.start} · ${r.duration_s}s · tilt max ${m.max_tilt_deg}° end ${m.end_tilt_deg}° ·
     margin ${m.min_support_margin_mm} mm · torque-sat ${m.torque_saturation_s}s · moved ${m.displacement_m} m / ${m.yaw_deg}°</div>
     ${checks ? `<table class="checks">${checks}</table>` : ""}
-    ${(r.compile_errors || []).map((e) => `<div class="msg error">${e}</div>`).join("")}
+    ${(r.compile_errors || []).map((e) => `<div class="msg error">${esc(e)}</div>`).join("")}
     <div class="row small"><button id="rpReplay">replay</button>${r.passed ? '<button id="rpRun" class="warn">run this on the body</button>' : ""}</div>`;
   $("rpReplay").onclick = () => api(`/api/reports/${r.report_id}/replay`, {});
   if (r.passed) $("rpRun").onclick = () => api("/api/run", { report_id: r.report_id }).then(showBody).catch((e) => toast(e.message, "error"));
@@ -255,11 +261,46 @@ $("edFormat").onclick = () => { try { editor.value = JSON.stringify(editorMove()
 async function refreshReports() {
   const { reports } = await api("/api/reports");
   $("reportList").innerHTML = reports.slice(0, 15).map((r) =>
-    `<div class="item"><span class="name">${r.move} <span class="meta">${r.t.slice(11)}</span></span>
+    `<div class="item"><span class="name">${esc(r.move)} <span class="meta">${r.t.slice(11)}</span></span>
      <span class="badge ${r.passed ? "ok" : "bad"}">${r.passed ? "pass" : "fail"}</span>${r.executed ? '<span class="badge">ran</span>' : ""}
      <button data-replay="${r.id}">replay</button></div>`).join("");
   document.querySelectorAll("[data-replay]").forEach((b) => b.onclick = () => api(`/api/reports/${b.dataset.replay}/replay`, {}));
 }
+
+// ---------------------------------------------------------------------------------------------------- dreams
+function dreamState(d) {
+  const on = d && d.state === "thinking";
+  $("dreamNow").classList.toggle("on", !!on);
+  $("dreamNow").textContent = !d ? "The dreamer is not running (tonypi-dream.service)."
+    : `${on ? `Daydreaming${d.about ? ` about ${d.about.replaceAll("_", " ")}` : ""}` : `Not dreaming: ${d.state}`} · ${
+      d.tried.toLocaleString()} tries so far · ${d.knows} things he can do in his head`;
+}
+async function refreshDreams() {
+  const d = await api("/api/dreams");
+  dreamState(d.now); $("dreamShow").checked = d.show;
+  const sel = $("dreamAbout"), cur = sel.value;
+  sel.innerHTML = Object.entries(d.about).map(([k, says]) => `<option value="${k}">${esc(says)}</option>`).join("");
+  if (cur) sel.value = cur;
+  $("dreamList").innerHTML = d.moves.length ? "" : '<div class="hint">nothing yet</div>';
+  for (const m of d.moves) {
+    const row = document.createElement("div"); row.className = "item";
+    row.innerHTML = `<span class="name"><b>${esc(m.description)}</b> <span class="meta">${esc(m.name)}</span></span>
+      <span class="meta">body ${m.trials.ok}✓ ${m.trials.failed}✗</span><button>show</button><button class="warn">run</button>`;
+    const [show, run] = row.querySelectorAll("button");
+    show.onclick = () => api("/api/simulate", { name: m.name, start: "stand" }).then(showReport).catch((e) => toast(e.message, "error"));
+    run.onclick = () => api("/api/try", { name: m.name, execute: true }).then(showTry).catch((e) => toast(e.message, "error"));
+    $("dreamList").appendChild(row);
+  }
+  $("twinTable").innerHTML = "<tr><th>move</th><th>fall likely</th><th>lean expected / real</th><th>turn expected / real</th><th>surprise</th></tr>" +
+    d.expected.map((c) => `<tr><td>${esc(c.move)}</td><td>${Math.round(100 * c.expected.p_fall)}%${c.real.fell ? " · fell" : ""}</td>
+      <td>${c.expected.tilt_deg}° / ${c.real.tilt_deg}°</td><td>${c.expected.turn_deg}° / ${c.real.turn_deg}°</td><td>${c.surprise}</td></tr>`).join("");
+  const { moves_seen, ...world } = d.world;
+  $("beliefTable").innerHTML = `<tr><th></th><th>believes</th><th>±</th><th>first guess</th></tr>` + Object.entries(world).map(([k, v]) =>
+    `<tr><td>${k}</td><td>${v.believes}</td><td>${v.give_or_take}</td><td>${v.first_guess}</td></tr>`).join("") +
+    `<tr><td colspan="4">learned from ${moves_seen} real moves</td></tr>`;
+}
+$("dreamAsk").onclick = () => api("/api/dreams", { about: $("dreamAbout").value, seconds: 60 }).catch((e) => toast(e.message, "error"));
+$("dreamShow").onchange = (ev) => api("/api/dreams", { show: ev.target.checked }).catch((e) => toast(e.message, "error"));
 
 // ---------------------------------------------------------------------------------------------------- pose sliders
 const sliderVals = {};
@@ -371,7 +412,7 @@ async function buildSlidersFromServer() { JOINTS = await api("/api/joints"); bui
   await loadMeshes().catch((e) => toast(`meshes: ${e.message}`, "error"));
   await buildSlidersFromServer();
   connect();
-  refreshMoves(); refreshReports(); refreshCal();
+  refreshMoves(); refreshReports(); refreshCal(); refreshDreams();
   const s = await api("/api/status").catch(() => null);
   if (s) { $("arm").checked = s.body_armed; $("model").value = s.model; $("effort").value = s.effort;
     renderPills({ state: s.state, error: s.robot_error }); (s.events || []).forEach(logEvent); }

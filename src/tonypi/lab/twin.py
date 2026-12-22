@@ -95,7 +95,7 @@ class Twin:
             job["goal"] = np.degrees(program.goals[-1])
             trace = self.p.run(job["state"], [program] * len(worlds), worlds, job["models"], settle_s=0.0)
         tilt = np.nan_to_num(trace.tilt, nan=180.0)
-        job["state"], job["tilt"] = trace.state[:, -1], np.maximum(job["tilt"], tilt.max(1))
+        job["state"], job["tilt"] = trace.end, np.maximum(job["tilt"], tilt.max(1))
         job["turn"] = job["turn"] + np.nan_to_num(trace.yaw()[:, -1])
         fell = tilt.max(1) > FALL_DEG
         if fell.mean() >= TELL:

@@ -25,6 +25,7 @@ from .joints import JOINTS
 from .physics import SIDS, Physics, Program, Trace, Variant
 
 SAMPLE_HZ = 30
+FREE_S = 12.0  # so long after a person used the picture, dreams may have it
 OVERLAP_GROWTH_M = 0.004  # a start-pose overlap may press this much deeper before it counts as a collision
 BODIES = ("torso", "head_tilt", "l_gripper", "r_gripper", "l_ankle_roll", "r_ankle_roll")
 DIGITS = {"deg": 2, "dps": 1, "mm": 1, "s": 3, "m": 4}
@@ -310,6 +311,7 @@ class LiveSim:
         self.viewers = 0  # dashboards watching; with none, nothing is computed
         self.running = True
         self._replay: tuple[float, np.ndarray] | None = None  # (started, rows of World.evaluate's trajectory)
+        self._used = 0.0  # when somebody last looked at something of their own
         self._ramp = (0.0, 0.0, np.zeros(16), np.zeros(16))  # from (sim time), seconds, from pose, to pose
         self.reset()
         threading.Thread(target=self._loop, name="lab-sim", daemon=True).start()
@@ -318,7 +320,7 @@ class LiveSim:
         q = radians(pose_deg or {})
         with self.lock:
             self.world.physics.place(self.d, q, up)
-            self._replay, self._ramp, self.status = None, (self.d.time, 0.0, q, q), "idle"
+            self._replay, self._ramp, self.status, self._used = None, (self.d.time, 0.0, q, q), "idle", time.monotonic()
 
     def show_pose(self, pose_deg: dict[int, float], seconds: float = 0.6) -> None:
         with self.lock:
@@ -326,12 +328,22 @@ class LiveSim:
             goal = np.array([math.radians(pose_deg[s]) if pose_deg.get(s) is not None else now[k]
                              for k, s in enumerate(SIDS)])
             self._replay, self._ramp, self.status = None, (self.d.time, max(0.05, seconds), now, goal), "posing"
+            self._used = time.monotonic()
 
     def play_trajectory(self, rows: list[list[float]], label: str = "replay") -> None:
         """Exactly what was computed, at the speed it would really happen."""
         if rows:
             with self.lock:
-                self._replay, self.status = (time.monotonic(), np.array(rows, float)), label
+                self._replay, self.status, self._used = (time.monotonic(), np.array(rows, float)), label, time.monotonic()
+
+    def free(self) -> bool:
+        """Somebody watches, and nobody has used the picture for a while: a dream may be shown."""
+        return bool(self.viewers) and self._replay is None and time.monotonic() - self._used > FREE_S
+
+    def dream(self, rows: list[list[float]], says: str) -> None:
+        used = self._used
+        self.play_trajectory(rows, f"dream: {says}")
+        self._used = used
 
     def joints_deg(self) -> dict[int, float]:
         with self.lock:

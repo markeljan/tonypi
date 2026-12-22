@@ -47,7 +47,8 @@ from .worlds import Belief, sample
 log = logging.getLogger(__name__)
 GRID_MS = 60  # all timings are multiples of this: moves that change frames together simulate fastest
 KIDS, KEYFRAMES = 48, 6  # moves tried per round, keyframes a move may grow to
-SAY_S = 10.0  # how often he says how far he is
+AT_ONCE = 64  # moves simulated side by side: more would need a lot of memory
+SAY_S, SCENE_S = 10.0, 4.0  # how often he says how far he is, and shows something of what he dreams
 TRY_WORLDS, FINAL_WORLDS, HOLDS_UP = 10, 64, 0.9
 MOVES_DEG = 1.5  # joints that never move further than this are left out of a saved move
 
@@ -60,6 +61,9 @@ class Effect:
     says: str
     travels: bool = False  # his feet may move for it
     least: int = 1  # fewer steps than this are not worth a place in the library
+
+    def amount(self, steps: int) -> str:
+        return self.says.format(f"{self.step * steps:g}")
 
 
 EFFECTS = {e.name: e for e in (
@@ -153,6 +157,7 @@ class Mind:
         self.elites: dict[tuple[str, int], Elite] = {}
         self.ideas: list[Idea] = [Idea(np.zeros((1, 16)), np.array([600]), np.array([0]), "standing")]
         self.tried = self.rounds = 0
+        self.scene: tuple[Idea, str] = (self.ideas[0], "standing")  # something of the last round, to look at
 
     # ---- moves <-> ideas --------------------------------------------------------------------------------------------
 
@@ -255,9 +260,13 @@ class Mind:
         """(compiled, the gate's measures, effects) of moves played side by side."""
         start = dict(zip(SIDS, map(float, self.stand)))
         compiled = [compile_move(self.move_of(i), self.cal, start) for i in ideas]
-        trace = self.world.run(compiled, worlds, settle_s=0.6)
+        rows, got = [], []
+        for k in range(0, len(ideas), AT_ONCE):
+            trace = self.world.run(compiled[k:k + AT_ONCE], worlds and worlds[k:k + AT_ONCE], settle_s=0.6)
+            rows += self.world.judged(trace)
+            got.append(effects(trace))
         self.tried += len(ideas)
-        return compiled, self.world.judged(trace), effects(trace)
+        return compiled, rows, {name: np.concatenate([g[name] for g in got]) for name in EFFECTS}
 
     @staticmethod
     def _passes(compiled: dict, row: dict, effect: Effect) -> bool:
@@ -289,6 +298,8 @@ class Mind:
         order = sorted(found, key=lambda k: (k in self.elites, k[0] != about, -k[1]))[:12]
         better = self._keep([(k, ideas[found[k][1]], found[k][0]) for k in order])
         brought = {found[k][1] for k in better}
+        i = found[better[0]][1] if better else int(self.rng.integers(kids))
+        self.scene = ideas[i], EFFECTS[better[0][0]].amount(better[0][1]) if better else f"what if ... ({ideas[i].origin})"
         for i, (_, e) in enumerate(parents):
             if e is not None:
                 e.drive = min(3.0, e.drive + 0.5) if i in brought else max(0.1, e.drive * 0.97)
@@ -368,7 +379,7 @@ class Dreamer:
                 self.mind.ideas.append(self.mind.idea_of(move))
             except MoveError as e:
                 log.info("%s is no start for a dream: %s", move.get("name"), e)
-        self.feed, self.about, self.until, self.state, self._said = BodyFeed(), None, 0.0, "", 0.0
+        self.feed, self.about, self.until, self.state, self._said, self._shown = BodyFeed(), None, 0.0, "", 0.0, 0.0
         self._asked: queue.SimpleQueue = queue.SimpleQueue()
         self._wake, self.running = threading.Event(), True
         self._ear = bus.subscribe("dream.ask", on_event=self._ask)
@@ -429,6 +440,9 @@ class Dreamer:
                 continue
             self._say("thinking")
             better = self.mind.round(self.about)
+            if time.monotonic() - self._shown > SCENE_S:
+                self._shown, (idea, says) = time.monotonic(), self.mind.scene
+                bus.publish("dream.scene", {"says": says, "move": self.mind.move_of(idea)})
             # new things come thick and fast at first; when nothing does, he does it less and less
             pause = 0.0 if better or asked else min(60.0, pause * 1.4 + 0.5)
             if self.mind.rounds % self.HARVEST == 0:
@@ -464,8 +478,7 @@ class Dreamer:
 
     def _save(self, key: tuple[str, int], e: Elite, share: float, value: float) -> str | None:
         effect = EFFECTS[key[0]]
-        amount = f"{effect.step * key[1]:g}"
-        name, says = f"{effect.name}_{amount}{effect.unit}", effect.says.format(amount)
+        name, says = f"{effect.name}_{effect.step * key[1]:g}{effect.unit}", effect.amount(key[1])
         try:
             old = self.library.get(name)
             if old["move"]["author"] != "dream" or old["trials"]["ok"]:
