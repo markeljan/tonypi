@@ -99,6 +99,7 @@ def tony(tmp_path):
         (factory / f"{name}.json").write_text(json.dumps({"name": name, "frames": frames(520 + k, 500)}))
     board = Emulator(Puppet(), battery_mv=11_500, eeprom=tonys_eeprom())
     body = Body(board.device, studio=Studio(tmp_path / "user", defaults=factory, default_skills=DEFAULT_SKILLS))
+    body.book.away_from_stand = lambda: 0.0  # the puppet's joints are nowhere near a real stand
     daemon = Tonyd(body).start()
     sock = daemon.run_dir / "tonyd.sock"
     threading.Thread(target=daemon.serve, args=(sock,), daemon=True).start()

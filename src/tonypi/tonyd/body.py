@@ -40,6 +40,7 @@ EVERYDAY_TILT = 40  # guard angle of everyday moves
 FALL_HOLD_S = 0.3  # the tilt guard trips after this long past its angle ...
 FALL_AHEAD_DEG = 6  # ... or at once (3 samples) when the lean is heading this far past it (senses.ahead)
 UPRIGHT_DEG, LYING_DEG = 20, 60
+STAND_FIRST_DEG = 15  # a leg joint further than this from the stand: stand up straight before anything else
 IMU_SILENT_S = 0.3
 EEPROM_CHECK_S = 1800  # the servos' own settings are compared with the audited ones at start and this often
 
@@ -283,7 +284,7 @@ class Body:
             if action != "get_up" and (not self.lying() or (action == "get_up_front") != (s.up[2] > 0)):
                 raise ValueError("get-up precondition does not match measured orientation")
             return self.recover(say)
-        moves = self.book.resolve(action, count)
+        plan = [(action, count, n) for n in range(len(self.book.resolve(action, count)))]
         to_floor = self.book.ends_lying(action)
         recovered = False
         if self.lying():
@@ -294,9 +295,14 @@ class Body:
             raise ValueError("library motion requires an upright standing start (tilt <=20 degrees)")
         self.asleep = False
         guard = None if to_floor else EVERYDAY_TILT
-        for move in moves:
+        if action not in ("stand", "rest") and self.book.away_from_stand() > STAND_FIRST_DEG:  # squatting or sagged
+            plan.insert(0, ("stand", 1, 0))
+        for name, times, n in plan:
+            # Worked out right before it plays: keyframes begin where the joints are now, not where they were before a
+            # get-up or before the previous segment.
+            play = lambda: self._motions([self.book.resolve(name, times)[n]], say, guard)  # noqa: B023, E731
             self.ready()
-            ok = self._motions([move], say, guard)
+            ok = play()
             if self.cancelled.is_set():
                 return False
             if not to_floor and not recovered and (self.abort_reason == "tilt" or (ok and self.lying())):
@@ -306,7 +312,7 @@ class Body:
                 recovered = True
                 if not ok:
                     self.ready()
-                    ok = self._motions([move], say, guard)
+                    ok = play()
             if not ok or (not to_floor and self.lying()):
                 return False
             self.report.segments += 1

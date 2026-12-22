@@ -36,6 +36,7 @@ def everyday(tmp_path):
     motion = lambda n: Motion(n, [Frame(20, {1: 500})])  # noqa: E731
     robot.book = SimpleNamespace(resolve=lambda name, count=1: [motion(n) for n in names.get(name, [name])],
                                  ends_lying=lambda name: name == "lie_down", degrees=lambda raw: {},
+                                 away_from_stand=lambda: 0.0,
                                  expected_eeprom=lambda: {"1": {"offset": 0, "limits": [0, 1000]}},
                                  recovery=lambda state: ["get_up_front" if state.up[2] > 0 else "get_up_back"]
                                  if abs(state.up[2]) > 0.35 else None)
@@ -90,6 +91,32 @@ def test_everyday_runs_resolved_segments_with_tilt_guard(everyday):
     robot, calls = everyday
     assert robot.perform("walk_forward", 1, quiet)
     assert calls == [(["start"], 40), (["step"], 40), (["end"], 40)] and robot.report.segments == 3
+
+
+def test_each_segment_is_worked_out_right_before_it_plays(everyday):
+    """Keyframes begin where the joints are: after a get-up that is not where they were when the job came in."""
+    robot, calls = everyday
+    robot.senses.up, robot.senses.tilt = (0.0, 0.0, 1.0), 90.0
+    resolve, seen = robot.book.resolve, []
+    robot.book.resolve = lambda name, count=1: seen.append((name, robot.senses.tilt)) or resolve(name, count)
+
+    def play(name):
+        robot.senses.up, robot.senses.tilt = (-1.0, 0.0, 0.0), 0.0
+        return True
+
+    scripted(robot, calls, play)
+    assert robot.perform("wave", 1, lambda text: None)
+    assert [names for names, _ in calls] == [["get_up_front"], ["wave"]]
+    assert seen[-1] == ("wave", 0.0)
+
+
+@pytest.mark.parametrize("move,first", [("wave", "stand"), ("walk_forward", "stand"), ("stand", None), ("rest", None)])
+def test_from_a_squat_he_stands_up_before_anything_else(everyday, move, first):
+    robot, calls = everyday
+    robot.book.away_from_stand = lambda: 60.0
+    assert robot.perform(move, 1, lambda text: None)
+    assert (calls[0][0] == ["stand"]) == (first is not None or move == "stand")
+    assert sum(names == ["stand"] for names, _ in calls) == (1 if first or move == "stand" else 0)
 
 
 def test_cancel_during_segment_never_recovers(everyday):
@@ -411,6 +438,7 @@ def library(tony, monkeypatch):
     moves = {"walk_forward": [move("start", 510), move("step", 520, 530, ms=700), move("end", 540)], "wave": [move("wave", 700, 500)],
              "get_up_front": [move("get_up_front", 610)], "get_up_back": [move("get_up_back", 620)]}
     monkeypatch.setattr(tony.body.book, "resolve", lambda name, count=1: moves[name])
+    monkeypatch.setattr(tony.body.book, "away_from_stand", lambda: 0.0)
     monkeypatch.setattr(tony.body, "check_eeprom", lambda max_age_s=0: None)
     tony.lib = moves
     return tony

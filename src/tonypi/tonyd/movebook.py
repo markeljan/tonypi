@@ -17,6 +17,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ from tonypi.motion.recovery import recovery
 log = logging.getLogger(__name__)
 SHIPPED = REPO_DATA_DIR / "moves"
 MAX_COUNT = 5
+GLIDE_DPS = 90.0  # how fast he moves into the pose a walk begins with
 
 
 @dataclass
@@ -164,23 +166,37 @@ class MoveBook:
 
         walk, cal = gait.MOVES[name](count), self._calibration()
         limits, trim = (self.studio.calibration()[k] for k in ("limits", "trim"))
-        started = False
+        glide = None  # the poses that bring him from wherever his joints are to where the walk begins
 
-        def step(senses, dt: float) -> dict[int, int] | None:
-            nonlocal started
-            if not started:
-                walk.start(senses)
-                started = True
-            if walk.done:
-                return None
+        def counts(pose: dict[str, float]) -> dict[int, int]:
             out = {}
-            for joint, deg in walk.step(senses, dt).items():
+            for joint, deg in pose.items():
                 i = resolve(joint).sid
                 lo, hi = limits.get(i, (0, 1000))
                 out[i] = min(max(cal.to_pulse(i, deg), lo), hi) - trim.get(i, 0)
             return out
 
+        def step(senses, dt: float) -> dict[int, int] | None:
+            nonlocal glide
+            if glide is None:
+                now, goal = self.degrees(self._joints()["raw"]), walk.start(senses) or {}
+                if any(now[j] is None for j in goal):
+                    raise ValueError("not every servo answers; cannot start from an unknown pose")
+                frames = math.ceil(max((abs(goal[j] - now[j]) for j in goal), default=0) / (GLIDE_DPS * dt)) - 1
+                glide = [{j: now[j] + (goal[j] - now[j]) * k / (frames + 1) for j in goal} for k in range(1, frames + 1)]
+            if glide:
+                return counts(glide.pop(0))
+            return None if walk.done else counts(walk.step(senses, dt))
+
         return Steered(name, step)
+
+    def away_from_stand(self) -> float:
+        """Degrees between the legs now and the stand every move begins from, at the joint that is furthest off."""
+        from tonypi.motion import gait
+
+        now = self.degrees(self._joints()["raw"])
+        return max((abs(now[j] - v) for j, v in gait.stand().items()
+                    if now[j] is not None and "shoulder" not in j and "elbow" not in j), default=0.0)
 
     # ---- what the body asks -----------------------------------------------------------------------------------------
 

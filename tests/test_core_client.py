@@ -132,6 +132,19 @@ class Sway:
         return {"left_shoulder_pitch": -20 + state.tilt}
 
 
+def test_a_gait_begins_with_a_glide_from_where_the_joints_are(client, tony, monkeypatch):
+    begin = Calibration().to_deg(8, tony.body.senses.positions()[8])
+    monkeypatch.setattr(Sway, "start", lambda self, state: {"left_shoulder_pitch": begin - 45})
+    gait = ModuleType("tonypi.motion.gait")
+    gait.MOVES, gait.__file__ = {"sway": Sway}, __file__
+    monkeypatch.setitem(sys.modules, "tonypi.motion.gait", gait)
+    monkeypatch.setattr("tonypi.motion.gait", gait, raising=False)
+    verify(tony.body.studio.user_dir / "moves" / "sway.json", {"description": "sway", "gait": "sway"})
+    assert client.act("sway", count=1, wait=True)["state"] == "done"
+    way = [Calibration().to_deg(8, goal) - begin for sid, goal, _ in tony.moves() if sid == 8][:-2]
+    assert way == pytest.approx([-4.5 * k for k in range(1, 10)], abs=0.4)  # 90 degrees/s, the last bit is the first step
+
+
 def test_a_gait_is_steered_from_the_senses_while_it_runs(client, tony, monkeypatch):
     gait = ModuleType("tonypi.motion.gait")
     gait.MOVES, gait.__file__ = {"sway": Sway}, __file__
