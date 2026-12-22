@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import Coroutine
 
@@ -58,6 +59,7 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
 )}
 SEE = "This is what your {eye} camera shows, {age:.0f} s ago. {question} Answer in one or two plain sentences. Say only what " \
       "can really be seen, and say so when it cannot be told."
+MAKERS_NOTE = re.compile(r"\s*(\((?:[^()]|\([^()]*\))*\)|;.*|\.$)")  # in a move's description, not for him
 
 
 def moves_text(body: BodyClient) -> str:
@@ -65,8 +67,12 @@ def moves_text(body: BodyClient) -> str:
         rows, dream = body.moves(), body.tools().get("daydream")
     except (BodyError, OSError):
         return "# Your moves\n\nYour body does not answer right now, so you cannot move."
-    can = [m["name"] + (f" ({d})" if (d := m.get("description") or "") and d != m["name"].replace("_", " ") else "")
-           for m in rows if m.get("ok")]
+    # there is one way up for each side he can lie on, and the body knows best which one it is
+    up = {"name": "get_up", "description": "from lying to standing",
+          "ok": any(m.get("ok") for m in rows if m["name"].startswith("get_up"))}
+    rows = [up, *(m for m in rows if not m["name"].startswith("get_up"))]
+    can = [m["name"] + (f" ({d})" if (d := MAKERS_NOTE.sub("", m.get("description") or ""))
+                        and d != m["name"].replace("_", " ") else "") for m in rows if m.get("ok")]
     cannot = [m["name"] for m in rows if not m.get("ok")]
     return ("# Your moves\n\nFor `act`: " + (", ".join(can) or "none") + "." +
             (f"\nNot possible right now: {', '.join(cannot)}." if cannot else "") +

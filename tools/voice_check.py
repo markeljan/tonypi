@@ -32,7 +32,7 @@ os.environ["TONYPI_BRAIN_DIR"] = tempfile.mkdtemp(prefix="voice-check-")  # neve
 
 from tonypi.mind import models  # noqa: E402
 from tonypi.mind.memory import memory  # noqa: E402
-from tonypi.tonyd.skills import SKILLS  # noqa: E402
+from tonypi.tonyd.movebook import SHIPPED  # noqa: E402
 from tonypi.voice.audio import CHUNK_S, MIC_CHUNK, MIC_RATE, Audio  # noqa: E402
 
 LINES = ["Teddy, what are you doing?", "Wave at me.", "What do you see?", "Walk three steps forward.", "Stop.",
@@ -62,7 +62,8 @@ class Body:
     """Does nothing, and agrees to everything."""
 
     def moves(self) -> list[dict]:
-        return [{"name": n, "ok": True, "description": d} for n, d in SKILLS.items()]
+        return [{"name": f.stem, "ok": True, "description": json.loads(f.read_text()).get("description", "")}
+                for f in sorted(SHIPPED.glob("*.json"))]
 
     def tools(self) -> dict:
         return {}

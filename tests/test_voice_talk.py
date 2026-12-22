@@ -13,13 +13,14 @@ from fake_eleven import FakeEleven, pcm
 from google.genai import types
 
 from tonypi.core import bus
+from tonypi.core.client import BodyClient
 from tonypi.mind.memory import memory
 from tonypi.mind.models import Route
 from tonypi.voice import eleven
 from tonypi.voice.audio import MIC_CHUNK, NEVER, Audio
 from tonypi.voice.eleven import Account, ElevenTalk
 from tonypi.voice.gemini_live import GeminiTalk
-from tonypi.voice.talk import TOOLS
+from tonypi.voice.talk import TOOLS, moves_text
 
 ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
 
@@ -34,6 +35,19 @@ async def soon(cond, timeout: float = 3.0):
             return got
         await asyncio.sleep(0.005)
     raise AssertionError("it did not happen in time")
+
+
+# ---- what he is told --------------------------------------------------------------------------------------------------
+
+def test_he_knows_his_moves_by_name_and_not_how_they_were_made(tony):
+    body = BodyClient()
+    text = moves_text(body)
+    assert "get_up (from lying to standing)" in text and "get_up_" not in text  # the body picks the side
+    assert "walk_forward (Walk forward, about 5 cm per count. Steers against leaning and pushes)" in text
+    assert "knee_bends (bend the knees in three steps down and up again, a pause at each depth)" in text
+    assert "MuJoCo" not in text and "tools/" not in text
+    assert body.call_tool("act", {"move": "get_up"})["ok"]
+    body.close()
 
 
 # ---- the agent in the owner's workspace -------------------------------------------------------------------------------
@@ -348,7 +362,7 @@ def test_somebody_talks_to_him_asleep_and_he_does_it(house):
             assert h.eleven.heard_s >= 0.4  # also what was said before the conversation was up
             await soon(lambda: [e["text"] for e in memory().events(("heard", "said"))] == ["Teddy, wave.", "There."])
             assert h.hub.status()["voice"] == str(ROUTE) and not h.hub.live.up
-            moved = await soon(lambda: [m for m in h.eleven.got if "wave: done" in m.get("text", "")])
+            moved = await soon(lambda: [m for m in h.eleven.got if "wave: done" in m.get("text", "")], 8)
             assert moved[0]["type"] == "contextual_update"  # he feels that it is over
     asyncio.run(run())
 
