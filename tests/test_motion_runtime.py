@@ -92,6 +92,20 @@ def test_everyday_runs_resolved_segments_with_tilt_guard(everyday):
     assert calls == [(["start"], 40), (["step"], 40), (["end"], 40)] and robot.report.segments == 3
 
 
+def test_lying_down_has_no_tilt_guard_and_is_done_once(everyday):
+    robot, calls = everyday
+    said = []
+
+    def down(name):
+        robot.senses.lie(-0.97)
+        return True
+
+    scripted(robot, calls, down)
+    assert robot.perform("lie_down", 1, said.append) and calls == [(["lie_down"], None)] and not said
+    assert robot.perform("lie_down", 1, said.append) and len(calls) == 1 and "already" in said[0]
+    assert robot.report.recoveries == 0
+
+
 def test_cancel_during_segment_never_recovers(everyday):
     robot, calls = everyday
 
@@ -563,6 +577,20 @@ def test_he_stays_down_when_stopped_or_in_somebodys_hands(library, monkeypatch, 
     if why.startswith("stopped"):  # until somebody asks for a move
         tony.c.call("execute", skill="wave")
         until(lambda: 620 in tony.arm())
+
+
+def test_he_stays_down_when_he_lay_down(library, monkeypatch):
+    tony = library
+    tony.lib["lie_down"] = [move("lie_down", 630, ms=900)]
+    with bus.subscribe("moving", "falling", "fell") as told:
+        tony.c.call("execute", skill="lie_down")
+        until(lambda: 630 in tony.arm())
+        knock_over(tony, monkeypatch, seconds=0.3)  # harder than he ever lies down
+        until(lambda: not tony.c.state()["busy"])
+        assert tony.c.job()["state"] == "done" and tony.c.job()["lying_after"]
+        time.sleep(1.8)
+        assert not tony.c.state()["busy"] and tony.arm() == [630]
+        assert told.get(1).data["to_floor"] and told.get(0.1) is None
 
 
 def test_when_he_may_not_get_up_he_says_so(library, monkeypatch):

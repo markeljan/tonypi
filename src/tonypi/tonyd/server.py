@@ -358,6 +358,8 @@ class Tonyd:
                 ok = self._gesture_job(job.skill)
             elif job.everyday:
                 ok = body.perform(job.skill, job.count, job.said.append)
+                if ok and body.lying():
+                    self.upright_t = -1e9  # he lay down, that was no fall
             elif job.frames is not None:
                 ok = body.play_frames(job.frames, job.said.append, job.guard_tilt_deg, job.move)
             else:

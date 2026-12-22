@@ -16,7 +16,8 @@ A move is JSON, angles in simulator degrees per named joint (see joints.MEANING 
   reflect (left_arm_up -> right_arm_up), see `mirror_move`.
 - `limits`: what the simulation gate accepts: `max_tilt_deg` (default 20, up to 45), `allow_ground_contact`
   (kneeling, sitting, lying), `locomotion` (feet may travel; refused while tethered), `objective`: "recover" for a
-  get-up, which starts on the floor, may roll and push off anywhere, and has to end standing.
+  get-up, which starts on the floor, may roll and push off anywhere, and has to end standing; "lie_down" for the way
+  to the floor, which starts standing and has to end lying, without a drop.
 
 Compilation never clamps: an angle outside the calibrated range or a step faster than the servo is an error (half a
 degree over is taken as rounding).
@@ -39,7 +40,7 @@ MAX_FRAMES = 400
 SMOOTH_STEP_MS = 60
 SPEC_SPEED_DPS = 300.0  # LX-824HV no-load ~0.2 s / 60 deg; a measured speed_dps overrides it
 ROUNDING_DEG = 0.5
-OBJECTIVES = ("stable", "recover")
+OBJECTIVES = ("stable", "recover", "lie_down")
 
 
 class MoveError(ValueError):
@@ -118,14 +119,14 @@ def move_digest(move: dict) -> str:
 # {"move": {...}}                                       keyframes, as above
 # {"sequence": ["walk_start", "*walk_step", ...]}       other files of the same folder, "*" = repeated by count
 # {"gait": "walk_forward"}                              steered while it runs: motion/gait.py MOVES[name](count)
-# and beside it "verified": {"digest": ...}, "ends": "lying", "description".
+# and beside it "verified": {"digest": ...}, "description".
 
 
 def read_file(path: Path) -> dict:
     row = json.loads(Path(path).read_text())
     if any(k in row for k in ("move", "sequence", "gait")):
         return row
-    return {"move": row, **{k: row[k] for k in ("verified", "ends", "description") if k in row}}
+    return {"move": row, **{k: row[k] for k in ("verified", "description") if k in row}}
 
 
 def file_digest(path: Path, read=read_file) -> str:
@@ -149,11 +150,15 @@ def standing() -> dict[int, float]:
     return {resolve(joint).sid: deg for joint, deg in gait.stand().items()}
 
 
+def lies_down(move: dict) -> bool:
+    return (move.get("limits") or {}).get("objective") == "lie_down"
+
+
 def from_anywhere(move: dict) -> bool:
     """It names every joint at once and does not go back to where it began, like `stand` and the get-ups: it begins
     where the joints are. Every other move begins standing."""
     first = move["keyframes"][0]["pose"]
-    return (len(first) * (2 if move.get("symmetric") else 1) >= len(JOINTS)
+    return (not lies_down(move) and len(first) * (2 if move.get("symmetric") else 1) >= len(JOINTS)
             and not move.get("return_to_start") and not move.get("relative"))
 
 

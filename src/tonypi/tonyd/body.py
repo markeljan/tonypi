@@ -235,8 +235,9 @@ class Body:
                 if isinstance(m, Motion) and not m.frames:
                     continue
                 log.info("motion %s", m.name)
-                self.notify("moving", job=self.job, move=m.name, **({"gait": m.name, "count": m.count} if isinstance(m, Steered)
-                            else {"frames": [[f.ms, f.pos] for f in m.frames]}))
+                self.notify("moving", job=self.job, move=m.name, to_floor=self.book.ends_lying(m.name),
+                            **({"gait": m.name, "count": m.count} if isinstance(m, Steered)
+                               else {"frames": [[f.ms, f.pos] for f in m.frames]}))
                 if not (self.motor.control(m.name, functools.partial(m.step, self.senses)) if isinstance(m, Steered)
                         else self.motor.play(m)):
                     break
@@ -301,6 +302,9 @@ class Body:
             return self.recover(say)
         moves = self.book.resolve(action, count)
         to_floor = self.book.ends_lying(action)
+        if to_floor and self.lying():
+            say("I'm already lying down.")
+            return True
         recovered = False
         propped = UPRIGHT_DEG < (s.tilt or 0) and s.still_for() > PROPPED_S and not self.in_hands()
         if self.lying() or propped:

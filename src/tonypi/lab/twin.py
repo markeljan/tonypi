@@ -98,7 +98,7 @@ class Twin:
         job["state"], job["tilt"] = trace.end, np.maximum(job["tilt"], tilt.max(1))
         job["turn"] = job["turn"] + np.nan_to_num(trace.yaw()[:, -1])
         fell = tilt.max(1) > FALL_DEG
-        if fell.mean() >= TELL:
+        if fell.mean() >= TELL and not d.get("to_floor"):
             left = began + float(np.median(np.argmax(tilt[fell] > FALL_DEG, 1))) * self.p.dt - time.monotonic()
             if left > 0:
                 bus.publish("foreseen", {"job": d["job"], "move": d["move"], "p_fall": round(float(fell.mean()), 2),

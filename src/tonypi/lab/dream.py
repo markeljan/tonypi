@@ -353,8 +353,7 @@ def moves_he_knows(library: Library, checked: Path) -> list[dict]:
     lab, without his own dreams."""
     names = [r["name"] for r in library.list() if r["author"] != "dream"]
     rows = [library.get(n) for n in names] + [read_file(p) for p in sorted(checked.glob("*.json"))]
-    return [r["move"] for r in rows if "move" in r and r.get("ends") != "lying"
-            and (r["move"].get("limits") or {}).get("objective") != "recover"]
+    return [r["move"] for r in rows if "move" in r and not (r["move"].get("limits") or {}).get("objective")]
 
 
 class Dreamer:

@@ -238,7 +238,9 @@ class MoveBook:
         return out
 
     def ends_lying(self, name: str) -> bool:
-        return name == "lie_down" or self._row(name).get("ends") == "lying"
+        from tonypi.lab.moves import lies_down
+
+        return name == "lie_down" or lies_down(self._row(name).get("move") or {})
 
     def recovery(self, state) -> list[str] | None:
         """The get-up for how he lies (motion/recovery.py), or None when none fits."""
