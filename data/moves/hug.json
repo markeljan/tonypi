@@ -15,8 +15,8 @@
    "ms": 900,
    "pose": {
     "left_shoulder_pitch": -80,
-    "left_shoulder_roll": 34,
-    "left_elbow": -62
+    "left_shoulder_roll": 40,
+    "left_elbow": -58
    },
    "hold_ms": 900
   }
@@ -27,5 +27,12 @@
   "arms",
   "feeling"
  ],
- "symmetric": true
+ "symmetric": true,
+ "verified": {
+  "digest": "35e2306c45c93cfc75b3",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 15.4,
+  "t": "2026-12-22"
+ }
 }

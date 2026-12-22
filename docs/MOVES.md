@@ -73,8 +73,9 @@ joints a degree off) he always ended on his feet within four tries, 98 % after t
 
 ## Motors off
 
-`stand` with the motors off stays up only if the gears have enough friction (about 0.35 N·m, and then still not
-always). `rest` needs about a third of that. So for a longer pause he should go to `rest` first.
+`stand` with the motors off needs a lot of friction in the gears to stay up: with 0.45 N·m 60 of 64 random worlds stay
+standing, with 0.3 only 16. `rest` is safe with less than half of that (0.2 N·m: 64 of 64). So for a longer pause he
+should go to `rest` first; `stand` brings him back up from there.
 
 ## The neck
 

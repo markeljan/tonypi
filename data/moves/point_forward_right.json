@@ -17,5 +17,12 @@
  "tags": [
   "arms",
   "point"
- ]
+ ],
+ "verified": {
+  "digest": "0131cd739c8e6789245b",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 17.9,
+  "t": "2026-12-22"
+ }
 }

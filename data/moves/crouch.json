@@ -18,5 +18,12 @@
  "tags": [
   "legs"
  ],
- "symmetric": true
+ "symmetric": true,
+ "verified": {
+  "digest": "7ab0bb3644bc73170bae",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 19.4,
+  "t": "2026-12-22"
+ }
 }

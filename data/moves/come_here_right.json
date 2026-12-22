@@ -39,5 +39,12 @@
  "return_ms": 900,
  "tags": [
   "arms"
- ]
+ ],
+ "verified": {
+  "digest": "b079982b5617f8bc1c03",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 14.7,
+  "t": "2026-12-22"
+ }
 }
