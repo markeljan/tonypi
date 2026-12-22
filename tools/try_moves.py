@@ -75,7 +75,7 @@ def main() -> int:
         safe = {n: r for n, r in SIMULATED.items() if len(set(r["stays_up"].split("/"))) == 1}
         names = sorted(safe, key=lambda n: safe[n]["tilt_deg"])
     else:
-        names = args.names or sorted(own, key=own.get)
+        names = args.names or sorted((n for n in own if not n.startswith("get_up")), key=own.get)  # falls show those
     path = USER_DIR / "trials" / time.strftime("%Y%m%d-%H%M%S.jsonl")
     path.parent.mkdir(parents=True, exist_ok=True)
     rows, why = [], "all done"

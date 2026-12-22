@@ -1,4 +1,18 @@
 {
  "gait": "step_left",
- "description": "Side-steps to the left, about 2 cm per count."
+ "description": "Side-steps to the left, about 2 cm per count.",
+ "verified": {
+  "digest": "418546a182162e71c2a6",
+  "worlds": 64,
+  "passed": 62,
+  "tilt_deg": 12.3,
+  "travel": {
+   "steps": 3,
+   "forward_m": 0.033,
+   "left_m": 0.074,
+   "turn_deg": -1.145
+  },
+  "seconds": 3.4,
+  "t": "2026-12-22"
+ }
 }

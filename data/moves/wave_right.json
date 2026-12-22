@@ -5,6 +5,16 @@
   {
    "ms": 800,
    "pose": {
+    "left_hip_roll": -0.3,
+    "left_hip_pitch": -29.8,
+    "left_knee": 63.7,
+    "left_ankle_pitch": -33.9,
+    "left_ankle_roll": 0.3,
+    "right_hip_roll": 0.3,
+    "right_hip_pitch": -29.8,
+    "right_knee": 63.7,
+    "right_ankle_pitch": -33.9,
+    "right_ankle_roll": -0.3,
     "right_shoulder_pitch": -8,
     "right_shoulder_roll": -84,
     "right_elbow": -72
@@ -45,19 +55,38 @@
    "pose": {
     "right_elbow": -58
    }
+  },
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": 14.0,
+    "right_shoulder_pitch": 14.0,
+    "left_shoulder_roll": 17.0,
+    "right_shoulder_roll": -17.0,
+    "left_elbow": -18.0,
+    "right_elbow": 18.0,
+    "left_hip_roll": -0.3,
+    "left_hip_pitch": -29.8,
+    "left_knee": 63.7,
+    "left_ankle_pitch": -33.9,
+    "left_ankle_roll": 0.3,
+    "right_hip_roll": 0.3,
+    "right_hip_pitch": -29.8,
+    "right_knee": 63.7,
+    "right_ankle_pitch": -33.9,
+    "right_ankle_roll": -0.3
+   }
   }
  ],
- "return_to_start": true,
- "return_ms": 900,
  "tags": [
   "arms",
   "greet"
  ],
  "verified": {
-  "digest": "bf6dc69c2722feeb9d3c",
+  "digest": "cc0b67344a2d508d76e3",
   "worlds": 64,
   "passed": 64,
-  "tilt_deg": 15.4,
+  "tilt_deg": 14.2,
   "t": "2026-12-22"
  }
 }

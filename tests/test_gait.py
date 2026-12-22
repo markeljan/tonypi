@@ -177,6 +177,27 @@ def test_everyday_walks_by_name(name):
         assert got * (-1 if name.endswith(("backward", "right")) else 1) > 5
 
 
+@needs_model
+@pytest.mark.parametrize("slope", [4, -4])
+@pytest.mark.parametrize("want", [(-45, 0), (0, 25), (60, 0)])
+def test_he_levels_himself_on_a_sloping_floor(want, slope):
+    """Degrees, + = the floor rises in front of him, so he hangs back."""
+    body = Body(gait.stand())
+    g = 9.81 * np.array([0, math.sin(math.radians(slope)), -math.cos(math.radians(slope))])
+    Body.model.opt.gravity[:] = g
+    try:
+        body.move(gait.stand(), 0.5)
+        up = -g / 9.81
+        body.state = lambda r=Body.state, b=body: r(b) | {"up": tuple(
+            np.array([[0, 0, -1], [-1, 0, 0], [0, 1, 0]]) @ (b.d.xmat[b.torso].reshape(3, 3).T @ up))}
+        walk = gait.Walk(*want, seconds=4)
+        body.walk(walk, 6.0)
+        assert walk.done and body.max_tilt < 15
+        assert walk.off_level * slope < 0  # rising floor: toes up, that is, the ankles lean him forward
+    finally:
+        Body.model.opt.gravity[:] = (0, 0, -9.81)
+
+
 def test_a_turn_that_does_not_work_ends_anyway():
     walk = gait.Walk(heading=30)
     for _ in range(round(15 / gait.FRAME_S)):
@@ -211,6 +232,12 @@ def test_every_walk_has_its_file():
     assert all(p.stem == m.get("gait", m.get("name")) and m["description"] for p, m in FILES.items())
 
 
+def moved(keyframe, move):
+    """The joints a keyframe sets."""
+    names = list(keyframe["pose"])
+    return names + [n.replace("left_", "right_") for n in names] if move.get("symmetric") else names
+
+
 @pytest.mark.parametrize("path", STANDING, ids=lambda p: p.stem)
 def test_shipped_moves_are_safe(path):
     from tonypi.lab import calibration, moves
@@ -219,6 +246,10 @@ def test_shipped_moves_are_safe(path):
     start = dict(zip(range(1, 17), (gait.stand()[n] for n in NAMES)))
     compiled = moves.compile_move(move, calibration.Calibration(), start)
     assert not compiled["errors"]
+    if path.stem != "rest":  # whatever follows starts straight: a lean must not grow from move to move
+        end = dict(zip(NAMES, (compiled["frames_deg"][-1]["pose"][s] for s in range(1, 17))))
+        assert end == pytest.approx(gait.stand(), abs=0.1)
+        assert {n for n in NAMES if "hip" in n or "knee" in n or "ankle" in n} <= set(moved(move["keyframes"][0], move))
     if PATH is None:
         return
     body = Body(gait.stand())
