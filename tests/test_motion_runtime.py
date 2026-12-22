@@ -532,7 +532,7 @@ def test_peak_tilt_covers_all_segments(library):
     until(lambda: tony.body.senses.tilt > 10)
     tony.puppet.tip(0, 0.05)
     until(lambda: not tony.c.state()["busy"])
-    assert tony.c.job()["state"] == "done" and 10 < tony.c.job()["max_tilt_deg"] < 20
+    assert tony.c.job()["state"] == "done" and 10 <= tony.c.job()["max_tilt_deg"] < 20  # rounded: 10.04 is 10.0
 
 
 def knock_over(tony, monkeypatch, hit=2.5, seconds=0.4):

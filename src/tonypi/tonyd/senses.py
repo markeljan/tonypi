@@ -68,14 +68,17 @@ class Senses:
         self._misses = dict.fromkeys(IDS, 0)
         self._silent: dict[int, float] = {}  # servos that do not answer -> when to ask again
         self._running = False
+        self._reader = threading.Thread(target=self._read_loop, name="servo-reader", daemon=True)
         board.imu_listeners.append(self.on_imu)
 
     def start(self) -> None:
         self._running = True
-        threading.Thread(target=self._read_loop, name="servo-reader", daemon=True).start()
+        self._reader.start()
 
     def close(self) -> None:
+        """The board closes next: the servo it is asking right now is the last one."""
         self._running = False
+        self._reader.join(1)
 
     # ---- balance ----------------------------------------------------------------------------------------------------
 

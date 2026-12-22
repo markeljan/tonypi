@@ -29,6 +29,7 @@ import json
 import logging
 import os
 import queue
+import signal
 import socket
 import struct
 import subprocess
@@ -167,17 +168,31 @@ class Tonyd:
             camera.head_state = self.head.state
 
     def start(self) -> Tonyd:
-        for name in ("_worker", "_housekeeping", "_postman"):
-            threading.Thread(target=getattr(self, name), name=name.strip("_"), daemon=True).start()
+        self.threads = [threading.Thread(target=fn, name=fn.__name__.strip("_"), daemon=True)
+                        for fn in (self._worker, self._housekeeping, self._postman)]
+        for t in self.threads:
+            t.start()
         self._ears = bus.subscribe("heard", on_event=lambda ev: self._alive())
         return self
 
     def close(self) -> None:
+        """What he is doing ends here, and he goes limp: from now on nobody watches how warm his servos get."""
+        if not self.running:
+            return
         self.running = False
-        self.head.close()
-        self._ears.close()
+        with self.command_lock:
+            self.generation += 1
+            self.body.stop()
+            self._drop_queued()
         self.queue.put(None)
-        self.outbox.put(None)
+        self._ears.close()
+        self.head.close()
+        worker, housekeeping, postman = self.threads
+        worker.join(2)
+        housekeeping.join(2)
+        self.body.relax()
+        self.outbox.put(None)  # after the last event
+        postman.join(2)
         self.body.close()  # no samples after this
         self.feed.close()
 
@@ -878,7 +893,8 @@ def simulated_board(start: str, puppet: bool) -> str:
     """Start the simulated controller board (its own process: physics must not share our interpreter) and return its
     device. It ends when we do."""
     args = [sys.executable, "-m", "tonypi.hal.emulator", "--start", start] + (["--puppet"] if puppet else [])
-    proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                            start_new_session=True)  # Ctrl-C is for us; we still have to switch the servos off
     line = proc.stdout.readline()
     if not line:
         raise SystemExit("the simulated board did not start")
@@ -908,6 +924,8 @@ def main() -> None:
         camera.start()
     gc.collect()
     gc.freeze()  # what is loaded now stays; later collections have little left to look at
+    for s in (signal.SIGTERM, signal.SIGINT):  # systemctl stop, Ctrl-C
+        signal.signal(s, lambda *_: sys.exit())
     try:
         d.serve()
     finally:

@@ -124,7 +124,8 @@ before `tools/bench.py`** or anything else that opens the board.
   Everyday surface: `move, posture, get_up, gesture, look, perceive, say, stop, status, run_skill`, the lab's `lab_*` and
   the home's tools. It is thin: the simulator runs in the lab's process only.
   The explicit learning profile (`TONYPI_MCP_PROFILE=learning`) retains joint/frame/torque tools, calibration,
-  measured trials and simulation. Never connect that profile to the everyday brain by default.
+  measured trials and simulation. It is a server of its own (stdio, or `sudo systemctl start tonypi-mcp-learning` →
+  :8768 for RoboHarness; it never starts by itself). Never connect that profile to the everyday brain by default.
   See `docs/MOTION_LAYER.md` and `docs/BODY_LEARNING.md`.
 
 ## Voice (`tonypi-voice.service`, enabled at boot): Tony's ears + mouth

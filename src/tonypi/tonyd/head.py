@@ -51,7 +51,8 @@ class Head:
         self.goal = dict(self._sent)
         self.neck = Neck(self._send, eye, pan=self.pan_ok, body=attitude, at=(self._sent["pan"], self._sent["tilt"]),
                          state_file=state_file)
-        threading.Thread(target=self._loop, name="neck", daemon=True).start()
+        self._thread = threading.Thread(target=self._loop, name="neck", daemon=True)
+        self._thread.start()
 
     def _asked_before(self, axis: str) -> float:
         """Where the board last sent this servo (it remembers across our restarts)."""
@@ -76,12 +77,13 @@ class Head:
 
     def close(self) -> None:
         self.running = False
-        self.overrule()
+        self.overrule(blocked=True)
+        self._thread.join(1)
 
     def _loop(self) -> None:
         while self.running:
             with self._cond:
-                self._cond.wait_for(lambda: self._todo or self._never, 1.0)
+                self._cond.wait_for(lambda: self._todo or self._never or not self.running, 1.0)
                 todo, self._todo = self._todo, None
                 never, self._never = self._never, []
                 if todo is None and not self.blocked:  # nothing asked: bring a head back that stayed far to one side

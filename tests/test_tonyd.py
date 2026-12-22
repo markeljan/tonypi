@@ -2,6 +2,9 @@
 
 import json
 import math
+import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -13,6 +16,7 @@ from conftest import STAND, frames, until
 from tonypi.agent.brain import ACTIONS
 from tonypi.core import bus
 from tonypi.core.feed import BodyFeed
+from tonypi.core.paths import run_dir
 from tonypi.tonyd import server
 from tonypi.tonyd.client import TonydError
 from tonypi.tonyd.senses import Senses
@@ -81,6 +85,27 @@ def test_idle_relaxes_torque_but_never_early(tony, monkeypatch):
     assert tony.torque() == 16
     until(lambda: tony.torque() == 0)
     assert time.monotonic() - ended > 0.55 and not tony.d.torque_maybe_on
+
+
+def test_told_to_end_in_the_middle_of_a_move_he_goes_limp(tony, caplog):
+    """systemctl stop: from here on nobody watches how warm his servos get."""
+    tony.c.play(frames(900, ms=5000), wait=False)
+    until(lambda: tony.torque() == 16)
+    tony.d.close()
+    assert tony.torque() == 0 and tony.d.recent[-1]["state"] == "cancelled"
+    assert not [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert not {"servo-reader", "worker", "housekeeping", "postman", "neck"} & {t.name for t in threading.enumerate()}
+
+
+def test_systemctl_stop_ends_him_without_an_error():
+    p = subprocess.Popen([sys.executable, "-m", "tonypi.tonyd.server", "--sim", "--puppet"], text=True,
+                         stderr=subprocess.PIPE)
+    try:
+        until((run_dir() / "tonyd.sock").exists, 20)
+        p.terminate()
+        assert "Traceback" not in p.communicate(timeout=10)[1] and p.returncode == 0
+    finally:
+        p.kill()
 
 
 def test_torque_left_on_by_somebody_is_switched_off(tony, monkeypatch):

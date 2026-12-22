@@ -15,7 +15,7 @@ flowchart LR
   Studio["MuJoCo 4.0.1 + MuJoCo Studio<br/>(Filament PBR / WASM / SimHistory)"] --> Body
 ```
 
-Everyday motion uses [ten named tools](docs/MOTION_LAYER.md); joint control (`play_frames`, `simulate_motion`, `set_pose`) is available only in an explicit, loopback-only learning profile (`TONYPI_MCP_PROFILE=learning` + `TONYPI_MCP_ALLOW_LOCAL_HTTP=1` on `127.0.0.1:8765`). [Motion provenance and model results](docs/MOTION_SOURCES.md) distinguish available library candidates from actions still blocked pending validation. Hardware acceptance remains supervised.
+Everyday motion uses [ten named tools](docs/MOTION_LAYER.md); joint control (`play_frames`, `simulate_motion`, `set_pose`) is available only from a separate, loopback-only learning server that runs when you start it (`tonypi-mcp-learning.service`, `127.0.0.1:8768`). [Motion provenance and model results](docs/MOTION_SOURCES.md) distinguish available library candidates from actions still blocked pending validation. Hardware acceptance remains supervised.
 
 ## Hardware
 
@@ -48,7 +48,14 @@ When `GEMINI_API_KEY` is configured, TonyPi activates **Gemini 3.8 Live** (`gemi
 
 ### RoboHarness Streamable HTTP MCP
 
-`tonypi-mcp.service` binds strictly to loopback (`http://127.0.0.1:8765/mcp`) with `TONYPI_MCP_PROFILE=learning` and `TONYPI_MCP_ALLOW_LOCAL_HTTP=1` so external harnesses such as **RoboHarness** can call `status`, `perceive`, `say`, `play_frames`, and `simulate_motion` locally or over an SSH tunnel (`ssh -L 8765:127.0.0.1:8765 pi@tonypi.local`). Non-loopback HTTP bindings always refuse the learning profile.
+Tony's own brain connects to `tonypi-mcp.service` (`http://127.0.0.1:8765/mcp`), which offers the everyday tools only. External harnesses such as **RoboHarness** also need joint control and the simulator (`play_frames`, `simulate_motion`). Those are on a second server that never starts by itself:
+
+```sh
+sudo systemctl start tonypi-mcp-learning        # on the robot: http://127.0.0.1:8768/mcp
+ssh -L 8765:127.0.0.1:8768 pi@tonypi.local      # on a laptop: RoboHarness finds it at its default address
+```
+
+Both listen on loopback only, and the learning server refuses any other address.
 
 ### Motion Lab dashboard (sim-first self-made moves)
 

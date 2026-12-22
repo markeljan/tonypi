@@ -1,7 +1,8 @@
 """tonypi-mcp: the robot as an MCP server (Streamable HTTP), for Tony's Codex brain, Claude Code, or any MCP client.
 
-A layer over tonyd's socket (body, camera) and the agent's socket (speech). It retains bounded camera history
-but never touches the hardware, so it can restart freely. Default: http://127.0.0.1:8765/mcp
+A layer over tonyd's socket (body, camera) and the voice's (speech). It retains bounded camera history
+but never touches the hardware, so it can restart freely. Everyday tools: http://127.0.0.1:8765/mcp. The learning tools
+(TONYPI_MCP_PROFILE=learning) have a server of their own, :8768 or stdio, that runs only when the owner asks for it.
 """
 
 from __future__ import annotations
@@ -22,12 +23,10 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.utilities.types import Image
 
 from tonypi.core.client import LabClient
+from tonypi.core.paths import run_dir
 from tonypi.home import tools as home_tools
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.video_context import FrameHistory
-
-AGENT_SOCK = os.environ.get("TONYPI_SOCK", "/run/tonypi/agent.sock")
-VOICE_SOCK = os.environ.get("TONYPI_VOICE_SOCK", "/run/tonypi/voice.sock")
 
 context_camera = TonydClient()
 frame_history = FrameHistory(lambda: context_camera.call("snapshot", timeout=2))
@@ -664,7 +663,8 @@ def say(text: str) -> dict:
     if not text.strip() or len(text) > 2000:
         raise ToolError("speech must contain 1..2000 characters")
     errors = []
-    for path in (VOICE_SOCK, AGENT_SOCK):  # live mode (tonypi-voice) first, then the local fallback agent
+    for name in ("voice.sock", "agent.sock"):  # live mode (tonypi-voice) first, then the local fallback agent
+        path = str(run_dir() / name)
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(5)
         try:

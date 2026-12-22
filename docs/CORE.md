@@ -95,6 +95,8 @@ No brain is needed for these and none can switch them off:
   he says why (`warn`). `TONYPI_SELF_RIGHT=0` turns it off.
 - **Limits**: hot servos, an empty battery, a silent IMU, changed servo settings, the charger's cable.
 - **Torque off** 1.5 s after the last job. Every move of the library begins and ends in the stand, which stays up limp.
+  Also when the daemon is told to end (`systemctl stop`): a move in progress is cancelled and he goes limp, because from
+  then on nobody watches his servos.
 
 ## Imagination (the lab)
 
