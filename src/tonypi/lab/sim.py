@@ -8,6 +8,7 @@ counts into them. All the physics runs in physics.py.
 from __future__ import annotations
 
 import base64
+import dataclasses
 import io
 import math
 import os
@@ -101,7 +102,13 @@ class World:
             p.place(probe, q + np.radians(w.offsets), up)
             overlaps.append(self._overlaps(probe))
         with self._lock:
-            models = [p.variant(w, self._without(frozenset(o))) for w, o in zip(worlds, overlaps)]
+            made: dict = {}  # copying a model takes longer than a second of its life: runs in the same world share it
+            models = []
+            for w, o in zip(worlds, overlaps):
+                key = (dataclasses.replace(w, offsets=()), frozenset(o))
+                if key not in made:
+                    made[key] = p.variant(w, self._without(key[1]))
+                models.append(made[key])
             up = None if all(u is None for u in ups) else [(0, 0, 1) if u is None else u for u in ups]
             begin = p.settle(starts, worlds, models, up)
             trace = p.run(begin, [Program.of(c["frames_deg"], p.dt) for c in compiled], worlds, models, settle_s)
@@ -209,10 +216,11 @@ class World:
         return out
 
     def _names(self, trace: Trace, i: int) -> tuple[set[str], set[str]]:
-        """(parts that touched the floor besides the soles, pairs that touched each other). The sensors only say that
+        """(parts that touched the floor besides the soles, pairs that pressed on each other). The sensors only say that
         it happened; the contacts are computed again at up to 80 of those moments to name them."""
         ground = trace["floor_any"][i, :, 0] > trace["l_foot"][i, :, 0] + trace["r_foot"][i, :, 0]
-        steps = np.flatnonzero(ground | (trace["self"][i, :, 0] > 0))
+        presses = trace.presses()[i]
+        steps = np.flatnonzero(ground | presses)
         mj, m, out = self.mj, trace.models[i], (set(), set())
         d = mj.MjData(m)
         for k in steps[np.linspace(0, len(steps) - 1, min(80, len(steps))).astype(int)] if len(steps) else ():
@@ -224,7 +232,7 @@ class World:
                     g = g2 if g1 == self.physics.floor else g1
                     if g not in self.physics.soles:
                         out[0].add(mj.mj_id2name(m, mj.mjtObj.mjOBJ_BODY, m.geom_bodyid[g]))
-                elif c.dist < 0:
+                elif c.dist < 0 and presses[k]:
                     out[1].add(self._pair(g1, g2))
         return out
 

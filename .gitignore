@@ -20,3 +20,4 @@ evidence/
 .env
 .env.*
 !.env.example
+MUJOCO_LOG.TXT

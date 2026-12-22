@@ -26,6 +26,7 @@ def write(path, pose, **more):
 
 @needs_model
 def test_a_good_move_is_marked_with_what_it_is_and_a_bad_one_is_not(world, tmp_path):
+    write(tmp_path / "stand.json", {"left_shoulder_roll": 12, "right_shoulder_roll": -12}, return_to_start=False)
     good = write(tmp_path / "arm.json", {"left_shoulder_pitch": -90})
     bad = write(tmp_path / "tip.json", {"left_ankle_pitch": 40, "right_ankle_pitch": -40})
     twice = tmp_path / "twice.json"

@@ -1,0 +1,160 @@
+"""Pictures and sound from a stream's encoded packets, decoded in this process (PyAV) and only when asked for."""
+
+from __future__ import annotations
+
+import io
+import wave
+from fractions import Fraction
+
+import av
+import numpy as np
+
+CLOCK = Fraction(1, 90_000)
+# HomeKit cameras send AAC-ELD without saying so in the packets. This is its decoder setup: ELD, mono, 512 samples a
+# frame. FFmpeg's decoder has no 16 kHz tables for it, but 16 and 24 kHz share theirs, so both are opened as 24 kHz
+# and the samples keep the stream's real rate (78 dB from Fraunhofer's own decoder, 2026-12-22).
+AAC_ELD_MONO = bytes.fromhex("f8ec2000")
+
+
+class VideoDecoder:
+    """H.264 pictures in, frames out, with no added delay."""
+
+    def __init__(self) -> None:
+        self._codec = av.CodecContext.create("h264", "r")
+        self._codec.thread_count = 1
+        self._codec.flags |= av.codec.context.Flags.low_delay
+
+    def decode(self, data: bytes, pts: int = 0) -> list[av.VideoFrame]:
+        packet = av.Packet(data)
+        packet.pts = packet.dts = pts
+        packet.time_base = CLOCK
+        try:
+            return list(self._codec.decode(packet))
+        except av.error.FFmpegError:
+            return []  # a damaged picture; the next keyframe repairs the stream
+
+
+def luma(frame: av.VideoFrame, step: int = 1) -> np.ndarray:
+    """The brightness plane, every step-th pixel, without converting the picture."""
+    plane = frame.planes[0]
+    return np.frombuffer(plane, np.uint8).reshape(-1, plane.line_size)[:frame.height:step, :frame.width:step]
+
+
+def bgr(frame: av.VideoFrame, width: int | None = None) -> np.ndarray:
+    width = min(width or frame.width, frame.width)
+    height = round(frame.height * width / frame.width / 2) * 2
+    return frame.to_ndarray(format="bgr24", width=width, height=height)
+
+
+def jpeg(image: np.ndarray, quality: int = 80) -> bytes:
+    import cv2
+
+    ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok:
+        raise ValueError("JPEG encoding failed")
+    return data.tobytes()
+
+
+def sheet(frames: list[tuple[str, np.ndarray]], tile_width: int = 480, columns: int = 3) -> np.ndarray:
+    """One picture with all frames in reading order, each with its label."""
+    import cv2
+
+    tiles = []
+    for label, image in frames:
+        h = round(image.shape[0] * tile_width / image.shape[1])
+        tile = cv2.resize(image, (tile_width, h), interpolation=cv2.INTER_AREA)
+        for color, thick in (((0, 0, 0), 4), ((255, 255, 255), 1)):
+            cv2.putText(tile, label, (8, h - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, thick, cv2.LINE_AA)
+        tiles.append(tile)
+    columns = min(columns, len(tiles))
+    while len(tiles) % columns:
+        tiles.append(np.zeros_like(tiles[0]))
+    return np.vstack([np.hstack(tiles[i:i + columns]) for i in range(0, len(tiles), columns)])
+
+
+def where_it_moves(images: list[np.ndarray], margin: float = 0.35, least: float = 0.3) -> tuple[int, int, int, int]:
+    """The part of the picture where something moves over these images (x0, y0, x1, y1), with a margin, so that a small
+    robot fills the tiles of a contact sheet. The whole picture when nothing does."""
+    import cv2
+
+    h, w = images[0].shape[:2]
+    k = max(1, w // 240)
+    small = [cv2.GaussianBlur(cv2.cvtColor(i, cv2.COLOR_BGR2GRAY)[::k, ::k], (5, 5), 0).astype(np.int16)
+             for i in images]
+    changed = np.max([np.abs(a - b) for a, b in zip(small[1:], small, strict=False)] or [np.zeros_like(small[0])],
+                     axis=0) > 14
+    changed = cv2.morphologyEx(changed.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    ys, xs = np.nonzero(changed)
+    if len(xs) < 12:
+        return 0, 0, w, h
+    (x0, x1), (y0, y1) = np.percentile(xs, (1, 99)) * k, np.percentile(ys, (1, 99)) * k
+    size = max((x1 - x0) / w, (y1 - y0) / h) * (1 + 2 * margin)  # the same share of both sides keeps the shape
+    size = min(1.0, max(least, size))
+    left = min(max(0.0, (x0 + x1) / 2 - size * w / 2), w - size * w)
+    top = min(max(0.0, (y0 + y1) / 2 - size * h / 2), h - size * h)
+    return round(left), round(top), round(left + size * w), round(top + size * h)
+
+
+def pcm(frames: list[bytes], codec: str, rate: int) -> tuple[np.ndarray, int]:
+    """Sound frames to 16-bit mono samples and their rate."""
+    if codec == "aac-eld":
+        decoder = av.CodecContext.create("aac", "r")
+        decoder.extradata, decoder.sample_rate, decoder.layout = AAC_ELD_MONO, 24_000, "mono"
+    else:
+        decoder, rate = av.CodecContext.create("opus", "r"), 48_000
+    to_mono, out = av.AudioResampler(format="s16", layout="mono"), []
+    for data in frames:
+        try:
+            for f in decoder.decode(av.Packet(data)):
+                f.pts = None
+                out += [r.to_ndarray()[0] for r in to_mono.resample(f)]
+        except av.error.FFmpegError:
+            continue  # a damaged frame is 20 ms of silence at most
+    return (np.concatenate(out) if out else np.zeros(0, np.int16)), rate
+
+
+def loudness(samples: np.ndarray) -> float:
+    """Average level in dB below full scale (-60 and lower is silence, speech nearby about -30)."""
+    power = float(np.mean((samples / 32768.0) ** 2)) if len(samples) else 0.0
+    return 10 * float(np.log10(max(power, 1e-12)))
+
+
+def wav(samples: np.ndarray, rate: int) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(samples.astype("<i2").tobytes())
+    return buf.getvalue()
+
+
+def mp4(pictures: list[tuple[int, bool, bytes]], size: tuple[int, int], sound: tuple[np.ndarray, int] | None = None,
+        sound_offset_s: float = 0.0) -> bytes:
+    """An MP4 of encoded pictures [(90 kHz time, keyframe, Annex B)], starting at a keyframe. The video is copied, not
+    encoded again, so this costs almost nothing; the sound becomes ordinary AAC."""
+    buf = io.BytesIO()
+    first = pictures[0][0]
+    fps = Fraction(max(1, round((len(pictures) - 1) * 90_000 / max(1, pictures[-1][0] - first))) if len(pictures) > 1
+                   else 15)
+    with av.open(buf, "w", format="mp4") as out:
+        video = out.add_mux_stream("h264", rate=fps, width=size[0], height=size[1], time_base=CLOCK)
+        packets = []
+        for ts, key, data in pictures:
+            p = av.Packet(data)
+            p.pts = p.dts = ts - first
+            p.time_base, p.is_keyframe, p.stream = CLOCK, key, video
+            packets.append(((ts - first) / 90_000, p))
+        if sound is not None and len(sound[0]):
+            samples, rate = sound
+            audio = out.add_stream("aac", rate=rate, layout="mono")
+            skip = round(-sound_offset_s * rate)
+            samples, start = (samples[skip:], 0) if skip > 0 else (samples, -skip)
+            for i in range(0, len(samples), 1024):
+                f = av.AudioFrame.from_ndarray(samples[None, i:i + 1024].astype(np.int16), format="s16", layout="mono")
+                f.sample_rate, f.pts, f.time_base = rate, start + i, Fraction(1, rate)
+                packets += [(float(q.pts * q.time_base), q) for q in audio.encode(f)]
+            packets += [(float(q.pts * q.time_base), q) for q in audio.encode(None)]
+        for _, p in sorted(packets, key=lambda x: x[0]):
+            out.mux(p)
+    return buf.getvalue()

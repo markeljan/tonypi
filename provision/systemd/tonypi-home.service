@@ -1,0 +1,26 @@
+[Unit]
+Description=TonyPi home: the live view of Tony from the desk camera and the home's devices, through Homebridge (127.0.0.1:8771)
+After=homebridge.service network-online.target
+Wants=homebridge.service network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+User=pi
+# shared with tonyd: the event bus and the "desk" eye live there
+RuntimeDirectory=tonypi
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+Environment=PYTHONUNBUFFERED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+# keys for the vision model that scores moves, when no subscription answers (both files are chmod 600 or 640)
+EnvironmentFile=-/home/pi/tonypi/.env
+EnvironmentFile=-/etc/tonypi/gemini.env
+ExecStart=/home/pi/tonypi/.venv/bin/tonypi-home serve
+Restart=on-failure
+RestartSec=5
+# it only watches: below the body, the voice and the MCP server
+Nice=5
+OOMScoreAdjust=100
+
+[Install]
+WantedBy=multi-user.target

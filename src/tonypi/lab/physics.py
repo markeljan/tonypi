@@ -26,6 +26,7 @@ from .joints import JOINTS
 
 SIDS = sorted(JOINTS)
 MARGIN_DIRS = np.stack([np.cos(a := np.arange(64) * 2 * math.pi / 64), np.sin(a)])  # support margin, 64 directions
+TOUCH_N = 3.0  # body parts that press on each other less than this only touch (an arm hanging against the hip: 1..2 N)
 FORCE_FULL = 0.98  # a servo at this share of its torque limit counts as saturated
 LYING = {"face_down": (0, 1, 0), "on_back": (0, -1, 0), "on_side": (1, 0, 0)}  # which way is up, torso frame
 LIMP_FRICTION = 0.35  # N m a servo resists with torque off. Estimate: enough to stand limp, which Tony does
@@ -57,9 +58,9 @@ def build(path: Path):
     def add(name, kind, objtype, objname, **kw):
         spec.add_sensor(name=name, type=kind, objtype=objtype, objname=objname, **kw)
 
-    def touching(name, objtype, objname, reftype, refname):
+    def touching(name, objtype, objname, reftype, refname, what=(1, 0, 1)):  # data = how many contacts match
         add(name, sens.mjSENS_CONTACT, objtype, objname, reftype=reftype, refname=refname,
-            intprm=[1, 0, 1] + [0] * (len(spec.sensors[0].intprm) - 3))  # data = how many contacts match
+            intprm=[*what] + [0] * (len(spec.sensors[0].intprm) - 3))
 
     add("up", sens.mjSENS_FRAMEZAXIS, obj.mjOBJ_XBODY, "torso")
     add("com", sens.mjSENS_SUBTREECOM, obj.mjOBJ_BODY, "torso")
@@ -68,13 +69,14 @@ def build(path: Path):
     for s in SIDS:
         add(f"force{s}", sens.mjSENS_ACTUATORFRC, obj.mjOBJ_ACTUATOR, JOINTS[s].sim)
     for side in "lr":
+        add(f"{side}_hand", sens.mjSENS_FRAMEPOS, obj.mjOBJ_XBODY, f"{side}_gripper", reftype=obj.mjOBJ_XBODY, refname="torso")
         site = f"{side}_ankle_roll_site"
         add(f"{side}_pos", sens.mjSENS_FRAMEPOS, obj.mjOBJ_SITE, site)
         add(f"{side}_x", sens.mjSENS_FRAMEXAXIS, obj.mjOBJ_SITE, site)
         add(f"{side}_y", sens.mjSENS_FRAMEYAXIS, obj.mjOBJ_SITE, site)
         touching(f"{side}_foot", obj.mjOBJ_GEOM, "floor", obj.mjOBJ_GEOM, f"{side}_ankle_roll_sole")
     touching("floor_any", obj.mjOBJ_GEOM, "floor", obj.mjOBJ_XBODY, "torso")
-    touching("self", obj.mjOBJ_XBODY, "torso", obj.mjOBJ_XBODY, "torso")
+    touching("self", obj.mjOBJ_XBODY, "torso", obj.mjOBJ_XBODY, "torso", (3, 2, 1))  # how many, and the hardest one
     return spec
 
 
@@ -338,6 +340,10 @@ class Trace:
         w, x, y, z = np.moveaxis(self.qpos[..., 3:7], -1, 0)
         return np.stack([-(1 - 2 * (x * x + y * y)), -2 * (x * z - w * y), 2 * (y * z + w * x)], -1)
 
+    def presses(self) -> np.ndarray:
+        """Is he pressing one part of himself against another? [run, step]"""
+        return np.linalg.norm(self["self"][..., 1:], axis=-1) > TOUCH_N
+
     def lag(self) -> np.ndarray:
         """Largest distance (degrees) of a joint from its target when a keyframe ends [run]."""
         out, q = np.zeros(len(self.programs)), self.joints
@@ -360,7 +366,7 @@ class Trace:
         return {
             "finite": self.finite, "max_tilt_deg": tilt.max(1), "end_tilt_deg": tilt[:, -1],
             "ground_contacts": (other > 0).any(1), "end_ground_contacts": other[:, -1] > 0,
-            "self_collisions": (self["self"][..., 0] > 0).any(1),
+            "self_collisions": self.presses().any(1),
             "torque_saturation_s": in_a_row.max(1) * dt, "airborne_s": (~feet.any(-1)).sum(1) * dt,
             "feet_on_ground_at_end": feet[:, -1].sum(-1),
             "end_tracking_error_deg": np.degrees(np.abs(end[:, p.q0 + p.qadr] - self.final_goal)).max(1),
