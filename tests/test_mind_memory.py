@@ -1,5 +1,6 @@
 """Teddy's memory (src/tonypi/mind/memory.py, when.py) on a temporary database: no robot, no model."""
 
+import sqlite3
 import threading
 import time
 from datetime import datetime
@@ -187,6 +188,14 @@ def test_many_threads_write_at_once(m):
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert m.stats()["events"] == 300 and m.backlog()[0] == 300
+
+
+def test_a_new_memory_opened_by_two_at_once_loses_nothing(tmp_path):
+    path = tmp_path / "memory.sqlite"
+    other = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    other.execute("BEGIN IMMEDIATE")  # the first one is setting up the file
+    threading.Timer(0.2, other.close).start()
+    assert Memory(path).event("felt", "somebody picked you up") == 1
 
 
 def test_the_shared_memory_follows_the_brain_dir(tmp_path, monkeypatch):

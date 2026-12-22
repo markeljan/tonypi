@@ -1,7 +1,7 @@
 """What Tony wants and what he still has to say: the goal ledger, the skill ladder, the inbox and the autonomy state.
 
-Small JSON files in BRAIN_DIR, written by the voice service, autonomy sessions and the `tony` CLI, possibly at the same
-time: every write holds an fcntl lock on BRAIN_DIR/.lock and replaces the file atomically. ensure() creates and seeds the
+Small JSON files in the brain dir, written by the voice service, autonomy sessions and the `tony` CLI, possibly at the same
+time: every write holds an fcntl lock on its .lock and replaces the file atomically. ensure() creates and seeds the
 directory on first use. What he remembers is next to them in memory.sqlite (tonypi.mind.memory).
 """
 
@@ -80,7 +80,7 @@ _ensured: set[str] = set()
 
 
 def ensure() -> Path:
-    """Create BRAIN_DIR with its seed files (idempotent, cheap after the first call per directory)."""
+    """Create the brain dir with its seed files (idempotent, cheap after the first call per directory)."""
     d = root()
     if str(d) in _ensured and (d / "goals.json").exists():
         return d

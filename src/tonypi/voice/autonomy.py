@@ -5,7 +5,7 @@ wander [MIN]` (default store.WANDER_MIN) allows sessions until then, `now` allow
 
 Pure policy plus a tick loop. The host (LiveBrain in live.py) does the work: start_session runs one persistent Codex
 thread with a native goal; this module only decides when, on what, with which budget, and when to stop. The goal
-ledger, journal and budgets live in BRAIN_DIR (tonypi.brain.store), so a voice restart only delays the next tick.
+ledger, journal and budgets live in the brain dir (tonypi.brain.store), so a voice restart only delays the next tick.
 
 Host interface (all cheap; the async ones may talk to Codex or tonyd):
   quiet_s() -> float            seconds since the last user speech or L activity

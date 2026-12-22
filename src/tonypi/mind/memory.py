@@ -192,7 +192,7 @@ class Memory:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             con = sqlite3.connect(self.path, timeout=5, isolation_level=None)
             con.row_factory = sqlite3.Row
-            con.execute("PRAGMA journal_mode = WAL")
+            _use_wal(con)
             for p in ("synchronous = NORMAL", "secure_delete = ON", "cache_size = -8000", "temp_store = MEMORY"):
                 con.execute(f"PRAGMA {p}")
             self._local.con = con
@@ -657,6 +657,20 @@ def tell(hit: dict, now: float | None = None) -> str:
         text = " / ".join(x for x in (hit.get("before"), f"{_WHO[hit['kind']]}: {text}", hit.get("after")) if x)
         return f"[{hit['id']}] {at} {text}"
     return f"[{hit['id']}] {at} {_VERB.get(hit['kind'], hit['kind'])}: {text}" + (f" ({hit['n']} times)" if hit["n"] > 1 else "")
+
+
+def _use_wal(con: sqlite3.Connection) -> None:
+    """Readers and one writer at the same time. Only one connection can switch a new file over, and here SQLite turns
+    the others away instead of letting them wait."""
+    end = time.monotonic() + 5
+    while True:
+        try:
+            con.execute("PRAGMA journal_mode = WAL")
+            return
+        except sqlite3.OperationalError as e:
+            if e.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY or time.monotonic() > end:
+                raise
+            time.sleep(0.005)
 
 
 # ---- the one memory everybody shares --------------------------------------------------------------------------------

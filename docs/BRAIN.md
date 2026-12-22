@@ -90,7 +90,9 @@ background workers report `needs_voice_restart: true` instead of restarting the 
 - Owner control (via L or a shell): `tony autonomy wander [MIN]`, `stop`, `now`, `pause [MIN]`, `body-pause [MIN]`,
   `resume`, `status`.
 
-## Files (BRAIN_DIR = `~/.local/share/tonypi/brain`, never pushed)
+## Files (`~/.local/share/tonypi/brain`, never pushed)
+With `TONYPI_USER_DIR` set, `brain/` and `live/` lie there instead, so a simulated Tony keeps his evenings to himself.
+
 | File | What |
 |---|---|
 | `memory.sqlite` | everything heard, said, seen, felt and done, and what he knows from it (docs/MIND.md) |
