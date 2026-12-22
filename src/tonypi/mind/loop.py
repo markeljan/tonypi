@@ -39,13 +39,13 @@ def describe(topic: str, d: dict) -> str:
         return str(d["text"])
     move = str(d.get("move") or "").replace("_", " ")
     if topic == "moved" and move:
-        times = f" {d['count']} times" if d.get("count", 1) > 1 else ""
         if d.get("result") != "done":
-            return f"{move}{times}: {d.get('result') or 'failed'}. {d.get('error') or ''}".strip()
+            return f"{move}: {d.get('result') or 'failed'}. {d.get('error') or ''}".strip()
         facts = [f"{d['t_end'] - d['t_start']:.1f} s"] if d.get("t_end") and d.get("t_start") else []
         facts += [f"leaned up to {d['max_tilt_deg']:.0f} degrees"] if d.get("max_tilt_deg") else []
-        facts += [f"turned {d['yaw_deg']:.0f} degrees"] if abs(d.get("yaw_deg") or 0) >= 5 else []
-        return f"{move}{times}: done" + (f" ({', '.join(facts)})" if facts else "")
+        facts += [f"turned {d['turn_deg']:.0f} degrees"] if abs(d.get("turn_deg") or 0) >= 5 else []
+        facts += ["fell on the way and got up"] if d.get("recoveries") else []
+        return f"{move}: done" + (f" ({', '.join(facts)})" if facts else "")
     if topic == "fell":
         return f"Fell over during {move}" if move else "Fell over"
     if topic == "recovered":

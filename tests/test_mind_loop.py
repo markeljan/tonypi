@@ -36,9 +36,9 @@ def wait(ready, seconds=3.0):
 # ---- the loop -------------------------------------------------------------------------------------------------------
 
 def test_body_events_become_sentences():
-    assert describe("moved", {"move": "walk_forward", "count": 2, "result": "done", "t_start": 10, "t_end": 14.2,
-                              "max_tilt_deg": 8.4, "yaw_deg": -12}) == (
-        "walk forward 2 times: done (4.2 s, leaned up to 8 degrees, turned -12 degrees)")
+    assert describe("moved", {"move": "walk_forward", "result": "done", "t_start": 10, "t_end": 14.2,
+                              "max_tilt_deg": 8.4, "turn_deg": -12}) == (
+        "walk forward: done (4.2 s, leaned up to 8 degrees, turned -12 degrees)")
     assert describe("moved", {"move": "wave", "result": "failed", "error": "too hot"}) == "wave: failed. too hot"
     assert describe("fell", {"move": "walk_forward", "tilt_deg": 70}) == "Fell over during walk forward"
     assert describe("recovered", {"tries": 2}) == "Got up again after 2 tries"

@@ -8,6 +8,8 @@ import time
 import numpy as np
 import pytest
 
+from tonypi.core import bus
+from tonypi.mind.memory import memory
 from tonypi.voice import live, service
 
 
@@ -191,8 +193,8 @@ def test_phone_mic_requests_are_dropped_when_tonys_own_mic_heard_the_user(mk, mo
         method, params = brain.calls[-1]
         assert method == "turn/steer" and "iPhone" in params["additionalContext"]["source"]["value"]
     asyncio.run(go())
-    rows = [json.loads(x) for x in (live.DATA / "conversation.jsonl").read_text().splitlines()]
-    assert [r["source"] for r in rows] == ["phone_mic", "phone_mic"]
+    assert [(e["kind"], e["src"], e["text"]) for e in memory().events()] == [
+        ("heard", "phone_mic", "tony wave"), ("heard", "phone_mic", "the other arm")]
 
 
 def test_fragments_are_merged_into_one_bridged_request(mk, monkeypatch):
@@ -240,12 +242,18 @@ def test_speech_not_addressed_to_tony_is_not_bridged(mk, monkeypatch):
     assert [m for m, _ in brain.calls] == ["turn/start"]
 
 
-def test_conversation_log_dedupes_repeats(tmp_path):
-    c = live.Conversation(tmp_path / "c.jsonl")
-    assert c.add("user", "Hey, are you there?")
-    assert not c.add("user", "hey are you there")  # bridge + delegation of the same words
-    assert c.add("assistant", "Hey, are you there?")
-    assert len(c.tail(10)) == 2
+def test_what_is_said_goes_to_the_memory_and_the_bus_once():
+    c = live.Conversation()
+    with bus.subscribe("heard", "said") as heard:
+        assert c.add("user", "Hey, are you there?")
+        assert not c.add("user", "hey are you there", source="bridge")  # a bridge and a delegation of the same words
+        assert c.add("assistant", "Hey, are you there?")
+        assert c.add("user", "Pass me the salt.", to_me=False)
+        got = [heard.get(1) for _ in range(3)]
+    assert [(r["role"], r["text"]) for r in c.tail(10)] == [
+        ("user", "Hey, are you there?"), ("assistant", "Hey, are you there?"), ("user", "Pass me the salt.")]
+    assert [(e.topic, e.data.get("to_me", True)) for e in got] == [("heard", True), ("said", True), ("heard", False)]
+    assert memory().events()[-1]["data"] == {"to_me": False}
 
 
 def test_task_ids_survive_restarts(mk):
@@ -271,10 +279,10 @@ def test_worker_result_is_spoken_once_logged_and_remembered(mk):
         await brain._worker_done("1030-t1", {})  # a second report changes nothing
     asyncio.run(go())
     assert brain.spoken == ["Walking is 20 percent faster."]
-    row = json.loads((live.DATA / "tasks.jsonl").read_text())
-    assert row["id"] == "1030-t1" and row["goal_id"] == "g3" and row["lesson"] and row["tokens"] == 1234
-    names = [c[0] for c in brain.store.calls]
-    assert "journal" in names and ("remember", ("Shorter steps fall less.",), {"kind": "lesson"}) in brain.store.calls
+    task = memory().events(("task",))[-1]
+    assert task["text"] == "Tune walk (done): Walking is 20 percent faster." and task["data"]["details"] == "5 trials each"
+    assert (task["data"]["id"], task["data"]["goal"], task["data"]["tokens"]) == ("1030-t1", "g3", 1234)
+    assert [n["text"] for n in memory().notes(("lesson",))] == ["Shorter steps fall less."]
     inject = [p for m, p in brain.calls if m == "thread/inject_items"][-1]
     assert "do not repeat" in inject["items"][0]["content"][0]["text"]
 
@@ -340,9 +348,9 @@ def test_autonomy_host_session_lifecycle(mk, monkeypatch):
         assert "thread/goal/set" not in methods(brain)  # complete: nothing to pause; its last turn is interrupted
         assert "turn/interrupt" in methods(brain)
         await asyncio.sleep(0.05)
-        row = json.loads((live.DATA / "tasks.jsonl").read_text().splitlines()[-1])
-        assert row["source"] == "autonomy" and row["goal_id"] == "g5" and row["tokens"] == 5000
-        assert row["status"] == "goal complete"
+        task = memory().events(("task",))[-1]
+        assert task["src"] == "autonomy" and task["data"]["goal"] == "g5" and task["data"]["tokens"] == 5000
+        assert "goal complete" in task["text"]
 
         brain.calls.clear()  # an idle session with a still-active goal: paused, so Codex can't continue it untracked
         thread = await brain.start_session({"id": "g5", "title": "Map the home"}, "Goal g5 ...", False, 400_000)

@@ -51,11 +51,10 @@ OBJECTIVE_MAX = 3900  # Codex goal objectives are limited to 4000 characters
 # Claude Code and tests hold it for robot work; the learning runner holds it during a batch (and writes "lab ..." in it).
 ROBOT_LOCK = os.environ.get("TONYPI_ROBOT_LOCK", "/run/lock/tonypi-robot.lock")
 SELF_REVIEW = dict(
-    title="Self-review: improve my own code and memory", kind="self-review", priority=5, needs_body=False,
-    why="When the body can't be used, I still get better: fix errors, tidy memory, make learning faster.",
-    success="one concrete improvement per session: a tested small commit, a fixed journal error, or curated memory "
-            "(MEMORY.md under 4 KB, no duplicates, Recent folded into the right sections)",
-    next_step="read today's journal and the voice log for errors and handoff misses; pick the top one and fix it")
+    title="Self-review: improve my own code", kind="self-review", priority=5, needs_body=False,
+    why="When the body can't be used, I still get better: fix errors, answer faster, make learning faster.",
+    success="one concrete improvement per session: a tested small commit, or a fixed error from the logs",
+    next_step="read today's history and the voice log for errors and missed requests; pick the top one and fix it")
 
 
 def robot_lock_holder(path: str | None = None) -> str:
@@ -345,7 +344,6 @@ class Autonomy:
             store.update_goal(g["id"], state="paused")  # evergreen: picked again only as the fallback
         store.journal("autonomy", f"end {s['goal_id']} ({reason}, {int(now - s['t0'])} s, {used // 1000}k tokens)"
                                   + (f", goal now {g['state']}" if g else ""))
-        store.commit(f"autonomy: {s['goal_id']} {reason}")
 
     async def on_user_activity(self) -> None:
         """The owner spoke: give him the robot and the brain back now."""

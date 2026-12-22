@@ -28,6 +28,7 @@ def _private_places(tmp_path, monkeypatch):
     for module in (daemon, runner, autonomy, lab_robot):
         monkeypatch.setattr(module, "ROBOT_LOCK", str(tmp_path / "robot.lock"))
     monkeypatch.setenv("TONYPI_LIVE_DIR", str(tmp_path / "live"))
+    monkeypatch.setenv("TONYPI_BRAIN_DIR", str(tmp_path / "brain"))
     yield
     shutil.rmtree(run, ignore_errors=True)
 

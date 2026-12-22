@@ -48,6 +48,7 @@ log = logging.getLogger("tonypi.voice")
 ALSA_DEV = os.environ.get("TONYPI_ALSA", "plughw:CARD=Device,DEV=0")
 MIC_RATE, OUT_RATE = 16000, 48000
 MIC_CHUNK = 320  # 20 ms at 16 kHz
+NEVER = -1e9  # on the monotonic clock, where 0.0 is "just now" right after a boot
 OUT_CHUNK = 960  # 20 ms at 48 kHz
 # Half duplex: the mic stays muted this long after Tony stops talking. The speaker (aplay 200 ms buffer) and mic
 # (arecord) buffers delay sound, so at 0.25 s the tail of a short "Yep" reached GPT-Live as user speech and it
@@ -149,9 +150,9 @@ class Audio:
         self._quiet_rms = QUIET_RMS
         self._lead = 0  # silent chunks still to send before the replay
         self.replay = {"held": 0, "sent": 0, "skipped": 0, "t0": 0.0}  # the last replay, for the log and status
-        self.replay_done_t = 0.0  # when the last replay caught up with the live mic
+        self.replay_done_t = NEVER  # when the last replay caught up with the live mic
         self.noise_rms = 300.0  # slow tracker of the mic's noise floor
-        self.last_loud_t = 0.0  # last chunk clearly above the floor (someone may be talking)
+        self.last_loud_t = NEVER  # last chunk clearly above the floor (someone may be talking)
 
     async def _open_mic(self) -> None:
         self.rec = await asyncio.create_subprocess_exec(
@@ -380,8 +381,8 @@ class Live:
         self.voice_closed = asyncio.Event()  # the realtime session ended (or never started)
         self.voice_closed.set()
         self._sdp_q: asyncio.Queue = asyncio.Queue()
-        self.voice_started_t = 0.0
-        self.spoke_t = 0.0  # last time something was handed to GPT-Live to say
+        self.voice_started_t = NEVER
+        self.spoke_t = NEVER  # last time something was handed to GPT-Live to say
         self.voice_gen = 0  # +1 per realtime session: ties delegations and bridged answers to their session
         self._starting = False  # a thread/realtime/start is in flight: closed/error events are an older session's
         self._stops_pending = 0  # thread/realtime/stop sent, its "closed (requested)" not seen yet
@@ -743,7 +744,7 @@ class Hub:
         self.listener = None
         self.loop: asyncio.AbstractEventLoop | None = None
         self.voice = "off"  # GPT-Live session: off (sleeping) | starting | on
-        self.last_heard_t = 0.0  # monotonic: the last transcript piece GPT-Live heard
+        self.last_heard_t = NEVER  # monotonic: the last transcript piece GPT-Live heard
         self.wakes = 0  # times the engine started the voice (status, tests)
         self.engine = CompanionEngine(self)
         self.body_state: dict = {}  # the latest tonyd state (the engine's body sense; refreshed by watch_body)

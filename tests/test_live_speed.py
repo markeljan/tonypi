@@ -52,7 +52,7 @@ def test_brain_thread_rotates_with_a_continuity_note(monkeypatch, state):
     assert asyncio.run(brain.setup_thread()) == "brain"
     assert [m for m, _ in calls] == ["thread/start", "thread/inject_items"]
     note = calls[1][1]["items"][0]["content"][0]["text"]
-    assert "old" in note and str(live.BRAIN_DIR) in note and "tony recall" in note
+    assert "old" in note and "tony recall" in note and "tony history" in note
     assert state["thread"] == "brain" and state["l_input_tokens"] == 0 and state["previous_thread"] == "old"
 
 
