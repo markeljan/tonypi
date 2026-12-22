@@ -22,5 +22,12 @@
  "symmetric": true,
  "limits": {
   "max_tilt_deg": 45
+ },
+ "verified": {
+  "digest": "d7fb689c8e0bd63a1653",
+  "worlds": 64,
+  "passed": 62,
+  "tilt_deg": 44.0,
+  "t": "2026-12-22"
  }
 }

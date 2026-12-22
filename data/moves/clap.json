@@ -89,5 +89,12 @@
   "arms",
   "feeling"
  ],
- "symmetric": true
+ "symmetric": true,
+ "verified": {
+  "digest": "1d8050b0c93c0d161d13",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 14.6,
+  "t": "2026-12-22"
+ }
 }

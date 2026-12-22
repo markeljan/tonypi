@@ -33,5 +33,12 @@
  "tags": [
   "arms",
   "feeling"
- ]
+ ],
+ "verified": {
+  "digest": "f79586d8668174df1a7a",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 17.8,
+  "t": "2026-12-22"
+ }
 }
