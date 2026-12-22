@@ -138,11 +138,17 @@ class TrialClient:
                                                for k, v in self.initial_raw.items())):
             raise ValueError("current raw joints differ from the simulated starting pose by >20 counts; simulate again")
 
-    def run(self, skill, *args, **kwargs):
+    def run(self, *args, **kwargs):
         if not self.checked:
             self.check()
             self.checked = True
-        return self.client.run(skill, *args, **kwargs)
+        return self.client.run(*args, **kwargs)
+
+    def act(self, *args, **kwargs):
+        if not self.checked:
+            self.check()
+            self.checked = True
+        return self.client.act(*args, **kwargs)
 
     def play(self, *args, **kwargs):
         self.check()
