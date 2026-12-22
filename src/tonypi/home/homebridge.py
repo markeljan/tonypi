@@ -294,7 +294,8 @@ class Homebridge:
                         raise HomebridgeError("failed", f"installing {plugin} failed: {text or said or args}")
                     self.plugins()  # Homebridge finds the new plugin's settings only after listing what is installed
                     return text
-        raise HomebridgeError("failed", f"installing {plugin} took more than {timeout:.0f} s")
+        raise HomebridgeError("failed", f"installing {plugin} is still going on after {timeout:.0f} s; look in some "
+                                        "minutes whether it is among the installed ones")
 
     def owner_settings(self, plugin: str, values: dict) -> None:
         """Settings the owner typed at the robot's own terminal (owner.py), secrets included; None removes one."""

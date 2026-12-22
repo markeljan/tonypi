@@ -116,7 +116,7 @@ def register(mcp) -> tuple[str, ...]:
         if do == "settings":
             return ask(desk.get, "plugins", name=what).json()
         if do == "install":
-            return ask(desk.post, "install", plugin=what, timeout=660)
+            return ask(desk.post, "install", plugin=what, timeout=220)
         return ask(desk.post, "configure", plugin=what, settings=settings or {})
 
     return NAMES

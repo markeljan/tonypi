@@ -226,7 +226,8 @@ class Home:
                  "about": p.get("description")} for p in hb.plugins()]
 
     def post_install(self, plugin: str = "", version: str = "latest") -> dict:
-        return {"plugin": plugin, "log": self.homebridge().install(plugin, version)[-600:]}
+        # an agent's tool call may last 240 s; Homebridge goes on by itself when this one stops waiting
+        return {"plugin": plugin, "log": self.homebridge().install(plugin, version, timeout=200)[-600:]}
 
     def post_configure(self, plugin: str = "", settings_: dict | None = None) -> dict:
         return self.homebridge().configure(plugin, settings_ or {})
