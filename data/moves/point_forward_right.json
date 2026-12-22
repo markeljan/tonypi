@@ -1,0 +1,21 @@
+{
+ "name": "point_forward_right",
+ "description": "point straight ahead with the right arm",
+ "keyframes": [
+  {
+   "ms": 700,
+   "pose": {
+    "right_shoulder_pitch": -92,
+    "right_shoulder_roll": -2,
+    "right_elbow": 0
+   },
+   "hold_ms": 1100
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms",
+  "point"
+ ]
+}

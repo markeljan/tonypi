@@ -1,0 +1,37 @@
+{
+ "name": "salute_left",
+ "description": "a slow salute with the left hand at the brow",
+ "keyframes": [
+  {
+   "ms": 850,
+   "pose": {
+    "left_shoulder_pitch": -105,
+    "left_shoulder_roll": 52,
+    "left_elbow": -20
+   }
+  },
+  {
+   "ms": 600,
+   "pose": {
+    "left_shoulder_pitch": -143,
+    "left_shoulder_roll": 53,
+    "left_elbow": -103
+   },
+   "hold_ms": 900
+  },
+  {
+   "ms": 600,
+   "pose": {
+    "left_shoulder_pitch": -105,
+    "left_shoulder_roll": 52,
+    "left_elbow": -20
+   }
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 1200,
+ "tags": [
+  "arms",
+  "greet"
+ ]
+}

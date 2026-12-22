@@ -1,0 +1,4 @@
+{
+ "gait": "walk_forward",
+ "description": "Walk forward, about 5 cm per count. Steers against leaning and pushes."
+}

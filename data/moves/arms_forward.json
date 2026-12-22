@@ -1,0 +1,21 @@
+{
+ "name": "arms_forward",
+ "description": "stretch both arms forward",
+ "keyframes": [
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": -88,
+    "left_shoulder_roll": 5,
+    "left_elbow": 0
+   },
+   "hold_ms": 700
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms"
+ ],
+ "symmetric": true
+}

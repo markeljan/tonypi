@@ -1,0 +1,30 @@
+{
+ "name": "reach_down_right",
+ "description": "bend the knees and reach forward and down with the right hand",
+ "keyframes": [
+  {
+   "ms": 1000,
+   "pose": {
+    "right_shoulder_pitch": -60,
+    "right_shoulder_roll": -5,
+    "right_elbow": 0,
+    "left_hip_pitch": -72,
+    "left_knee": 100,
+    "left_ankle_pitch": -30,
+    "right_hip_pitch": -72,
+    "right_knee": 100,
+    "right_ankle_pitch": -30
+   },
+   "hold_ms": 700
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms",
+  "legs"
+ ],
+ "limits": {
+  "max_tilt_deg": 35
+ }
+}

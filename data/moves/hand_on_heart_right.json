@@ -1,0 +1,37 @@
+{
+ "name": "hand_on_heart_right",
+ "description": "lay the right hand on the chest, meaning thank you or sorry",
+ "keyframes": [
+  {
+   "ms": 650,
+   "pose": {
+    "right_shoulder_pitch": -70,
+    "right_shoulder_roll": -22,
+    "right_elbow": 15
+   }
+  },
+  {
+   "ms": 500,
+   "pose": {
+    "right_shoulder_pitch": -65,
+    "right_shoulder_roll": -5,
+    "right_elbow": 70
+   },
+   "hold_ms": 1200
+  },
+  {
+   "ms": 500,
+   "pose": {
+    "right_shoulder_pitch": -70,
+    "right_shoulder_roll": -22,
+    "right_elbow": 15
+   }
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms",
+  "feeling"
+ ]
+}

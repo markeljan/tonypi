@@ -1,0 +1,20 @@
+{
+ "name": "stop_hand_left",
+ "description": "hold the left hand up in front, meaning wait",
+ "keyframes": [
+  {
+   "ms": 850,
+   "pose": {
+    "left_shoulder_pitch": -110,
+    "left_shoulder_roll": 4,
+    "left_elbow": 0
+   },
+   "hold_ms": 1200
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms"
+ ]
+}

@@ -1,0 +1,4 @@
+{
+ "gait": "turn_right",
+ "description": "Turn right on the spot, 15 degrees per count, and correct until the heading is right."
+}

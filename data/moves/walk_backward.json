@@ -1,0 +1,4 @@
+{
+ "gait": "walk_backward",
+ "description": "Walk backward, about 4 cm per count."
+}

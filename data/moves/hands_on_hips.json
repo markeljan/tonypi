@@ -1,0 +1,21 @@
+{
+ "name": "hands_on_hips",
+ "description": "put both hands on the hips and stand there for a moment",
+ "keyframes": [
+  {
+   "ms": 800,
+   "pose": {
+    "left_shoulder_pitch": 10,
+    "left_shoulder_roll": 48,
+    "left_elbow": -75
+   },
+   "hold_ms": 1200
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms"
+ ],
+ "symmetric": true
+}

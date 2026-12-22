@@ -1,0 +1,56 @@
+{
+ "name": "wave_right",
+ "description": "raise the right forearm beside the head and wave three times",
+ "keyframes": [
+  {
+   "ms": 800,
+   "pose": {
+    "right_shoulder_pitch": -8,
+    "right_shoulder_roll": -84,
+    "right_elbow": -72
+   }
+  },
+  {
+   "ms": 330,
+   "pose": {
+    "right_elbow": -108
+   }
+  },
+  {
+   "ms": 330,
+   "pose": {
+    "right_elbow": -58
+   }
+  },
+  {
+   "ms": 330,
+   "pose": {
+    "right_elbow": -108
+   }
+  },
+  {
+   "ms": 330,
+   "pose": {
+    "right_elbow": -58
+   }
+  },
+  {
+   "ms": 330,
+   "pose": {
+    "right_elbow": -108
+   }
+  },
+  {
+   "ms": 330,
+   "pose": {
+    "right_elbow": -58
+   }
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms",
+  "greet"
+ ]
+}

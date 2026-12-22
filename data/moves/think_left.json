@@ -1,0 +1,37 @@
+{
+ "name": "think_left",
+ "description": "bring the left hand to the chin and think",
+ "keyframes": [
+  {
+   "ms": 800,
+   "pose": {
+    "left_shoulder_pitch": -92,
+    "left_shoulder_roll": 26,
+    "left_elbow": -15
+   }
+  },
+  {
+   "ms": 600,
+   "pose": {
+    "left_shoulder_pitch": -113,
+    "left_shoulder_roll": 18,
+    "left_elbow": -85
+   },
+   "hold_ms": 1500
+  },
+  {
+   "ms": 600,
+   "pose": {
+    "left_shoulder_pitch": -92,
+    "left_shoulder_roll": 26,
+    "left_elbow": -15
+   }
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms",
+  "feeling"
+ ]
+}

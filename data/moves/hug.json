@@ -1,0 +1,31 @@
+{
+ "name": "hug",
+ "description": "open the arms, then close them in front",
+ "keyframes": [
+  {
+   "ms": 800,
+   "pose": {
+    "left_shoulder_pitch": -80,
+    "left_shoulder_roll": 60,
+    "left_elbow": 0
+   },
+   "hold_ms": 300
+  },
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": -80,
+    "left_shoulder_roll": 34,
+    "left_elbow": -62
+   },
+   "hold_ms": 900
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms",
+  "feeling"
+ ],
+ "symmetric": true
+}
