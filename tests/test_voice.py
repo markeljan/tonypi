@@ -63,6 +63,7 @@ class FakeHub:
 
     async def say_when_up(self, text):
         self.when_up.append(text)
+        return True
 
 
 @pytest.fixture(autouse=True)
@@ -92,7 +93,11 @@ def mk(monkeypatch):
                 return {"thread": {"id": f"thread{len(brain.calls)}"}}
             return {"turn": {"id": f"turn{len(brain.calls)}"}}
         brain._rpc = rpc
-        brain.speak = lambda text: brain.spoken.append(text) or True
+
+        async def say(text):
+            brain.spoken.append(text)
+            return True
+        brain.say, brain.speak = say, brain.spoken.append
         brain.append = lambda item, text, speak=True: brain.spoken.append(text) or True
         return brain
     return make
@@ -613,11 +618,10 @@ class FakeVoiceLive:
     def heard_t(self):
         return self.heard
 
-    def speak(self, text):
-        if not self.on:
-            return False
-        self.spoken.append(text)
-        return True
+    async def say_in_talk(self, text):
+        if self.on:
+            self.spoken.append(text)
+        return self.on
 
     def body_work_active(self):
         return self.body_work
@@ -753,9 +757,9 @@ def test_words_for_a_voice_that_has_to_come_first(monkeypatch):
     """GPT-Live only speaks in a conversation: one is started for a result; when none comes, Piper says it."""
     async def run():
         hub = _voice_hub(monkeypatch)
-        await hub.say_when_up("Task done.")
+        assert await hub.say_when_up("Task done.")
         assert hub.live.spoken == ["Task done."] and hub.live.starts == 1
-        await hub.say_when_up("Another one.")  # it is still there
+        assert await hub.say_when_up("Another one.")  # it is still there
         assert hub.live.spoken[1:] == ["Another one."] and hub.live.starts == 1
         await hub.sleep_voice("test")
         hub.live.fail = 1
@@ -766,12 +770,13 @@ def test_words_for_a_voice_that_has_to_come_first(monkeypatch):
 
 def test_speech_without_a_session_waits_for_one(mk):
     brain = mk()
-    del brain.speak  # the real one
+    del brain.say, brain.speak  # the real ones
 
     async def go():
-        assert brain.speak("Hello.") is True
+        assert await brain.say("Hello.") is True
+        brain.speak("Me again.")
         await asyncio.sleep(0.01)
-        assert brain.hub.when_up == ["Hello."]
+        assert brain.hub.when_up == ["Hello.", "Me again."]
     asyncio.run(go())
 
 
@@ -840,7 +845,8 @@ def test_speaking_counts_as_activity_so_a_result_is_not_cut_off(mk):
     brain.dc, brain.voice_closed = SimpleNamespace(readyState="open", send=sent.append), asyncio.Event()
     brain.hub.voice = "on"
     assert time.monotonic() - brain.last_activity() > 1000
-    assert brain.speak("Background task done.") and "Background task done." in sent[0]
+    brain.speak("Background task done.")
+    assert "Background task done." in sent[0]
     assert time.monotonic() - brain.last_activity() < 1
 
 
@@ -1193,6 +1199,5 @@ def test_local_models_off_never_takes_the_local_ears_or_piper(monkeypatch):
         assert hub.mode == "live" and not hub.local_fallback and loaded == []
         del hub.say_local  # the real one: refuses to load Piper
         hub.piper = None
-        await service.Hub.say_local(hub, "hello")
-        assert hub.piper is None
+        assert await service.Hub.say_local(hub, "hello") is False and hub.piper is None
     asyncio.run(run())

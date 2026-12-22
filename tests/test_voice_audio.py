@@ -57,8 +57,22 @@ def test_the_speaker_keeps_a_dead_or_hanging_card_from_silencing_him(monkeypatch
     s = Speaker()
     s.start()
     until(lambda: s.starts == 3, 10)
+    until(lambda: not s.gone and s.failures == 0)
     s.say(np.full(4800, 1234, np.int16))
     until(lambda: heard.exists() and b"\xd2\x04" * 4800 in heard.read_bytes(), 5)
+
+
+def test_without_a_sound_card_the_loudspeaker_is_gone_until_it_is_back(monkeypatch):
+    card = ["false"]
+    monkeypatch.setattr(Speaker, "open", staticmethod(lambda: subprocess.Popen(card, stdin=subprocess.PIPE)))
+    real = time.sleep
+    monkeypatch.setattr(audio.time, "sleep", lambda s: real(min(s, 0.02)))
+    s = Speaker()
+    assert not s.gone
+    s.start()
+    until(lambda: s.gone, 5)
+    card[:] = ["sh", "-c", "exec cat > /dev/null"]
+    until(lambda: not s.gone, 5)
 
 
 # ---- the microphone -------------------------------------------------------------------------------------------------

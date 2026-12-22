@@ -34,8 +34,10 @@ brain dir ~/.local/share/tonypi/brain (memory.sqlite, goals, learning) ← mind/
 - Sleeping: after 3 minutes with nothing going on (`TONYPI_TALK_IDLE_S`; GPT-Live 60 s, `TONYPI_VOICE_IDLE_S`). Speech
   that leads nowhere (a TV) keeps it up at most `TONYPI_HEARD_AWAKE_S` (120) s past the last exchange. Autonomy doesn't
   keep it awake.
-- With no voice at all, `speak()` uses ElevenLabs' text to speech, or Piper where local models are allowed. A voice
-  that drops while it is needed reconnects with backoff. Two failed starts in a row: with local models "fallback"
+- What he has to say by himself goes through `say()`: into the conversation if there is one, else ElevenLabs' text to
+  speech, else a new conversation, else Piper where local models are allowed. It tells whether he could say it, and so
+  does `say` on voice.sock: an error when he could not, `spoken: false` when he waits for a pause. A voice that drops
+  while it is needed reconnects with backoff. Two failed starts in a row: with local models "fallback"
   (`tonypi-models`), the local ears (streaming ASR) send what the engine judges meant for him to L and Piper answers;
   with "off" (the default) nothing local loads and he waits for the cloud, retried every 120 s. `status`: `session`,
   `voice`, `idle_s`, `busy`, `wakes`, `replay`, `local_models`, `companion`.

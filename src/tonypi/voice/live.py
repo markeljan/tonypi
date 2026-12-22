@@ -81,6 +81,7 @@ MOVE_WORDS = re.compile(r"\b(walk|wave|turn (?:to the )?(?:left|right)|turn arou
 NOT_A_MOVE = re.compile(r"\b(don'?t|do not|doesn'?t|no|not|never|stop|stay|still|quiet|wait|freeze|halt|hold on"
                         r"|enough)\b|^\W*(?:hey )?(?:tony\W+)?(?:what|why|when|where|who|which|did|have|has|were|was"
                         r"|how (?:did|was|were|is|are|far|long|many|much))\b", re.I)
+SAY_ANSWER_S = 4  # whoever asks him to say something hears by then how it went (the MCP server waits 5 s)
 START_S = {"eleven": 6, "gemini": 6, "codex": 15}  # a voice that is not there by then is not coming
 GPT_LIVE_REPLAY = {"lead": 25, "speed": 1.5}  # its first moments of audio can go unheard, and 2x was too fast for it
 
@@ -394,32 +395,62 @@ class LiveBrain(Codex):
             self._save_state(restart_reason=None)
         return bool(why)
 
-    def speak(self, text: str) -> bool:
-        """Say exactly this, as soon as nobody is talking. False: there is no voice to say it with."""
+    def speak(self, text: str) -> None:
+        """say(), for when nobody asks how it went."""
+        if not self.gpt_live_say(text):
+            asyncio.get_running_loop().create_task(self.say(text))
+
+    async def say(self, text: str) -> bool:
+        """Say exactly this, as soon as nobody is talking. False: it could not be said."""
+        async with self._mouth:
+            if self.audio.speaker.gone:
+                log.warning("can't say %r: the loudspeaker is gone", text)
+                return False
+            try:
+                return await self._say(text)
+            except Exception:
+                log.exception("could not say %r", text)
+                return False
+
+    async def say_soon(self, text: str) -> bool:
+        """say(), for somebody who waits for an answer. True: he said it. False: not yet, somebody is talking or his voice
+        has to come first. Raises when it cannot be said."""
+        saying = asyncio.create_task(self.say(text))
+        await asyncio.wait({saying}, timeout=SAY_ANSWER_S)
+        if saying.done() and not saying.result():
+            raise RuntimeError("nothing was said: " + ("the loudspeaker is gone" if self.audio.speaker.gone else
+                                                       "no voice works right now, `tony models` shows why"))
+        return saying.done()
+
+    async def _say(self, text: str) -> bool:
+        r, alone = models.pick("voice"), False
+        try:
+            if await self.say_in_talk(text):
+                return True
+            if r and r.via == "eleven":  # the same voice reads it out; no conversation needed
+                alone = True
+                await self.hub.pause()
+                await self.account(r).speak(text, self.audio.speaker)
+                self.on_said(text)
+                return True
+        except Exception as e:
+            log.warning("could not say %r: %s", text, e)
+            if alone:
+                models.health.failed(r, str(e))
+        if not self.talk and any(not models.missing(r.via) for r in models.routes("voice")):
+            return await self.hub.say_when_up(text)
+        return await self.hub.say_local(text)
+
+    async def say_in_talk(self, text: str) -> bool:
+        """In the conversation that is going on. False: there is none."""
         if self.gpt_live_say(text):
             return True
-        if not any(not models.missing(r.via) for r in models.routes("voice")):
+        if self.talk:
+            await self.hub.pause()
+        if not self.talk:  # or it ended while he waited
             return False
-        asyncio.get_running_loop().create_task(self._say(text))
+        await self.talk.say(text)
         return True
-
-    async def _say(self, text: str) -> None:
-        async with self._mouth:
-            talk, r = self.talk, models.pick("voice")
-            try:
-                if talk:
-                    await self.hub.pause()
-                    return await talk.say(text)
-                if r and r.via == "eleven":  # the same voice reads it out; no conversation needed
-                    await self.hub.pause()
-                    await self.account(r).speak(text, self.audio.speaker)
-                    return self.on_said(text)
-            except Exception as e:
-                log.warning("could not say %r: %s", text, e)
-                if talk:
-                    return await self.hub.say_local(text)
-                models.health.failed(r, str(e))
-            await self.hub.say_when_up(text)
 
     # ---- a voice with a head of its own -----------------------------------------------------------------------------
 
@@ -1034,9 +1065,10 @@ class LiveBrain(Codex):
     async def _tool(self, name: str, a: dict) -> str:
         if name == "tony_speak_now":
             text = str(a.get("text", ""))[:400]
-            ok = self.speak(text)
+            if not await self.say_soon(text):
+                return "not yet: he says it as soon as nobody is talking"
             self.convo.add("assistant", text, source="speak_now")
-            return "spoken" if ok else "voice not ready; nothing said"
+            return "spoken"
         if name == "tony_start_task":
             return await self._start_task(a)
         if name == "tony_tasks":
@@ -1214,9 +1246,9 @@ class LiveBrain(Codex):
         sentence = res.get("spoken_sentence") or f"{w['title']} is done."
         if res.get("status") == "blocked" and res.get("question"):
             sentence += " " + res["question"]
-        spoken = w["status"] != "interrupted" and self.speak(sentence)  # a stopped task isn't announced
         log.info("task %s %s (%s): %s", task_id, w["status"], res.get("status"), sentence)
-        self.convo.add("assistant", sentence, source=f"task {task_id}")
+        if spoken := w["status"] != "interrupted" and await self.say(sentence):  # a stopped task isn't announced
+            self.convo.add("assistant", sentence, source=f"task {task_id}")
         lesson = (res.get("lesson") or "").strip() if isinstance(res.get("lesson"), str) else ""
         remember_event("task", f"{w['title']} ({res.get('status')}): {sentence}", {
             "id": task_id, "for": w.get("source", "owner"), "goal": w.get("goal_id"), "start": w.get("t_start"),

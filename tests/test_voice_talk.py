@@ -468,6 +468,36 @@ def test_requests_and_words_through_the_socket(house):
     asyncio.run(run())
 
 
+def test_he_only_claims_to_have_said_what_he_said(house, monkeypatch):
+    from tonypi.voice import live
+    from tonypi.voice.client import VoiceClient
+
+    async def run():
+        async with house() as h:
+            c, hub = VoiceClient(h.sock), h.hub
+            assert await asyncio.to_thread(c.say, "Good morning.") is True
+            with monkeypatch.context() as m:
+                m.setattr(live, "SAY_ANSWER_S", 0.2)
+                hub.audio.speaker.until = time.monotonic() + 0.6  # he is still talking
+                assert await asyncio.to_thread(c.say, "Breakfast.") is False  # not yet
+            await soon(lambda: h.eleven.read_out == ["Good morning.", "Breakfast."])
+
+            with monkeypatch.context() as m, pytest.raises(RuntimeError, match="loudspeaker is gone"):
+                m.setattr("tonypi.voice.audio.Speaker.gone", True)
+                await asyncio.to_thread(c.say, "Unplugged.")
+
+            h.eleven.down, hub.live._account._next = True, ("", NEVER)
+            monkeypatch.setattr(hub.engine, "someone_near", lambda s: True)
+            with pytest.raises(RuntimeError, match="no voice works"):
+                await asyncio.to_thread(c.say, "Offline.")
+            assert not await asyncio.to_thread(hub.remind, "Your tea.")  # the mind keeps it ...
+            h.eleven.down, hub.no_voice_until = False, NEVER
+            assert await asyncio.to_thread(hub.remind, "Your tea.")  # ... until he could say it
+            said = ["Good morning.", "Breakfast.", "Your tea."]
+            await soon(lambda: [e["text"] for e in memory().events(("said",))] == said)
+    asyncio.run(run())
+
+
 def test_when_a_model_is_gone_the_next_one_thinks_in_the_same_voice(house, monkeypatch):
     monkeypatch.setenv("TONYPI_MODEL_VOICE", "eleven:gone, eleven:gemini-helium:minimal")
 

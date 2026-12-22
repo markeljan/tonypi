@@ -34,8 +34,9 @@ class VoiceClient:
             raise RuntimeError(msg.get("error"))
         return msg
 
-    def say(self, text: str) -> None:
-        self.call("say", text=text)
+    def say(self, text: str) -> bool:
+        """True: he said it. False: he will, as soon as nobody is talking. Raises when he has no voice."""
+        return self.call("say", text=text)["spoken"]
 
     def text(self, text: str, source: str = "typed") -> dict:
         """A typed request for the live brain (a turn, or a steer of the running one)."""

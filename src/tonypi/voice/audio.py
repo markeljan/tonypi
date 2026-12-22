@@ -74,6 +74,7 @@ class Speaker(threading.Thread):
         self.until = NEVER  # when his last word leaves the speaker
         self.spoken_s = 0.0
         self.starts = 0
+        self.failures = 0  # openings in a row that led to nothing
         self._last = 0  # the last sample of the 24 kHz speech before this piece
 
     # ---- what to play --------------------------------------------------------------------------------------------
@@ -109,6 +110,11 @@ class Speaker(threading.Thread):
             self.live.clear()
             self.until = min(self.until, time.monotonic() + SPEAKER_S)
 
+    @property
+    def gone(self) -> bool:
+        """Is there no sound card that plays? It is tried again every second."""
+        return self.failures > 1
+
     def _heard_until(self, waiting: int, samples: int) -> None:
         self.until = time.monotonic() + waiting / 2 / OUT_RATE + SPEAKER_S
         self.spoken_s += samples / OUT_RATE
@@ -132,6 +138,7 @@ class Speaker(threading.Thread):
 
     def run(self) -> None:
         while True:
+            self.failures += 1
             try:
                 proc = self.open()
             except OSError as e:
@@ -147,11 +154,14 @@ class Speaker(threading.Thread):
 
     def _feed(self, proc: subprocess.Popen) -> str:
         """Hand over the next 20 ms whenever aplay has taken the last ones. Returns what went wrong."""
-        fd, taken_t = proc.stdin.fileno(), time.monotonic()
+        fd, taken_t, given = proc.stdin.fileno(), time.monotonic(), False
         while (code := proc.poll()) is None:
             try:
                 if struct.unpack("i", fcntl.ioctl(fd, termios.FIONREAD, bytes(4)))[0] < OUT_BYTES:
+                    if given:
+                        self.failures = 0
                     os.write(fd, self.next())
+                    given = True
                     taken_t = time.monotonic()
                 elif time.monotonic() - taken_t > STALL_S:
                     return "it hangs"

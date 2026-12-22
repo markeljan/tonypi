@@ -7,7 +7,7 @@ reminds and sleeps on the day in a thread of its own. While no cloud voice can b
 allowed (tonypi.local_models: "fallback"), on-device speech recognition and Piper stand in.
 
 Socket /run/tonypi/voice.sock, JSON lines ({"op", "rid"?, ...} -> {"ok", "rid", ...}):
-  {"op":"say","text":"..."}                          speak unprompted
+  {"op":"say","text":"..."}                          speak unprompted. "spoken": false = not yet; an error = he can't
   {"op":"text","text":"...","source":"typed"}        a typed request (phone bridge: phone_mic)
   {"op":"status"} / {"op":"models"} / {"op":"tasks"} / {"op":"ping"}
   {"op":"inject","wav":"/path.wav"}                  tests: play a WAV into the mic as if somebody said it
@@ -108,6 +108,7 @@ class Hub:
         self.ears = None  # the local ones, loaded on first use
         self.piper: Piper | None = None
         self.called_out: set[str] = set()  # reminders already said into an empty room
+        self.no_voice_until = NEVER  # no reminder before then
         self._parts: list[str] = []  # of an utterance, from GPT-Live
         self._pause_timer: asyncio.TimerHandle | None = None
         self._voice_lock = asyncio.Lock()
@@ -233,8 +234,7 @@ class Hub:
 
     def say(self, text: str) -> None:
         """Exactly this, in the best voice there is."""
-        if not self.live.speak(text):
-            asyncio.create_task(self.say_local(text))
+        self.live.speak(text)
 
     async def pause(self, longest: float = 8.0) -> None:
         """Wait until nobody is in the middle of a sentence, neither he nor anybody else."""
@@ -242,28 +242,35 @@ class Hub:
         while time.monotonic() < end and (self.audio.talking or self.audio.replaying or self.engine.hearing.speaking):
             await asyncio.sleep(0.05)
 
-    async def say_when_up(self, text: str) -> None:
+    async def say_when_up(self, text: str) -> bool:
         """For a voice that can only speak in a conversation: start one, and say it there."""
         if await self.wake("he has something to say", hold=False):
             await self.pause(15)  # held words first: GPT-Live would take them for somebody talking over it
-            if self.live.speak(text):
-                return
-        await self.say_local(text)
+            try:
+                if await self.live.say_in_talk(text):
+                    return True
+            except Exception as e:
+                log.warning("could not say %r: %s", text, e)
+        return await self.say_local(text)
 
-    async def say_local(self, text: str) -> None:
+    async def say_local(self, text: str) -> bool:
         if not local_models.allowed():  # Piper never loads
             log.warning("can't say %r: no cloud voice, and local models are off", text)
-            return
+            return False
         if self.piper is None:
             self.piper = await asyncio.to_thread(Piper)
         self.audio.speaker.say(await asyncio.to_thread(self.piper.synth, text), self.piper.rate)
+        return True
 
     def remind(self, text: str) -> bool:
-        """For the mind (its own thread): say this. True when somebody was near enough to hear it; into an empty room he
-        calls only once, and the mind tries again."""
+        """For the mind (its own thread): say this. True when he said it and somebody was near enough to hear it. Into an
+        empty room he calls only once, without a voice he waits a minute, and the mind tries again."""
         near = self.engine.someone_near(SOMEONE_NEAR_S)
-        if near or text not in self.called_out:
-            self._loop.call_soon_threadsafe(self.say, text)
+        if time.monotonic() < self.no_voice_until or not near and text in self.called_out:
+            return False
+        if not asyncio.run_coroutine_threadsafe(self.live.say(text), self._loop).result():
+            self.no_voice_until = time.monotonic() + 60
+            return False
         (self.called_out.discard if near else self.called_out.add)(text)
         return near
 
@@ -542,8 +549,7 @@ class Hub:
     async def handle(self, msg: dict) -> dict:
         op = msg.get("op")
         if op == "say":
-            self.say(str(msg.get("text") or ""))
-            return {"spoken": True}
+            return {"spoken": await self.live.say_soon(str(msg.get("text") or ""))}
         if op == "text":
             return await self.live.send_text(str(msg.get("text", "")), str(msg.get("source", "typed")))
         if op == "tasks":

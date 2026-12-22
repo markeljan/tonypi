@@ -134,11 +134,11 @@ def cmd_say(args) -> int:
     from tonypi.voice.client import VoiceClient
 
     try:
-        VoiceClient(timeout=5).say(" ".join(args.text).strip())
+        said = VoiceClient(timeout=6).say(" ".join(args.text).strip())
     except (OSError, RuntimeError) as e:
         print(f"not said: {e}", file=sys.stderr)
         return 1
-    print("ok")
+    print("ok" if said else "not yet: he says it as soon as nobody is talking")
     return 0
 
 

@@ -39,7 +39,8 @@ is speech for), `docs/GPT_LIVE.md` (the ChatGPT voice).
   `stop_body` / `unlatch` in `service.py`. Changing it needs the owner's yes. Stop never waits for a model.
 - No wake word: the companion engine hears every mic chunk and wakes the voice when someone starts talking; it sleeps
   after 3 min of quiet (GPT-Live: 60 s; docs/COMPANION.md). What must be heard while it sleeps goes through `say()`,
-  which wakes it. Keep the never-unlatch-on-stop-words rule and `release_hold`'s wake-up chunk (without it the mic track to
+  which wakes it and tells whether he could say it: claim, remember or report nothing as said without that.
+  Keep the never-unlatch-on-stop-words rule and `release_hold`'s wake-up chunk (without it the mic track to
   GPT-Live deadlocks and it hears nothing). `{"op":"record"}` saves what the mic hears, for debugging.
 - Keep these hard rules: the phone_mic echo drop (a phone request Tony's own mic also heard is dropped), only Tony's
   own mic clears the stop latch, a worker result is spoken once, no relay of quiet [COMMENTARY].
