@@ -1,0 +1,20 @@
+{
+ "name": "left_arm_out",
+ "description": "lift the left arm out to the side",
+ "keyframes": [
+  {
+   "ms": 800,
+   "pose": {
+    "left_shoulder_pitch": 0,
+    "left_shoulder_roll": 88,
+    "left_elbow": 0
+   },
+   "hold_ms": 700
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms"
+ ]
+}

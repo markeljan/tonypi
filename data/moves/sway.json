@@ -1,0 +1,31 @@
+{
+ "name": "sway",
+ "description": "shift the weight slowly from one foot to the other and back",
+ "keyframes": [
+  {
+   "ms": 700,
+   "pose": {
+    "left_hip_roll": 5,
+    "left_ankle_roll": -5,
+    "right_hip_roll": 5,
+    "right_ankle_roll": -5
+   },
+   "hold_ms": 200
+  },
+  {
+   "ms": 1200,
+   "pose": {
+    "left_hip_roll": -5,
+    "left_ankle_roll": 5,
+    "right_hip_roll": -5,
+    "right_ankle_roll": 5
+   },
+   "hold_ms": 200
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "legs"
+ ]
+}

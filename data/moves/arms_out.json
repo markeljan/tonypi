@@ -1,0 +1,21 @@
+{
+ "name": "arms_out",
+ "description": "lift both arms out to the sides like a T",
+ "keyframes": [
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": 0,
+    "left_shoulder_roll": 88,
+    "left_elbow": 0
+   },
+   "hold_ms": 700
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms"
+ ],
+ "symmetric": true
+}

@@ -1,0 +1,43 @@
+{
+ "name": "come_here_left",
+ "description": "beckon twice with the left arm",
+ "keyframes": [
+  {
+   "ms": 700,
+   "pose": {
+    "left_shoulder_pitch": -95,
+    "left_shoulder_roll": 15,
+    "left_elbow": 0
+   }
+  },
+  {
+   "ms": 420,
+   "pose": {
+    "left_elbow": -60
+   }
+  },
+  {
+   "ms": 420,
+   "pose": {
+    "left_elbow": 0
+   }
+  },
+  {
+   "ms": 420,
+   "pose": {
+    "left_elbow": -60
+   }
+  },
+  {
+   "ms": 420,
+   "pose": {
+    "left_elbow": 0
+   }
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms"
+ ]
+}

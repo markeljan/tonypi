@@ -1,0 +1,21 @@
+{
+ "name": "point_left",
+ "description": "point to the left with a straight arm, a little upward",
+ "keyframes": [
+  {
+   "ms": 700,
+   "pose": {
+    "left_shoulder_pitch": 0,
+    "left_shoulder_roll": 100,
+    "left_elbow": 0
+   },
+   "hold_ms": 1100
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms",
+  "point"
+ ]
+}

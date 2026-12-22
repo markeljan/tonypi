@@ -1,0 +1,105 @@
+"""Try moves on the body one after the other and write down what happened.
+
+    uv run python tools/try_moves.py                    # Tony's own moves that passed the simulation
+    uv run python tools/try_moves.py --original         # Hiwonder's recordings that end on his feet in simulation
+    uv run python tools/try_moves.py wave_left bow      # just these; the name of a move, a skill or a recording
+
+Everything goes through tonyd and its guards, gentlest move first. Before each one Tony has to be on his feet, cool and
+charged: after a fall he gets up, above 65 C he rests with his motors off, and the round ends below 11 V, when he
+cannot get up, or as soon as someone says stop. It works on the simulated body too (tonyd --sim, same TONYPI_RUN_DIR).
+
+Results: ~/.local/share/tonypi/trials/<time>.jsonl, one line per move, and a table at the end.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+
+from tonypi.lab.robot import robot_lock
+from tonypi.motion.library import REPO_DATA_DIR, load
+from tonypi.tonyd.client import TonydClient, TonydError
+from tonypi.tonyd.studio import USER_DIR
+
+REST_C, COOL_C, EMPTY_MV, GUARD_DEG = 65, 58, 11_000, 40
+KEEP = ("id", "state", "error", "seconds", "max_tilt_deg", "end_tilt_deg", "lying_after", "yaw_deg", "hottest_after",
+        "battery_mv", "t_start", "t_end")
+SIMULATED = json.loads((REPO_DATA_DIR / "original_moves.json").read_text())
+
+
+class Over(Exception):
+    """The round ends here."""
+
+
+def ready(tonyd: TonydClient) -> dict:
+    while True:
+        s = tonyd.state(fresh=True)
+        hottest = max((t for t in s["temps"].values() if t is not None), default=0)
+        if s["stop_latched"]:
+            raise Over("someone said stop")
+        if (s["battery_mv"] or 0) < EMPTY_MV:
+            raise Over(f"battery at {s['battery_mv']} mV")
+        if hottest >= REST_C:
+            print(f"  resting at {hottest} C", flush=True)
+            while hottest > COOL_C:
+                time.sleep(20)
+                hottest = max(t for t in tonyd.state(fresh=True)["temps"].values() if t is not None)
+            continue
+        if not s["lying"]:
+            return s
+        job = tonyd.call("act", timeout=65, move="get_up", wait=True, wait_s=60)["job"]
+        if tonyd.state(fresh=True)["lying"]:
+            raise Over(f"he cannot get up ({job.get('error') or job['state']})")
+
+
+def play(tonyd: TonydClient, name: str, own: set[str], skills: set[str]) -> dict:
+    if name in own:
+        return tonyd.call("act", timeout=125, move=name, wait=True, wait_s=120, label="try")["job"]
+    if name in skills:
+        return tonyd.run(name, 1, guard_tilt_deg=GUARD_DEG, label="try")
+    frames = [{"ms": f.ms, "pos": f.pos} for f in load(name).frames]
+    to_the_floor = SIMULATED.get(name, {}).get("tilt_deg", 0) > GUARD_DEG - 10  # push-ups and the like
+    return tonyd.play(frames, guard_tilt_deg=None if to_the_floor else GUARD_DEG, hold_s=0.5, label=f"try {name}")
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("names", nargs="*")
+    p.add_argument("--original", action="store_true")
+    args = p.parse_args()
+    tonyd = TonydClient()
+    own = {m["name"]: m.get("ms", 0) for m in tonyd.call("moves")["moves"] if m["ok"] and m["source"] == "basic moves"}
+    if args.original:
+        safe = {n: r for n, r in SIMULATED.items() if len(set(r["stays_up"].split("/"))) == 1}
+        names = sorted(safe, key=lambda n: safe[n]["tilt_deg"])
+    else:
+        names = args.names or sorted(own, key=own.get)
+    path = USER_DIR / "trials" / time.strftime("%Y%m%d-%H%M%S.jsonl")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows, why = [], "all done"
+    with robot_lock(), path.open("a") as f:
+        for n, name in enumerate(names):
+            try:
+                ready(tonyd)
+                job = play(tonyd, name, set() if args.original else set(own), set(tonyd.skills()))
+            except Over as e:
+                why = str(e)
+                break
+            except (TonydError, ValueError) as e:
+                job = {"state": "refused", "error": str(e)}
+            row = {"move": name, "simulated": SIMULATED.get(name) if args.original else None}
+            row |= {k: job.get(k) for k in KEEP}
+            rows.append(row)
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+            print(f"{n + 1}/{len(names)} {name:28} {row['state']:9} tilt {row['max_tilt_deg']} turn {row['yaw_deg']}"
+                  f"{'  FELL' if row['lying_after'] else ''}{'  ' + row['error'] if row['error'] else ''}", flush=True)
+    good = sum(r["state"] == "done" and not r["lying_after"] for r in rows)
+    print(f"{good} of {len(rows)} worked, {len(names) - len(rows)} not tried ({why}). {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

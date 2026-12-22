@@ -1,0 +1,37 @@
+{
+ "name": "salute_right",
+ "description": "a slow salute with the right hand at the brow",
+ "keyframes": [
+  {
+   "ms": 850,
+   "pose": {
+    "right_shoulder_pitch": -105,
+    "right_shoulder_roll": -52,
+    "right_elbow": 20
+   }
+  },
+  {
+   "ms": 600,
+   "pose": {
+    "right_shoulder_pitch": -143,
+    "right_shoulder_roll": -53,
+    "right_elbow": 103
+   },
+   "hold_ms": 900
+  },
+  {
+   "ms": 600,
+   "pose": {
+    "right_shoulder_pitch": -105,
+    "right_shoulder_roll": -52,
+    "right_elbow": 20
+   }
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 1200,
+ "tags": [
+  "arms",
+  "greet"
+ ]
+}

@@ -1,10 +1,12 @@
 # Local factory motions
 
-Manufacturer recordings and their frame-derived variants are not distributed in this repository or covered by
-its MIT grant. Obtain action groups from **your own original Hiwonder TonyPi image/SD card**, or download them
-yourself from [Hiwonder's official repository](https://github.com/Hiwonder/TonyPi/tree/dc452eaac9991516600860f706f4b889f3305d1d/ActionGroups)
-or official product download. We do not host or proxy those recordings. Their upstream redistribution license
-is unestablished; importing locally does not grant redistribution rights.
+Hiwonder's 116 official moves ship in `data/original/` under Hiwonder's MIT license (`data/original/LICENSE`), as JSON
+with their frames unchanged. Nothing has to be imported for them; an own import of the same name wins.
+
+This page is about the rest. The catalog was made from an older owner image, and 23 of its 83 actions are not in the
+official repository or differ from it: `dance1` to `dance9`, the power gaits, `both_arms_up`, `wings_up`, `field_goal`,
+and other versions of `bow`, `go_forward`, `stand_slow`, `turn_left` and `turn_right`. Hiwonder's license does not
+reach those as far as we know, so they stay outside Git: import them from **your own Hiwonder TonyPi image/SD card**.
 
 Run as the robot's service user, before starting/restarting tonyd:
 
@@ -19,7 +21,8 @@ It never downloads, opens the robot hardware, changes services or executes motio
 `~/.local/share/tonypi/factory-motions/`, outside Git. `TONYPI_FACTORY_MOTIONS_DIR` overrides this directory for
 both the importer and runtime; apply it consistently to all services and tools. Repository-local copies under
 `factory-motions/`, legacy `data/motions/*.json`, and `.d6a` files are ignored. Never force-add them or derived
-frames, archives, simulation request payloads or promoted factory snapshots to Git.
+frames, archives, simulation request payloads or promoted factory snapshots to Git (the official moves in
+`data/original` and the get-ups tuned from them are the exception).
 
 `import-report.txt` lists exact validated hash matches, missing actions and differences. Missing/different files
 produce exit code 2. Existing differing local files are never overwritten. Conflicting duplicate source names

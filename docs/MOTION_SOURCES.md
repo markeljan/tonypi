@@ -8,13 +8,12 @@ is not evidence of requested travel, gesture quality, recovery reliability or ph
 ## Manufacturer assets
 
 [Hiwonder's official TonyPi repository](https://github.com/Hiwonder/TonyPi/tree/dc452eaac9991516600860f706f4b889f3305d1d)
-contains 116 SQLite `.d6a` files under `ActionGroups/`. The source checkout was obtained read-only for this audit
-at `/tmp/tonypi-motion-audit/Hiwonder-TonyPi` on the Mac. Its recursive tree contains no LICENSE or COPYING;
-GitHub reports `license: null`. Consequently manufacturer motion rights are recorded as `NOASSERTION`, not MIT.
-The 83 image-derived JSON recordings and all identified frame-derived experiments have been removed from
-Git history. Only names, hashes, model results and composition references remain. Import your own original
-image/SD actions or official download using [FACTORY_MOTIONS.md](FACTORY_MOTIONS.md). Local import grants no
-redistribution rights. The existing Pi library was migrated with all 83 validated frame hashes unchanged.
+contains 116 SQLite `.d6a` files under `ActionGroups/`. It had no license when it was first audited (October 2026).
+Since 14 December 2026 (commit fc74c69) it carries an MIT license, Copyright (c) 2026 Hiwonder. The 116 moves therefore
+ship in `data/original/` with that notice, frames unchanged. How each one does in simulation: `data/original_moves.json`.
+
+Of the 83 recordings from the owner's older image, 60 are identical to official ones (same frame hash). The other 23
+are not in the official repository or differ, so they stay outside Git, see [FACTORY_MOTIONS.md](FACTORY_MOTIONS.md).
 
 [Hiwonder's official PC software/action programming documentation](https://wiki.hiwonder.com/projects/TonyPi/en/latest/docs/9.upper_computer_action_editing_course.html)
 explains positions 0–1000, keyframe duration 20–9999 ms, stored action groups, composition, repeat and stop.

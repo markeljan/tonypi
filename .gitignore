@@ -10,7 +10,7 @@ docs/bakeoff/**/*.jpg
 data/recordings/
 evidence/
 
-# Owner-supplied factory recordings and derivatives never belong in Git.
+# The owner's own factory recordings never belong in Git. Hiwonder's 116 official moves do: data/original (MIT).
 /data/motions/*.json
 /factory-motions/
 **/*.d6a

@@ -1,0 +1,77 @@
+{
+ "name": "clap",
+ "description": "clap four times, hands almost touching",
+ "keyframes": [
+  {
+   "ms": 800,
+   "pose": {
+    "left_shoulder_pitch": -76,
+    "left_shoulder_roll": -8,
+    "left_elbow": 6
+   }
+  },
+  {
+   "ms": 200,
+   "pose": {
+    "left_shoulder_roll": -28,
+    "left_elbow": 15
+   }
+  },
+  {
+   "ms": 200,
+   "pose": {
+    "left_shoulder_roll": -12,
+    "left_elbow": 8
+   }
+  },
+  {
+   "ms": 200,
+   "pose": {
+    "left_shoulder_roll": -28,
+    "left_elbow": 15
+   }
+  },
+  {
+   "ms": 200,
+   "pose": {
+    "left_shoulder_roll": -12,
+    "left_elbow": 8
+   }
+  },
+  {
+   "ms": 200,
+   "pose": {
+    "left_shoulder_roll": -28,
+    "left_elbow": 15
+   }
+  },
+  {
+   "ms": 200,
+   "pose": {
+    "left_shoulder_roll": -12,
+    "left_elbow": 8
+   }
+  },
+  {
+   "ms": 200,
+   "pose": {
+    "left_shoulder_roll": -28,
+    "left_elbow": 15
+   }
+  },
+  {
+   "ms": 200,
+   "pose": {
+    "left_shoulder_roll": -12,
+    "left_elbow": 8
+   }
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms",
+  "feeling"
+ ],
+ "symmetric": true
+}

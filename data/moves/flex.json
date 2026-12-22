@@ -1,0 +1,22 @@
+{
+ "name": "flex",
+ "description": "show the muscles: arms out, forearms up",
+ "keyframes": [
+  {
+   "ms": 800,
+   "pose": {
+    "left_shoulder_pitch": 0,
+    "left_shoulder_roll": 88,
+    "left_elbow": 85
+   },
+   "hold_ms": 900
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms",
+  "feeling"
+ ],
+ "symmetric": true
+}

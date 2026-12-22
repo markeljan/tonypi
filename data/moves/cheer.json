@@ -1,0 +1,34 @@
+{
+ "name": "cheer",
+ "description": "throw both arms up twice",
+ "keyframes": [
+  {
+   "ms": 1100,
+   "pose": {
+    "left_shoulder_pitch": -155,
+    "left_shoulder_roll": 25,
+    "left_elbow": 0
+   }
+  },
+  {
+   "ms": 300,
+   "pose": {
+    "left_shoulder_pitch": -120
+   }
+  },
+  {
+   "ms": 300,
+   "pose": {
+    "left_shoulder_pitch": -155
+   },
+   "hold_ms": 400
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 1200,
+ "tags": [
+  "arms",
+  "feeling"
+ ],
+ "symmetric": true
+}

@@ -1,0 +1,20 @@
+{
+ "name": "right_arm_up",
+ "description": "raise the right arm straight up, hold, lower",
+ "keyframes": [
+  {
+   "ms": 1200,
+   "pose": {
+    "right_shoulder_pitch": -158,
+    "right_shoulder_roll": -8,
+    "right_elbow": 0
+   },
+   "hold_ms": 700
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 1200,
+ "tags": [
+  "arms"
+ ]
+}

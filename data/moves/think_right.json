@@ -1,0 +1,37 @@
+{
+ "name": "think_right",
+ "description": "bring the right hand to the chin and think",
+ "keyframes": [
+  {
+   "ms": 800,
+   "pose": {
+    "right_shoulder_pitch": -92,
+    "right_shoulder_roll": -26,
+    "right_elbow": 15
+   }
+  },
+  {
+   "ms": 600,
+   "pose": {
+    "right_shoulder_pitch": -113,
+    "right_shoulder_roll": -18,
+    "right_elbow": 85
+   },
+   "hold_ms": 1500
+  },
+  {
+   "ms": 600,
+   "pose": {
+    "right_shoulder_pitch": -92,
+    "right_shoulder_roll": -26,
+    "right_elbow": 15
+   }
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 900,
+ "tags": [
+  "arms",
+  "feeling"
+ ]
+}

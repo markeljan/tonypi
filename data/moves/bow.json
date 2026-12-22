@@ -1,0 +1,26 @@
+{
+ "name": "bow",
+ "description": "a polite bow from the hips with flat feet",
+ "keyframes": [
+  {
+   "ms": 1000,
+   "pose": {
+    "left_hip_pitch": -72,
+    "left_knee": 46,
+    "left_ankle_pitch": -11,
+    "left_shoulder_pitch": 25
+   },
+   "hold_ms": 700
+  }
+ ],
+ "return_to_start": true,
+ "return_ms": 1100,
+ "tags": [
+  "legs",
+  "greet"
+ ],
+ "symmetric": true,
+ "limits": {
+  "max_tilt_deg": 45
+ }
+}
