@@ -48,20 +48,14 @@ the move time of a frame has to be the frame time. `steer()` changes the walk wh
 stand. Every walk starts and ends in `stand()`.
 
 - He sways over one foot, then the other, and leans against what the IMU feels. Without an IMU he still walks.
-- Before the first step he reads how far he leans while standing (a sloping floor, joint zeros that are off, servos
-  that give way) and the ankles take that off. Without this he fell in up to 4 of 10 worlds, nearly always backwards.
+- Before the first step he stands still for a moment (0.15 s, 0.8 s at most) and feels how far he leans: a sloping
+  floor, joint zeros that are off, servos that give way. The ankles take that off. Without this he fell in up to 4 of
+  10 worlds, nearly always backwards.
 - He has no joint that turns the leg, so he turns by sliding both soles while both are on the floor. A turn to a
   heading measures itself with the gyro and corrects up to three times.
 
-`tonypi-lab check` lets every random world steer its own walk, three counts each. Of 256 worlds he stays up and clean in:
-
-| Move | Passed |
-|---|---|
-| `walk_forward` | 253 |
-| `walk_backward` | 249 |
-| `step_left`, `step_right` | 251, 255 |
-| `step_in_place` | 254 |
-| `turn_left`, `turn_right` | 247, 251 |
+`tonypi-lab check` lets every random world steer its own walk, three counts each. Of 128 worlds he stays up and clean in
+127 (`walk_forward`, `step_in_place`, `step_right`), 126 (`walk_backward`, `step_left`) and 125 (both turns).
 
 A second set of 48 worlds has stiffer servos, a third of them are weak and stand on slopes up to 3 degrees, and he is
 pushed twice with 0.15 m/s:
@@ -78,6 +72,12 @@ pushed twice with 0.15 m/s:
 
 How stiff the servos hold decides the speed more than anything else: with 12 N·m/rad (the model's value) forward 60
 gives 38 mm/s and backward 45 hardly moves him, with 40 N·m/rad they give 55 and 52. We do not know Tony's value yet.
+
+## Gestures
+
+Each one straightens the legs into the stand while it begins, and ends in the stand. They used to return to the pose
+measured at the start. Joints give way a little under load, so after a dozen gestures in a row he leaned by 20 degrees.
+Any new move should end in `stand()` too.
 
 ## Getting up
 
