@@ -32,7 +32,7 @@ STARTLE = os.environ.get("TONYPI_STARTLE", "1") == "1"  # a sudden shout pauses 
 GESTURES = ("wav", "point", "beckon", "call")
 HELD_S = 0.5  # tonyd forgets that he is held the moment a move of his own starts
 DOUBT_WORDS = 3  # an utterance is judged from this many words on, while it is still being said
-EARLY_STOP_S = 6.0  # a stop on the first words belongs to the utterance that ends within this time
+EARLY_S = 6.0  # what the first words led to belongs to the utterance that ends within this time
 NEVER = -1e9
 
 
@@ -58,7 +58,7 @@ class CompanionEngine:
         self.held_t = NEVER  # somebody had him in their hands
         self.motion = MotionDetector()
         self.early_stop_t = NEVER  # the first words of an utterance stopped the body
-        self.doubted = False  # ... were already judged not to be for him
+        self.early_doubt_t = NEVER  # ... were probably not for him
         self.stop_t, self.stop_latched = NEVER, False
         self.last_notice_t = NEVER
         self.notices: dict[str, float] = {}
@@ -156,10 +156,10 @@ class CompanionEngine:
             if self._moving():
                 self.early_stop_t = self.clock()
                 self._stop(f"heard {text_so_far.strip()!r} while moving")
-        elif not self.doubted and len((text_so_far or "").split()) >= DOUBT_WORDS:
+        elif self.clock() - self.early_doubt_t > EARLY_S and len((text_so_far or "").split()) >= DOUBT_WORDS:
             v = judge(text_so_far, self.social, self.clock(), ambient_db=self.hearing.ambient_db)
             if v.addressed != "yes" and v.against:
-                self.doubted = True
+                self.early_doubt_t = self.clock()
                 self.fx.attention(v, early=True)
 
     def on_utterance(self, text: str, source: str = "mic", replayed_stop: bool = False) -> Verdict:
@@ -169,7 +169,7 @@ class CompanionEngine:
         seg = self.hearing.last if source in ("mic", "local_asr") else None
         v = judge(text, self.social, now, source=source, loud_db=None if seg is None else seg.peak_db,
                   ambient_db=self.hearing.ambient_db)
-        stopped = now - self.early_stop_t < EARLY_STOP_S  # already, on its first words
+        stopped = now - self.early_stop_t < EARLY_S  # already, on its first words
         if v.stop:
             # moving: any stop stops (safety first). Idle: only one meant for Tony; a doubtful one goes to the brain
             # with the verdict, like any other words
@@ -179,7 +179,7 @@ class CompanionEngine:
               and not stopped and not STOP_ANY.search(v.text) and self._body().get("latched")):
             self._event("unlatch", text=v.text)
             self.fx.unlatch(f"owner spoke to Tony: {v.text!r}")
-        self.early_stop_t, self.doubted = NEVER, False
+        self.early_stop_t = self.early_doubt_t = NEVER
         if v.addressed == "yes":
             self.social.addressed_t, self.social.ambient_since = now, None
             self.hearing.dishabituate()

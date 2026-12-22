@@ -206,6 +206,10 @@ def test_engine_doubts_words_for_somebody_else_while_they_are_said():
     e.on_utterance("Sarah, did you take the keys?")
     e.on_partial("Teddy, did you take")
     assert fx.kinds() == ["doubt", "attention"]
+    e.on_partial("Sarah, look at this")  # words that no conversation hears: nobody reports their end
+    c.t += 10
+    e.on_partial("Sarah, look at that")
+    assert fx.kinds() == ["doubt", "attention", "doubt", "doubt"]
 
 
 def test_engine_startle_pauses_only_a_moving_body():

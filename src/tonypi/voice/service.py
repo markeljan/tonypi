@@ -9,7 +9,7 @@ allowed (tonypi.local_models: "fallback"), on-device speech recognition and Pipe
 Socket /run/tonypi/voice.sock, JSON lines ({"op", "rid"?, ...} -> {"ok", "rid", ...}):
   {"op":"say","text":"..."}                          speak unprompted
   {"op":"text","text":"...","source":"typed"}        a typed request (phone bridge: phone_mic)
-  {"op":"status"} / {"op":"tasks"} / {"op":"ping"}
+  {"op":"status"} / {"op":"models"} / {"op":"tasks"} / {"op":"ping"}
   {"op":"inject","wav":"/path.wav"}                  tests: play a WAV into the mic as if somebody said it
   {"op":"record","seconds":5,"path":"/path.wav"}     debugging: record the mic (as the voice hears it) to a WAV
 "Stop" never depends on a model: the engine stops tonyd itself, with a latch, when a stop is meant for him or anything
