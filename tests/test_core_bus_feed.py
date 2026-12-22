@@ -2,6 +2,7 @@
 
 import multiprocessing
 import os
+import struct
 import time
 
 import numpy as np
@@ -121,6 +122,16 @@ def test_feed_window_and_overwrite():
     a = r.window(10)
     assert len(a) == 19 and a["tilt"][-1] == 49 and a["joints"].shape == (19, 16)
     assert r._ring.read(5) is None  # long overwritten
+    w.close()
+
+
+def test_the_head_may_arrive_before_the_sample():
+    """As on the Pi, whose cores see each other's writes in any order."""
+    w, r = BodyFeedWriter(), BodyFeed()
+    for i in range(3):
+        w.write(_state(tilt=float(i)))
+    struct.pack_into("<Q", w._ring._map, 16, 4)
+    assert (r.latest().seq, r.latest().tilt) == (3, 2.0) and list(r.window(10)["tilt"]) == [0, 1, 2]
     w.close()
 
 
