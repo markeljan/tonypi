@@ -138,23 +138,24 @@ class RingReader:
         if m is None or seq < 1:
             return None
         at = _HEAD_BYTES + ((seq - 1) % self.slots) * self._slot_bytes
-        got, size, crc = _SLOT.unpack_from(m, at)
-        if got != seq or size > self._slot_bytes - _SLOT.size:
-            return None
         start = at + _SLOT.size
-        with memoryview(m) as view:
-            data = bytearray(view[start:start + size])
-        if struct.unpack_from("<Q", m, at)[0] != seq or (crc and zlib.crc32(data) != crc):
-            return None
-        return data
+        for _ in range(3):  # on the Pi's processor another core can see the new head a moment before the sample itself
+            got, size, crc = _SLOT.unpack_from(m, at)
+            if got != seq or size > self._slot_bytes - _SLOT.size:
+                continue
+            with memoryview(m) as view:
+                data = bytearray(view[start:start + size])
+            if struct.unpack_from("<Q", m, at)[0] == seq and (not crc or zlib.crc32(data) == crc):
+                return data
+        return None
 
     def latest(self) -> tuple[int, bytearray] | None:
         for _ in range(3):
-            seq = self.head()
-            data = self.read(seq) or self.read(seq - 1)
-            if data is not None:
-                return seq, data
-            if not seq:
+            head = self.head()
+            for seq in (head, head - 1):
+                if (data := self.read(seq)) is not None:
+                    return seq, data
+            if not head:
                 return None
         return None
 
@@ -304,7 +305,9 @@ class BodyFeed:
         rows, start = [], time.monotonic() - seconds
         for seq in range(head, max(0, head - ring.slots + 1), -1):
             data = ring.read(seq)
-            if data is None or struct.unpack_from("<d", data, 16)[0] < start:
+            if data is None:
+                continue
+            if struct.unpack_from("<d", data, 16)[0] < start:
                 break
             rows.append(bytes(data))
         return np.frombuffer(b"".join(reversed(rows)), BODY_DTYPE)
