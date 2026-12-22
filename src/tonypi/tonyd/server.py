@@ -111,6 +111,12 @@ class Job:
     def public(self) -> dict:
         return {f.name: getattr(self, f.name) for f in fields(self) if f.repr}
 
+    @property
+    def move(self) -> str:
+        """What he calls it: a move from the Motion Lab goes by the name it has there ("lab:hello")."""
+        lab, _, name = (self.label or "").partition(":")
+        return name if self.frames is not None and lab == "lab" and name else self.skill
+
 
 class Tonyd:
     def __init__(self, body: Body, camera: Camera | None = None) -> None:
@@ -338,7 +344,7 @@ class Tonyd:
             elif job.everyday:
                 ok = body.perform(job.skill, job.count, job.said.append)
             elif job.frames is not None:
-                ok = body.play_frames(job.frames, job.said.append, job.guard_tilt_deg)
+                ok = body.play_frames(job.frames, job.said.append, job.guard_tilt_deg, job.move)
             else:
                 ok = body.run(job.skill, job.count, job.said.append, job.guard_tilt_deg)
         finally:
@@ -384,7 +390,7 @@ class Tonyd:
             entry[2]({"job": rec, "timed_out": False})
         self._tell((json.dumps({"event": "job", "t": round(time.time(), 2), **rec}) + "\n").encode())
         if job.started is not None:
-            bus.publish("moved", {"move": job.skill, "job": job.id, "result": job.state, "error": job.error,
+            bus.publish("moved", {"move": job.move, "job": job.id, "result": job.state, "error": job.error,
                                   "t_start": job.t_start, "t_end": job.t_end, "max_tilt_deg": job.max_tilt_deg,
                                   "turn_deg": job.yaw_deg, "lying": job.lying_after, "label": job.label,
                                   "recoveries": (job.params or {}).get("recoveries", 0)}, src="tonyd")
@@ -479,7 +485,7 @@ class Tonyd:
             flags=flags(busy=job is not None, latched=self.stop_latched, lying=tilt > LYING_DEG, asleep=b.asleep,
                         falling=b.abort_reason == "tilt" and job is not None, held=self.touch.held, limp=not goals),
             mode_id=("active", "awake", "resting").index(self.mode), idle_s=max(0.0, now - self.last_life),
-            job=job.id if job else 0, move=(b.motor.playing or job.skill) if job else ""))
+            job=job.id if job else 0, move=(b.motor.playing or job.move) if job else ""))
 
     def _housekeeping(self) -> None:
         """Ten times a second: torque off when idle, touch, falls outside a job, mode, warnings."""

@@ -91,7 +91,8 @@ def test_brains_use_the_running_lab(lab):
     assert [m["name"] for m in client.moves()] == ["nod_arms"] and client.dreams()["moves"] == []
     body = BodyClient()
     assert next(m for m in body.moves() if m["name"] == "nod_arms")["source"] == "self-made"
-    assert body.act("nod_arms", wait=True)["state"] == "done"
+    ended = bus.subscribe("moved")
+    assert body.act("nod_arms", wait=True)["state"] == "done" and ended.get(2).data["move"] == "nod_arms"
     assert "crouch" in body.tools()["daydream"].schema["properties"]["about"]["enum"]
     assert "dreamer is not running" in body.call_tool("daydream", {"about": "crouch"})["why"]
     door.should_exit = True

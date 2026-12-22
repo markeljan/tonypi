@@ -231,7 +231,7 @@ def test_every_sample_is_in_shared_memory_while_he_moves(tony):
     tony.c.play(frames(700, 500, ms=300), wait=False)
     seen = [s for s, _ in zip(feed.stream(1), range(50))]
     assert [s.seq for s in seen] == list(range(seen[0].seq, seen[0].seq + 50))
-    assert any(s.busy and s.move == "adhoc" and s.goals[7] == 700 for s in seen)
+    assert any(s.busy and s.move == "_play" and s.goals[7] == 700 for s in seen)
     assert max(s.joints[7] for s in seen) > 550  # measured on the way, not only commanded
     assert max(s.joint_age[7] for s in seen[10:]) < 0.12 and seen[-1].battery_mv == 11500
 
