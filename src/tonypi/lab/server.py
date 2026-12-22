@@ -328,7 +328,8 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         action = request.path_params["action"]
         b = await body(request)
         table = {
-            "capture_zero": lambda: lab.cal_capture_zero(b.get("ids")),
+            "capture_zero": lambda: lab.cal_capture_zero(b.get("ids"), b.get("force") is True),
+            "nominal_zero": lab.cal_nominal_zero,
             "range_start": lambda: lab.cal_range_start(b["ids"]),
             "range_status": lab.cal_range_status,
             "range_finish": lambda: lab.cal_range_finish(bool(b.get("save", True))),
@@ -451,7 +452,8 @@ def brain_app(lab) -> Starlette:
                 "calibration_complete": lab.cal.summary()["complete"]}
 
     ops = {
-        "moves": moves, "dreams": lambda b: lab.dreams(), "world": lambda b: lab.belief.summary(),
+        "moves": moves, "dreams": lambda b: lab.dreams(),
+        "world": lambda b: lab.belief.summary() | {"soles_off_mm": lab.soles_off_mm()},
         "try": lambda b: lab.try_move(b.get("move"), b.get("name"), execute=b.get("run") is True),
         "run": lambda b: lab.run_move(b["name"], b.get("wait") is not False),
         "save": lambda b: lab.save_move(b["move"], note=str(b.get("note", ""))),

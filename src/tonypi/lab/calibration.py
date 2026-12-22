@@ -34,6 +34,7 @@ from .joints import JOINTS, resolve
 LAB_DIR = Path(os.environ.get("TONYPI_LAB_DIR") or user_dir() / "lab")
 COUNTS_PER_RAD = 1000 / math.radians(240)  # Hiwonder LX bus servos: 1000 counts over 240 degrees
 RANGE_MARGIN_DEG = 3.0
+ZERO_SLACK_DEG = 8.0  # the servos' own EEPROM offsets line the joints up: real zeros are this close to the nominal
 
 # PAB47/TonyPi control/servo_map.py at 97807f5e (MIT, (c) 2026 Pranav Bhounsule). Measured on a TonyPi Pro.
 DEFAULT_ZERO = {1: 498, 2: 479, 3: 247, 4: 413, 5: 508, 6: 500, 7: 870, 8: 664,
@@ -190,16 +191,31 @@ def _samples(robot, ids, n: int = 5, gap: float = 0.05) -> dict[int, int]:
     return {sid: int(statistics.median(r)) for sid, r in reads.items()}
 
 
-def capture_zero(cal: Calibration, robot, ids=None) -> dict:
+def capture_zero(cal: Calibration, robot, ids=None, force: bool = False) -> dict:
     """The owner holds Tony in the simulator's home pose (shown in the dashboard, torque off); record each servo's
-    count as that joint's zero."""
+    count as that joint's zero. A knee that was not quite straight would bend every move from then on (2026-12-09: 24
+    degrees), so zeros that no TonyPi has are refused unless `force`."""
     ids = [resolve(i).sid for i in (ids or JOINTS)]
     robot.torque(ids, False)
     got = _samples(robot, ids, n=9)
     before = {sid: cal.joint(sid)["zero"] for sid in ids}
+    off = {JOINTS[sid].name: math.degrees((pulse - DEFAULT_ZERO[sid]) / COUNTS_PER_RAD) for sid, pulse in got.items()}
+    odd = [f"{name} by {abs(deg):.0f} degrees" for name, deg in off.items() if abs(deg) > ZERO_SLACK_DEG]
+    if odd and not force:
+        raise CalibrationError(f"This is not the home pose, so nothing was saved. Too far from where a TonyPi has its "
+                               f"zeros: {', '.join(odd)}.")
     for sid, pulse in got.items():
         cal.set_joint(sid, zero=pulse, zero_measured=True)
     return {"zero": got, "changed_counts": {sid: got[sid] - before[sid] for sid in ids}}
+
+
+def nominal_zero(cal: Calibration) -> dict:
+    """Back to the zeros that every TonyPi has once its servos' own offsets are set."""
+    before = {sid: cal.joint(sid)["zero"] for sid in JOINTS}
+    for sid, pulse in DEFAULT_ZERO.items():
+        cal.set_joint(sid, zero=pulse, zero_measured=False)
+    cal.data["source"] = "nominal zeros"
+    return {"zero": dict(DEFAULT_ZERO), "changed_counts": {sid: DEFAULT_ZERO[sid] - before[sid] for sid in JOINTS}}
 
 
 class RangeRecorder:
