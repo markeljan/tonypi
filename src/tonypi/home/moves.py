@@ -112,8 +112,10 @@ class Scorer:
         felt = [f"the move ended as {move.get('result') or 'done'}"]
         if move.get("max_tilt_deg") is not None:
             felt.append(f"he leaned at most {move['max_tilt_deg']:.0f} degrees")
-        if move.get("yaw_deg") is not None:
-            felt.append(f"he turned {move['yaw_deg']:+.0f} degrees (+ = to his left)")
+        if move.get("turn_deg") is not None:
+            felt.append(f"he turned {move['turn_deg']:+.0f} degrees (+ = to his left)")
+        if move.get("recoveries"):
+            felt.append(f"he fell and got up again {move['recoveries']} times")
         return PROMPT.format(n=n, move=name.replace("_", " ") + (f", {count} times" if count > 1 else ""),
                              about=f" ({about})" if about else "", seconds=move["t_end"] - move["t_start"],
                              felt=", ".join(felt))

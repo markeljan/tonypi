@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from . import hap, settings
@@ -304,20 +305,25 @@ class Homebridge:
         self.call("POST", f"/config-editor/plugin/{_q(plugin)}",
                   [{k: v for k, v in merged.items() if v is not None}, *blocks[1:]])
 
-    def log(self, seconds: float = 1.5, restart: bool = False):
+    def log(self, seconds: float = 1.5, restart: bool = False, until: str = "") -> Iterator[str]:
         """The lines of Homebridge's log: the last ones and what is added within seconds. With restart, Homebridge is
-        restarted first and only what it says from then on counts."""
+        restarted first and only what it says from then on counts. until: a pattern that ends it a moment later."""
         with Page(self.url, "/log", self._signed_in()) as page:
             page.send("tail-log", {"cols": 250, "rows": 100})
             if restart:
                 for _ in page.events(2.0):
                     pass  # what was said before
                 self.call("PUT", "/server/restart", {})
-            rest = ""
-            for name, args in page.events(seconds):
-                if name == "stdout":
+            rest, end = "", time.time() + seconds
+            while (left := end - time.time()) > 0:
+                for name, args in page.events(min(left, 0.5)):
+                    if name != "stdout":
+                        continue
                     *lines, rest = (rest + _plain(str(args[0]))).split("\n")
-                    yield from lines
+                    for line in lines:
+                        if until and re.search(until, line):
+                            end = min(end, time.time() + 1.5)
+                        yield line
 
     def restart(self, wait_s: float = 90) -> None:
         """Restart Homebridge (its page stays up) and wait until its devices are back."""
@@ -421,11 +427,10 @@ def _required(schema: dict) -> list[str]:
 def _fit(value, c: dict, name: str):
     """The value as this control takes it, or an error that says what it takes."""
     if c["format"] == "bool":
-        words = {"on": True, "true": True, "1": True, "yes": True, "off": False, "false": False, "0": False, "no": False}
-        got = words.get(str(value).strip().lower())
-        if got is None:
+        word = str(value).strip().lower()
+        if word not in (on := ("on", "true", "1", "yes")) + ("off", "false", "0", "no"):
             raise HomebridgeError("refused", f"{name} takes on or off, not {value!r}")
-        return got
+        return word in on
     if c["format"] == "string":
         return str(value)
     try:

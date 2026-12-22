@@ -1,4 +1,4 @@
-"""The shared live view: one session for everyone, opened on demand, reopened when it ends, honest about what it sees."""
+"""The shared live view: one session for everyone, opened on demand, reopened when it ends, honest about its picture."""
 import json
 import time
 
@@ -54,7 +54,8 @@ def until(test, seconds=6.0):
 def test_one_session_for_everyone_that_opens_on_demand_and_closes_by_itself(make):
     frames, events = [], []
     camera = Camera(film(60))
-    eye = make(camera, on_frame=lambda f, meta: frames.append((f, meta)), on_event=lambda t, d: events.append(d["state"]))
+    eye = make(camera, on_frame=lambda f, meta: frames.append((f, meta)),
+               on_event=lambda t, d: events.append(d["state"]))
     time.sleep(0.1)
     assert camera.streams == [] and eye.status()["state"] == "off"
     with pytest.raises(NoPicture, match="off"):

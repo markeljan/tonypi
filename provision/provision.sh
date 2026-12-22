@@ -142,7 +142,7 @@ done
 
 # ---------------------------------------------------------------------------
 log "python env (agent, voice, vision, gemini>=3.2.0, mujoco>=4.0.1 + mink>=1.4.0)"
-as_user bash -c "cd '$REPO' && uv sync --extra agent --extra voice --extra vision --extra gemini --extra simulation --extra lab" || \
+as_user bash -c "cd '$REPO' && uv sync --extra agent --extra voice --extra vision --extra gemini --extra simulation --extra lab --extra home" || \
   log "  uv sync failed (fix and re-run)"
 # MuJoCo model for the simulator and the Motion Lab (pinned PAB47/TonyPi checkout; refuses to touch a modified one)
 as_user bash -c "cd '$REPO' && .venv/bin/tonypi-sim install" || log "  tonypi-sim install failed (network?); the lab needs it"
@@ -173,10 +173,14 @@ for u in tonypi-brain@.service tonypi-switch@.service; do
   [[ -f /etc/systemd/system/$u ]] && { systemctl stop "${u%@.service}@*" 2>/dev/null; rm -f "/etc/systemd/system/$u"; }
 done
 systemctl daemon-reload
-ln -sf "$REPO/.venv/bin/tonypi-chat" /usr/local/bin/tonypi-chat
+for b in tonypi-chat tonypi-home; do
+  ln -sf "$REPO/.venv/bin/$b" "/usr/local/bin/$b"
+done
 # USB mic gain to max (default ~82%): the robot's mic is weak at a distance
 amixer -c 0 -q cset name='Mic Capture Volume' 496 && alsactl store || log "  could not set mic gain"
-for u in tonypi-tonyd.service tonypi-mcp.service tonypi-bootcheck.service tonypi-lab.service; do
+log "homebridge (the desk camera and the home's devices)"
+"$REPO/provision/homebridge.sh" || log "  Homebridge is not set up (network?); re-run: sudo $REPO/provision/homebridge.sh"
+for u in tonypi-tonyd.service tonypi-mcp.service tonypi-bootcheck.service tonypi-lab.service tonypi-home.service; do
   [[ -f /etc/systemd/system/$u ]] && systemctl enable --now "$u" || true
 done
 # local models (owner, 2026-12-09): off by default, so llama-server (~3 GB) runs only when they are allowed

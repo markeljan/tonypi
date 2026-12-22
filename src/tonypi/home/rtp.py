@@ -148,7 +148,7 @@ class Reorder:
 
 
 class H264Assembler:
-    """RTP payloads (RFC 6184: single NAL, STAP-A, FU-A) to whole pictures, with the parameter sets on every keyframe."""
+    """RTP payloads (RFC 6184: single NAL, STAP-A, FU-A) to whole pictures, each keyframe with the parameter sets."""
 
     def __init__(self) -> None:
         self.nals: list[bytes] = []
@@ -290,7 +290,7 @@ class Lane:
 
 
 class MediaReceiver:
-    """The picture and sound of one stream, and the thread that reads them. on_audio gets (arrival time, codec, frame)."""
+    """The picture and sound of one stream, and the thread that reads them. on_audio: (arrival time, codec, frame)."""
 
     def __init__(self, address: str, on_video: Callable[[AccessUnit], None],
                  on_audio: Callable[[float, str, bytes], None]) -> None:

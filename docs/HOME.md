@@ -1,0 +1,111 @@
+# Home: Tony sees himself from the desk and uses the devices of the house
+
+Homebridge runs on the Pi and knows the home's devices, the Blink camera on the desk among them. `tonypi-home`
+(`src/tonypi/home/`, `tonypi-home.service`) opens that camera while Tony moves or somebody looks, shares the picture
+with every other process, scores each move from outside, and gives the agent tools to find, set up, read and switch
+devices. It only watches: nothing here can move Tony, and its picture is seconds old, so it never belongs in a control
+loop.
+
+```
+Blink camera -> Blink's cloud -> Homebridge (Blink plugin) -> tonypi-home -> Eye("desk")       live picture, shared memory
+                                                                         -> eval.desk         every finished move, scored
+lights, plugs, sensors ... <--> Homebridge (their plugins) <-----------> -> home.changed      every change of a device
+                                                                         -> see_myself, home_* the agent's tools
+```
+
+## Setting it up
+
+1. On the Pi: `sudo /home/pi/tonypi/provision/homebridge.sh` (part of `provision.sh`; safe to repeat). It installs
+   Homebridge from its own Debian repository, makes an account for Tony, and installs the Blink plugin.
+2. The owner signs in to Blink, once: `ssh -t pi@tonypi.local tonypi-home blink`. It asks for the email, the password
+   and the code that Blink sends, lets the owner pick the camera that looks at Tony, and tries it. Nobody else types
+   these, and no agent ever asks for them.
+3. Optional: `ssh -t pi@tonypi.local tonypi-home page` gives the owner a login for Homebridge's page,
+   http://tonypi.local:8581, where the home can also be added to Apple's Home app.
+
+The camera should be one on USB power (Blink Mini), stand still, and show the whole of Tony with some floor around him.
+For sound, Audio Streaming must be on in the Blink app (the camera's settings, Privacy).
+
+## What Blink allows
+
+- There is no local stream: everything goes through Blink's cloud and arrives about 3 to 6 s late.
+- A live view ends after 5 minutes ([Blink](https://support.blinkforhome.com/en_US/extended-live-view)); it is opened
+  again by itself, with a gap of about 10 s.
+- One viewer at a time. While the owner watches in the Blink app, Tony may get no picture, and the other way round.
+- On batteries live view is precious: Blink's "two years" include 98 minutes of it in all
+  ([product page](https://manuals.plus/asin/B086DL32R3)). The daily limit is therefore 10 minutes for a camera on
+  batteries and 120 for one on USB power (`daily_minutes`).
+- [Blink's terms](https://blinkforhome.com/terms-of-service) forbid other programs, and accounts have been limited
+  for too much polling and too many sign-ins. So the camera opens only when needed, and nothing repeats a sign-in.
+- Some cameras get a relay that only Blink's app can play
+  ([blinkpy #1375](https://github.com/fronzbot/blinkpy/issues/1375)). Then the plugin sends its last still picture as if
+  it were live; `tonypi-home` notices, says so, and does not pass it on.
+
+## Looking
+
+| From | How |
+|---|---|
+| The agent | `see_myself()` now, `see_myself(seconds=8)` the last seconds as one sheet of pictures, `see_myself(job=12)` how that move looked |
+| Python, any process | `from tonypi.home import desk`: `with desk.watching("why"): ...`, `desk.get("picture").data`, `desk.verdict(job)` |
+| Python, every picture | `Eye("desk").latest(None)` (`tonypi.core.feed`); `frame.t` is when it was taken, with the delay taken off |
+| A browser, a dashboard | `http://127.0.0.1:8771/stream` (MJPEG), `/picture`, `/clip?last=8`, `/sheet?last=8`, `/sound?last=5` |
+| A terminal | `tonypi-home status`, `tonypi-home picture > now.jpg`, `tonypi-home check` |
+
+A look opens the camera (some seconds, at most half a minute) and it stays open for 30 s; `watching` keeps it open for
+the length of its block. While Tony moves it opens by itself (`auto_watch`). The last 4 minutes stay in memory, still
+encoded, so a move can be cut out afterwards, with sound.
+
+## Judging moves
+
+For every `moved` event while the camera is live, `tonypi-home` cuts the move out, puts 12 moments on one sheet, cropped
+to where he moves, and asks a vision model (`tonypi.mind.models`, job "judge") whether he did it. The result is
+published as `eval.desk` and kept with its sheet and MP4 in `~/.local/share/tonypi/home/moves` (the last 300):
+
+```json
+{"job": 12, "move": "wave", "visible": true, "did_it": "yes", "score": 88, "fell": false, "seen": "...", "fix": "...",
+ "lag": {"seconds": 3.45, "source": "measured"}, "sheet": "...jpg", "clip": "...mp4"}
+```
+
+The delay is not guessed: Tony knows when his body moved, so the shift that lines up the movement in the picture with
+that of the body is the delay (`sync.py`). Every move measures it again. Until it is measured nothing is judged, because
+the pictures might show another moment; `no_verdict` then says so. A verdict arrives about 7 s after the move.
+
+## Devices
+
+Tools: `home_devices`, `home_set`, `home_camera`, `home_scan`, `home_setup`. To add a device: `home_scan` (what is on the
+network), `home_setup("search", "philips hue")`, `install`, `settings`, `configure`, `restart`. Each new plugin runs in its
+own process, so one that crashes takes nothing else down. Every change of a device is published as `home.changed`
+`{device, kind, what, value, was}`.
+
+Limits that do not depend on a prompt:
+- Only plugins that Homebridge has verified are installed; others need the owner.
+- Passwords, account names and codes are refused: the owner types them in Homebridge's page.
+- Locks, doors, garage doors and alarms are refused until the owner lists them under `allow`.
+- Homebridge's plugins cannot open Tony's serial port, cameras, microphone or GPIO
+  (`provision/files/homebridge-tonypi.conf`).
+
+## Settings: `~/.config/tonypi/home.json` (chmod 600)
+
+`desk_camera` (its name), `daily_minutes`, `auto_watch` (true), `allow` (devices the agent may switch although they are
+guarded), and `homebridge` (Tony's login, written by the setup). Changes count at once.
+
+## When there is no picture
+
+`tonypi-home status` says why in `problem`. `tonypi-home log` shows the end of Homebridge's log, `journalctl -u tonypi-home`
+the sessions with their length, pictures and losses.
+
+| It says | Do |
+|---|---|
+| Homebridge has no camera yet | The Blink sign-in is missing or has run out: `tonypi-home blink` |
+| an old still picture instead of live video | The cloud gave no live view it can play: offline, battery empty, in use in the app, or the unsupported relay |
+| today's ... minutes are used up | It starts again tomorrow; `daily_minutes` changes it |
+| no sound arrived | Audio Streaming is off in the Blink app |
+
+## Checked so far
+
+With Homebridge 2.6 and a stand-in camera that is 3.2 s late and hangs up after 35 s (2026-12-22): first picture after
+7.5 s, 0 of 2,000 packets lost, reopened by itself with a gap of 11 s, a clip in 0.2 s, the delay measured as 3.45 s,
+device changes within 0.3 s. The real plugin loads and waits for the sign-in. Not checked yet: a real Blink camera.
+
+Tests: `uv run pytest -q tests/test_home_media.py tests/test_home_eye.py tests/test_home_service.py` (no network, no
+robot, no Homebridge).

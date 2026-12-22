@@ -30,18 +30,22 @@ BLINK_SETTINGS = {
     # ask Blink's servers less often than the plugin would: they limit accounts that poll a lot
     "blink-status-polling-seconds": 30, "camera-status-polling-seconds": 60, "camera-motion-polling-seconds": 30}
 NOTE = """
-Blink has no official interface for other programs. This uses an unofficial plugin that Homebridge has checked. Blink's
-terms do not allow such access, and it may limit or suspend an account that is used unusually much, so Tony looks at
-most {minutes:.0f} minutes a day. What you type goes only to Homebridge on this robot, which signs in to Blink with it.
+Before you sign in:
+- Blink has no official way in for other programs. This uses an unofficial plugin that Homebridge has checked. Blink's
+  terms do not allow it, and Blink may limit or suspend an account that is used unusually much. Tony therefore looks
+  at most {minutes:.0f} minutes a day.
+- What you type is kept in Homebridge's settings on this robot and is sent only to Blink.
+- The plugin turns off "save live views" in your Blink account, or every look of Tony's would become a saved clip.
 """
-SAYS = (("ok", r"Blink discovered: (.*)"), ("code", r"2FA verification required"),
-        ("wrong code", r"2FA (?:verification )?failed.*"), ("locked", r"Blink is limiting sign-ins.*"),
-        ("refused", r"sign-in failed with status (\d+)"), ("failed", r"Blink initialization failed.*"))
-MEANS = {"locked": "Blink limits sign-ins for this account now. Wait an hour, then run this again.",
-         "refused": "Blink refused the email or the password (or this network: it turns VPNs away).",
-         "wrong code": "Blink did not take the code. Run this again; it sends a new one.",
-         "failed": "the Blink plugin could not start; `tonypi-home log` says more.",
-         "silent": "the Blink plugin said nothing; `tonypi-home log` may say more."}
+SAYS = (  # what the plugin's log can say about a sign-in; what counts most first
+    ("ok", r"Blink discovered: (.*)"), ("locked", r"Blink is limiting sign-ins.*"),
+    ("code", r"2FA verification required"), ("wrong code", r"2FA (?:verification )?failed.*"),
+    ("refused", r"sign-in failed with status \d+"), ("failed", r"Blink initialization failed.*"))
+MEANS = {"locked": "Blink limits sign-ins to this account now. Wait an hour, then run this again.",
+         "refused": "Blink refused the email or the password (it also refuses networks behind a VPN).",
+         "wrong code": "Blink did not take the code.",
+         "failed": "the Blink plugin could not start; `tonypi-home log` says why.",
+         "silent": "the Blink plugin said nothing; `tonypi-home log` may say why."}
 
 
 # ---- setting up -----------------------------------------------------------------------------------------------------
@@ -62,6 +66,9 @@ def setup(url: str = "http://127.0.0.1:8581") -> None:
     hb = Homebridge.from_settings()
     if BLINK not in {p["name"] for p in hb.plugins() if p.get("installedVersion")}:
         print("installing the Blink plugin (about a minute)")
+        deadline = time.time() + 90  # a Homebridge that just started has not read its list of verified plugins yet
+        while not any(p["name"] == BLINK and p["verified"] for p in hb.search(BLINK)) and time.time() < deadline:
+            time.sleep(3)
         hb.install(BLINK)
     now = (hb.config(BLINK) or [{}])[0]
     missing = {k: v for k, v in BLINK_SETTINGS.items() if k not in now}
@@ -107,40 +114,45 @@ def blink() -> None:
         sys.exit("the owner runs this in a terminal: ssh -t pi@tonypi.local tonypi-home blink")
     from .service import PLUGGED_IN_MINUTES
 
-    hb, config = Homebridge.from_settings(), settings.load()
+    hb = Homebridge.from_settings()
     have = [c.name for c in hb.cameras() if c.maker == "Blink"]
-    if have and input(f"Blink is signed in already ({', '.join(have)}). Sign in again? [y/N] ").lower() != "y":
+    if have and input(f"Blink is signed in already ({', '.join(have)}). Sign in again? [y/N] ").strip().lower() != "y":
         return _choose(hb)
-    print(NOTE.format(minutes=config.get("daily_minutes") or PLUGGED_IN_MINUTES))
-    signed_in = False
+    print(NOTE.format(minutes=settings.load().get("daily_minutes") or PLUGGED_IN_MINUTES))
+    said, since = "", time.time()
     try:
         email = input("Blink email: ").strip()
         password = getpass.getpass("Blink password (stays hidden): ")
         hb.owner_settings(BLINK, {"username": email, "password": password, "pin": None})
         print("signing in, about half a minute ...")
         said, words = _restart(hb)
-        if said == "code":
-            code = input("Blink has sent you a code by text or email. Type it here: ").strip()
+        for ask in ("Blink has sent you a code. Type it here: ",
+                    "Blink did not take that code. If a newer one has arrived, type it here (or only Enter to stop): "):
+            if said not in ("code", "wrong code") or not (code := input(ask).strip()):
+                break
             hb.owner_settings(BLINK, {"pin": code})
             print("checking it ...")
             said, words = _restart(hb)
-        signed_in = said == "ok"
-        if not signed_in:
-            sys.exit(f"Not signed in: {MEANS.get(said, words)}")
-        print(f"Signed in. Blink has {words}.")
     except (KeyboardInterrupt, EOFError):
-        sys.exit("\nStopped; nothing was kept.")
-    finally:  # without the password the plugin stops trying: failed sign-ins in a row lock the account for an hour
-        hb.owner_settings(BLINK, {"pin": None, **({} if signed_in else {"password": None})})
-        if not signed_in:
+        said = "stopped"
+    finally:  # without the password the plugin stops trying; repeated failures would lock the account for an hour
+        hb.owner_settings(BLINK, {"pin": None, **({} if said == "ok" else {"username": None, "password": None})})
+        for copy in hb.call("GET", "/config-editor/backups"):  # Homebridge copies its settings before every change
+            if int(copy["id"]) >= since * 1000:
+                hb.call("DELETE", f"/config-editor/backups/{copy['id']}")
+        if said != "ok":
             hb.restart()
+    if said != "ok":
+        sys.exit(f"\nNot signed in: {MEANS.get(said, 'you stopped it.')} What you typed has been removed again.")
+    print(f"Signed in. Blink has {words}.")
     _choose(hb)
 
 
 def _restart(hb: Homebridge, wait_s: float = 120) -> tuple[str, str]:
     """Restart Homebridge and wait for what the plugin says about its sign-in."""
-    for line in hb.log(wait_s, restart=True):
-        for said, pattern in SAYS:
+    lines = list(hb.log(wait_s, restart=True, until="|".join(pattern for _, pattern in SAYS)))
+    for said, pattern in SAYS:
+        for line in lines:
             if m := re.search(pattern, line):
                 return said, m[m.lastindex or 0]
     return "silent", ""
@@ -148,7 +160,7 @@ def _restart(hb: Homebridge, wait_s: float = 120) -> tuple[str, str]:
 
 def _choose(hb: Homebridge) -> None:
     """Which camera looks at Tony, and does it work?"""
-    deadline = time.time() + 60
+    deadline = time.time() + 120
     while not (cameras := [c for c in hb.cameras() if c.maker == "Blink"]):
         if time.time() > deadline:
             sys.exit("Blink is signed in, but Homebridge shows no camera yet. Is one set up in the Blink app?")

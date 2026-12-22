@@ -4,7 +4,7 @@
 
     with desk.watching("practising wave"):       # opens the desk camera and waits for its live picture
         job = body.act("wave")
-        print(desk.verdict(job["job"]))          # {"did_it": "yes", "score": 85, "fell": False, "seen": ..., "fix": ...}
+        print(desk.verdict(job["job"]))          # {"did_it": "yes", "score": 85, "fell": False, "seen": ..., ...}
     Path("now.jpg").write_bytes(desk.get("picture").data)
 
 Reading pictures at full rate does not go through here: Eye("desk") in tonypi.core.feed has them in shared memory.

@@ -161,7 +161,7 @@ def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
     asked = []
     home.scorer.ask = lambda prompt, sheet: asked.append((prompt, sheet)) or {
         "visible": True, "did_it": "yes", "score": 90, "fell": False, "seen": "he waves", "fix": ""}
-    move = {"job": 7, "move": "wave", "count": 2, "result": "done", "max_tilt_deg": 4.0, "yaw_deg": -1.0}
+    move = {"job": 7, "move": "wave", "count": 2, "result": "done", "max_tilt_deg": 4.0, "turn_deg": -1.0, "recoveries": 0}
     assert not home.scorer.add({**move, "t_start": 1.0, "t_end": 2.0})  # nobody watches
     with desk.watching("a test"):
         began = home.desk.session.offset
