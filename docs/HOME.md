@@ -16,7 +16,8 @@ lights, plugs, sensors ... <--> Homebridge (their plugins) <-----------> -> home
 ## Setting it up
 
 1. On the Pi: `sudo /home/pi/tonypi/provision/homebridge.sh` (part of `provision.sh`; safe to repeat). It installs
-   Homebridge from its own Debian repository, makes an account for Tony, and installs the Blink plugin.
+   Homebridge from its own Debian repository, makes an account for Tony, installs the Blink plugin and starts
+   `tonypi-home`. The service runs from the checkout whose script was run last, so a branch can be tried in its own.
 2. The owner signs in to Blink, once: `ssh -t pi@tonypi.local tonypi-home blink`. It asks for the email, the password
    and the code that Blink sends, lets the owner pick the camera that looks at Tony, and tries it. Nobody else types
    these, and no agent ever asks for them.
