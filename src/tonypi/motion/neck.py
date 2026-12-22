@@ -1,0 +1,466 @@
+"""Careful head movement: small steps, each one checked with the camera.
+
+The head hangs on two PWM servos that report nothing back, and the pan servo can run to its end stop and stay there,
+above all after a lot of travel in one direction (owner, 2026-12-22; one servo died that way on 2026-12-09). So:
+
+- a look is a series of steps of a few degrees, one axis at a time;
+- after every step the camera says how far the head really turned, from how the background moved in the picture
+  (`turned`), and the estimate of where the head points follows that measurement, not the command;
+- a step that goes nowhere is tried once more; a step that goes the wrong way or much too far is a runaway: the last
+  good position is commanded once and that axis is locked until the owner clears it (`neck.json` survives a restart);
+- the head may travel only so far one way before it has to rest, and it does not stay turned far to one side.
+
+    neck = Neck(send, eye, pan=False)        # pan=False: the pan servo is out of order and never gets a pulse
+    look = neck.aim(pan_deg, tilt_deg)       # blocks; look.ok, look.why, look.turn_body_deg
+    neck.state()                             # commanded and seen angles, moving, stuck
+
+`where` finds the head again without any memory of commands: it compares the picture with a reference picture taken
+while the head was straight. `from_hand` does it with Tony's own hand as the landmark.
+
+Angles are degrees as in tonyd: pan + = left, tilt + = up. This module sends nothing itself: tonyd hands it `send`
+and `eye`, so its stop latch and its head lock stay in charge.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+
+CHANNEL = {"tilt": 1, "pan": 2}  # PWM outputs of the controller board
+CENTRE_US = {"tilt": 1500, "pan": 1466}
+US_PER_DEG = 2000 / 180
+STEP_DEG, STEP_MS, SETTLE_S = 4.0, 220, 0.18
+RANGE = {"pan": (-35.0, 35.0), "tilt": (-40.0, 25.0)}  # beyond this the body turns, not the head
+PICTURE_S = 0.4  # wait this long for a fresh picture
+BODY_MOVED_DEG = 3.0  # the body turned more than this during a step: the step says nothing about the servo
+ONE_WAY_DEG, REST_S = 20.0, 1.5  # travel one way before a rest
+FAR_DEG, FAR_HOLD_S = 18.0, 8.0  # don't stay turned further than this for longer than this
+BLIND_STEPS = 2  # steps in a row the camera may fail to confirm
+MIN_POINTS = 12
+CALIBRATION = Path(__file__).resolve().parents[3] / "data" / "camera_calibration.npz"
+
+
+# ---- what the camera says -------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Lens:
+    matrix: np.ndarray
+    distortion: np.ndarray
+
+    @classmethod
+    def load(cls, path: Path = CALIBRATION) -> Lens:
+        with np.load(path) as f:
+            return cls(f["mtx_array"], f["dist_array"])
+
+    def rays(self, points: np.ndarray) -> np.ndarray:
+        """Pixels [n, 2] -> unit directions in the camera frame (x right, y down, z forward)."""
+        import cv2
+
+        flat = cv2.undistortPoints(np.asarray(points, np.float64).reshape(-1, 1, 2), self.matrix, self.distortion)
+        rays = np.c_[flat.reshape(-1, 2), np.ones(len(flat))]
+        return rays / np.linalg.norm(rays, axis=1, keepdims=True)
+
+
+def axes(pan: float, tilt: float) -> np.ndarray:
+    """Camera axes (columns: right, down, forward) in the body frame (x forward, y left, z up)."""
+    p, t = math.radians(pan), math.radians(tilt)
+    forward = (math.cos(t) * math.cos(p), math.cos(t) * math.sin(p), math.sin(t))
+    right = (math.sin(p), -math.cos(p), 0.0)
+    return np.c_[right, np.cross(forward, right), forward]
+
+
+def pan_tilt(camera: np.ndarray) -> tuple[float, float]:
+    x, y, z = camera[:, 2]
+    return math.degrees(math.atan2(y, x)), math.degrees(math.asin(max(-1.0, min(1.0, z))))
+
+
+def attitude(up, heading_deg: float = 0.0) -> np.ndarray:
+    """The torso's axes (columns forward, left, up) in a level world, from the IMU's up direction and the heading."""
+    z = np.array([-up[2], -up[1], -up[0]], float)  # IMU axes: x down, y right, z backward
+    z /= np.linalg.norm(z)
+    x = np.array([1.0, 0.0, 0.0]) - z[0] * z
+    x = x / np.linalg.norm(x) if np.linalg.norm(x) > 1e-3 else np.array([0.0, 0.0, 1.0])
+    level = np.stack([x, np.cross(z, x), z])
+    c, s = math.cos(math.radians(heading_deg)), math.sin(math.radians(heading_deg))
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ level
+
+
+@dataclass(frozen=True)
+class Turn:
+    """How the camera turned between two pictures, in its own frame at the first one."""
+
+    rotation: np.ndarray
+    points: int  # background points that agree
+    spread_deg: float  # how well they agree
+
+    def applied(self, pan: float, tilt: float, body: np.ndarray | None = None) -> tuple[float, float]:
+        """Where the head points now if it pointed at (pan, tilt) in the first picture. `body`: how the torso turned
+        in between, as its first axes seen from its second."""
+        now = axes(pan, tilt) @ self.rotation
+        return pan_tilt(now if body is None else body @ now)
+
+
+def _fit(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """The rotation R with b = R a in the least-squares sense."""
+    u, _, vt = np.linalg.svd(b.T @ a)
+    return u @ np.diag([1, 1, np.linalg.det(u @ vt)]) @ vt
+
+
+def _agree(a: np.ndarray, b: np.ndarray, tolerance_deg: float = 0.5, rounds: int = 200) -> Turn | None:
+    """RANSAC: the turn most points agree on, so people and hands moving in the picture don't count."""
+    if len(a) < MIN_POINTS:
+        return None
+    rng, best, limit = np.random.default_rng(0), None, 2 * math.sin(math.radians(tolerance_deg) / 2)
+    for _ in range(rounds):
+        i, j = rng.choice(len(a), 2, replace=False)
+        if a[i] @ a[j] > 0.9995:  # nearly the same direction says nothing about roll
+            continue
+        ok = np.linalg.norm(b - a @ _fit(a[[i, j]], b[[i, j]]).T, axis=1) < limit
+        if best is None or ok.sum() > best.sum():
+            best = ok
+    if best is None or best.sum() < max(MIN_POINTS, 0.3 * len(a)):
+        return None
+    r = _fit(a[best], b[best])
+    error = np.linalg.norm(b[best] - a[best] @ r.T, axis=1)
+    return Turn(r.T, int(best.sum()), float(np.degrees(np.sqrt((error**2).mean()))))
+
+
+def _gray(image: np.ndarray) -> np.ndarray:
+    import cv2
+
+    return image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+
+
+def turned(before: np.ndarray, after: np.ndarray, lens: Lens) -> Turn | None:
+    """How far the camera turned between two pictures taken a moment apart (tracks points, good to about 0.1 degree).
+    None: too dark, too plain, or too different to say."""
+    import cv2
+
+    a, b = _gray(before), _gray(after)
+    p = cv2.goodFeaturesToTrack(a, 400, 0.01, 8)
+    if p is None or len(p) < MIN_POINTS:
+        return None
+    options = {"winSize": (25, 25), "maxLevel": 4}
+    q, there, _ = cv2.calcOpticalFlowPyrLK(a, b, p, None, **options)
+    back, here, _ = cv2.calcOpticalFlowPyrLK(b, a, q, None, **options)
+    ok = (there.ravel() == 1) & (here.ravel() == 1) & (np.linalg.norm((p - back).reshape(-1, 2), axis=1) < 1.0)
+    return _agree(lens.rays(p[ok]), lens.rays(q[ok])) if ok.sum() >= MIN_POINTS else None
+
+
+def plain(image: np.ndarray) -> bool:
+    """Too few corners to judge a turn by: a dark room, a wall, a hand over the camera."""
+    import cv2
+
+    p = cv2.goodFeaturesToTrack(_gray(image), 400, 0.01, 8)
+    return p is None or len(p) < 3 * MIN_POINTS
+
+
+def matched(reference: np.ndarray, now: np.ndarray, lens: Lens) -> Turn | None:
+    """The same for pictures taken far apart in time or angle: matches landmarks by how they look."""
+    import cv2
+
+    orb = cv2.ORB_create(1500)
+    (pa, da), (pb, db) = (orb.detectAndCompute(_gray(i), None) for i in (reference, now))
+    if da is None or db is None or min(len(pa), len(pb)) < MIN_POINTS:
+        return None
+    pairs = [m[0] for m in cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(da, db, k=2)
+             if len(m) == 2 and m[0].distance < 0.8 * m[1].distance]
+    if len(pairs) < MIN_POINTS:
+        return None
+    a, b = (np.array([k[i].pt for i in ids]) for k, ids in
+            ((pa, [m.queryIdx for m in pairs]), (pb, [m.trainIdx for m in pairs])))
+    return _agree(lens.rays(a), lens.rays(b), tolerance_deg=1.0, rounds=500)
+
+
+def moving_spot(still: np.ndarray, moved: np.ndarray, lens: Lens) -> np.ndarray | None:
+    """Direction (camera frame) of the one thing that moved between two pictures from a still head: Tony's own hand
+    after a small wiggle. None when nothing, or half the picture, moved."""
+    import cv2
+
+    change = cv2.absdiff(cv2.GaussianBlur(_gray(still), (7, 7), 0), cv2.GaussianBlur(_gray(moved), (7, 7), 0))
+    _, mask = cv2.threshold(change, 18, 255, cv2.THRESH_BINARY)
+    mask = cv2.dilate(cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)), np.ones((15, 15), np.uint8))
+    n, _, stats, centres = cv2.connectedComponentsWithStats(mask)
+    if n < 2:
+        return None
+    k = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    share = stats[k, cv2.CC_STAT_AREA] / mask.size
+    return lens.rays(centres[k][None])[0] if 0.002 < share < 0.35 else None
+
+
+def from_hand(spot: np.ndarray, hand: np.ndarray, eye: Callable[[float, float], np.ndarray]) -> tuple[float, float]:
+    """Pan and tilt that put `hand` (body frame, metres, from the joint angles) in the direction `spot` of the camera.
+    `eye(pan, tilt)` is where the camera sits, because it moves with the head."""
+    pan = tilt = 0.0
+    for _ in range(12):
+        ray = np.asarray(hand, float) - eye(pan, tilt)
+        ray /= np.linalg.norm(ray)
+        seen = axes(pan, tilt) @ spot
+        pan += math.degrees(math.atan2(ray[1], ray[0]) - math.atan2(seen[1], seen[0]))
+        tilt += math.degrees(math.asin(ray[2]) - math.asin(max(-1.0, min(1.0, seen[2]))))
+    return pan, tilt
+
+
+# ---- moving ---------------------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Look:
+    """How a look went. `ok` means the head arrived; `seen` that the camera confirmed it."""
+
+    ok: bool = False
+    pan: float = 0.0
+    tilt: float = 0.0
+    seen: bool = False
+    why: str = ""
+    turn_body_deg: float = 0.0  # what is left for the body to turn (+ = left)
+    steps: list[dict] = field(default_factory=list)
+
+    def public(self) -> dict:
+        return {k: round(v, 1) if isinstance(v, float) else v for k, v in asdict(self).items()}
+
+
+class Neck:
+    """`send(ms, {channel: pulse})` puts pulses on the wire. `eye()` returns the newest camera frame (`.bgr`, and
+    `.mono`, its time.monotonic() capture time) or None. `pan=False` keeps channel 2 silent for good.
+
+    Optional: `body(t)` returns the torso's `attitude` at monotonic time t, so that a push or a wave is not mistaken for
+    the head turning; `at` is where the servos were last told to go (the board can be asked); `state_file` keeps locks
+    across restarts. One thread moves the neck; `state()` may be read from any."""
+
+    def __init__(self, send: Callable[[int, dict[int, int]], None], eye: Callable[[], object | None],
+                 pan: bool = False, *, body: Callable[[float], np.ndarray | None] = lambda t: None,
+                 at: tuple[float, float] = (0.0, 0.0), state_file: Path | None = None, lens: Lens | None = None,
+                 clock=time.monotonic, sleep=time.sleep) -> None:
+        self._send, self._eye, self._body, self._clock, self._sleep = send, eye, body, clock, sleep
+        self.lens = lens or Lens.load()
+        self.state_file = state_file
+        self.command = {"pan": float(at[0]), "tilt": float(at[1])}  # what the servos were told
+        self.angle = dict(self.command)  # where the head points, as far as the camera could tell
+        self.seen = self.moving = False
+        self.one_way = {"pan": 0.0, "tilt": 0.0}  # signed travel since the last turn back or rest
+        self.last_move = self.far_since = None
+        self.reference: np.ndarray | None = None
+        self.off = {} if pan else {"pan": "switched off"}
+        self.locked: dict[str, str] = {}
+        if state_file and state_file.exists():
+            self.locked = json.loads(state_file.read_text()).get("locked", {})
+
+    def state(self) -> dict:
+        angles = lambda d: {k: round(v, 1) for k, v in d.items()}  # noqa: E731
+        return {"head_deg": angles(self.command), "seen_deg": angles(self.angle) if self.seen else None,
+                "moving": self.moving, "stuck": next(iter(self.locked), None), "locked": self.off | self.locked}
+
+    # ---- locks ------------------------------------------------------------------------------------------------------
+
+    def lock(self, axis: str, why: str) -> None:
+        self.locked[axis] = why
+        self._save()
+
+    def clear(self, axis: str) -> None:
+        """Only the owner clears a lock, after looking at the servo."""
+        self.locked.pop(axis, None)
+        self.one_way[axis] = 0.0
+        self._save()
+
+    def _save(self) -> None:
+        if self.state_file:
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.state_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"locked": self.locked, "t": time.strftime("%Y-%m-%dT%H:%M:%S")}))
+            tmp.replace(self.state_file)
+
+    # ---- looking ----------------------------------------------------------------------------------------------------
+
+    def aim(self, pan: float, tilt: float, ms: int = 400, cancelled: Callable[[], bool] = lambda: False) -> Look:
+        """Turn the head towards (pan, tilt) in checked steps, taking at least `ms`. Returns early when `cancelled()`.
+        Never raises for a servo that misbehaves."""
+        out, asked = Look(), {"pan": float(pan), "tilt": float(tilt)}
+        want = {k: min(RANGE[k][1], max(RANGE[k][0], v)) for k, v in asked.items()}
+        far = max(abs(want[k] - self.angle[k]) for k in want)
+        step_ms = int(max(STEP_MS, ms * STEP_DEG / max(far, STEP_DEG)))
+        blocked = []
+        self.moving = True
+        try:
+            for axis in ("tilt", "pan"):
+                if why := self._blocked(axis):
+                    if abs(want[axis] - self.angle[axis]) > 2:
+                        blocked.append(why)
+                elif not self._travel(axis, want[axis], step_ms, cancelled, out):
+                    break
+        finally:
+            self.moving = False
+        out.pan, out.tilt, out.seen = self.angle["pan"], self.angle["tilt"], self.seen
+        out.why = out.why or "; ".join(blocked)
+        out.ok = not out.why
+        left = asked["pan"] - self.angle["pan"]
+        out.turn_body_deg = left if abs(left) > 5 else 0.0
+        self.far_since = None if abs(self.angle["pan"]) < FAR_DEG else (self.far_since or self._clock())
+        return out
+
+    def rest(self, cancelled: Callable[[], bool] = lambda: False) -> Look | None:
+        """Call this now and then: brings the head back when it has been turned far for too long."""
+        if self.far_since is not None and self._clock() - self.far_since > FAR_HOLD_S:
+            return self.aim(0.0, self.angle["tilt"], cancelled=cancelled)
+        return None
+
+    def swing(self, axis: str = "tilt", times: int = 2, deg: float = 7.0, ms: int = 260,
+              cancelled: Callable[[], bool] = lambda: False) -> Look:
+        """A nod (tilt) or a head shake (pan): small swings back and forth that end where they began, checked there."""
+        out = Look(pan=self.angle["pan"], tilt=self.angle["tilt"], why=self._blocked(axis) or "")
+        if out.why:
+            return out
+        start, before = self.command[axis], self._picture(self._clock() - 0.2)
+        size = min(abs(deg), 10.0)
+        self.moving = True
+        try:
+            for k in range(2 * max(1, min(4, times))):
+                if cancelled():
+                    out.why = "stopped"
+                    break
+                self._pulse(axis, start + (-size if k % 2 == 0 else size * 0.6), ms)
+                self._sleep(ms / 1000)
+            self._pulse(axis, start, ms)
+            self._sleep(ms / 1000 + SETTLE_S)
+        finally:
+            self.moving = False
+        self.last_move, self.one_way[axis] = self._clock(), 0.0
+        after = self._picture(self._clock())
+        turn = turned(before, after, self.lens) if before is not None and after is not None else None
+        if turn is not None:
+            pan, tilt = turn.applied(self.angle["pan"], self.angle["tilt"])
+            self.angle, self.seen = {"pan": pan, "tilt": tilt}, True
+        out.pan, out.tilt, out.seen, out.ok = self.angle["pan"], self.angle["tilt"], turn is not None, not out.why
+        return out
+
+    def _blocked(self, axis: str) -> str | None:
+        why = self.off.get(axis) or self.locked.get(axis)
+        return why and f"{axis} is locked: {why}"
+
+    def _pulse(self, axis: str, deg: float, ms: int) -> None:
+        self.command[axis] = min(RANGE[axis][1] + 5, max(RANGE[axis][0] - 5, deg))
+        self._send(int(ms), {CHANNEL[axis]: round(CENTRE_US[axis] + self.command[axis] * US_PER_DEG)})
+
+    def _picture(self, after: float) -> np.ndarray | None:
+        """The newest picture, waiting a moment if it was taken before `after`."""
+        end = self._clock() + PICTURE_S
+        while True:
+            frame = self._eye()
+            if frame is not None and frame.mono >= after:
+                self._seen_at = frame.mono
+                return frame.bgr
+            if self._clock() >= end:
+                return None
+            self._sleep(0.02)
+
+    def _travel(self, axis: str, target: float, ms: int, cancelled: Callable[[], bool], out: Look) -> bool:
+        blind = stuck = 0
+        for _ in range(60):
+            left = target - self.angle[axis]
+            if abs(left) < 1.0:
+                return True
+            if cancelled():
+                out.why = "stopped"
+                return False
+            step = math.copysign(min(abs(left), STEP_DEG), left)
+            self._breathe(axis, step)
+            got, note = self._step(axis, step, ms)
+            out.steps.append({"axis": axis, "asked": round(step, 1), "got": None if got is None else round(got, 1)})
+            if note == "runaway":
+                self.seen = got is not None
+                self.angle[axis] = self.angle[axis] + got if self.seen else self.command[axis]
+                self.lock(axis, f"ran away: asked for {step:+.0f} degrees, the camera saw "
+                                + ("another place" if got is None else f"{got:+.0f}"))
+                out.why = self._blocked(axis)
+                return False
+            if got is None:
+                blind += 1
+                self.seen = False
+                self.angle[axis] += step  # all we have is the command
+                if blind > BLIND_STEPS:
+                    out.why = "the camera can't confirm that the head moves"
+                    return False
+                continue
+            blind = 0
+            self.angle[axis] += got
+            self.seen = True
+            stuck = stuck + 1 if note == "stuck" else 0
+            if stuck > 1:
+                self.lock(axis, f"stuck: asked for {step:+.0f} degrees twice, the camera saw {got:+.1f}")
+                out.why = self._blocked(axis)
+                return False
+        out.why = "did not arrive"
+        return False
+
+    def _breathe(self, axis: str, step: float) -> None:
+        """Rest before the servo has gone too far one way without turning back."""
+        if step * self.one_way[axis] < 0:
+            self.one_way[axis] = 0.0
+        if abs(self.one_way[axis] + step) > ONE_WAY_DEG:
+            idle = self._clock() - self.last_move if self.last_move is not None else REST_S
+            self._sleep(max(0.0, REST_S - idle))
+            self.one_way[axis] = 0.0
+        self.one_way[axis] += step
+
+    def _step(self, axis: str, step: float, ms: int) -> tuple[float | None, str]:
+        """One small command and what the camera saw of it."""
+        before = self._picture(self._clock() - 0.2)
+        body = self._body(self._seen_at) if before is not None else None
+        good = self.command[axis]
+        self._pulse(axis, good + step, ms)
+        self._sleep(ms / 1000 + SETTLE_S)
+        after = self._picture(self._clock())
+        self.last_move = self._clock()
+        if before is None or after is None:
+            return None, "blind"
+        now = self._body(self._seen_at) if body is not None else None
+        swung = None if now is None else now.T @ body
+        if swung is not None and np.trace(swung) < 1 + 2 * math.cos(math.radians(BODY_MOVED_DEG)):
+            return None, "blind"  # he was pushed, or he is walking: no verdict on the servo
+        turn = turned(before, after, self.lens) or matched(before, after, self.lens)
+        if turn is None:
+            return (None, "blind") if plain(before) or plain(after) else self._lost(axis, before, good, ms)
+        pan, tilt = turn.applied(self.angle["pan"], self.angle["tilt"], swung)
+        got = {"pan": pan, "tilt": tilt}[axis] - self.angle[axis]
+        if (got * step < 0 and abs(got) > 1.5) or abs(got) > 2 * abs(step) + 2:
+            self._pulse(axis, good, ms)
+            return got, "runaway"
+        if abs(got) < 0.3 * abs(step) and abs(step) >= 1.5:
+            self.command[axis] = good  # ask for the same again, not for more: a servo that comes loose must not leap
+            return got, "stuck"
+        return got, ""
+
+    def _lost(self, axis: str, before: np.ndarray, good: float, ms: int) -> tuple[float | None, str]:
+        """The whole view changed after a small step: the head shot off, or somebody stepped in front of it. Go back,
+        and give a passer-by a moment; the old view returns only if the head did."""
+        self._pulse(axis, good, ms)
+        for _ in range(4):
+            self._sleep(ms / 1000 + SETTLE_S)
+            now = self._picture(self._clock())
+            turn = matched(before, now, self.lens) if now is not None else None
+            if turn:
+                pan, tilt = turn.applied(0.0, 0.0)
+                return (0.0, "stuck") if math.hypot(pan, tilt) < 2 else ({"pan": pan, "tilt": tilt}[axis], "runaway")
+        return None, "runaway"
+
+    # ---- where does the head point? ---------------------------------------------------------------------------------
+
+    def straight(self, image: np.ndarray) -> None:
+        """Remember this picture as "head straight". Valid until the body moves."""
+        self.reference = _gray(image).copy()
+
+    def where(self, image: np.ndarray) -> tuple[float, float] | None:
+        """Pan and tilt from the picture alone, against the reference; also corrects the running estimate."""
+        turn = matched(self.reference, image, self.lens) if self.reference is not None else None
+        if turn is None:
+            return None
+        pan, tilt = turn.applied(0.0, 0.0)
+        self.angle, self.seen = {"pan": pan, "tilt": tilt}, True
+        return pan, tilt
