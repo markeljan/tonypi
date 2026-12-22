@@ -155,7 +155,7 @@ class Tonyd:
         self.camera_slots = threading.BoundedSemaphore(2)  # no unbounded request/thread queue
         self.feed = BodyFeedWriter()
         self.running = True
-        body.notify = self.publish
+        body.notify, body.in_hands = self.publish, lambda: self.touch.held
         body.senses.on_sample.append(self._sample)
         if camera is not None:
             camera.on_change = self._camera_changed

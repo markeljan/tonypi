@@ -344,8 +344,7 @@ def test_user_skills_reach_the_servos_with_the_trim(tony):
     c.call("calibration", trim={"4": 10})
     assert c.run("tiny_walk_in_place", 3)["state"] == "done"
     assert [m[:2] for m in tony.moves()] == [(4, 610)] * 3
-    time.sleep(0.2)
-    assert abs(BodyFeed().latest().joints[3] - tony.puppet.pos[4] + 10) <= 1  # what is read is in motion space
+    until(lambda: abs(BodyFeed().latest().joints[3] - tony.puppet.pos[4] + 10) <= 1)  # what is read is in motion space
 
 
 # ---- the sense of balance -------------------------------------------------------------------------------------------

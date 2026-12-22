@@ -326,6 +326,10 @@ def test_propped_up_on_his_arm_he_gets_up_first(everyday):
         return True
 
     scripted(robot, calls, play)
+    robot.in_hands = lambda: True
+    with pytest.raises(ValueError, match="upright"):
+        robot.perform("wave", 1, quiet)
+    robot.in_hands = lambda: False
     assert robot.perform("wave", 1, quiet)
     assert [names for names, _ in calls] == [["get_up_front"], ["wave"]]
 

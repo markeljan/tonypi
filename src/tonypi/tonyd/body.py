@@ -41,7 +41,7 @@ SAG_COUNTS = 40  # a joint under power may be this far from its target (10 degre
 FALL_HOLD_S = 0.3  # the tilt guard trips after this long past its angle ...
 FALL_AHEAD_DEG = 6  # ... or at once (3 samples) when the lean is heading this far past it (senses.ahead)
 UPRIGHT_DEG, LYING_DEG = 20, 60
-PROPPED_S = 1.0  # leaning somewhere in between and this still, he is not falling and not in someone's hands: he lies
+PROPPED_S = 1.0  # leaning somewhere in between and this still, not in someone's hands: he lies, on his own arm perhaps
 IMU_SILENT_S = 0.3
 EEPROM_CHECK_S = 1800  # the servos' own settings are compared with the audited ones at start and this often
 
@@ -96,6 +96,7 @@ class Body:
         self.abort_reason: str | None = None  # which guard ended the last motion
         self.report = Report()
         self.notify: Callable[..., None] = lambda topic, **data: None  # tonyd puts these on the bus
+        self.in_hands: Callable[[], bool] = lambda: False  # tonyd knows from touch.py
         self.asleep = False
         self.job = 0  # the number tonyd gave to what he is doing
         self._guard: Guard | None = None
@@ -299,7 +300,7 @@ class Body:
         moves = self.book.resolve(action, count)
         to_floor = self.book.ends_lying(action)
         recovered = False
-        propped = UPRIGHT_DEG < (s.tilt or 0) and s.still_for() > PROPPED_S  # lying on his own arm, or on something
+        propped = UPRIGHT_DEG < (s.tilt or 0) and s.still_for() > PROPPED_S and not self.in_hands()
         if self.lying() or propped:
             if not self.recover(say):
                 return False
