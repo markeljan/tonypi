@@ -103,6 +103,16 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
             return await call(lab.save_move, b["move"], note=b.get("note", "dashboard"))
         return await call(lambda: {"moves": lab.library.list(), "poses": lab.library.poses()})
 
+    async def api_dreams(request):
+        """What he dreams. POST {about, seconds}: dream about this now. POST {show}: his dreams in the picture or not."""
+        if request.method == "POST":
+            b = await body(request)
+            if "show" in b:
+                lab.show_dreams = b["show"] is True
+                return ok({"show": lab.show_dreams})
+            return await call(lab.dream, b.get("about"), b.get("seconds", 60))
+        return await call(lambda: lab.dreams() | {"show": lab.show_dreams, "world": lab.belief.summary()})
+
     async def api_move(request):
         name = request.path_params["name"]
         if request.method == "DELETE":
@@ -393,6 +403,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
     routes = [
         Route("/", index), Route("/api/meshes", api_meshes), Route("/api/status", api_status),
         Route("/api/joints", api_joints), Route("/api/moves", api_moves, methods=["GET", "POST"]),
+        Route("/api/dreams", api_dreams, methods=["GET", "POST"]),
         Route("/api/moves/{name}", api_move, methods=["GET", "DELETE"]),
         Route("/api/moves/{name}/mirror", api_mirror, methods=["POST"]),
         Route("/api/simulate", api_simulate, methods=["POST"]), Route("/api/run", api_run, methods=["POST"]),

@@ -18,7 +18,7 @@ from . import gate
 from .calibration import LAB_DIR, Calibration
 from .joints import JOINTS, resolve, table
 from .library import Library
-from .moves import MoveError, compile_move, mirror_move, validate
+from .moves import MoveError, compile_move, mirror_move, standing, validate
 from .physics import LYING
 from .robot import NoRobot, RobotError
 from .sim import LiveSim, torso_up
@@ -27,6 +27,7 @@ from .worlds import Belief
 log = logging.getLogger(__name__)
 
 OTHER_WORLDS, HOLDS_UP = 12, 0.75  # a move has to pass in this share of a dozen likely worlds too
+TOLD = ("dreaming", "dreamed", "foreseen", "compared", "moving", "moved", "fell", "recovered", "stopped", "warn")
 
 
 class LabError(ValueError):
@@ -47,6 +48,8 @@ class Lab:
         self.fit_samples: list[dict] = []
         self.temp: dict[str, dict] = {}  # report id -> compiled (moves not saved)
         self._body_lock = threading.Lock()
+        self.show_dreams = True
+        self._ear = bus.subscribe("dream.scene", *TOLD, on_event=self._heard) if live else None
 
     # ---- events -----------------------------------------------------------------------------------------------------
 
@@ -57,6 +60,15 @@ class Lab:
                 fn(event)
             except Exception:
                 pass
+
+    def _heard(self, ev) -> None:
+        """What happens in the other processes, for the dashboard."""
+        if ev.topic != "dream.scene":
+            return self.emit(ev.topic, **{k: v for k, v in ev.data.items() if k != "frames"})
+        if self.show_dreams and self.live.free():
+            compiled = compile_move(ev.data["move"], self.cal, standing())
+            if not compiled["errors"]:
+                self.live.dream(self.world.evaluate(compiled)["trajectory"], ev.data["says"])
 
     # ---- reading ----------------------------------------------------------------------------------------------------
 
@@ -203,7 +215,8 @@ class Lab:
         return {"asked": True, "about": about, "seconds": seconds, "then": "new moves appear in the library"}
 
     def dreams(self) -> dict:
-        """What he does in his head, what came of it, and what he can be asked to dream about."""
+        """What he does in his head, what came of it, what he can be asked to dream about, and how well his
+        expectations of real moves have matched lately."""
         from .dream import EFFECTS
 
         last = bus.recent("dreaming", n=1)
@@ -211,7 +224,8 @@ class Lab:
         return {"now": last[0].data | {"age_s": round(last[0].age())} if last and last[0].age() < 30 else None,
                 "moves": [{"name": r["name"], "description": r["description"], "trials": r["trials"], "updated": r["updated"]}
                           for r in sorted(rows, key=lambda r: r["updated"], reverse=True)],
-                "about": {name: e.says.format("N") for name, e in EFFECTS.items()}}
+                "about": {name: e.says.format("N") for name, e in EFFECTS.items()},
+                "expected": [ev.data | {"age_s": round(ev.age())} for ev in bus.recent("compared", n=12)]}
 
     # ---- body -------------------------------------------------------------------------------------------------------
 

@@ -178,7 +178,7 @@ ln -sf "$REPO/.venv/bin/tonypi-chat" /usr/local/bin/tonypi-chat
 amixer -c 0 -q cset name='Mic Capture Volume' 496 && alsactl store || log "  could not set mic gain"
 log "homebridge and tonypi-home (the desk camera and the home's devices)"
 "$REPO/provision/homebridge.sh" || log "  not finished (network?); re-run: sudo $REPO/provision/homebridge.sh"
-for u in tonypi-tonyd.service tonypi-mcp.service tonypi-bootcheck.service tonypi-lab.service; do
+for u in tonypi-tonyd.service tonypi-mcp.service tonypi-bootcheck.service tonypi-lab.service tonypi-dream.service; do
   [[ -f /etc/systemd/system/$u ]] && systemctl enable --now "$u" || true
 done
 # local models (owner, 2026-12-09): off by default, so llama-server (~3 GB) runs only when they are allowed

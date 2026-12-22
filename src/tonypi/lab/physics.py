@@ -254,7 +254,7 @@ class Physics:
             self.place(d, q + np.radians(v.offsets), u, m)
             starts.append(self.state_of(d, m))
         end = np.array([max(1, round(seconds / self.dt))])
-        return self.run(np.array(starts), [Program(end, q[None]) for q in joints], worlds, models, settle_s=0).state[:, -1]
+        return self.run(np.array(starts), [Program(end, q[None]) for q in joints], worlds, models, settle_s=0).end
 
     def falls(self, joints_rad: np.ndarray, worlds: list[Variant], models: list, rng, seconds: float = 2.0) -> np.ndarray:
         """States after Tony, limp, was knocked over from this pose in a random direction: how he lies on the floor."""
@@ -265,7 +265,7 @@ class Physics:
         states[:, self.v0 + 4] += push * np.sin(a)
         end = np.array([1])
         rest = [Program(end, np.zeros((1, 16)))] * n
-        return self.run(states, rest, worlds, [self.limp(m) for m in models], settle_s=seconds).state[:, -1]
+        return self.run(states, rest, worlds, [self.limp(m) for m in models], settle_s=seconds).end
 
     # ---- running ----------------------------------------------------------------------------------------------------
 
@@ -284,7 +284,8 @@ class Physics:
         state = np.array(starts, dtype=float)
         qcol = self.q0 + self.qadr
         seg, seg_t0, begin = np.zeros(n, int), np.zeros(n, int), state[:, qcol].copy()
-        states, sensors, step = [], [], 0
+        states = np.empty((n, total, state.shape[1]), np.float32)  # enough to judge by; `state` goes on exactly
+        sensors, step = np.empty((n, total, self.model.nsensordata), np.float32), 0
         ctrl_size = self.model.nu
         while step < total:
             end = ends[rows, seg]
@@ -296,16 +297,13 @@ class Physics:
             ctrl[:, :, self.act] = begin[:, None] + (goal - begin)[:, None] * np.minimum(f, 1.0)[..., None]
             with self._turn:  # block by block, so a short question does not wait for a long one
                 s, z = self._pool.rollout(models, self._data, state, ctrl, nstep=block)
-            states.append(s)
-            sensors.append(z)
-            state = s[:, -1]
+            states[:, step:step + block], sensors[:, step:step + block], state = s, z, s[:, -1].copy()
             step += block
             nxt = (end <= step) & (seg < last)
             seg[nxt] += 1
             seg_t0[nxt] = step
             begin[nxt] = state[nxt][:, qcol]
-        return Trace(self, programs, worlds, np.array(starts, dtype=float), np.concatenate(states, 1),
-                     np.concatenate(sensors, 1), goals[rows, last])
+        return Trace(self, programs, worlds, np.array(starts, dtype=float), states, sensors, goals[rows, last], state)
 
     def steer(self, starts: np.ndarray, steps: list, worlds: list[Variant], models: list, frame_s: float = 0.05,
               most_s: float = 30.0, settle_s: float = 1.0) -> Trace:
@@ -321,11 +319,11 @@ class Physics:
                 if got is not None:
                     goals[i].append(got)
             blocks.append(self.run(state, [Program(end, g[-1][None]) for g in goals], worlds, models, settle_s=0))
-            state = blocks[-1].state[:, -1]
+            state = blocks[-1].end
         blocks.append(self.run(state, [Program(end, g[-1][None]) for g in goals], worlds, models, settle_s))
         programs = [Program(end[0] * np.arange(1, len(g) + 1), np.array(g)) for g in goals]
         return Trace(self, programs, worlds, np.array(starts, dtype=float), np.concatenate([b.state for b in blocks], 1),
-                     np.concatenate([b.sensors for b in blocks], 1), blocks[-1].final_goal)
+                     np.concatenate([b.sensors for b in blocks], 1), blocks[-1].final_goal, blocks[-1].end)
 
 
 def _senses(q: np.ndarray, v: np.ndarray) -> SimpleNamespace:
@@ -339,9 +337,9 @@ def _senses(q: np.ndarray, v: np.ndarray) -> SimpleNamespace:
 class Trace:
     """What happened in every world, step by step, and the numbers the gate judges (arrays over the N runs)."""
 
-    def __init__(self, physics: Physics, programs, worlds, starts, state, sensors, final_goal) -> None:
+    def __init__(self, physics: Physics, programs, worlds, starts, state, sensors, final_goal, end) -> None:
         self.p, self.programs, self.worlds, self.starts = physics, programs, worlds, starts
-        self.state, self.sensors, self.final_goal = state, sensors, final_goal
+        self.state, self.sensors, self.final_goal, self.end = state, sensors, final_goal, end
         self.finite = np.isfinite(state).all((1, 2))
         self.models: list = []  # sim.World fills these in: the model of each run, body parts that overlapped at the
         self.overlaps: list[dict[str, float]] = [{}] * len(programs)  # start, and which of them the move pressed
@@ -416,7 +414,7 @@ class Trace:
         in_a_row = count - np.maximum.accumulate(np.where(full, 0, count), 1)
         other = self["floor_any"][..., 0] - self["l_foot"][..., 0] - self["r_foot"][..., 0]
         moved = self["com"][:, -1, :2] - self["com"][:, 0, :2]
-        end = self.state[:, -1]
+        end = self.end
         return {
             "finite": self.finite, "max_tilt_deg": tilt.max(1), "end_tilt_deg": tilt[:, -1],
             "ground_contacts": (other > 0).any(1), "end_ground_contacts": other[:, -1] > 0,

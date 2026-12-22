@@ -149,7 +149,7 @@ def get_ups(world: World, paths: list[Path], cal: Calibration, n: int = WORLDS, 
         for name, ok in zip(names, stands):
             tried[name] += 1
             worked[name] += bool(ok)
-        states[todo] = trace.state[:, -1]
+        states[todo] = trace.end
         todo = todo[~stands]
         up_after[attempt] = n - len(todo)
         if not len(todo):

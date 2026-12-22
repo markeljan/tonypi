@@ -74,29 +74,32 @@ class Refiner:
                 m["keyframes"][i]["ms"] = int(np.clip(v, 150, 5000))
         return m
 
-    def _eval(self, m: dict) -> tuple[float, dict]:
-        compiled = compile_move(m, self.lab.cal, self.start)
-        if compiled["errors"]:
-            return -1e5, {"errors": compiled["errors"]}
-        physics = self.lab.world.evaluate(compiled, self.up)
-        v = verdict(checks(compiled, physics))
-        return score(self.objective, physics, v["passed"]), {"passed": v["passed"], "verdict": v["summary"],
-                                                             "max_tilt_deg": physics["max_tilt_deg"],
-                                                             "end_bodies_m": physics["end_bodies_m"],
-                                                             "yaw_deg": physics["yaw_deg"]}
+    def _judge(self, moves: list[dict]) -> list[tuple[float, dict]]:
+        """Score and reasons of each move. All of them are played at once."""
+        world, compiled = self.lab.world, [compile_move(m, self.lab.cal, self.start) for m in moves]
+        out = [(-1e5, {"errors": c["errors"]}) for c in compiled]
+        possible = [i for i, c in enumerate(compiled) if not c["errors"]]
+        if possible:
+            trace = world.run([compiled[i] for i in possible], ups=[self.up] * len(possible), settle_s=1.0)
+            for i, physics, bodies in zip(possible, world.judged(trace), world.bodies(trace)):
+                v, physics["end_bodies_m"] = verdict(checks(compiled[i], physics)), bodies
+                out[i] = (score(self.objective, physics, v["passed"]),
+                          {"passed": v["passed"], "verdict": v["summary"]}
+                          | {k: physics[k] for k in ("max_tilt_deg", "end_bodies_m", "yaw_deg")})
+        return out
 
     def run(self) -> dict:
         mean = np.array([self.move["keyframes"][i]["pose"][j] for i, j in self.slots]
                         + ([k["ms"] for k in self.move["keyframes"]] if self.tune_timing else []), dtype=float)
         sigma = np.array([self.sigma0] * len(self.slots) + [self.sigma0 * 15] * (len(mean) - len(self.slots)))
-        best_x, (best_s, best_info) = mean.copy(), self._eval(self._apply(mean))
+        best_x, (best_s, best_info) = mean.copy(), self._judge([self._apply(mean)])[0]
         first = best_s
         elites_n = max(2, self.population // 4)
         for it in range(self.iterations):
             if self.cancelled.is_set():
                 break
             xs = mean + sigma * self.rng.standard_normal((self.population, len(mean)))
-            results = [(self._eval(self._apply(x)), x) for x in xs]
+            results = list(zip(self._judge([self._apply(x) for x in xs]), xs))
             results.sort(key=lambda r: r[0][0], reverse=True)
             if results[0][0][0] > best_s:
                 (best_s, best_info), best_x = results[0][0], results[0][1].copy()
