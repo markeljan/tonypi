@@ -2,17 +2,17 @@
  "gait": "walk_backward",
  "description": "Walk backward, about 4 cm per count.",
  "verified": {
-  "digest": "ec62537a77a876ee1811",
+  "digest": "24473a08452d2ccb015e",
   "worlds": 64,
-  "passed": 61,
-  "tilt_deg": 14.6,
+  "passed": 63,
+  "tilt_deg": 15.3,
   "travel": {
    "steps": 3,
-   "forward_m": -0.015,
+   "forward_m": -0.02,
    "left_m": 0.001,
-   "turn_deg": 1.675
+   "turn_deg": 2.035
   },
-  "seconds": 3.2,
+  "seconds": 3.4,
   "t": "2026-12-22"
  }
 }

@@ -10,7 +10,7 @@ and at any speed, so the core can steer it as it goes:
     walk.steer(forward=0, side=20)        # new speeds at any time; heading=... for another direction
     walk.finish()                         # puts the feet together; then `walk.done` is True
 
-Every walk starts and ends in `stand()`.
+Every walk starts and ends in `stand()`. Before the first step he stands still for a moment and feels how he leans.
 
 `state` needs `up` (world up in IMU axes), `gyro` (degrees/s, IMU axes) and `heading` (degrees, + = left, any zero).
 Whatever is missing or None is simply not corrected.
@@ -117,6 +117,7 @@ STAND_ARMS = {"left_shoulder_pitch": 14.0, "right_shoulder_pitch": 14.0, "left_s
 HEADING_GAIN = 1.2  # degrees/s of turning per degree off course
 HEADING_OK = 7.0  # end a turn on the spot this close: the last step still turns him
 LEVEL_MAX = 7.0  # degrees
+STILL_DPS, STILL_S, SETTLE_S = 12.0, 0.15, 0.8  # he feels how he leans once he stood still this long; at most 0.8 s
 TURN_TRIES = 3  # steps again when he ends up further off than that (the body swings a few degrees within a step)
 
 
@@ -149,6 +150,7 @@ class Walk:
         self._tries, self._rest = TURN_TRIES, 0.0
         self.roll = self.pitch = self.droll = self.dpitch = 0.0
         self.off_level = 0.0  # degrees the ankles have to make up for
+        self._settling, self._still, self._lean = SETTLE_S, 0.0, 0.0
         self.turned: float | None = None  # degrees since the start
         self._last = None
 
@@ -182,13 +184,13 @@ class Walk:
     def start(self, state=None) -> dict[str, float]:
         self._begin()
         self._feel(state)
-        if self._felt:
-            self.off_level = _clip(self.gait.level_share * (self.pitch - self.gait.level), LEVEL_MAX)
         return self.pose()
 
     def step(self, state, dt: float) -> dict[str, float]:
         """The pose to be in `dt` seconds from now."""
         self._feel(state)
+        if self._felt and self._settling > 0 and not self._settled(dt):
+            return self.pose()
         self.time += dt
         if self._felt:
             more = self.gait.level_rate * dt * (self.pitch - self.gait.upright)
@@ -210,6 +212,17 @@ class Walk:
             self.ending = self.done = self._arrived = False  # stand still for a moment and turn the rest of the way
             self._tries, self._rest, self.phase = self._tries - 1, 0.4, 0.0
         return self.pose()
+
+    def _settled(self, dt: float) -> bool:
+        """He stands still, and the ankles know what they have to take off."""
+        self._settling -= dt
+        still = abs(self.dpitch) + abs(self.droll) < STILL_DPS
+        self._still, self._lean = (self._still + dt, self._lean + self.pitch * dt) if still else (0.0, 0.0)
+        if self._still < STILL_S - 1e-6 and self._settling > 0:
+            return False
+        lean = self._lean / self._still if self._still else self.pitch
+        self.off_level, self._settling = _clip(self.gait.level_share * (lean - self.gait.level), LEVEL_MAX), 0.0
+        return True
 
     def _off(self) -> float:
         """Degrees still to turn."""

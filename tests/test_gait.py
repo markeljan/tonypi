@@ -232,6 +232,12 @@ def test_every_walk_has_its_file():
     assert all(p.stem == m.get("gait", m.get("name")) and m["description"] for p, m in FILES.items())
 
 
+def moved(keyframe, move):
+    """The joints a keyframe sets."""
+    names = list(keyframe["pose"])
+    return names + [n.replace("left_", "right_") for n in names] if move.get("symmetric") else names
+
+
 @pytest.mark.parametrize("path", STANDING, ids=lambda p: p.stem)
 def test_shipped_moves_are_safe(path):
     from tonypi.lab import calibration, moves
@@ -240,6 +246,10 @@ def test_shipped_moves_are_safe(path):
     start = dict(zip(range(1, 17), (gait.stand()[n] for n in NAMES)))
     compiled = moves.compile_move(move, calibration.Calibration(), start)
     assert not compiled["errors"]
+    if path.stem != "rest":  # whatever follows starts straight: a lean must not grow from move to move
+        end = dict(zip(NAMES, (compiled["frames_deg"][-1]["pose"][s] for s in range(1, 17))))
+        assert end == pytest.approx(gait.stand(), abs=0.1)
+        assert {n for n in NAMES if "hip" in n or "knee" in n or "ankle" in n} <= set(moved(move["keyframes"][0], move))
     if PATH is None:
         return
     body = Body(gait.stand())
