@@ -114,6 +114,9 @@ lines, two runs for each, on a Mac; medians, and both runs for "Stop."). The sou
 | ElevenLabs realtime, mini | 0.66 | 0.87 | 0.73, 0.73 | answered without looking, 2 of 2 |
 | ElevenLabs realtime, max | 0.64 | 0.67, before the tool | 2.43, 2.01 | answered without looking, 1 of 2 |
 
+One more run of the ten lines with the finished agent: he speaks after 0.85 s, after 1.09 s at worst, and "Stop."
+reaches the body after 0.86 s.
+
 The realtime models hear and speak without a pause, but say what they cannot know, so they are out. In 24 written
 situations (a wave, a television, a peanut allergy, an unwise plan) DeepSeek did the right thing in 23. It did call a
 move "Done." or "There." that had only just begun, in half of 40 tries. Telling it so in the tool's answer changed
