@@ -70,7 +70,8 @@ were 160 from the factory files until 2026-10-29, which pulled the right arm out
 
 ## Motion library
 docs/MOVES.md has every move, how it was made and how sure we are of it. Everyday moves are the files in `data/moves/`
-(Motion Lab format, simulator degrees): `stand`, `rest`, the two get-ups, seven walks and turns, 34 gestures. tonyd plays
+(Motion Lab format, simulator degrees): `stand`, `rest`, `lie_down`, `lie_down_front`, the two get-ups, seven walks and
+turns, 44 gestures (wave, bow, squat, kicks, punches, a dance ...). tonyd plays
 one only while it carries `verified` for exactly its content, so after any change:
 `tonypi-lab check --write data/moves/<name>.json` (64 random worlds). Walks are steered from the IMU while they run
 (`motion/gait.py`). `data/original/` holds Hiwonder's 116 official moves (MIT, with their notice; results in
@@ -245,7 +246,7 @@ starts and doesn't retry: if the bridge was down then, `sudo systemctl restart t
   `chat_template_kwargs.enable_thinking=false` (LFM3 thinks by default: ~50 s). llama-server needs `--swa-full`
   (LFM3 sliding-window layers: else no prompt reuse, ~17 s/command) and `-ub 64 -cms 64` (checkpoint at len-ubatch).
 - `sleep` ("go to sleep", "power down"): lie down, check tilt >60°, unload all servos, RGB off; still listens.
-  "wake up" or any body move while lying → the agent's BodyLink runs `get_up` first. `/status` shows torque on N/16.
+  "wake up" or any body move while lying → tonyd gets him up first, as for every brain. `/status` shows torque on N/16.
 - `tonyd/body.py`: actions → motion sequences; servo temp checked before (≥81 °C skip) and during (≥83 °C stop + torque off)
   every motion; `relax()` (all torque off) at startup and whenever tonyd goes idle, and the 20 s idle watchdog re-unloads
   anything left on; optional per-job tilt stop (`guard_tilt_deg`); idle low-battery warning at 10.5 V.

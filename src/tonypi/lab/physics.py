@@ -415,6 +415,11 @@ class Trace:
                 out[i] = np.degrees(np.abs(q[i, p.ends[p.keys] - 1] - p.goals[p.keys])).max()
         return out
 
+    def drop(self, over_s: float = 0.02) -> np.ndarray:
+        """How fast his centre of mass came down at most (m/s) [run]. A fall from standing: about 1."""
+        z, k = self["com"][..., 2], max(1, round(over_s / self.p.dt))
+        return np.maximum((z[:, :-k] - z[:, k:]).max(1) / (k * self.p.dt), 0.0) if z.shape[1] > k else np.zeros(len(z))
+
     def measures(self) -> dict[str, np.ndarray]:
         """What the gate judges (gate.checks), for every run at once."""
         p, dt = self.p, self.p.dt
@@ -435,6 +440,7 @@ class Trace:
             "end_tracking_error_deg": np.degrees(np.abs(end[:, p.q0 + p.qadr] - self.final_goal)).max(1),
             "displacement_m": np.linalg.norm(moved, axis=1), "forward_m": -moved[:, 1], "left_m": moved[:, 0],
             "yaw_deg": self.yaw()[:, -1], "end_speed_m_s": np.linalg.norm(end[:, p.v0:p.v0 + 3], axis=1),
+            "drop_m_s": self.drop(),
             "peak_joint_speed_dps": np.degrees(np.abs(self.state[:, :, p.v0 + p.dadr])).max((1, 2)),
             "min_support_margin_mm": self.margin() * 1000, "keyframe_lag_deg": self.lag(),
         }

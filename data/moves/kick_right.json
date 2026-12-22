@@ -1,0 +1,179 @@
+{
+ "name": "kick_right",
+ "description": "stand on the left foot, swing the right one back and kick forward with it",
+ "keyframes": [
+  {
+   "ms": 700,
+   "pose": {
+    "right_hip_roll": 12.7,
+    "right_hip_pitch": -45.1,
+    "right_knee": 66.1,
+    "right_ankle_pitch": -31.7,
+    "right_ankle_roll": -12.7,
+    "left_hip_roll": 10.3,
+    "left_hip_pitch": -44.6,
+    "left_knee": 65.2,
+    "left_ankle_pitch": -31.3,
+    "left_ankle_roll": -16.4,
+    "right_shoulder_pitch": 14,
+    "left_shoulder_pitch": 14,
+    "right_shoulder_roll": -32,
+    "left_shoulder_roll": 32,
+    "right_elbow": 18,
+    "left_elbow": -18
+   },
+   "ease": "smooth",
+   "hold_ms": 150
+  },
+  {
+   "ms": 338,
+   "pose": {
+    "right_hip_roll": 13.8,
+    "right_hip_pitch": -56.8,
+    "right_knee": 89.3,
+    "right_ankle_pitch": -43.2,
+    "right_ankle_roll": -13.8,
+    "left_hip_roll": 7.2,
+    "left_hip_pitch": -44.6,
+    "left_knee": 65.2,
+    "left_ankle_pitch": -31.3,
+    "left_ankle_roll": -19.5,
+    "right_shoulder_pitch": 14,
+    "left_shoulder_pitch": 14,
+    "right_shoulder_roll": -32,
+    "left_shoulder_roll": 32,
+    "right_elbow": 18,
+    "left_elbow": -18
+   },
+   "ease": "smooth"
+  },
+  {
+   "ms": 660,
+   "pose": {
+    "right_hip_roll": 13.8,
+    "right_hip_pitch": -28,
+    "right_knee": 79.7,
+    "right_ankle_pitch": -62.5,
+    "right_ankle_roll": -13.8,
+    "left_hip_roll": 7.2,
+    "left_hip_pitch": -44.6,
+    "left_knee": 65.2,
+    "left_ankle_pitch": -31.3,
+    "left_ankle_roll": -19.5,
+    "right_shoulder_pitch": 14,
+    "left_shoulder_pitch": 14,
+    "right_shoulder_roll": -32,
+    "left_shoulder_roll": 32,
+    "right_elbow": 18,
+    "left_elbow": -18
+   },
+   "ease": "smooth"
+  },
+  {
+   "ms": 357,
+   "pose": {
+    "right_hip_roll": 15.5,
+    "right_hip_pitch": -86,
+    "right_knee": 55.2,
+    "right_ankle_pitch": 13.6,
+    "right_ankle_roll": -15.5,
+    "left_hip_roll": 7.2,
+    "left_hip_pitch": -41.2,
+    "left_knee": 65.2,
+    "left_ankle_pitch": -31.3,
+    "left_ankle_roll": -19.5,
+    "right_shoulder_pitch": 14,
+    "left_shoulder_pitch": 14,
+    "right_shoulder_roll": -32,
+    "left_shoulder_roll": 32,
+    "right_elbow": 18,
+    "left_elbow": -18
+   },
+   "ease": "linear",
+   "hold_ms": 120
+  },
+  {
+   "ms": 471,
+   "pose": {
+    "right_hip_roll": 13.8,
+    "right_hip_pitch": -56.8,
+    "right_knee": 89.3,
+    "right_ankle_pitch": -43.2,
+    "right_ankle_roll": -13.8,
+    "left_hip_roll": 7.2,
+    "left_hip_pitch": -44.6,
+    "left_knee": 65.2,
+    "left_ankle_pitch": -31.3,
+    "left_ankle_roll": -19.5,
+    "right_shoulder_pitch": 14,
+    "left_shoulder_pitch": 14,
+    "right_shoulder_roll": -32,
+    "left_shoulder_roll": 32,
+    "right_elbow": 18,
+    "left_elbow": -18
+   },
+   "ease": "smooth"
+  },
+  {
+   "ms": 156,
+   "pose": {
+    "right_hip_roll": 12.7,
+    "right_hip_pitch": -45.1,
+    "right_knee": 66.1,
+    "right_ankle_pitch": -31.7,
+    "right_ankle_roll": -12.7,
+    "left_hip_roll": 10.3,
+    "left_hip_pitch": -44.6,
+    "left_knee": 65.2,
+    "left_ankle_pitch": -31.3,
+    "left_ankle_roll": -16.4,
+    "right_shoulder_pitch": 14,
+    "left_shoulder_pitch": 14,
+    "right_shoulder_roll": -32,
+    "left_shoulder_roll": 32,
+    "right_elbow": 18,
+    "left_elbow": -18
+   },
+   "ease": "smooth",
+   "hold_ms": 100
+  },
+  {
+   "ms": 700,
+   "pose": {
+    "right_shoulder_pitch": 14,
+    "left_shoulder_pitch": 14,
+    "right_shoulder_roll": -17,
+    "left_shoulder_roll": 17,
+    "right_elbow": 18,
+    "left_elbow": -18,
+    "right_hip_roll": 0.3,
+    "right_hip_pitch": -29.8,
+    "right_knee": 63.7,
+    "right_ankle_pitch": -33.9,
+    "right_ankle_roll": -0.3,
+    "left_hip_roll": -0.3,
+    "left_hip_pitch": -29.8,
+    "left_knee": 63.7,
+    "left_ankle_pitch": -33.9,
+    "left_ankle_roll": 0.3
+   },
+   "ease": "smooth"
+  }
+ ],
+ "limits": {
+  "max_tilt_deg": 20.0,
+  "allow_ground_contact": false,
+  "locomotion": false
+ },
+ "tags": [
+  "legs",
+  "fun"
+ ],
+ "verified": {
+  "digest": "5cc421373e2e00eed804",
+  "worlds": 64,
+  "passed": 61,
+  "tilt_deg": 16.6,
+  "t": "2026-12-22"
+ }
+}

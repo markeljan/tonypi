@@ -9,6 +9,7 @@ from test_lab import needs_model
 from tonypi.lab.check import check, parts
 from tonypi.lab.moves import file_digest
 from tonypi.lab.worlds import FIELDS, Belief, sample
+from tonypi.motion.library import REPO_DATA_DIR
 
 
 @pytest.fixture(scope="module")
@@ -39,6 +40,16 @@ def test_a_good_move_is_marked_with_what_it_is_and_a_bad_one_is_not(world, tmp_p
     before = file_digest(twice)
     write(good, {"left_shoulder_pitch": -95})  # a sequence is what its parts are
     assert file_digest(twice) != before
+
+
+@needs_model
+def test_lying_down_is_not_falling_down(world, tmp_path):
+    floor = {"limits": {"objective": "lie_down", "allow_ground_contact": True}, "return_to_start": False}
+    drop = write(tmp_path / "drop.json", {"left_ankle_pitch": 25, "right_ankle_pitch": 25}, **floor)  # tips over, stiff
+    stay = write(tmp_path / "stay.json", {"left_shoulder_pitch": -60}, **floor)
+    got = check(world, [REPO_DATA_DIR / "moves" / "lie_down.json", drop, stay], n=8)
+    assert got["lie_down"]["passed"] == 8 and not got["drop"]["ok"] and not got["stay"]["ok"]
+    assert "goes down gently" in got["drop"]["why_not"] and "ends lying" in got["stay"]["why_not"]
 
 
 def test_belief_moves_towards_the_world_he_is_in(tmp_path):

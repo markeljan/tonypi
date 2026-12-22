@@ -12,7 +12,7 @@ import math
 import logging
 import os
 import socket
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import Field, StrictBool
 from contextlib import asynccontextmanager, contextmanager
@@ -117,11 +117,15 @@ def get_up(wait: StrictBool = True) -> dict:
     return _execute("get_up", 1, wait)
 
 
+Gesture = Literal["wave", "bow", "arms_up", "flap_wings", "kick_left", "kick_right", "punch_left", "punch_right", "dance",
+                  "twist", "kung_fu"]
+
+
 @_tool()
-def gesture(name: Literal["wave", "bow", "arms_up", "flap_wings", "kick_left", "kick_right"], wait: StrictBool = True) -> dict:
-    """Run a named library gesture. status lists available gestures and verification limitations."""
-    if name not in {"wave", "bow", "arms_up", "flap_wings", "kick_left", "kick_right"}:
-        raise ToolError("unknown gesture; use wave, bow, arms_up, flap_wings, kick_left, kick_right")
+def gesture(name: Gesture, wait: StrictBool = True) -> dict:
+    """Run a named library gesture. run_skill does every other move that status lists."""
+    if name not in get_args(Gesture):
+        raise ToolError("unknown gesture; use " + ", ".join(get_args(Gesture)))
     return _execute(name, 1, wait)
 
 

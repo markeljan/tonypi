@@ -10,7 +10,7 @@ import pytest
 from tonypi.motion import body_model, gait
 
 FILES = {p: json.loads(p.read_text()) for p in sorted((Path(__file__).parents[1] / "data" / "moves").glob("*.json"))}
-STANDING = [p for p, m in FILES.items() if "gait" not in m and m.get("limits", {}).get("objective") != "recover"]
+STANDING = [p for p, m in FILES.items() if "keyframes" in m and not m.get("limits", {}).get("objective")]
 NAMES = [f"{side}_{part}" for side in ("left", "right") for part in
          ("ankle_roll", "ankle_pitch", "knee", "hip_pitch", "hip_roll", "elbow", "shoulder_roll", "shoulder_pitch")]
 

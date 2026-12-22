@@ -17,6 +17,8 @@ MAX_SATURATION_S = 0.25
 MAX_END_TRACKING_DEG = 8.0
 END_TILT_DEG = 12.0
 STILL_M_S = 0.05
+LYING_DEG = (70, 110)
+DROP_M_S = 0.4  # lying down: faster than that he lets himself fall (Hiwonder's lie_down: 0.7)
 LOCOMOTION_M = 0.03
 LOCOMOTION_YAW_DEG = 8.0
 POSE_DRIFT_COUNTS = 25
@@ -41,6 +43,12 @@ def checks(compiled: dict, physics: dict) -> list[dict]:
         add("stands on both feet", physics["feet_on_ground_at_end"] == 2, physics["feet_on_ground_at_end"], 2)
         add("nothing else on the floor at the end", not physics["end_ground_contacts"], physics["end_ground_contacts"], False)
         add("stands still at the end", physics["end_speed_m_s"] <= STILL_M_S, physics["end_speed_m_s"], STILL_M_S)
+        return rows
+    if lim.get("objective") == "lie_down":  # from his feet to the floor
+        add("ends lying", LYING_DEG[0] <= tilt[1] <= LYING_DEG[1], tilt[1], LYING_DEG)
+        add("goes down gently", physics["drop_m_s"] <= DROP_M_S, physics["drop_m_s"], DROP_M_S,
+            why="he falls part of the way; get the hands or the seat to the floor first")
+        add("lies still at the end", physics["end_speed_m_s"] <= STILL_M_S, physics["end_speed_m_s"], STILL_M_S)
         return rows
     add("peak torso tilt", tilt[0] <= lim["max_tilt_deg"], tilt[0], lim["max_tilt_deg"],
         why="leaned further than the move allows (raise limits.max_tilt_deg only if intended)")
@@ -118,7 +126,8 @@ def run_on_body(robot, compiled: dict, report: dict, cal) -> dict:
     with robot_lock():
         before = preflight(robot, compiled)
         t0 = time.time()
-        job = robot.play(compiled["raw_frames"], hold_s=0.6, guard_tilt_deg=min(45.0, lim["max_tilt_deg"] + 10),
+        guard = None if lim.get("objective") else min(45.0, lim["max_tilt_deg"] + 10)  # to or from the floor he tilts
+        job = robot.play(compiled["raw_frames"], hold_s=0.6, guard_tilt_deg=guard,
                          label=f"lab:{compiled['move']['name']}", trace=True,
                          timeout=compiled["duration_ms"] / 1000 + 30)
         try:
@@ -132,7 +141,7 @@ def run_on_body(robot, compiled: dict, report: dict, cal) -> dict:
     real_tilt = job.get("max_tilt_deg")
     return {"job": {k: job.get(k) for k in ("id", "state", "seconds", "max_tilt_deg", "end_tilt_deg", "yaw_deg",
                                               "said", "lying_after", "error", "trace")},
-            "ok": job.get("state") == "done" and not job.get("lying_after"),
+            "ok": job.get("state") == "done" and bool(job.get("lying_after")) == (lim.get("objective") == "lie_down"),
             "t": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)),
             "battery_mv": before.get("battery_mv"),
             "sim_to_real": {"sim_max_tilt_deg": sim["max_tilt_deg"], "real_max_tilt_deg": real_tilt,

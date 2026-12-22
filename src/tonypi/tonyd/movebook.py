@@ -238,7 +238,9 @@ class MoveBook:
         return out
 
     def ends_lying(self, name: str) -> bool:
-        return name == "lie_down" or self._row(name).get("ends") == "lying"
+        from tonypi.lab.moves import lies_down
+
+        return name == "lie_down" or lies_down(self._row(name).get("move") or {})
 
     def recovery(self, state) -> list[str] | None:
         """The get-up for how he lies (motion/recovery.py), or None when none fits."""
@@ -254,7 +256,7 @@ class MoveBook:
             row, path = self._row(name), self._own(name)
             if path and (name not in rows or self._checked(path)) and not self._promoted(name):
                 rows[name] = {"description": row.get("description") or row.get("move", {}).get("description", ""),
-                              "source": "basic moves"}
+                              "source": "basic moves", "digest": (row.get("verified") or {}).get("digest")}
         out = []
         for name, row in sorted(rows.items()):
             entry = {"name": name, **row}

@@ -78,7 +78,9 @@ while hip_pitch + knee + ankle_pitch = 0; ankle_roll = −hip_roll keeps the sol
 knees keep the angle, roll joints and elbows negate it (`symmetric: true`, `mirror_move`).
 
 Options: `relative` (angles add to the start pose), `ease` linear|smooth (cosine, 60 ms steps), `hold_ms`,
-`return_to_start` + `return_ms`, `limits.max_tilt_deg` (5–45), `limits.allow_ground_contact`, `limits.locomotion`.
+`return_to_start` + `return_ms`, `limits.max_tilt_deg` (5–45), `limits.allow_ground_contact`, `limits.locomotion`,
+`limits.objective`: "recover" for a get-up (starts on the floor, has to end standing), "lie_down" for the way down (has to
+end lying, 70–110°, and may not drop faster than 0.4 m/s).
 
 ## Calibration (`calibration.py`, dashboard Calibrate tab)
 

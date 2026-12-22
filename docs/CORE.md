@@ -64,7 +64,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | Topic | From | Data |
 |---|---|---|
 | `felt.lifted`, `felt.tilted`, `felt.turned`, `felt.limb_moved`, `felt.set_down` | tonyd | `text` (a sentence), `deg`, `parts` |
-| `moving` | tonyd | A part of a move begins: `job`, `move`, and its `frames` ([ms, servo positions]) or `gait` and `count` |
+| `moving` | tonyd | A part of a move begins: `job`, `move`, its `frames` ([ms, servo positions]) or `gait` and `count`, `to_floor` (he is going to lie down, that is no fall) |
 | `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `lying`, `recoveries`, `label` |
 | `falling` | tonyd | He gave a move up because he falls: `tilt`, `ahead` (where the tilt is heading), `move` |
 | `fell`, `recovered` | tonyd | `tilt`, `up`; `tries`, `moves` |

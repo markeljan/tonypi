@@ -1,0 +1,136 @@
+{
+ "name": "lie_down",
+ "description": "sit back on both hands and lie down gently on the back",
+ "symmetric": true,
+ "keyframes": [
+  {
+   "ms": 700,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": -23.4,
+    "left_knee": 59.8,
+    "left_hip_pitch": -38.5,
+    "left_elbow": -20.4,
+    "left_shoulder_roll": 17,
+    "left_shoulder_pitch": 17.5
+   }
+  },
+  {
+   "ms": 1085,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": -69.1,
+    "left_knee": 59.7,
+    "left_hip_pitch": 67.5,
+    "left_elbow": 1.8,
+    "left_shoulder_roll": 17.2,
+    "left_shoulder_pitch": -38.9
+   }
+  },
+  {
+   "ms": 758,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": -69.8,
+    "left_knee": 84,
+    "left_hip_pitch": 55.1,
+    "left_elbow": 6.6,
+    "left_shoulder_roll": 172.1,
+    "left_shoulder_pitch": -73.1
+   }
+  },
+  {
+   "ms": 598,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": -14,
+    "left_knee": 45.9,
+    "left_hip_pitch": 68.1,
+    "left_elbow": 46.1,
+    "left_shoulder_roll": 139.3,
+    "left_shoulder_pitch": -66.4
+   }
+  },
+  {
+   "ms": 617,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": -7.5,
+    "left_knee": 52.9,
+    "left_hip_pitch": 51.4,
+    "left_elbow": 84.8,
+    "left_shoulder_roll": 55.4,
+    "left_shoulder_pitch": -21
+   }
+  },
+  {
+   "ms": 942,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": 5.8,
+    "left_knee": 153.1,
+    "left_hip_pitch": -64.5,
+    "left_elbow": -9.9,
+    "left_shoulder_roll": 81,
+    "left_shoulder_pitch": 35.4
+   }
+  },
+  {
+   "ms": 845,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": 1.3,
+    "left_knee": 110.1,
+    "left_hip_pitch": -104.5,
+    "left_elbow": -10.2,
+    "left_shoulder_roll": 21.1,
+    "left_shoulder_pitch": 37.8
+   }
+  },
+  {
+   "ms": 704,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": 7.5,
+    "left_knee": 13,
+    "left_hip_pitch": -19,
+    "left_elbow": -11.3,
+    "left_shoulder_roll": 16.2,
+    "left_shoulder_pitch": 14.1
+   }
+  }
+ ],
+ "limits": {
+  "objective": "lie_down",
+  "allow_ground_contact": true,
+  "max_tilt_deg": 45
+ },
+ "tags": [
+  "legs",
+  "rest"
+ ],
+ "author": "movement thread, get_up_back backwards, from Hiwonder's MIT licensed TonyPi action groups",
+ "verified": {
+  "digest": "fb42539202cef2471f24",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 130.6,
+  "t": "2026-12-22"
+ }
+}
