@@ -1,4 +1,18 @@
 {
  "gait": "step_in_place",
- "description": "March in place, two steps per count."
+ "description": "March in place, two steps per count.",
+ "verified": {
+  "digest": "2dc1d52659bf1fe82806",
+  "worlds": 64,
+  "passed": 63,
+  "tilt_deg": 12.3,
+  "travel": {
+   "steps": 3,
+   "forward_m": 0.034,
+   "left_m": -0.001,
+   "turn_deg": 0.57
+  },
+  "seconds": 3.2,
+  "t": "2026-12-22"
+ }
 }

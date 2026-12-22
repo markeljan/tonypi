@@ -67,12 +67,16 @@ class Gait:
     ankle_out: float = 0.0  # the same at the ankle
     arms: float = 8.0  # arm swing
     turn_wide: float = 0.0  # feet this much further apart at full turning speed
+    side_wide: float = 0.0  # ... and at full side speed
     roll_p: float = 0.0  # body shift (mm) per degree of roll away from upright
     roll_d: float = 0.0  # ... per degree/s
     pitch_p: float = 0.0  # hip (degrees) per degree of pitch
     pitch_d: float = 0.0
     ankle_share: float = 0.5  # the ankle takes this share of the pitch correction
     upright: float = 0.0  # pitch the correction aims for, + = forward
+    level: float = 0.0  # pitch he should stand at before the first step; the ankles take off what he is away from it
+    level_share: float = 0.0  # ... this share of it (a sloping floor, joint zeros that are off, soft servos)
+    level_rate: float = 0.0  # and this share per second of what is left while he walks
     max_forward: float = 90.0  # mm/s
     max_side: float = 40.0
     max_turn: float = 18.0  # degrees/s
@@ -95,15 +99,16 @@ class Gait:
 
 
 # Tuned on the corrected body in random worlds with pushes (docs/MOVES.md): forward, back, sideways and curves ...
-WALK = Gait(period=0.9, height=197.0, out=48.0, ahead=6.0, lean=5.9, lean_speed=-2.5, sway=20.0, sway_lead=-0.05,
+WALK = Gait(period=0.9, height=197.0, out=48.0, ahead=3.0, lean=5.9, lean_speed=-2.5, sway=20.0, sway_lead=-0.05,
             dwell=1.49, lift=12.0, swing=0.37, hip_out=2.6, ankle_out=-1.5, arms=12.0, turn_wide=3.0, roll_p=0.2,
             roll_d=0.03, pitch_p=0.16, pitch_d=0.02, ankle_share=0.82, upright=0.5, max_turn=8.0, slip=0.81,
-            back_slip=0.76, side_slip=0.6, turn_slip=0.2, creep=9.6)
+            back_slip=0.76, side_slip=0.6, turn_slip=0.2, creep=9.6, side_wide=10.0, level=2.0, level_share=1.0,
+            level_rate=0.5)
 # ... and turning on the spot: slower steps with more time on both feet, because that is when he turns.
-SPIN = Gait(period=1.19, height=190.0, out=48.0, ahead=3.0, lean=7.0, lean_speed=-2.5, sway=23.0, sway_lead=-0.035,
+SPIN = Gait(period=1.19, height=190.0, out=48.0, ahead=-3.0, lean=7.0, lean_speed=-2.5, sway=23.0, sway_lead=-0.035,
             dwell=1.62, lift=16.0, swing=0.25, hip_out=2.8, ankle_out=-2.8, arms=12.0, turn_wide=9.0, roll_p=0.38,
-            roll_d=0.03, pitch_p=0.18, pitch_d=0.04, ankle_share=0.56, max_turn=18.0, slip=0.83, back_slip=0.87,
-            side_slip=0.55, turn_slip=0.34, creep=11.2)
+            roll_d=0.03, pitch_p=0.18, pitch_d=0.04, ankle_share=0.56, max_turn=15.0, slip=0.83, back_slip=0.87,
+            side_slip=0.55, turn_slip=0.34, creep=11.2, side_wide=10.0, level=2.0, level_share=1.0)
 # Both feet flat, the centre of mass over the middle of the soles (it is 25 mm behind it in the OEM stand).
 STAND = Gait(height=206.0, ahead=-9.0, out=50.0, lean=0.0)
 
@@ -111,6 +116,7 @@ STAND_ARMS = {"left_shoulder_pitch": 14.0, "right_shoulder_pitch": 14.0, "left_s
               "right_shoulder_roll": -17.0, "left_elbow": -18.0, "right_elbow": 18.0}
 HEADING_GAIN = 1.2  # degrees/s of turning per degree off course
 HEADING_OK = 7.0  # end a turn on the spot this close: the last step still turns him
+LEVEL_MAX = 7.0  # degrees
 TURN_TRIES = 3  # steps again when he ends up further off than that (the body swings a few degrees within a step)
 
 
@@ -142,6 +148,7 @@ class Walk:
         self.ending = self.done = self._arrived = False
         self._tries, self._rest = TURN_TRIES, 0.0
         self.roll = self.pitch = self.droll = self.dpitch = 0.0
+        self.off_level = 0.0  # degrees the ankles have to make up for
         self.turned: float | None = None  # degrees since the start
         self._last = None
 
@@ -175,12 +182,17 @@ class Walk:
     def start(self, state=None) -> dict[str, float]:
         self._begin()
         self._feel(state)
+        if self._felt:
+            self.off_level = _clip(self.gait.level_share * (self.pitch - self.gait.level), LEVEL_MAX)
         return self.pose()
 
     def step(self, state, dt: float) -> dict[str, float]:
         """The pose to be in `dt` seconds from now."""
         self._feel(state)
         self.time += dt
+        if self._felt:
+            more = self.gait.level_rate * dt * (self.pitch - self.gait.upright)
+            self.off_level = _clip(self.off_level + more, LEVEL_MAX)
         if self._rest > 0:
             self._rest -= dt
             return self.pose()
@@ -218,6 +230,7 @@ class Walk:
     def _feel(self, state) -> None:
         get = state.get if isinstance(state, dict) else lambda k: getattr(state, k, None)
         up, gyro, heading = (get("up"), get("gyro"), get("heading")) if state is not None else (None, None, None)
+        self._felt = up is not None
         # IMU axes: x down, y right, z backward (upright: up = (-1, 0, 0)).
         self.pitch = math.degrees(math.atan2(up[2], -up[0])) if up is not None else self.walking.upright  # + = forward
         self.roll = math.degrees(math.atan2(up[1], -up[0])) if up is not None else 0.0  # + = left
@@ -240,7 +253,7 @@ class Walk:
         forward, turn = self.now[0] - k * g.creep, _clip(self.now[2], g.max_turn)
         ahead_mm = forward * travel / (g.slip if forward > 0 else g.back_slip)
         side_mm = self.now[1] * travel / g.side_slip
-        out_mm += k * g.turn_wide * abs(turn) / g.max_turn
+        out_mm += k * (g.turn_wide * abs(turn) / g.max_turn + g.side_wide * abs(self.now[1]) / g.max_side)
         slide = math.radians(turn * g.period / 2) * out_mm / g.turn_slip
         arm = g.arms * k * math.sin(2 * math.pi * p) * (1 if self.now[0] >= 0 else -1)
         pose = dict(STAND_ARMS)
@@ -258,7 +271,7 @@ class Walk:
             joints["hip_roll"] -= side * k * g.hip_out * press
             joints["ankle_roll"] += side * k * g.ankle_out * press
             joints["hip_pitch"] += fix - lean
-            joints["ankle_pitch"] += fix * g.ankle_share
+            joints["ankle_pitch"] += fix * g.ankle_share + k * self.off_level
             pose |= {f"{name}_{j}": v for j, v in joints.items()}
         pose["left_shoulder_pitch"] += arm
         pose["right_shoulder_pitch"] -= arm
