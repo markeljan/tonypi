@@ -1,0 +1,14 @@
+{
+ "name": "wave",
+ "description": "wave hello with the right hand",
+ "sequence": [
+  "wave_right"
+ ],
+ "verified": {
+  "digest": "533525aaad16b04f84c1",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 11.1,
+  "t": "2026-12-22"
+ }
+}

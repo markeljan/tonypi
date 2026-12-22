@@ -11,7 +11,7 @@ still has to confirm.
 | `lie_down`, `lie_down_front` | `data/moves/` | Onto his hands first, then gently on his back or his front |
 | `get_up_front`, `get_up_back` | `data/moves/`, chosen by `motion/recovery.py` | Hiwonder's moves, tuned in thousands of simulated falls |
 | `walk_forward`, `walk_backward`, `step_left`, `step_right`, `step_in_place`, `turn_left`, `turn_right` | `data/moves/`, steered by `motion/gait.py` `Walk` | A formula that watches the IMU 20 times a second |
-| 44 gestures | `data/moves/` | Designed for this body: arms, waving, pointing, bowing, squatting, punches, kicks, a dance |
+| 44 gestures | `data/moves/` | Designed for this body: arms, waving (`wave` is `wave_right`), pointing, bowing, squatting, punches, kicks, a dance |
 | Look around | `motion/neck.py` `Neck` | Small steps, each checked with the camera |
 | Hiwonder's 116 originals | `data/original/`, results in `data/original_moves.json` | Recorded by the manufacturer |
 
