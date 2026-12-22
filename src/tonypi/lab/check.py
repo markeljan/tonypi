@@ -5,7 +5,7 @@
     tonypi-lab check --write ...                                and store the result in the file as "verified"
 
 tonyd plays a move file only with `verified`, and only while it is exactly the move that was checked (its digest).
-An everyday move has to pass the gate in 9 of 10 worlds. The get-ups have to bring him back on his feet in 19 of 20
+An everyday move has to pass the gate in 9 of 10 worlds (a gait is steered in each of them). The get-ups have to bring him back on his feet in 19 of 20
 falls within the tries tonyd gives them (motion/recovery.py chooses the get-up, as it does on the robot).
 """
 
@@ -21,6 +21,7 @@ from tonypi.motion.recovery import TRIES, recovery
 
 from . import gate
 from .calibration import Calibration
+from .joints import JOINTS
 from .moves import MoveError, compile_move, file_digest, read_file
 from .physics import SIDS, Program
 from .sim import World
@@ -29,6 +30,7 @@ from .worlds import sample
 WORLDS = 64
 EVERYDAY, STANDS_UP = 0.9, 0.95  # shares that have to work out
 START_NOISE_DEG = 1.0  # he never stands exactly the same way; joints that are off are part of the worlds
+GAIT_TILT_DEG = 25
 STEPS = 3  # how often the "*" part of a sequence is repeated
 
 
@@ -64,15 +66,48 @@ def everyday(world: World, path: Path, cal: Calibration, stand: dict[int, float]
     rows = world.judged(world.run(compiled, sample(n, seed)))
     verdicts = [{"passed": False, "blocked_by": ["too fast or too far from where he stood"]} if c["errors"]
                 else gate.verdict(gate.checks(c, r)) for c, r in zip(compiled, rows)]
-    passed = sum(v["passed"] for v in verdicts)
-    why = [w for v in verdicts for w in v["blocked_by"]]
-    mid = lambda k: round(float(np.median([r[k] for r in rows if r["finite"]])), 3)
+    steps = STEPS if "sequence" in read_file(path) else 1
+    return _result(path, rows, verdicts, travels=steps if compiled[0]["move"]["limits"]["locomotion"] else 0)
+
+
+def steered(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0, count: int = STEPS) -> dict:
+    """A gait: steered in every world by its own controller, from what the balance sensor says there."""
+    from tonypi.motion import gait
+
+    rng, p, name = np.random.default_rng(seed), world.physics, read_file(path)["gait"]
+    radians = lambda pose: np.radians([cal.to_deg(s, cal.to_pulse(s, pose[JOINTS[s].name])) for s in SIDS])  # noqa: E731
+    walks, worlds = [gait.MOVES[name](count) for _ in range(n)], sample(n, seed)
+    models = [p.variant(w) for w in worlds]
+    stand = radians(gait.stand())
+
+    def controller(walk):
+        begun = False
+
+        def step(senses, dt):
+            nonlocal begun
+            if not begun:
+                walk.start(senses)
+                begun = True
+            return None if walk.done else radians(walk.step(senses, dt))
+
+        return step
+
+    starts = p.settle(stand + np.radians(rng.normal(0, START_NOISE_DEG, (n, 16))), worlds, models)
+    trace = p.steer(starts, [controller(w) for w in walks], worlds, models, gait.FRAME_S)
+    rows = world.judged(trace)
+    c = {"errors": [], "move": {"limits": {"max_tilt_deg": GAIT_TILT_DEG, "allow_ground_contact": False, "locomotion": True}}}
+    verdicts = [gate.verdict(gate.checks(c, r)) for r in rows]
+    return _result(path, rows, verdicts, travels=count) | {"seconds": round(float(np.median([len(q.ends) for q in trace.programs])) * gait.FRAME_S, 1)}
+
+
+def _result(path: Path, rows: list[dict], verdicts: list[dict], travels: int = 0) -> dict:
+    n, passed, why = len(rows), sum(v["passed"] for v in verdicts), [w for v in verdicts for w in v["blocked_by"]]
     out = {"digest": file_digest(path), "worlds": n, "passed": passed, "ok": passed >= EVERYDAY * n,
            "tilt_deg": round(max((r["max_tilt_deg"] for r, v in zip(rows, verdicts) if v["passed"]), default=0), 1),
            "why_not": {w: why.count(w) for w in sorted(set(why), key=why.count, reverse=True)}}
-    if compiled[0]["move"]["limits"]["locomotion"]:
-        out["travel"] = {"steps": STEPS if "sequence" in read_file(path) else 1, "forward_m": mid("forward_m"),
-                         "left_m": mid("left_m"), "turn_deg": mid("yaw_deg")}
+    if travels:  # what he does with this many steps: the middle of all worlds
+        mid = lambda k: round(float(np.median([r[k] for r in rows if r["finite"]])), 3)  # noqa: E731
+        out["travel"] = {"steps": travels, "forward_m": mid("forward_m"), "left_m": mid("left_m"), "turn_deg": mid("yaw_deg")}
     return out
 
 
@@ -136,7 +171,8 @@ def check(world: World, paths: list[Path], cal: Calibration | None = None, n: in
     out = get_ups(world, ups, cal, stand_pose(ups[0].parent), n, seed) if ups else {}
     for p in paths:
         if p not in ups:
-            out[p.stem] = everyday(world, p, cal, stand_pose(p.parent), n, seed)
+            out[p.stem] = (steered(world, p, cal, n, seed) if "gait" in read_file(p) else
+                           everyday(world, p, cal, stand_pose(p.parent), n, seed))
     if write:
         for p in paths:
             if (got := out[p.stem])["ok"]:
