@@ -14,7 +14,7 @@ from tonypi.core.client import BodyClient, BodyError
 from tonypi.core.feed import EyeWriter
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import file_digest, move_digest, standing
-from tonypi.motion.library import Frame
+from tonypi.motion.library import Frame, move_ms
 
 ARM_UP = {"name": "arm_up", "description": "raise the left arm", "return_to_start": True, "return_ms": 400,
           "keyframes": [{"ms": 400, "pose": {"left_shoulder_pitch": -40}, "ease": "linear"}]}
@@ -135,7 +135,7 @@ def test_a_move_begins_standing_whatever_came_before(client, tony):
 
 
 class Sway:
-    """A gait as motion/gait.py makes them: two steps of the left arm towards where the body leans."""
+    """A gait as motion/gait.py makes them: the left arm goes down step by step, from where the body leans."""
 
     def __init__(self, count):
         self.left, self.done = 2 * count, False
@@ -146,7 +146,7 @@ class Sway:
     def step(self, state, dt):
         self.left -= 1
         self.done = self.left == 0
-        return {"left_shoulder_pitch": -20 + state.tilt}
+        return {"left_shoulder_pitch": -20 - 4 * self.left + state.tilt}
 
 
 def test_a_gait_is_steered_from_the_senses_while_it_runs(client, tony, monkeypatch):
@@ -158,5 +158,5 @@ def test_a_gait_is_steered_from_the_senses_while_it_runs(client, tony, monkeypat
     verify(tony.body.studio.user_dir / "moves" / "sway.json", {"description": "sway", "gait": "sway"})
     job = client.act("sway", count=2, wait=True)
     frames = [(goal, ms) for sid, goal, ms in tony.moves() if sid == 8]
-    assert job["state"] == "done" and len(frames) == 5 and all(ms == 50 for _, ms in frames[1:])  # stands first
-    assert abs(Calibration().to_deg(8, frames[1][0]) + 20) < 2
+    assert job["state"] == "done" and all(ms == move_ms(50) for _, ms in frames[1:])  # stands first
+    assert [Calibration().to_deg(8, goal) for goal, _ in frames[1:]] == pytest.approx([-32, -28, -24, -20], abs=2)
