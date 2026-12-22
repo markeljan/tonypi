@@ -19,6 +19,7 @@ OBJECTIVES = ("walk", "turn", "balance", "pose", "recover", "generic")
 FELL_TILT_DEG = 45
 # default guard_tilt_deg (recover starts lying, so any tilt guard would trip at once)
 GUARD_DEG = {"walk": 40, "turn": 40, "balance": 30, "pose": 30, "recover": None, "generic": 30}
+EVERYDAY_GUARD_DEG = 40  # tonyd's own, in every move of the library
 STEP_M = 0.05  # assumed stride when there is no phone (only for ranking walk candidates against each other)
 YAW_NOISE_DEG = 7.0  # conservative end of the documented 3--7 degree gyro uncertainty
 
@@ -29,6 +30,11 @@ def measured(value) -> bool:
 
 def _number(value, default=0.0):
     return float(value) if measured(value) else default
+
+
+def got_up(job: dict | None, before: dict | None) -> bool:
+    """He fell on the way, and tonyd got him up again (a move of the library; nobody who starts lying falls)."""
+    return bool(((job or {}).get("params") or {}).get("recoveries")) and not (before or {}).get("lying")
 
 
 def fell(job: dict | None, after: dict | None) -> bool:
@@ -52,7 +58,8 @@ def score(objective: str, job: dict, before: dict | None = None, after: dict | N
     if objective not in OBJECTIVES:
         raise ValueError(f"objective is one of {', '.join(OBJECTIVES)}")
     job = job or {}
-    f = fell(job, after)
+    up = got_up(job, before) and not fell(job, after)
+    f = up or fell(job, after)
     done = job.get("state") == "done"
     tilt = _number(job.get("max_tilt_deg"))
     yaw = job.get("yaw_deg")
@@ -61,9 +68,9 @@ def score(objective: str, job: dict, before: dict | None = None, after: dict | N
     tracked = (episode or {}).get("frames_tracked")
     raw_disp = (episode or {}).get("target_moved_m")
     disp = raw_disp if measured(tracked) and tracked >= 2 and measured(raw_disp) and raw_disp >= 0 else None
-    m = {"objective": objective, "state": job.get("state"), "fell": f, "max_tilt_deg": job.get("max_tilt_deg"),
-         "yaw_deg": yaw, "end_tilt_deg": end_tilt, "seconds": job.get("seconds"), "dT_max": temp_rise(before, after),
-         "disp_m": disp, "steps": steps}
+    m = {"objective": objective, "state": job.get("state"), "fell": f, "got_up": up,
+         "max_tilt_deg": job.get("max_tilt_deg"), "yaw_deg": yaw, "end_tilt_deg": end_tilt,
+         "seconds": job.get("seconds"), "dT_max": temp_rise(before, after), "disp_m": disp, "steps": steps}
     penalty = 2.0 * f
     if objective == "walk":
         if disp is not None:

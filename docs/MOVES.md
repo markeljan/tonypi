@@ -92,7 +92,8 @@ measured at the start. Joints give way a little under load, so after a dozen ges
 Any new move should end in `stand()` too.
 
 The kicks are the only ones on one foot: he shifts 43 mm over the standing foot, swings the other one back and forward
-at 0.34 m/s, and puts it down again. 63 (left) and 61 (right) of 64 random worlds; all other gestures pass in all 64.
+at 0.34 m/s, and puts it down again. They hold in 62 (left) and 61 (right) of 64 random worlds, the other gestures in 61
+to 64.
 
 ## Lying down
 

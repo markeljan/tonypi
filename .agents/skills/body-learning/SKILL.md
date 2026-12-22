@@ -39,9 +39,8 @@ supported action needs a relevant guarded execution, not a tuning project.
   (walk, turn), none (recover) and 30 (others).
 - Trials start standing (get_up if lying, then settle). To measure from somewhere else: `start="as_is"`, or a
   `setup` skill run unmeasured before every trial. Getting up from the back:
-  `trial(skill="get_up", setup="lie_down", objective="recover", trials=5)` (key `get_up@lie_down`); from the front,
-  save a setup skill that ends face-down and use it the same way. Without a setup, a get_up trial only measures
-  standing up from a stand.
+  `trial(skill="get_up", setup="lie_down", objective="recover", trials=5)` (key `get_up@lie_down`); from the front
+  with `setup="lie_down_front"`. Without a setup, a get_up trial only measures standing up from a stand.
 - A candidate is a base motion plus gait params, not hand-edited frames:
   `trial(base="turn_left", gait={"time_scale": 1.3}, count=2, trials=5, objective="turn")`.
   Params: `time_scale` (>1 slower), `amplitude` (scale around the stand pose), `offset` {servo: delta},

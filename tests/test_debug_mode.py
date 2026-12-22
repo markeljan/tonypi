@@ -38,9 +38,6 @@ class _Body:
         self.log.append(("run", name))
         return True
 
-    def settle(self):
-        pass
-
     def cancel(self):
         pass
 

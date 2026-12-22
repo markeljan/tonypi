@@ -24,12 +24,15 @@ class FakeTonyd:
         self.lying, self.latched, self.busy, self.battery, self.hot = False, False, False, 11800, 45
         self.falls, self.yaws, self.get_up_works, self.cancel = [], {}, True, False
         self.ran, self.jid, self.pos, self.blocked = [], 0, {i: 500 for i in range(1, 17)}, {}
+        self.library, self.everyday = [], []  # moves of the library, and what was played from there
 
     def call(self, op, timeout=10, **kw):
         if op == "skills":
             return {"details": {k: {"motions": [f"*{k}"]} for k in ("turn_left", "walk_forward", "wave")}}
         if op == "motion_get":
             return {"name": kw["name"], **json.loads(json.dumps(TURN))}
+        if op == "moves":
+            return {"moves": [{"name": n, "ok": True, "source": "basic moves", "digest": "d-" + n} for n in self.library]}
         raise AssertionError(op)
 
     def state(self, fresh=False):
@@ -62,6 +65,14 @@ class FakeTonyd:
 
     def run(self, skill, count=1, wait=True, timeout=180, **kw):
         return self._job(skill, count, kw)
+
+    def act(self, move, count=1, wait=True, timeout=180, **kw):
+        """tonyd gets him up after a fall, and says how often."""
+        self.everyday.append(move)
+        job, fell = self._job(move, count, kw), self.lying and move != "lie_down"
+        self.lying = self.lying and not fell
+        return job | {"params": job["params"] | {"recoveries": int(fell)}, "lying_after": self.lying,
+                      "end_tilt_deg": 88.0 if self.lying else 3.0}
 
     def play(self, frames, hold_s=0, wait=True, timeout=180, **kw):
         for k, v in frames[-1]["pos"].items():  # a sweep ramp: the servo gets there unless blocked
@@ -236,6 +247,26 @@ def test_a_fall_is_data_get_up_and_go_on(lab):
     r = lab.batch({"skill": "walk_forward", "objective": "walk"}, 3)
     assert r["stopped"] is None and [t["verdict"] for t in r["trials"]] == ["ok", "fell", "ok"]
     assert r["summary"]["falls"] == 1 and [s for s, _, _ in lab.tonyd.ran].count("get_up") == 1
+
+
+def test_a_move_of_the_library_is_measured_the_everyday_way(lab):
+    t = lab.tonyd
+    t.library, t.falls = ["walk_forward", "stand", "get_up_back", "lie_down"], [False, True, False]
+    r = lab.batch({"skill": "walk_forward", "objective": "walk", "guard_tilt_deg": 25}, 3)
+    assert t.everyday == ["stand", "walk_forward"] * 3 + ["stand"] == [s for s, _, _ in t.ran]  # tonyd got him up
+    assert [x["verdict"] for x in r["trials"]] == ["ok", "fell", "ok"] and r["guard_tilt_deg"] == 40  # tonyd's own
+    rows = _ledger(lab)
+    assert rows[0]["content_digest"] == "d-walk_forward x1" and rows[0]["metrics"]["comparison_reasons"] == [
+        "assumed step distance is ranking only"] * (rows[0]["metrics"]["disp_m"] is None)
+    skills, call = {"get_up": {"source": "builtin"}}, t.call
+    t.call = lambda op, **kw: {"details": skills} if op == "skills" else call(op, **kw)
+    t.everyday.clear()
+    r = lab.batch({"skill": "get_up", "setup": "lie_down", "objective": "recover"}, 1)
+    assert t.everyday == ["lie_down", "get_up", "stand"] and r["trials"][0]["verdict"] == "ok"  # he was meant to lie
+    skills["walk_forward"] = {"motions": ["*mine"], "source": "user"}
+    t.everyday.clear()
+    lab.batch({"skill": "walk_forward", "objective": "walk"}, 1)
+    assert t.everyday == ["stand", "stand"] and t.ran[-2][0] == "walk_forward"  # a brain's own version of it: raw
 
 
 def test_stuck_on_the_floor_stops_after_two_get_ups(lab):

@@ -74,6 +74,7 @@ def _body(lying, asleep=False):
     import tempfile
     import threading
     from pathlib import Path
+    from types import SimpleNamespace
 
     from conftest import FakeSenses
 
@@ -90,6 +91,8 @@ def _body(lying, asleep=False):
     b.studio = Studio(Path(tempfile.mkdtemp()), default_skills=DEFAULT_SKILLS)
     # Routing tests need named synthetic data, never the owner's factory recordings.
     b.studio.load_motion = lambda name: Motion(name, [Frame(20, {1: 510})])
+    b.book = SimpleNamespace(resolve=lambda name, count=1: [Motion(name, [Frame(20, {1: 510})])] * count,
+                             ends_lying=lambda name: name == "lie_down")
     return b
 
 
@@ -111,29 +114,20 @@ def test_sleep_and_wake():
     assert body.motor.played == ["wave"]  # tonyd doesn't get up by itself: falls and sleep are the brain's call
 
 
-def test_voice_agent_gets_up_before_moving_when_lying():
-    """The voice agent is one such brain: BodyLink gets up first when Tony is lying and the skill moves the body."""
+def test_voice_agent_moves_the_everyday_way():
+    """With the moves of the library; tonyd gets him up first and after a fall. Only going to sleep is its own thing."""
+    import threading
+    from types import SimpleNamespace
+
     from tonypi.agent.body_link import BodyLink
 
-    class Tonyd:
-        def __init__(self, lying):
-            self.lying, self.ran = lying, []
-
-        def state(self, fresh=False):
-            return {"lying": self.lying}
-
-        def run(self, skill, count=1):
-            self.ran.append(skill)
-            if skill == "get_up":
-                self.lying = False
-            return {"state": "done", "said": []}
-
-    for lying, skill, expected in ((True, "wave", ["get_up", "wave"]), (False, "wave", ["wave"]),
-                                   (True, "look_left", ["look_left"])):
-        link = BodyLink.__new__(BodyLink)
-        link.cancelled, link.tonyd = __import__("threading").Event(), Tonyd(lying)
-        assert link.run(skill, 1, lambda s: None)
-        assert link.tonyd.ran == expected
+    asked, said = [], []
+    link = BodyLink.__new__(BodyLink)
+    link.cancelled, link.tonyd = threading.Event(), SimpleNamespace(
+        act=lambda move, count: asked.append((move, count)) or {"state": "done"},  # a look says no more than that
+        run=lambda skill: asked.append(skill) or {"state": "failed", "error": "hot", "said": ["My knee is too hot."]})
+    assert link.run("wave", 2, said.append) and not link.run("sleep", 1, said.append)
+    assert asked == [("wave", 2), "sleep"] and said == ["My knee is too hot."]
 
 
 def test_sleep_relaxes_even_if_lying_down_fails():
@@ -232,7 +226,6 @@ def test_execute_runs_moves_one_at_a_time_in_order():
             assert not running, "two moves at once"
             running.append(name); time.sleep(0.05); running.pop(); log.append(name)
             return True
-        def settle(self): log.append("settle")
 
     class Brain:
         def plan_stream(self, text, audio, on_action):
@@ -246,7 +239,7 @@ def test_execute_runs_moves_one_at_a_time_in_order():
     a = Agent.__new__(Agent)
     a.body, a.brain, a.speaker, a.emit = Body(), Brain(), Speaker(), lambda *x, **k: None
     a._execute(1, "wave then bow")
-    assert [x for x in log if not x.startswith("say")] == ["wave", "bow", "nod", "settle"]
+    assert [x for x in log if not x.startswith("say")] == ["wave", "bow", "nod"]
     assert "say:hello" in log
 
 

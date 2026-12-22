@@ -197,7 +197,7 @@ class Agent:
                 todo.put(None)
 
         threading.Thread(target=planner, name="planner", daemon=True).start()
-        moved = stopped = False
+        stopped = False
         while (item := todo.get()) is not None:
             if stopped or self.body.cancelled.is_set():
                 continue  # drain
@@ -214,12 +214,9 @@ class Agent:
                 say(self._status_sentence())
             elif name != "stop":
                 ok = self.body.run(name, count, lambda s: (speech.join(), say(s)))
-                moved = moved or not name.startswith(("look_", "nod", "shake"))
                 stopped = not ok
             if debug:
                 narrate(f"{label.capitalize()} {'finished' if not stopped else 'stopped'}.")
-        if moved:
-            self.body.settle()
         speech.join()
         if voice and self.listener and not self.body.cancelled.is_set():
             self.listener.followup()  # spoken command answered: the next words need no "hey Tony"

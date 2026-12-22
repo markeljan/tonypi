@@ -74,7 +74,9 @@ MCP calls return within ~200 s (rerun for more); the shell takes `--budget-s` fo
    `start="as_is"` or a `setup`).
 2. Settle to a stand (or run the `setup` skill unmeasured, e.g. `lie_down` before a measured `get_up`); fresh state.
 3. Phone recording if the phone is in companion mode (label `exp-<id>`).
-4. The move with its guard; wait; 1.5 s tail; fresh state; stop recording.
+4. The move with its guard; wait; 1.5 s tail; fresh state; stop recording. A move of the library runs the everyday way
+   (tonyd's own 40° guard; after a fall it gets him up and repeats the part, and the trial counts as a fall). Frames,
+   `base` candidates and a skill that a brain saved itself run raw, also when it has the name of a library move.
 5. Score (below); one ledger line: exp id, label, skill/candidate hash, params, metrics, score, job id, episode id.
 Before every move the runner checks the autonomy preempt mark (`tonypi.brain.preempt_file()`, written when the voice
 service ends a session): a batch started before it stops. A cancelled move (stop, or another brain moved) or a preempt
