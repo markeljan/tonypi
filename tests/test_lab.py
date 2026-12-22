@@ -403,10 +403,86 @@ def test_agent_tool_loop_and_body_arming(tmp_path, world):
     reply = agent.chat("raise your left arm", on_event=events.append)
     assert reply.startswith("It passed")
     results = client.requests[1]["messages"][-1]["content"]
-    assert not results[0].get("is_error") and json.loads(results[0]["content"][0]["text"])["passed"]
-    assert results[1]["is_error"] and "not armed" in results[1]["content"]
+    assert not results[0]["is_error"] and json.loads(results[0]["content"][0]["text"])["passed"]
+    assert results[1]["is_error"] and "not armed" in results[1]["content"][0]["text"]
     assert not robot.played
-    assert client.requests[0]["model"] == "claude-opus-5-5" and client.requests[0]["fallbacks"] == "default"
+    assert client.requests[0]["model"] == "claude-opus-5-6" and client.requests[0]["fallbacks"] == "default"
+
+    # a call in a reply that was cut off is not run; a refused message does not stay in the way of the next one
+    client.script = [_Resp([_Block(type="tool_use", id="t3", name="stop", input={})], "max_tokens"), _Resp([], "refusal"),
+                     _Resp([_Block(type="thinking", thinking="Looking at the joints."),
+                            _Block(type="text", text="Done.")], "end_turn")]
+    said = len(agent.messages)
+    assert agent.chat("stop") == "(declined)" and len(agent.messages) == said and not robot.state_["stop_latched"]
+    assert agent.chat("again", on_event=events.append) == "Done." and len(agent.messages) == said + 2
+    assert events[-2] == {"event": "chat", "role": "note", "text": "Looking at the joints."}
+
+
+@needs_model
+def test_agent_on_the_claude_plan(tmp_path, world, monkeypatch):
+    """Claude Code runs the conversation and the tools run here; the API key is for when it can't begin at all."""
+    sdk = pytest.importorskip("claude_agent_sdk")
+    from tonypi.lab import agent as module
+    from tonypi.lab.service import Lab
+
+    turns, seen = [], []
+
+    class ClaudeCode:
+        def __init__(self, options):
+            self.options = options
+            seen.append(options)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            pass
+
+        async def query(self, prompt):
+            self.said = [m async for m in prompt][0]["message"]["content"]
+
+        async def receive_response(self):
+            for m in turns.pop(0):
+                if isinstance(m, tuple):  # a tool call, as Claude Code makes it
+                    tools = {t.name: t for t in self.options.mcp_servers["lab"]}
+                    seen.append(await tools[m[0]].handler(m[1]))
+                else:
+                    yield m
+
+    def says(*blocks, error=None):
+        return sdk.AssistantMessage(content=list(blocks), model="claude-opus-5-6", error=error)
+
+    def result(**kw):
+        return sdk.ResultMessage(**{"subtype": "success", "duration_ms": 1, "duration_api_ms": 1, "is_error": False,
+                                    "num_turns": 1, "session_id": "s1"} | kw)
+
+    monkeypatch.setattr(sdk, "ClaudeSDKClient", ClaudeCode)
+    monkeypatch.setattr(sdk, "create_sdk_mcp_server", lambda name, tools: tools)
+    monkeypatch.setattr(module, "on_plan", lambda: True)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    agent, events = module.LabAgent(Lab(world, None, Calibration(), root=tmp_path, live=False)), []
+
+    turns.append([says(sdk.TextBlock("Trying it.")), ("simulate_move", {"move": ARM_UP}), says(sdk.TextBlock("It passes.")),
+                  result()])
+    assert agent.chat("raise your left arm", on_event=events.append) == "It passes."
+    options, tool_said = seen
+    assert options.tools == [] and options.setting_sources == [] and options.env["ANTHROPIC_API_KEY"] == ""
+    assert not tool_said["is_error"] and json.loads(tool_said["content"][0]["text"])["passed"]
+    assert [e["event"] for e in events] == ["chat", "tool", "tool_result", "chat"]
+
+    turns.append([("get_move", {"name": "nothing"}), says(sdk.TextBlock("Not logged in"), error="authentication_failed"),
+                  result(is_error=True)])
+    with pytest.raises(RuntimeError, match="Not logged in"):  # it had begun: never the same work twice
+        agent.chat("and?")
+    assert seen[2].resume == "s1" and seen[3]["is_error"]
+
+    limit = [says(sdk.TextBlock("You've hit your limit"), error="rate_limit"), result(is_error=True)]
+    turns += [limit, limit]
+    with pytest.raises(module.PlanUnavailable, match="hit your limit"):
+        agent.chat("again")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "key")
+    monkeypatch.setattr(module.LabAgent, "client", FakeClaude([_Resp([_Block(type="text", text="Here.")], "end_turn")]))
+    assert agent.chat("again", on_event=events.append) == "Here." and "hit your limit" in events[-2]["text"]
 
 
 def test_dashboard_buttons_use_the_routes_methods():

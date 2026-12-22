@@ -132,9 +132,6 @@ class Calibration:
         return {int(s): None if p is None else round(self.to_deg(int(s), p), 2) for s, p in raw.items()
                 if int(s) in JOINTS}
 
-    def pose_raw(self, pose: dict[int, float]) -> dict[int, int]:
-        return {sid: self.to_pulse(sid, deg) for sid, deg in pose.items()}
-
     def tonyd_limits(self) -> dict[str, list[int]]:
         """The same allowed range in raw counts, for tonyd's own soft-limit fence."""
         out = {}
