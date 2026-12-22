@@ -21,6 +21,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.utilities.types import Image
 
+from tonypi.home import tools as home_tools
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.video_context import FrameHistory
 
@@ -51,6 +52,8 @@ mcp = MCPServer(
         "measured pose and runs it on the body only if the simulation gate passes; lab_save keeps it; lab_run runs "
         "a saved one (simulated again first). Never send joint angles any other way. "
         "tonyd owns guarded fall recovery; stop never waits for a model. "
+        "see_myself shows Tony from outside, through the camera on the desk; the home_ tools find, set up, read and "
+        "switch the home's devices. "
         "Learning tools require a separately launched owner-requested learning profile. Model validation is not "
         "hardware validation. Walking distance has no measured calibration; inspect after short moves."
     ),
@@ -64,6 +67,8 @@ StepCount = Annotated[int, Field(strict=True, ge=1, le=5)]
 EVERYDAY_TOOLS = {"move", "posture", "get_up", "gesture", "look", "perceive", "say", "stop", "status", "run_skill",
                   # Motion Lab (owner, 2026-12-10): Tony designs his own moves; MuJoCo gates every body run.
                   "lab_moves", "lab_run", "lab_try", "lab_save"}
+# The desk camera and the home's devices (owner, 2026-12-22; docs/HOME.md): they ask tonypi-home, none moves the body.
+HOME_TOOLS = set(home_tools.register(mcp))
 
 
 def _tool():

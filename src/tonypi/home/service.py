@@ -1,0 +1,396 @@
+"""tonypi-home: the one process that holds the live views and talks to Homebridge. It answers on 127.0.0.1:8771:
+
+    GET  /status /devices /cameras /moves /scan /plugins
+    GET  /picture /still                       one JPEG: live, or the camera's last still picture
+    GET  /clip /sheet /sound                   MP4, contact sheet (JPEG), WAV of ?last=8 | job=12 | t0=..&t1=..
+    GET  /stream                               live MJPEG
+    POST /watch /release /set /install /configure /restart
+
+Everything that shows a camera takes camera=; without it, it is the desk camera, which watches Tony. Asking for a
+picture opens the camera, which takes a few seconds; hold a watch to keep it open. On Tony's event bus it publishes
+home.eye, home.changed and eval.desk, and it writes the live desk picture to the "desk" eye (tonypi.core.feed).
+
+It only watches. Nothing here can move Tony.
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import inspect
+import json
+import logging
+import signal
+import threading
+import time
+import urllib.parse
+from dataclasses import asdict
+from functools import cache
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import hap, media, settings
+from .eye import EyeConfig, Frame, LiveEye, NoPicture
+from .homebridge import Homebridge, HomebridgeError
+from .moves import Scorer
+
+log = logging.getLogger("tonypi.home")
+
+LOOK_S = 30.0  # asking for one picture keeps the camera open this long
+AUTO_S = 90.0  # and so does Tony moving
+BATTERY_MINUTES = 10.0  # Blink's two years on one set of batteries include 98 minutes of live view in all
+PLUGGED_IN_MINUTES = 120.0
+
+
+class Home:
+    def __init__(self, scorer: type[Scorer] = Scorer) -> None:
+        self._hb: Homebridge | None = None
+        self._hb_config: dict | None = None
+        self._eyes: dict[str, LiveEye] = {}
+        self._lock = threading.RLock()
+        self._closing = threading.Event()
+        self.bus = importlib.import_module("tonypi.core.bus") if importlib.util.find_spec("tonypi.core") else None
+        self.desk = self.eye()
+        self.scorer = scorer(self.desk, self.publish, settings.DATA / "moves", about=_about)
+        threading.Thread(target=self._follow_devices, name="home-devices", daemon=True).start()
+        self._events = self.bus.subscribe("moved", "mode", "home.watch", on_event=self._on_event) if self.bus else None
+
+    def close(self) -> None:
+        self._closing.set()
+        if self._events:
+            self._events.close()
+        for eye in self._eyes.values():
+            eye.close()  # ends the live view at the camera too
+
+    def publish(self, topic: str, data: dict) -> None:
+        if self.bus:
+            self.bus.publish(topic, data, src="home")
+
+    # ---- cameras -------------------------------------------------------------------------------------------------
+
+    def homebridge(self) -> Homebridge:
+        """Signed in with the settings as they are now."""
+        config = settings.load()
+        with self._lock:
+            if self._hb is None or config.get("homebridge") != self._hb_config:
+                self._hb, self._hb_config = Homebridge.from_settings(config), config.get("homebridge")
+            return self._hb
+
+    def eye(self, camera: str = "") -> LiveEye:
+        """The live view of a camera; without a name, of the one that watches Tony."""
+        name = camera.strip() or "desk"
+        if name != "desk":
+            name = self.homebridge().camera(name).name
+            if name == self._desk_name():
+                name = "desk"
+        with self._lock:
+            if name not in self._eyes:
+                shared = SharedEye(name) if name == "desk" and self.bus else None
+                self._eyes[name] = LiveEye(
+                    name, lambda video, audio: self._open(name, video, audio), EyeConfig(), shared, self.publish,
+                    settings.DATA / f"eye-{''.join(c if c.isalnum() else '_' for c in name)}.json").start()
+            return self._eyes[name]
+
+    def _desk_name(self) -> str:
+        return self.homebridge().camera(settings.load().get("desk_camera", "")).name
+
+    def _open(self, name: str, on_video, on_audio) -> hap.LiveStream:
+        config, hb = settings.load(), self.homebridge()
+        camera = hb.camera(config.get("desk_camera", "") if name == "desk" else name)
+        self._eyes[name].cfg.daily_minutes = float(config.get("daily_minutes") or (
+            BATTERY_MINUTES if camera.battery else PLUGGED_IN_MINUTES))
+        return hb.open(camera, on_video, on_audio)
+
+    def _looking(self, camera: str, seconds: float = LOOK_S) -> LiveEye:
+        eye = self.eye(camera)
+        eye.watch(seconds, "a look", "look")
+        return eye
+
+    def _span(self, eye: LiveEye, last: float, t0: float, t1: float) -> tuple[float, float]:
+        """The time to cut out: from t0 to t1, or the last seconds (from now on, if the camera was closed)."""
+        if t0:
+            return t0, t1 or time.time()
+        eye.watch(last + LOOK_S, "a look", "look")
+        if eye.status()["state"] == "live" and eye.session and eye.session.live_s >= last:
+            return eye.last(last)
+        return eye.record(last)
+
+    # ---- what happens around Tony ----------------------------------------------------------------------------------
+
+    def _on_event(self, ev) -> None:
+        if ev.topic == "home.watch":
+            self.desk.watch(float(ev.data.get("seconds") or 120), str(ev.data.get("why") or ""), ev.src or "someone")
+        elif ev.topic == "moved" or ev.data.get("mode") == "active":
+            config = settings.load()
+            if config.get("auto_watch", True) and config.get("homebridge"):
+                self.desk.watch(AUTO_S, "Tony is moving", "auto")
+            if ev.topic == "moved":
+                self.scorer.add(ev.data)
+
+    def _follow_devices(self) -> None:
+        """Hand on every change of a device (a motion sensor, a light, a doorbell) as home.changed."""
+        wait = 5.0
+        while not self._closing.is_set():
+            try:
+                for change in self.homebridge().changes(self._closing):
+                    wait = 5.0
+                    self.publish("home.changed", change)
+            except Exception as e:  # Homebridge is not set up yet, restarts or is down: get_status says which
+                log.debug("live device changes: %s: %s", type(e).__name__, e)
+            self._closing.wait(wait)
+            wait = min(60.0, wait * 2)
+
+    # ---- the requests: get_x answers GET /x, post_x answers POST /x --------------------------------------------------
+
+    def get_status(self) -> dict:
+        try:
+            hb = self.homebridge()
+            state = {"ok": True, "cameras": [asdict_camera(c) for c in hb.cameras()], "page": hb.page()}
+        except HomebridgeError as e:
+            state = {"ok": False, "code": e.code, "problem": str(e)}
+        return {"homebridge": state, "eyes": {name: eye.status() for name, eye in self._eyes.items()}}
+
+    def get_picture(self, camera: str = "", wait: float = 45.0) -> tuple:
+        eye = self._looking(camera, max(LOOK_S, wait))
+        f = eye.frame(wait)
+        return "image/jpeg", media.jpeg(f.image), _headers(f, eye)
+
+    def get_still(self, camera: str = "") -> tuple:
+        hb = self.homebridge()
+        return "image/jpeg", hb.picture(hb.camera(camera or settings.load().get("desk_camera", ""))), {}
+
+    def get_clip(self, camera: str = "", last: float = 6.0, job: int = 0, t0: float = 0.0, t1: float = 0.0,
+                 sound: bool = True) -> tuple:
+        if job:
+            return "video/mp4", self._kept(job, "clip"), {}
+        eye = self.eye(camera)
+        clip = eye.clip(*self._span(eye, last, t0, t1), sound)
+        return "video/mp4", clip.mp4, {"X-From": f"{clip.t0:.2f}", "X-To": f"{clip.t1:.2f}", "X-Note": clip.note}
+
+    def get_sheet(self, camera: str = "", last: float = 6.0, job: int = 0, t0: float = 0.0, t1: float = 0.0,
+                  n: int = 9) -> tuple:
+        if job:
+            return "image/jpeg", self._kept(job, "sheet"), {}
+        eye = self.eye(camera)
+        a, b = self._span(eye, last, t0, t1)
+        shots = eye.frames(a, b, max(1, min(n, 16)))
+        return "image/jpeg", media.jpeg(media.sheet([(f"{t - a:.1f} s", image) for t, image in shots])), {
+            "X-From": f"{a:.2f}", "X-To": f"{b:.2f}"}
+
+    def get_sound(self, camera: str = "", last: float = 6.0, t0: float = 0.0, t1: float = 0.0) -> tuple:
+        eye = self.eye(camera)
+        samples, rate = eye.sound(*self._span(eye, last, t0, t1))
+        return "audio/wav", media.wav(samples, rate), {"X-Loudness-dBFS": f"{media.loudness(samples):.0f}"}
+
+    def _kept(self, job: int, what: str) -> bytes:
+        found = self.scorer.found(job, 1)
+        if not found or what not in found[0]:
+            raise NoPicture(f"job {job} was not seen from the desk")
+        return Path(found[0][what]).read_bytes()
+
+    def get_moves(self, job: int = 0, n: int = 10) -> list[dict]:
+        return self.scorer.found(job, n)
+
+    def post_watch(self, seconds: float = 120.0, why: str = "", who: str = "someone", camera: str = "") -> dict:
+        return self.eye(camera).watch(seconds, why, who)
+
+    def post_release(self, who: str = "someone", camera: str = "") -> dict:
+        eye = self.eye(camera)
+        eye.release(who)
+        return eye.status()
+
+    def get_devices(self, name: str = "") -> list[dict]:
+        hb = self.homebridge()
+        found = hb.devices()
+        return [asdict(d) for d in ([hb.find(name, found)] if name else found)]
+
+    def get_cameras(self) -> list[dict]:
+        return [asdict_camera(c) for c in self.homebridge().cameras()]
+
+    def post_set(self, device: str = "", control: str = "", value=None) -> dict:
+        return self.homebridge().set(device, control, value, settings.load().get("allow") or [])
+
+    def get_scan(self, seconds: float = 6.0) -> list[dict]:
+        from .scan import scan
+
+        return [asdict(f) for f in scan(max(2.0, min(seconds, 30.0)))]
+
+    def get_plugins(self, search: str = "", name: str = "") -> object:
+        """search = words: what Homebridge offers; name = an installed plugin: its settings; else what is installed."""
+        hb = self.homebridge()
+        if search:
+            return hb.search(search)
+        if name:
+            return {**hb.options(name), "now": [_no_secrets(b) for b in hb.config(name)]}
+        return [{"name": p["name"], "version": p.get("installedVersion"), "newer": p.get("updateAvailable"),
+                 "about": p.get("description")} for p in hb.plugins()]
+
+    def post_install(self, plugin: str = "", version: str = "latest") -> dict:
+        # an agent's tool call may last 240 s; Homebridge goes on by itself when this one stops waiting
+        return {"plugin": plugin, "log": self.homebridge().install(plugin, version, timeout=200)[-600:]}
+
+    def post_configure(self, plugin: str = "", settings_: dict | None = None) -> dict:
+        return self.homebridge().configure(plugin, settings_ or {})
+
+    def post_restart(self) -> dict:
+        for eye in self._eyes.values():
+            if eye.session:
+                raise HomebridgeError("refused", f"the {eye.name} camera is live now; release it first")
+        hb = self.homebridge()
+        hb.restart()
+        return {"restarted": True, "devices": [d.name for d in hb.devices()]}
+
+
+class SharedEye:
+    """Puts the live pictures into shared memory for every other process."""
+
+    def __init__(self, name: str) -> None:
+        self.name, self._writer, self._bytes = name, None, 0
+
+    def __call__(self, frame: Frame, meta: dict) -> None:
+        from tonypi.core.feed import EyeWriter
+
+        if frame.image.nbytes > self._bytes:
+            if self._writer:
+                self._writer.close()
+            h, w = frame.image.shape[:2]
+            self._writer, self._bytes = EyeWriter(self.name, w, h), frame.image.nbytes
+        self._writer.write(frame.image, t=frame.t, meta=meta)
+
+
+def asdict_camera(c: hap.Camera) -> dict:
+    return {"name": c.name, "maker": c.maker, "model": c.model, "battery": c.battery, "sound": c.has_microphone}
+
+
+def _headers(f: Frame, eye: LiveEye) -> dict:
+    return {"X-Taken": f"{f.t:.2f}", "X-Age-S": f"{time.time() - f.t:.1f}", "X-Lag": eye.lag.lag.source}
+
+
+def _no_secrets(block: dict) -> dict:
+    from .homebridge import is_secret
+
+    return {k: "(set)" if v and is_secret(k, {}) else v for k, v in block.items()}
+
+
+@cache
+def _about(move: str) -> str:
+    """What a move is meant to look like, in the words of Tony's own library."""
+    from tonypi.tonyd.client import TonydClient, TonydError
+
+    client = TonydClient()
+    try:
+        return client.skills().get(move, "")
+    except TonydError:
+        return ""
+    finally:
+        client.close()
+
+
+# ---- HTTP -----------------------------------------------------------------------------------------------------------
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    home: Home
+
+    def do_GET(self) -> None:
+        self._answer("get", dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query)))
+
+    def do_POST(self) -> None:
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        try:
+            given = json.loads(raw or b"{}")
+        except ValueError:
+            given = None
+        self._answer("post", given)
+
+    def _answer(self, verb: str, given) -> None:
+        path = urllib.parse.urlsplit(self.path).path.strip("/")
+        if verb == "get" and path == "stream":
+            return self._stream(given or {})
+        fn = getattr(self.home, f"{verb}_{path}", None) if path.isalpha() else None
+        if fn is None:
+            return self._send(404, {"error": f"no {verb.upper()} /{path}", "code": "not_found"})
+        try:
+            if not isinstance(given, dict):
+                raise ValueError("the request body is not a JSON object")
+            out = fn(**_fitted(fn, given))
+        except NoPicture as e:
+            return self._send(503, {"error": str(e), "code": "no_picture"})
+        except HomebridgeError as e:
+            return self._send(409 if e.code in ("setup", "refused", "not_found") else 502,
+                              {"error": str(e), "code": e.code})
+        except (ValueError, TypeError) as e:
+            return self._send(400, {"error": str(e), "code": "bad_request"})
+        except Exception as e:
+            log.exception("%s /%s", verb.upper(), path)
+            return self._send(500, {"error": f"{type(e).__name__}: {e}", "code": "failed"})
+        if isinstance(out, tuple):
+            return self._send(200, out[1], out[0], out[2])
+        self._send(200, out)
+
+    def _send(self, status: int, body, kind: str = "application/json", headers: dict | None = None) -> None:
+        data = body if isinstance(body, bytes) else json.dumps(body, default=str).encode()
+        try:
+            self.send_response(status)
+            for k, v in {"Content-Type": kind, "Content-Length": len(data), **(headers or {})}.items():
+                self.send_header(k, str(v))
+            self.end_headers()
+            self.wfile.write(data)
+        except OSError:
+            self.close_connection = True  # whoever asked is gone
+
+    def _stream(self, given: dict) -> None:
+        """Live pictures one after the other, for a browser or a dashboard, until the reader hangs up."""
+        who, seq = f"stream {threading.get_ident()}", -1
+        try:
+            eye = self.home.eye(given.get("camera", ""))
+            eye.watch(60, "live stream", who)
+            f = eye.frame(45)
+        except (NoPicture, HomebridgeError) as e:
+            return self._send(503, {"error": str(e), "code": getattr(e, "code", "no_picture")})
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=picture")
+        self.end_headers()
+        try:
+            while True:
+                data, seq = media.jpeg(f.image, 75), f.seq
+                self.wfile.write(b"--picture\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n%s\r\n"
+                                 % (len(data), data))
+                eye.watch(30, "live stream", who)
+                f = eye.frame(45, seq)
+        except (OSError, NoPicture):
+            pass
+        finally:
+            eye.release(who)
+
+    def log_message(self, format: str, *args) -> None:
+        log.debug(format, *args)
+
+
+def _fitted(fn, given: dict) -> dict:
+    """The parameters as the types fn's defaults have; query strings carry only text."""
+    known, out = {k.rstrip("_"): (k, p.default) for k, p in inspect.signature(fn).parameters.items()}, {}
+    for k, v in given.items():
+        if k not in known:
+            raise ValueError(f"no parameter '{k}'; there are: {', '.join(known) or 'none'}")
+        name, default = known[k]
+        if isinstance(default, bool):
+            v = str(v).lower() in ("1", "true", "yes", "on")
+        elif isinstance(default, (int, float, str)):
+            v = type(default)(v)
+        out[name] = v
+    return out
+
+
+def serve(port: int = 8771) -> None:
+    home = Home()
+    server = ThreadingHTTPServer(("127.0.0.1", port), type("HomeHandler", (Handler,), {"home": home}))
+    server.daemon_threads = True
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: threading.Thread(target=server.shutdown).start())
+    log.info("answering on http://127.0.0.1:%d", server.server_port)
+    try:
+        server.serve_forever()
+    finally:
+        home.close()
