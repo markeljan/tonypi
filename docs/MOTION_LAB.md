@@ -135,6 +135,6 @@ The MuJoCo model is PAB47's TonyPi Pro (masses, friction, servo gains estimated,
 model prediction, not proof; the lab records the sim-to-real gap of every body run, and `belief.json` moves toward the
 worlds that predicted his real moves best (`twin.py`). How stiffly his servos hold is the biggest unknown: the first guess
 covers 0.8 to 3.4 times the model's 12 N·m/rad. `tools/measure_body.py` measures it in a minute, and a few everyday moves
-narrow it down too; the two should agree.
+narrow it down too (Dreams tab, or `LabClient().call("world")`); the two should agree.
 Simulated servos lag more than real LX servos on fast moves (the "simulated lag" warning). Head and gripper
 channels are not part of moves yet.
