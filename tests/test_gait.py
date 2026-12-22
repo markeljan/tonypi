@@ -232,6 +232,21 @@ def test_every_walk_has_its_file():
     assert all(p.stem == m.get("gait", m.get("name")) and m["description"] for p, m in FILES.items())
 
 
+@pytest.mark.parametrize("name", ["get_up_front", "get_up_back"])
+def test_he_can_get_up_with_his_arms_anywhere(name):
+    """He may fall while he waves: the first step then waits until every joint can be there."""
+    from tonypi.lab import calibration, moves
+
+    move, cal = next(m for p, m in FILES.items() if p.stem == name), calibration.Calibration()
+    up = gait.stand() | {"left_shoulder_pitch": -158, "right_shoulder_pitch": -158,
+                         "left_elbow": 100, "right_elbow": -100}
+    slow, usual = (moves.compile_move(move, cal, dict(zip(range(1, 17), (pose[n] for n in NAMES))))
+                   for pose in (up, gait.stand()))
+    assert not slow["errors"] and not usual["errors"]
+    first, second = (sum(f["ms"] for f in c["frames_deg"]) for c in (slow, usual))
+    assert 200 < first - second < 900 and usual["frames_deg"][0]["ms"] <= move["keyframes"][0]["ms"]
+
+
 def moved(keyframe, move):
     """The joints a keyframe sets."""
     names = list(keyframe["pose"])

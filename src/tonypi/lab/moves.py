@@ -205,6 +205,11 @@ def compile_move(move: dict, cal: Calibration, start_deg: dict[int, float]) -> d
     if m["return_to_start"]:
         targets.append((m["return_ms"], dict(start), "smooth"))
 
+    if m["limits"].get("objective") == "recover":  # he may have fallen while waving: the first step waits for every joint
+        ms, pose, ease = targets[0]
+        need = max(abs(v - start[s]) / (cal.joint(s).get("speed_dps") or SPEC_SPEED_DPS) for s, v in pose.items())
+        targets[0] = (max(ms, round(need / 0.8 * (1.6 if ease == "smooth" else 1.0) * 1000)), pose, ease)
+
     errors, frames_deg = [], []
     ranges = {s: cal.limits_deg(s) for s in JOINTS}
     prev = dict(start)
