@@ -333,7 +333,7 @@ class LiveBrain(Codex):
 
     async def _start_talk(self, r: models.Route) -> None:
         if r.via == "eleven":
-            talk = eleven.ElevenTalk(self, r, self.account())
+            talk = eleven.ElevenTalk(self, r, self.account(r))
         else:
             from tonypi.voice.gemini_live import GeminiTalk
 
@@ -361,20 +361,22 @@ class LiveBrain(Codex):
         """How the held microphone goes into the session that just started."""
         return self.talk.REPLAY if self.talk else GPT_LIVE_REPLAY
 
-    def account(self) -> eleven.Account:
+    def account(self, r: models.Route) -> eleven.Account:
+        """His ElevenLabs workspace. The one agent there gets the model of `r`."""
         if self._account is None:
-            self._account = eleven.Account(next(r for r in models.routes("voice") if r.via == "eleven"))
+            self._account = eleven.Account(r)
+        self._account.route = r
         return self._account
 
     async def get_ready(self) -> None:
         """Now and then while nobody talks: what makes the next start of the voice quicker. One that cannot be reached is
         found out now, not when somebody talks to him."""
-        if (r := models.pick("voice")) and r.via == "eleven":
+        while (r := models.pick("voice")) and r.via == "eleven":
             try:
-                await self.account().get_ready()
+                return await self.account(r).get_ready()
             except Exception as e:
+                log.warning("no voice from %s: %s", r, e)
                 models.health.failed(r, str(e))
-                raise
 
     def was_restarted(self) -> bool:
         """Did he restart himself a moment ago? Asked once."""
@@ -400,7 +402,7 @@ class LiveBrain(Codex):
                     return await talk.say(text)
                 if r and r.via == "eleven":  # the same voice reads it out; no conversation needed
                     await self.hub.pause()
-                    await self.account().speak(text, self.audio.speaker)
+                    await self.account(r).speak(text, self.audio.speaker)
                     return self.on_said(text)
             except Exception as e:
                 log.warning("could not say %r: %s", text, e)

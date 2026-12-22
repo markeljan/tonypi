@@ -35,14 +35,15 @@ The character is there and nowhere else; a role only adds what that role does. R
 - GPT-Live gets only the name and the manner (`prompts/live_voice.md`). With the whole soul in front of it, it answers
   with the examples instead of handing requests on.
 
-Not every model can play him. In written conversations `gemini-helium` kept the character and `claude-haiku-5-5` did not
-(it announces, explains and asks questions back). Talk to a new model for a while before giving it the voice.
+Not every model can play him. In conversation `deepseek-v41-flash-1214` and `gemini-helium` kept the character and
+`claude-haiku-5-5` did not (it announces, explains and asks questions back). Talk to a new model for a while before
+giving it the voice.
 
 ## The two halves
 
 **The quick half** is one live conversation with a model that hears the room and speaks in his voice. It moves the
 body by itself (`act`, `stop`, `look`), sees (`see`), feels (`feel`), remembers (`recall`, `remember`, `forget`) and
-lets the lab try out moves (`daydream`). It answers in about a second and never waits for the deep half.
+lets the lab try out moves (`daydream`). It answers in less than a second and never waits for the deep half.
 
 **The deep half** gets what needs looking up, working out or time, through `think`. The quick half goes on talking;
 the answer is spoken when it comes. It is a Codex thread with a shell, the web, the robot's and the phone's tools,
@@ -60,7 +61,7 @@ one, two, four minutes and so on, and the next one answers. `tony models` shows 
 
 | Job | First choice | Then | Why |
 |---|---|---|---|
-| `voice` | ElevenLabs agent with `gemini-helium` (minimal) | `gpt-live-1.2` on the ChatGPT plan, `gemini-live-1` | the only one that speaks in the Teddy voice made for him; the quickest model that keeps the character and picks the right tool |
+| `voice` | ElevenLabs agent with `deepseek-v41-flash-1214` | the same with `gemini-helium`; `gpt-live-1.2` on the ChatGPT plan; `gemini-live-1` | only ElevenLabs has the Teddy voice made for him; of the models it offers, the quickest that is honest and picks the right tool (measured below) |
 | `deep` | `gpt-6.2-sol` low (Codex) | `claude-opus-5-6` medium | persistent thread with tools, web and workers; flagship without being the dearest |
 | `hard` | `gpt-6.3-astra` medium | `claude-fable-5-2` high | only when the deep half says so itself |
 | `ask` | `claude-opus-5-6` low | `gpt-6.2-sol`, `gemini-4-neon` | one question, one answer |
@@ -87,7 +88,11 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
 - **Hearing.** Transcription is `scribe_v3_live`, with the names Teddy and Tony as hints; turn taking is set to eager,
   and the model starts thinking before it is sure that a sentence is over. The agent keeps the words to itself until the
   turn is over, so a second transcription reads along for "stop" and for words that are not for him (docs/COMPANION.md).
-- **When the model is slow.** If it has not begun to answer after 2 s, ElevenLabs asks a second one by itself.
+- **When the model is slow or gone.** If it has not begun to answer after 2 s, ElevenLabs asks the other one by itself.
+  If ElevenLabs does not have it any more, the agent gets the other one and he keeps his voice.
+- **Where the words go.** To ElevenLabs. The DeepSeek model runs on
+  [ElevenLabs' own computers in the United States](https://elevenlabs.io/docs/eleven-agents/customization/llm); its maker
+  gets neither the words nor the answers. With `TONYPI_MODEL_VOICE=eleven:gemini-helium:minimal` Google's model thinks.
 - **Asleep and awake.** The conversation is open only while there is something to hear. Someone talking wakes it (what
   was said meanwhile is held and played to it, so nothing is lost), and it closes after three minutes of quiet
   (`TONYPI_TALK_IDLE_S`; GPT-Live one minute, `TONYPI_VOICE_IDLE_S`).
@@ -95,6 +100,26 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   was meant. He can also choose silence himself.
 - **Exact words** (a reminder, a warning, `tony say`) are spoken as they are in the same voice; the conversation is told
   that he has said them.
+
+### Measured
+
+Seconds from the end of what was said to him to the first sound of his answer (`tools/voice_check.py`, the ten usual
+lines, two runs for each, on a Mac; medians, and both runs for "Stop."). The sound card and the room add 0.1 to 0.2 s.
+
+| The agent thinks with | He speaks | He speaks after using a tool | "Stop." reaches the body | "What do you see?" |
+|---|---|---|---|---|
+| **`deepseek-v41-flash-1214`, no reasoning** | **0.70** | **0.94** | 0.96, 1.03 | looked, 2 of 2 |
+| `gemini-helium`, minimal | 1.64 | 2.65 | 1.62, 1.28 | looked, 2 of 2 |
+| `gemini-helium` on the fast tier, 28% dearer | 1.54 | 2.31 | 1.43, 1.88 | looked, 2 of 2 |
+| ElevenLabs realtime, mini | 0.66 | 0.87 | 0.73, 0.73 | answered without looking, 2 of 2 |
+| ElevenLabs realtime, max | 0.64 | 0.67, before the tool | 2.43, 2.01 | answered without looking, 1 of 2 |
+
+The realtime models hear and speak without a pause, but say what they cannot know, so they are out. In 24 written
+situations (a wave, a television, a peanut allergy, an unwise plan) DeepSeek did the right thing in 23.
+
+"Stop." in this table is the model's, the net behind the engine. The engine does not wait for it: in simulation it
+stops the body within 0.8 s of the first sound, while the sentence still goes on. How early the second pair of ears
+hears the word in the real ElevenLabs has to be measured with the key.
 
 ## The memory
 
@@ -169,7 +194,7 @@ has the rest.
 
 | What | Where |
 |---|---|
-| ElevenLabs API key (Agents, Voices and Text to Speech allowed) | `ELEVENLABS_API_KEY` in `/home/pi/tonypi/.env` |
+| ElevenLabs API key (Agents, Voices, Text to Speech and Speech to Text allowed) | `ELEVENLABS_API_KEY` in `/home/pi/tonypi/.env` |
 | Claude plan | `claude setup-token` on any computer, the token as `CLAUDE_CODE_OAUTH_TOKEN` in the same file |
 | ChatGPT plan | as before (docs/BRAIN.md) |
 | Google API key, for `look`, `point` and the third voice | `GEMINI_API_KEY` |

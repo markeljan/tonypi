@@ -54,6 +54,8 @@ class FakeEleven:
                 return httpx2.Response(404, text="no such agent")
             n = self.requests.count("GET /v1/convai/conversation/get-signed-url")
             return httpx2.Response(200, json={"signed_url": f"ws://127.0.0.1:{self.port}/?conversation_signature={n}"})
+        if "conversation_config" in body and body["conversation_config"]["agent"]["prompt"]["llm"] == "gone":
+            return httpx2.Response(422, text="no such model")
         if m := re.fullmatch(r"/v1/convai/(agents|tools)(/create)?", path):
             kind = self.agents if m[1] == "agents" else self.tools
             if r.method == "GET":

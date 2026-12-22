@@ -35,7 +35,7 @@ API = os.environ.get("ELEVENLABS_URL", "https://api.elevenlabs.io")
 NAME = "Teddy (TonyPi)"  # the agent, in the owner's workspace
 SPEECH = "eleven_v4_turbo"
 EARS = "scribe_v3_live"
-BACKUP = "gemini-helium"  # thinks for the voice when its model has not begun to answer after 2 s
+BACKUPS = ("gemini-helium", "deepseek-v41-flash-1214")  # one of them thinks when the voice's own model is silent for 2 s
 OUT_RATE = 24_000
 ADDRESS_S = 600  # the address of a conversation can be used for 15 minutes
 SILENT = "Stay silent. Use it whenever nothing needs saying: the words were not meant for you (a television, people talking " \
@@ -64,7 +64,8 @@ def agent_config(voice: str, route: Route, tool_ids: list[str]) -> dict:
     return {"name": NAME, "tags": ["tonypi"], "conversation_config": {
         "agent": {"first_message": "", "language": "en", "prompt": {
             "prompt": soul.prompt("voice"), "llm": route.model, "reasoning_effort": route.effort or None,
-            "backup_llm_config": {"preference": "override", "order": [BACKUP]}, "cascade_timeout_seconds": 2,
+            "backup_llm_config": {"preference": "override", "order": [m for m in BACKUPS if m != route.model][:1]},
+            "cascade_timeout_seconds": 2,
             "temperature": None, "tool_ids": tool_ids, "ignore_default_personality": True, "built_in_tools": {
                 "skip_turn": {"type": "system", "name": "skip_turn", "description": SILENT,
                               "params": {"system_tool_type": "skip_turn", "wait_timeout_secs": -1}}}}},
@@ -162,6 +163,7 @@ class Account:
 
     async def address(self) -> str:
         """Where the next conversation is held. The one kept ready saves half a second when somebody starts talking."""
+        await self.agent()  # it may have to think with another model by now
         (url, until), self._next = self._next, ("", 0.0)
         return url if time.monotonic() < until else await self._sign()
 

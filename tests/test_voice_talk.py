@@ -21,7 +21,7 @@ from tonypi.voice.eleven import Account, ElevenTalk
 from tonypi.voice.gemini_live import GeminiTalk
 from tonypi.voice.talk import TOOLS
 
-ROUTE = Route("eleven", "gemini-helium", "minimal")
+ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
 
 
 def chunk(level: int) -> bytes:
@@ -46,7 +46,8 @@ def test_the_agent_is_made_once_kept_up_to_date_and_found_again():
             made = e.agents[agent]
             config = made["conversation_config"]
             assert made["name"] == eleven.NAME and config["tts"]["voice_id"] == "bear"  # the designed one, not the clone
-            assert config["agent"]["prompt"]["llm"] == "gemini-helium" and "Teddy" in config["agent"]["prompt"]["prompt"]
+            assert config["agent"]["prompt"]["llm"] == ROUTE.model and "Teddy" in config["agent"]["prompt"]["prompt"]
+            assert config["agent"]["prompt"]["backup_llm_config"]["order"] not in ([], [ROUTE.model])
             assert [e.tools[t]["tool_config"]["name"] for t in config["agent"]["prompt"]["tool_ids"]] == list(TOOLS)
             assert made["platform_settings"]["auth"]["enable_auth"]
             e.requests.clear()
@@ -346,7 +347,7 @@ def test_somebody_talks_to_him_asleep_and_he_does_it(house):
             assert time.monotonic() - t0 < 2
             assert h.eleven.heard_s >= 0.4  # also what was said before the conversation was up
             await soon(lambda: [e["text"] for e in memory().events(("heard", "said"))] == ["Teddy, wave.", "There."])
-            assert h.hub.status()["voice"] == "eleven:gemini-helium:minimal" and not h.hub.live.up
+            assert h.hub.status()["voice"] == str(ROUTE) and not h.hub.live.up
             moved = await soon(lambda: [m for m in h.eleven.got if "wave: done" in m.get("text", "")])
             assert moved[0]["type"] == "contextual_update"  # he feels that it is over
     asyncio.run(run())
@@ -453,11 +454,23 @@ def test_requests_and_words_through_the_socket(house):
     asyncio.run(run())
 
 
+def test_when_a_model_is_gone_the_next_one_thinks_in_the_same_voice(house, monkeypatch):
+    monkeypatch.setenv("TONYPI_MODEL_VOICE", "eleven:gone, eleven:gemini-helium:minimal")
+
+    async def run():
+        async with house() as h:  # found out before anybody talks
+            await h.somebody_says("Teddy, hello.")
+            await soon(lambda: h.hub.voice == "on")
+            assert h.hub.status()["voice"] == "eleven:gemini-helium:minimal" and h.hub.wake_failures == 0
+            assert [a["conversation_config"]["agent"]["prompt"]["llm"] for a in h.eleven.agents.values()] == ["gemini-helium"]
+    asyncio.run(run())
+
+
 def test_without_any_voice_he_does_not_break(house):
     async def run():
         async with house() as h:
             h.eleven.down = True
-            h.hub.live.account()._next = ("", NEVER)
+            h.hub.live._account._next = ("", NEVER)
             await h.somebody_says("Teddy, are you there?")
             await soon(lambda: h.hub.wake_failures)
             assert h.hub.voice == "off" and not h.hub.audio.replaying
