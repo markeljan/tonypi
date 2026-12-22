@@ -15,8 +15,8 @@
    "ms": 900,
    "pose": {
     "left_shoulder_pitch": -80,
-    "left_shoulder_roll": 34,
-    "left_elbow": -62
+    "left_shoulder_roll": 40,
+    "left_elbow": -58
    },
    "hold_ms": 900
   }

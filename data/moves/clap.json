@@ -3,7 +3,15 @@
  "description": "clap four times, hands almost touching",
  "keyframes": [
   {
-   "ms": 800,
+   "ms": 600,
+   "pose": {
+    "left_shoulder_pitch": -50,
+    "left_shoulder_roll": 22,
+    "left_elbow": 0
+   }
+  },
+  {
+   "ms": 500,
    "pose": {
     "left_shoulder_pitch": -76,
     "left_shoulder_roll": -8,
@@ -64,6 +72,14 @@
    "pose": {
     "left_shoulder_roll": -12,
     "left_elbow": 8
+   }
+  },
+  {
+   "ms": 500,
+   "pose": {
+    "left_shoulder_pitch": -50,
+    "left_shoulder_roll": 22,
+    "left_elbow": 0
    }
   }
  ],
