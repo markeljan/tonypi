@@ -84,16 +84,16 @@ class Motor:
         finally:
             self._begin(None)
 
-    def control(self, name: str, step: Callable[[float], dict[int, int] | None], hz: float = 50.0) -> bool:
-        """Closed loop: step(dt) gives the next targets (servo id -> counts), or None when it is done. One frame for
-        all 16 servos takes 14 ms on their bus, so 50 Hz is about as fast as it goes."""
+    def control(self, name: str, step: Callable[[float], dict[int, int] | None], hz: float = 20.0) -> bool:
+        """Closed loop: step(dt) gives the next targets (servo id -> counts), or None when it is done. Each frame takes
+        exactly until the next one: that kept the walk's speed best (64 mm/s of 60 asked; 41 with half as much again).
+        One frame for all 16 servos takes 14 ms on their bus, so 50 Hz is about as fast as it goes."""
         self._begin(name)
         now = due = time.monotonic()
         dt = 1 / hz
         try:
             while (targets := step(dt)) is not None:
-                # reach the target a little after the next one is due, so the joints never pause in between
-                if not self.send(round(1000 / hz * 1.5), targets):
+                if not self.send(round(1000 / hz), targets):
                     return False
                 due = max(due + 1 / hz, now)
                 if not self._wait(due):

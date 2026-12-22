@@ -192,13 +192,26 @@ def test_each_try_is_chosen_from_how_he_lies_then(everyday):
     assert [t for t, _ in told] == ["fell", "recovered"] and told[1][1]["tries"] == 2 and robot.report.recoveries == 1
 
 
-@pytest.mark.parametrize("tilt,z", [(90, 0.1), (75, 0.2)])
-def test_get_up_refuses_when_no_get_up_fits(everyday, tilt, z):
+def test_get_up_refuses_when_no_get_up_fits(everyday):
     robot, calls = everyday
-    robot.senses.up = [-math.cos(math.radians(tilt)), math.sqrt(1 - math.cos(math.radians(tilt)) ** 2 - z * z), z]
-    with pytest.raises(ValueError, match="ambiguous"):
+    robot.senses.up = [-math.cos(math.radians(90)), math.sqrt(0.99), 0.1]  # flat on his side
+    with pytest.raises(ValueError, match="no get-up fits"):
         robot.perform("get_up", 1, quiet)
     assert calls == []
+
+
+def test_a_sagged_body_just_straightens_up(everyday):
+    robot, calls = everyday
+    robot.book.recovery = lambda state: None  # motion/recovery.py: less than 35 degrees is not lying
+    robot.senses.up = [-math.cos(math.radians(30)), 0.0, math.sin(math.radians(30))]
+
+    def play(name):
+        robot.senses.tilt = 3
+        return True
+
+    scripted(robot, calls, play)
+    assert robot.perform("get_up", 1, quiet)
+    assert [names[0] for names, _ in calls] == ["stand"]
 
 
 def test_everyday_guard_scope_clears_on_preflight_exception(everyday):

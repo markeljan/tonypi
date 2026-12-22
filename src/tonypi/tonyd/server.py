@@ -538,18 +538,20 @@ class Tonyd:
                 or self.fall_rate < 120 or self.fall_hit < 1.6):
             return
         self.upright_t = -1e9  # deal with it once
-        self.publish("fell", tilt=round(s.tilt), up=[round(x, 2) for x in s.up], job=None)
-        if not SELF_RIGHT or self.stop_latched:
-            return
+        why = None
         if len(self.falls) == 2 and now - self.falls[0] < 600:
-            self.emit("warn", text="I keep falling over, so I'll stay down. Can you help me up?", kind="fall")
-            return
-        self.falls.append(now)
-        try:
-            self.submit("get_up", everyday=True, label="reflex")
-        except ValueError as e:
-            log.warning("cannot get up: %s", e)
-            self.emit("warn", text="I fell over and can't get up by myself.", kind="fall")
+            why = "I keep falling over, so I'll stay down. Can you help me up?"
+        elif SELF_RIGHT and not self.stop_latched:
+            self.falls.append(now)
+            try:
+                self.submit("get_up", everyday=True, label="reflex")  # this job says that he fell
+                return
+            except ValueError as e:
+                log.warning("cannot get up: %s", e)
+                why = "I fell over and can't get up by myself."
+        self.publish("fell", tilt=round(s.tilt), up=[round(x, 2) for x in s.up])
+        if why:
+            self.emit("warn", text=why, kind="fall")
 
     def _watch(self, now: float) -> None:
         """Every WATCH_S while idle: torque someone left on, heat, battery, the servos' own settings."""

@@ -10,6 +10,7 @@ tilt guard is opt-in and nobody picks him up afterwards.
 
 from __future__ import annotations
 
+import functools
 import logging
 import random
 import threading
@@ -23,7 +24,7 @@ from tonypi.hal.proto import BusCmd
 from tonypi.motion.library import Motion
 from tonypi.motion.recovery import TRIES
 from tonypi.tonyd.motor import IDS, Motor
-from tonypi.tonyd.movebook import MoveBook
+from tonypi.tonyd.movebook import MoveBook, Steered
 from tonypi.tonyd.senses import Senses
 from tonypi.tonyd.skills import SKILLS
 from tonypi.tonyd.studio import Studio, parse_frames
@@ -155,7 +156,6 @@ class Body:
             g.falling = g.falling + 1 if s.ahead > g.tilt + FALL_AHEAD_DEG and tilt > 12 else 0
             if g.falling >= 3 or g.over >= FALL_HOLD_S * 100:
                 self._trip("tilt")
-                self.notify("falling", tilt=round(tilt, 1), ahead=round(s.ahead, 1), move=self.motor.playing)
 
     def _check_imu(self) -> None:
         """While something plays, at least 10 times a second (player thread): a guard needs its sense of balance."""
@@ -165,11 +165,13 @@ class Body:
 
     def _trip(self, reason: str) -> None:
         with self._tripping:
-            self.abort_reason = reason
+            self.abort_reason, during = reason, self.motor.playing
             self.motor.halt()
             if reason != "no_imu":  # hot, empty or falling: let go (soft joints also take a fall better than stiff ones)
                 self.relax()
-        log.warning("guard: %s (tilt %.0f, heading for %.0f)", reason, self.senses.tilt or 0, self.senses.ahead)
+        log.warning("guard: %s during %s (tilt %.0f, heading for %.0f)", reason, during, self.senses.tilt or 0, self.senses.ahead)
+        if reason == "tilt":
+            self.notify("falling", tilt=round(self.senses.tilt or 0, 1), ahead=round(self.senses.ahead, 1), move=during)
 
     # ---- control ----------------------------------------------------------------------------------------------------
 
@@ -201,8 +203,9 @@ class Body:
         return not self.cancelled.wait(s)
 
     def _motions(self, names: list, say: Say, guard_tilt: float | None = None) -> bool:
-        motions = [n if isinstance(n, Motion) else self.studio.load_motion(n) for n in names]
-        ids = tuple(sorted({i for m in motions for f in m.frames for i in f.pos if i <= 16}))
+        motions = [self.studio.load_motion(n) if isinstance(n, str) else n for n in names]
+        ids = IDS if any(isinstance(m, Steered) for m in motions) else tuple(sorted(
+            {i for m in motions for f in m.frames for i in f.pos if i <= 16}))
         self.temps(ids)  # at most 5 s old
         hot = self.hottest(ids)
         if hot and hot[2] >= HOT_SKIP_C:
@@ -219,8 +222,9 @@ class Body:
         self._guard = Guard(ids, guard_tilt, self._everyday)
         try:
             for m in motions:
-                log.info("motion %s (%d ms)", m.name, m.duration_ms)
-                if not self.motor.play(m):
+                log.info("motion %s", m.name)
+                if not (self.motor.control(m.name, functools.partial(m.step, self.senses)) if isinstance(m, Steered)
+                        else self.motor.play(m)):
                     break
             else:
                 return not (self.cancelled.is_set() or self.abort_reason)
@@ -323,8 +327,10 @@ class Body:
             if attempt == 0:
                 self.notify("fell", tilt=round(tilt, 1), up=[round(x, 2) for x in self.senses.up])
             names = self.book.recovery(self._lying_state(attempt))
+            if not names and tilt <= LYING_DEG:  # sagged against his own joint stops, not lying: straighten up
+                names = ["stand"]
             if not names:
-                raise ValueError("ambiguous/sideways orientation; no verified get-up fits")
+                raise ValueError("no get-up fits how he lies")
             log.info("get up, try %d: %s", attempt + 1, names)
             if not self._motions([m for n in names for m in self.book.resolve(n, 1)], say):
                 if self.cancelled.is_set() or self.abort_reason:

@@ -27,10 +27,9 @@ from tonypi.hal.proto import BusCmd
 log = logging.getLogger(__name__)
 
 IDS = tuple(range(1, 17))
-# Heading from the gyro: upright, gravity is along -X, so turning about the vertical is the X rate (deg/s).
-# The bias is learned while no motion plays and the gyro is still; integration runs the rest of the time (a step
-# keeps rotating after its keyframes end). YAW_SIGN makes a left turn positive.
-YAW_AXIS, YAW_SIGN = 0, -1.0  # checked 2026-10-29 against camera shift: matches within ~1 deg (HFOV ~60 deg)
+# Heading: the gyro's turn about the vertical (`up`), + = left. Checked 2026-10-29 against the camera's shift: within
+# about 1 degree. The bias is learned while nothing plays and the gyro is still; integration runs the rest of the time
+# (a step keeps rotating after its keyframes end).
 GYRO_BIAS0 = (-1.05, 0.14, -0.37)  # measured 2026-10-28; refined live
 # Tilt = gravity direction from a complementary filter: the gyro carries it through fast moves (arm swings shake the
 # torso and spike the accelerometer), the accelerometer pulls it back with time constant ~1 / (100 Hz * TILT_K).
@@ -92,7 +91,8 @@ class Senses:
         elif dt is not None and 0 < dt < 0.1:
             for i in range(3):
                 self.rot[i] += (g[i] - bias[i]) * dt
-            self.heading += YAW_SIGN * (g[YAW_AXIS] - bias[YAW_AXIS]) * dt
+            if self.up is not None:  # around the vertical, however he leans
+                self.heading += sum(u * (g[i] - bias[i]) for i, u in enumerate(self.up)) * dt
         self.gyro = (g[0] - bias[0], g[1] - bias[1], g[2] - bias[2])
         if max(abs(x) for x in self.gyro) > STILL_DPS:
             self.still_since = sample.t

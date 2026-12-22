@@ -6,6 +6,7 @@
     tonypi-lab run FILE.json|NAME                                    simulate from the measured pose; run if it passes
     tonypi-lab moves | save FILE.json | mirror NAME NEW              library
     tonypi-lab calibration                                           calibration summary
+    tonypi-lab check [--write] FILE.json ...                         everyday moves, each in 64 worlds (check.py)
     tonypi-lab refine FILE.json|NAME --objective '{"type": "stability"}'
 """
 
@@ -62,6 +63,11 @@ def main(argv=None) -> None:
     p.add_argument("name")
     p.add_argument("new_name")
     sub.add_parser("calibration")
+    p = sub.add_parser("check")
+    p.add_argument("files", nargs="+", type=Path)
+    p.add_argument("--write", action="store_true", help='store the result in the files that pass, as "verified"')
+    p.add_argument("--worlds", type=int, default=64)
+    p.add_argument("--seed", type=int, default=0)
     p = sub.add_parser("refine")
     p.add_argument("move")
     p.add_argument("--objective", default='{"type": "stability"}')
@@ -71,6 +77,13 @@ def main(argv=None) -> None:
     from .sim import ensure_gl
 
     ensure_gl()
+    if args.cmd == "check":
+        from .check import check
+        from .sim import World
+
+        out = check(World(), args.files, n=args.worlds, seed=args.seed, write=args.write)
+        print(json.dumps(out, indent=1))
+        sys.exit(0 if all(r["ok"] for r in out.values()) else 1)
     if args.cmd == "serve":
         import uvicorn
 

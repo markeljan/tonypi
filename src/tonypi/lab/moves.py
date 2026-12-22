@@ -28,6 +28,7 @@ import hashlib
 import json
 import math
 import re
+from pathlib import Path
 
 from .calibration import Calibration
 from .joints import JOINTS, mirror, resolve
@@ -111,6 +112,34 @@ def move_digest(move: dict) -> str:
     m = validate(move)
     what = {k: m[k] for k in ("keyframes", "relative", "symmetric", "return_to_start", "return_ms", "limits")}
     return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:20]
+
+
+# ---- move files: data/moves/*.json, ~/.local/share/tonypi/moves/*.json -----------------------------------------------
+# {"move": {...}}                                       keyframes, as above
+# {"sequence": ["walk_start", "*walk_step", ...]}       other files of the same folder, "*" = repeated by count
+# {"gait": "walk_forward"}                              steered while it runs: motion/gait.py MOVES[name](count)
+# and beside it "verified": {"digest": ...}, "ends": "lying", "description".
+
+
+def read_file(path: Path) -> dict:
+    row = json.loads(Path(path).read_text())
+    if any(k in row for k in ("move", "sequence", "gait")):
+        return row
+    return {"move": row, **{k: row[k] for k in ("verified", "ends", "description") if k in row}}
+
+
+def file_digest(path: Path, read=read_file) -> str:
+    """Of everything that decides what he does: the angles, the parts of a sequence, the code of a gait."""
+    row = read(path)
+    if "move" in row:
+        return move_digest(row["move"])
+    if "gait" in row:
+        from tonypi.motion import body_model, gait
+
+        what = [row["gait"], *(Path(m.__file__).read_text() for m in (gait, body_model))]
+    else:
+        what = [row["sequence"], [file_digest(path.with_name(n.lstrip("*") + ".json"), read) for n in row["sequence"]]]
+    return hashlib.sha256(json.dumps(what).encode()).hexdigest()[:20]
 
 
 def mirror_move(move: dict, name: str) -> dict:

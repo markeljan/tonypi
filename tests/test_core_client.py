@@ -1,7 +1,9 @@
 """The door every brain uses, against the real daemon on the simulated board."""
 
 import json
+import sys
 import time
+from types import ModuleType
 
 import numpy as np
 import pytest
@@ -11,11 +13,16 @@ from tonypi.core import bus
 from tonypi.core.client import BodyClient, BodyError
 from tonypi.core.feed import EyeWriter
 from tonypi.lab.calibration import Calibration
-from tonypi.lab.moves import move_digest
+from tonypi.lab.moves import file_digest, move_digest
 from tonypi.motion.library import Frame, Motion
 
 ARM_UP = {"name": "arm_up", "description": "raise the left arm", "return_to_start": True, "return_ms": 300,
           "keyframes": [{"ms": 400, "pose": {"left_shoulder_pitch": -60}, "ease": "linear"}]}
+
+
+def verify(path, row):
+    path.write_text(json.dumps(row))
+    path.write_text(json.dumps(row | {"verified": {"digest": file_digest(path)}}))
 
 
 @pytest.fixture
@@ -101,8 +108,37 @@ def test_a_new_move_is_known_as_soon_as_it_was_saved(client, monkeypatch, tony):
 
 def test_a_sequence_repeats_only_its_starred_part(client, tony, monkeypatch):
     folder = tony.body.studio.user_dir / "moves"
-    (folder / "up_twice.json").write_text(json.dumps({"description": "up and up", "sequence": ["arm_up", "*arm_up"],
-                                                      "verified": {"worlds": 8, "passed": 8}}))
+    verify(folder / "up_twice.json", {"description": "up and up", "sequence": ["arm_up", "*arm_up"]})
     segments = tony.body.book.resolve("up_twice", 3)
     assert [m.name for m in segments] == ["arm_up"] * 4 and all(isinstance(m, Motion) for m in segments)
     assert all(isinstance(f, Frame) for m in segments for f in m.frames)
+    (folder / "arm_up.json").write_text((folder / "arm_higher.json").read_text())  # a part changed since the check
+    with pytest.raises(ValueError):
+        tony.body.book.resolve("up_twice", 3)
+
+
+class Sway:
+    """A gait as motion/gait.py makes them: two steps of the left arm towards where the body leans."""
+
+    def __init__(self, count):
+        self.left, self.done = 2 * count, False
+
+    def start(self, state):
+        assert state.up is not None
+
+    def step(self, state, dt):
+        self.left -= 1
+        self.done = self.left == 0
+        return {"left_shoulder_pitch": -20 + state.tilt}
+
+
+def test_a_gait_is_steered_from_the_senses_while_it_runs(client, tony, monkeypatch):
+    gait = ModuleType("tonypi.motion.gait")
+    gait.MOVES, gait.__file__ = {"sway": Sway}, __file__
+    monkeypatch.setitem(sys.modules, "tonypi.motion.gait", gait)
+    monkeypatch.setattr("tonypi.motion.gait", gait, raising=False)
+    verify(tony.body.studio.user_dir / "moves" / "sway.json", {"description": "sway", "gait": "sway"})
+    job = client.act("sway", count=2, wait=True)
+    frames = [(goal, ms) for sid, goal, ms in tony.moves() if sid == 8]
+    assert job["state"] == "done" and len(frames) == 4 and all(ms == 50 for _, ms in frames)
+    assert abs(Calibration().to_deg(8, frames[0][0]) + 20) < 2

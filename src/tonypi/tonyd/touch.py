@@ -22,7 +22,7 @@ class Touch:
         self._still_since: float | None = None
         self._shaken = 0
         self._tilt = 0.0
-        self._told: tuple[list[str], float] = ([], -1e9)  # the limbs last reported, and when
+        self._told: tuple[set[str], float] = (set(), -1e9)  # the limbs reported lately, and when
 
     def feed(self, now: float, moving: bool, tilt: float | None, tilt_raw: float | None, heading: float,
              joints: dict[int, int | None]) -> list[tuple[str, dict]]:
@@ -51,10 +51,11 @@ class Touch:
         parts = sorted({PARTS[i] for i, v in joints.items() if v is not None and joints0.get(i) is not None
                         and abs(v - joints0[i]) >= JOINT_COUNTS})
         if parts:
-            handled = True
-            if parts != self._told[0] or now - self._told[1] > 2:  # going on and on is told now and then
+            told = self._told[0] if now - self._told[1] < 2 else set()  # going on and on is told now and then
+            if not handled and set(parts) - told:  # limbs swing by themselves while he is shaken or tilted
                 out.append(("limb_moved", {"text": f"Someone is moving my {' and '.join(parts)}.", "parts": parts}))
-                self._told = (parts, now)
+                self._told = (told | set(parts), now)
+            handled = True
             self._rest = (tilt0, heading0, dict(joints))
         elif any(v is not None and joints0.get(i) is None for i, v in joints.items()):
             joints0.update({i: v for i, v in joints.items() if joints0.get(i) is None})

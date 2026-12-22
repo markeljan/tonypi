@@ -1,0 +1,54 @@
+"""Moves are checked in many worlds, and Tony learns which worlds are likely."""
+
+import json
+
+import numpy as np
+import pytest
+from test_lab import needs_model
+
+from tonypi.lab.check import check, parts
+from tonypi.lab.moves import file_digest
+from tonypi.lab.worlds import FIELDS, Belief, sample
+
+
+@pytest.fixture(scope="module")
+def world():
+    from tonypi.lab.sim import World
+
+    return World()
+
+
+def write(path, pose, **more):
+    path.write_text(json.dumps({"name": path.stem, "keyframes": [{"ms": 800, "pose": pose, "hold_ms": 200}],
+                                "return_to_start": True, "return_ms": 800, **more}))
+    return path
+
+
+@needs_model
+def test_a_good_move_is_marked_with_what_it_is_and_a_bad_one_is_not(world, tmp_path):
+    good = write(tmp_path / "arm.json", {"left_shoulder_pitch": -90})
+    bad = write(tmp_path / "tip.json", {"left_ankle_pitch": 40, "right_ankle_pitch": -40})
+    twice = tmp_path / "twice.json"
+    twice.write_text(json.dumps({"sequence": ["arm", "*arm"], "description": "the arm, twice and more"}))
+    got = check(world, [good, bad, twice], n=8, write=True)
+    assert got["arm"]["ok"] and got["twice"]["ok"] and not got["tip"]["ok"] and got["tip"]["why_not"]
+    assert json.loads(good.read_text())["verified"]["digest"] == file_digest(good)
+    assert "verified" not in json.loads(bad.read_text())
+    assert len(parts(twice)) == 4
+    before = file_digest(twice)
+    write(good, {"left_shoulder_pitch": -95})  # a sequence is what its parts are
+    assert file_digest(twice) != before
+
+
+def test_belief_moves_towards_the_world_he_is_in(tmp_path):
+    belief, true = Belief(tmp_path / "belief.json"), 0.55  # a slippery floor
+    guess = belief.summary()["friction"]
+    for _ in range(12):
+        idx, worlds = belief.suspects(48)
+        belief.learn(idx, np.array([(w.friction - true) / 0.1 for w in worlds]))
+    now = Belief(tmp_path / "belief.json").summary()  # and he remembers it
+    assert now["moves_seen"] == 12 and abs(now["friction"]["believes"] - true) < 0.1
+    assert now["friction"]["give_or_take"] < guess["give_or_take"] and set(FIELDS) < set(now)
+    likely = [w.friction for w in belief.worlds(40, seed=1)]
+    assert np.mean(likely) < 0.8 and max(likely) > 0.75  # some worlds still come from the first guess
+    assert belief.worlds(40, seed=1) == belief.worlds(40, seed=1) and sample(4, 2) == sample(4, 2)

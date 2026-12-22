@@ -11,7 +11,6 @@ falls within the tries tonyd gives them (motion/recovery.py chooses the get-up, 
 
 from __future__ import annotations
 
-import hashlib
 import json
 import time
 from pathlib import Path
@@ -22,7 +21,7 @@ from tonypi.motion.recovery import TRIES, recovery
 
 from . import gate
 from .calibration import Calibration
-from .moves import MoveError, compile_move, move_digest
+from .moves import MoveError, compile_move, file_digest, read_file
 from .physics import SIDS, Program
 from .sim import World
 from .worlds import sample
@@ -33,30 +32,14 @@ START_NOISE_DEG = 3.0
 STEPS = 3  # how often the "*" part of a sequence is repeated
 
 
-def load(path: Path) -> dict:
-    """A move file as MoveBook reads it: {"move": ...} or {"sequence": [...]}."""
-    row = json.loads(Path(path).read_text())
-    return row if "move" in row or "sequence" in row else {"move": row, **{
-        k: row[k] for k in ("verified", "ends", "description") if k in row}}
-
-
 def parts(path: Path) -> list[dict]:
     """The moves a file stands for, in the order they are played."""
-    row, out = load(path), []
+    row, out = read_file(path), []
     if "move" in row:
         return [row["move"]]
     for name in row["sequence"]:
         out += parts(path.with_name(name.lstrip("*") + ".json")) * (STEPS if name.startswith("*") else 1)
     return out
-
-
-def digest(path: Path) -> str:
-    """Of exactly what was checked; a sequence changes with any of its parts."""
-    row = load(path)
-    if "move" in row:
-        return move_digest(row["move"])
-    names = [n.lstrip("*") for n in row["sequence"]]
-    return hashlib.sha256(json.dumps([row["sequence"], [digest(path.with_name(n + ".json")) for n in names]]).encode()).hexdigest()[:20]
 
 
 def joined(moves: list[dict], cal: Calibration, start: dict[int, float]) -> dict:
@@ -76,18 +59,19 @@ def everyday(world: World, path: Path, cal: Calibration, stand: dict[int, float]
     rng, moves = np.random.default_rng(seed), parts(path)
     starts = [{s: stand[s] + float(e) for s, e in zip(SIDS, rng.normal(0, START_NOISE_DEG, 16))} for _ in range(n)]
     compiled = [joined(moves, cal, q) for q in starts]
-    if errors := compiled[0]["errors"]:
-        raise MoveError(f"{path.stem}: " + "; ".join(errors[:3]))
+    if all(c["errors"] for c in compiled):
+        raise MoveError(f"{path.stem}: " + "; ".join(compiled[0]["errors"][:3]))
     rows = world.judged(world.run(compiled, sample(n, seed)))
-    verdicts = [gate.verdict(gate.checks(c, r)) for c, r in zip(compiled, rows)]
+    verdicts = [{"passed": False, "blocked_by": ["too fast or too far from where he stood"]} if c["errors"]
+                else gate.verdict(gate.checks(c, r)) for c, r in zip(compiled, rows)]
     passed = sum(v["passed"] for v in verdicts)
     why = [w for v in verdicts for w in v["blocked_by"]]
     mid = lambda k: round(float(np.median([r[k] for r in rows if r["finite"]])), 3)
-    out = {"digest": digest(path), "worlds": n, "passed": passed, "ok": passed >= EVERYDAY * n,
+    out = {"digest": file_digest(path), "worlds": n, "passed": passed, "ok": passed >= EVERYDAY * n,
            "tilt_deg": round(max((r["max_tilt_deg"] for r, v in zip(rows, verdicts) if v["passed"]), default=0), 1),
            "why_not": {w: why.count(w) for w in sorted(set(why), key=why.count, reverse=True)}}
     if compiled[0]["move"]["limits"]["locomotion"]:
-        out["travel"] = {"steps": STEPS if "sequence" in load(path) else 1, "forward_m": mid("forward_m"),
+        out["travel"] = {"steps": STEPS if "sequence" in read_file(path) else 1, "forward_m": mid("forward_m"),
                          "left_m": mid("left_m"), "turn_deg": mid("yaw_deg")}
     return out
 
@@ -95,7 +79,7 @@ def everyday(world: World, path: Path, cal: Calibration, stand: dict[int, float]
 def get_ups(world: World, paths: list[Path], cal: Calibration, stand: dict[int, float], n: int = WORLDS, seed: int = 0) -> dict[str, dict]:
     """Knock him over n times and let the get-ups bring him back, chosen like on the robot. Per move: how often it was
     tried and worked, and the share of falls that ended on his feet with all of them together."""
-    p, moves = world.physics, {q.stem: load(q)["move"] for q in paths}
+    p, moves = world.physics, {q.stem: read_file(q)["move"] for q in paths}
     rng, worlds = np.random.default_rng(seed), sample(n, seed)
     models = [p.variant(w) for w in worlds]
     pose = np.radians([stand[s] for s in SIDS]) + np.radians(rng.normal(0, 10, (n, 16)))
@@ -130,7 +114,7 @@ def get_ups(world: World, paths: list[Path], cal: Calibration, stand: dict[int, 
         if not len(todo):
             up_after[attempt:] = [n] * (TRIES - attempt)
             break
-    return {name: {"digest": digest(q), "worlds": n, "passed": up_after[-1], "ok": up_after[-1] >= STANDS_UP * n and worked[name] > 0,
+    return {name: {"digest": file_digest(q), "worlds": n, "passed": up_after[-1], "ok": up_after[-1] >= STANDS_UP * n and worked[name] > 0,
                    "up_after_tries": up_after, "tries": tried[name], "tries_that_worked": worked[name]}
             for q in paths for name in [q.stem]}
 
@@ -139,7 +123,7 @@ def stand_pose(folder: Path) -> dict[int, float]:
     """How he stands between moves: the end of the folder's stand move, else the model's straight pose."""
     out, path = dict.fromkeys(SIDS, 0.0), folder / "stand.json"
     if path.exists():
-        c = compile_move(load(path)["move"], Calibration(), out)
+        c = compile_move(read_file(path)["move"], Calibration(), out)
         out = dict(c["frames_deg"][-1]["pose"])
     return out
 
@@ -148,7 +132,7 @@ def check(world: World, paths: list[Path], cal: Calibration | None = None, n: in
           write: bool = False) -> dict[str, dict]:
     """Every file with its result; `write` stores it in the files that are good enough."""
     paths, cal = [Path(p) for p in paths], cal or Calibration()
-    ups = [p for p in paths if "move" in load(p) and (load(p)["move"].get("limits") or {}).get("objective") == "recover"]
+    ups = [p for p in paths if "move" in read_file(p) and (read_file(p)["move"].get("limits") or {}).get("objective") == "recover"]
     out = get_ups(world, ups, cal, stand_pose(ups[0].parent), n, seed) if ups else {}
     for p in paths:
         if p not in ups:

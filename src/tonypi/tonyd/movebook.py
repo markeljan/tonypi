@@ -6,6 +6,8 @@ A name is looked up in this order:
    `data/moves/<name>.json`, once they carry `verified` with the digest of exactly this move
 3. the curated factory library (`data/motion_catalog.json`), the entries that passed the model check
 
+A move is keyframes (`Motion`) or is steered while it runs (`Steered`, a gait that watches where he leans).
+
 Everything is checked as strictly as before (hashes, calibration, limits), but only once: results are kept until one of
 the files they come from changes, so a command does not wait for 20 files to be read and hashed.
 """
@@ -17,6 +19,7 @@ import json
 import logging
 import os
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from tonypi.motion import catalog
@@ -26,6 +29,14 @@ from tonypi.motion.recovery import recovery
 log = logging.getLogger(__name__)
 SHIPPED = REPO_DATA_DIR / "moves"
 MAX_COUNT = 5
+
+
+@dataclass
+class Steered:
+    """Targets come one at a time, each from what the senses say right now."""
+
+    name: str
+    step: Callable[[object, float], dict[int, int] | None]  # (senses, dt) -> servo -> counts; None = done
 
 
 def stamp(*paths: Path) -> tuple:
@@ -48,6 +59,17 @@ def _read(path: Path, _stamp: tuple) -> dict:
 def read(path: Path) -> dict | None:
     s = stamp(path)
     return None if s == (None,) else _read(path, s)
+
+
+@functools.lru_cache(maxsize=256)
+def _read_move(path: Path, _stamp: tuple) -> dict:
+    from tonypi.lab.moves import read_file
+
+    return read_file(path)
+
+
+def read_move(path: Path) -> dict:
+    return _read_move(path, stamp(path))
 
 
 class MoveBook:
@@ -78,24 +100,27 @@ class MoveBook:
 
     # ---- Tony's own basic moves -------------------------------------------------------------------------------------
 
-    def _own(self, name: str) -> dict | None:
-        """The file of an own move: a Motion Lab move with "verified": {"digest": ...} and maybe "ends": "lying" beside
-        it, or {"sequence": ["walk_start", "*walk_step", "walk_stop"], ...}, "*" = repeated by count."""
-        if not name.replace("_", "").isalnum():
-            return None
-        for folder in self.own:
-            if (row := read(folder / f"{name}.json")) is not None:
-                return row if "move" in row or "sequence" in row else {"move": row, **{
-                    k: row[k] for k in ("verified", "ends", "description") if k in row}}
+    def _own(self, name: str) -> Path | None:
+        """The file of an own move (lab/moves.py says what it can hold)."""
+        if name.replace("_", "").isalnum():
+            for folder in self.own:
+                if (path := folder / f"{name}.json").exists():
+                    return path
         return None
 
-    @staticmethod
-    def _checked(row: dict) -> bool:
-        """It passed the checks, and it is still the move that passed them."""
-        from tonypi.lab.moves import move_digest
+    def _row(self, name: str) -> dict:
+        path = self._own(name)
+        return {} if path is None else read_move(path)
 
-        ok = row.get("verified")
-        return bool(ok) and ("move" not in row or ok.get("digest") == move_digest(row["move"]))
+    def _checked(self, path: Path) -> bool:
+        """It passed the checks (tonypi-lab check), and it is still exactly the move that passed them."""
+        from tonypi.lab.moves import file_digest
+
+        try:
+            return read_move(path)["verified"]["digest"] == file_digest(path, read_move)
+        except (KeyError, TypeError, ValueError, OSError, ImportError) as e:
+            log.debug("%s is not verified: %r", path.stem, e)
+            return False
 
     def _calibration(self):
         """The Motion Lab's joint calibration (counts <-> degrees), read again when it changes."""
@@ -132,29 +157,57 @@ class MoveBook:
         return Motion(row["move"]["name"], [Frame(f["ms"], {i: v - trim.get(i, 0) for i, v in f["pos"].items()})
                                             for f in c["raw_frames"]])
 
+    def _steered(self, name: str, count: int) -> Steered:
+        """A gait: its controller gives joint angles in degrees, limits and calibration are applied here."""
+        from tonypi.lab.joints import resolve
+        from tonypi.motion import gait
+
+        walk, cal = gait.MOVES[name](count), self._calibration()
+        limits, trim = (self.studio.calibration()[k] for k in ("limits", "trim"))
+        started = False
+
+        def step(senses, dt: float) -> dict[int, int] | None:
+            nonlocal started
+            if not started:
+                walk.start(senses)
+                started = True
+            if walk.done:
+                return None
+            out = {}
+            for joint, deg in walk.step(senses, dt).items():
+                i = resolve(joint).sid
+                lo, hi = limits.get(i, (0, 1000))
+                out[i] = min(max(cal.to_pulse(i, deg), lo), hi) - trim.get(i, 0)
+            return out
+
+        return Steered(name, step)
+
     # ---- what the body asks -----------------------------------------------------------------------------------------
 
-    def resolve(self, name: str, count: int = 1) -> list[Motion]:
+    def resolve(self, name: str, count: int = 1) -> list[Motion | Steered]:
         """The segments to play. ValueError says why a move is not available."""
         if type(count) is not int or not 1 <= count <= MAX_COUNT:
             raise ValueError("count must be an integer from 1 to 5")
-        if not self._promoted(name) and (row := self._own(name)) and self._checked(row):
-            return self._segments(row, count)
+        if not self._promoted(name) and (path := self._own(name)) and self._checked(path):
+            return self._segments(path, count)
         got = self._library(name, count, self._files())
         if isinstance(got, ValueError):
             raise got
         return list(got)
 
-    def _segments(self, row: dict, count: int) -> list[Motion]:
+    def _segments(self, path: Path, count: int) -> list[Motion | Steered]:
+        row = read_move(path)
+        if "gait" in row:
+            return [self._steered(row["gait"], count)]
         if "sequence" not in row:
             return [self._compile(row)] * count
         out = []
-        for part in row["sequence"]:  # ["walk_start", "*walk_step", "walk_stop"]
-            out += self.resolve(part.lstrip("*"), 1) * (count if part.startswith("*") else 1)
+        for part in row["sequence"]:  # the digest of the sequence covers its parts
+            out += self._segments(path.with_name(part.lstrip("*") + ".json"), 1) * (count if part.startswith("*") else 1)
         return out
 
     def ends_lying(self, name: str) -> bool:
-        return name == "lie_down" or (self._own(name) or {}).get("ends") == "lying"
+        return name == "lie_down" or self._row(name).get("ends") == "lying"
 
     def recovery(self, state) -> list[str] | None:
         """The get-up for how he lies (motion/recovery.py), or None when none fits."""
@@ -167,8 +220,8 @@ class MoveBook:
         for name, row in (read(self.studio.user_dir / "promoted_skills.json") or {}).items():
             rows[name] = {"description": row.get("description", ""), "source": "promoted on this robot"}
         for name in {path.stem for folder in self.own for path in folder.glob("*.json")}:
-            row = self._own(name)
-            if row and (name not in rows or self._checked(row)) and not self._promoted(name):
+            row, path = self._row(name), self._own(name)
+            if path and (name not in rows or self._checked(path)) and not self._promoted(name):
                 rows[name] = {"description": row.get("description") or row.get("move", {}).get("description", ""),
                               "source": "basic moves"}
         out = []
@@ -176,7 +229,7 @@ class MoveBook:
             entry = {"name": name, **row}
             try:
                 moves = self.resolve(name, 1)
-                entry |= {"ok": True, "ms": sum(m.duration_ms for m in moves)}
+                entry |= {"ok": True, "ms": sum(getattr(m, "duration_ms", 0) for m in moves)}
             except ValueError as e:
                 entry |= {"ok": False, "why": str(e)}
             out.append(entry)
