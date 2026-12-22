@@ -350,6 +350,24 @@ def test_somebody_talks_to_him_asleep_and_he_does_it(house):
     asyncio.run(run())
 
 
+def test_he_dreams_up_a_move_and_says_so(house, monkeypatch):
+    monkeypatch.setattr("tonypi.core.client.LabClient.call", lambda self, op, **_: {
+        "moves": {"moves": []}, "dreams": {"about": {"crouch": "crouch N cm down"}}, "dream": {"asked": True}}[op])
+
+    async def run():
+        async with house() as h:
+            async def practise(e):
+                assert (await e.calls("daydream", about="crouch"))["result"]["ok"]
+            await h.somebody_says("Teddy, practise crouching.", practise)
+            await soon(lambda: any(m["type"] == "client_tool_result" for m in h.eleven.got))
+            assert "For `daydream`: crouch." in h.eleven.prompt
+            for name in ("crouch_4cm", "crouch_5cm"):
+                bus.publish("dreamed", {"name": name, "says": "crouch and come back up"}, src="lab")
+            news = await soon(lambda: len(got := [m for m in h.eleven.got if "crouch_" in m.get("text", "")]) == 2 and got)
+            assert sorted(m["type"] for m in news) == ["contextual_update", "user_message"]  # he speaks up once
+    asyncio.run(run())
+
+
 def test_stop_does_not_wait_for_a_model_and_a_new_request_lifts_it(house):
     async def run():
         async with house() as h:

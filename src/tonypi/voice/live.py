@@ -454,8 +454,10 @@ class LiveBrain(Codex):
     def happened(self, ev: bus.Event) -> None:
         """What the body, the eyes and the house report. The voice knows it at once, and may speak up when it matters."""
         if self.talk and (text := describe(ev.topic, ev.data)):
-            failed = ev.data.get("job") in self.talk.jobs and ev.data.get("result") == "failed"
-            asyncio.create_task(self.tell_voice(f"<senses>{text}</senses>", answer=failed or ev.topic == "recovered"))
+            news = ev.topic == "recovered" or (ev.data.get("job") in self.talk.jobs and ev.data.get("result") == "failed")
+            if ev.topic == "dreamed" and self.talk.dreaming:
+                news, self.talk.dreaming = True, False
+            asyncio.create_task(self.tell_voice(f"<senses>{text}</senses>", answer=news))
 
     # ---- thread L ------------------------------------------------------------------------------------------
 

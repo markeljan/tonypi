@@ -6,8 +6,8 @@ is speech for), `docs/GPT_LIVE.md` (the ChatGPT voice).
 
 - `service.py`: the hub. It owns the USB mic and speaker and the voice socket, wakes a voice when someone starts
   talking, lets it sleep again, and stops the body.
-- `talk.py`: what every fast voice shares: its prompt (soul, role, moves, memory, now) and the nine tools it acts with
-  (`act stop look see feel recall remember forget think`). `eleven.py` is my own voice at ElevenLabs, `gemini_live.py`
+- `talk.py`: what every fast voice shares: its prompt (soul, role, moves, memory, now) and the ten tools it acts
+  with (`act stop look see feel recall remember forget daydream think`). `eleven.py` is my own voice at ElevenLabs, `gemini_live.py`
   the Google one, `codex.py` ChatGPT's. Which one speaks: `mind/models.py`, job `voice`, first one that works.
 - `live.py`: the deep half: Codex thread L, the `tony_*` tools, background workers, the autonomy host. `think` in a fast
   voice ends up here. `autonomy.py` is the scheduler for my own goals.

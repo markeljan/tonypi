@@ -44,9 +44,10 @@ class Gone(RuntimeError):
 
 
 def tool_configs() -> dict[str, dict]:
-    """His tools in ElevenLabs' words. Only a look is slow enough to say something first."""
+    """His tools in ElevenLabs' words. Only a look is slow enough to say something first: the desk camera has to be opened."""
     return {t.name: {"type": "client", "name": t.name, "description": t.description, "expects_response": True,
-                     "response_timeout_secs": 30, "pre_tool_speech": "auto" if t.name == "see" else "off",
+                     "response_timeout_secs": 60 if t.name == "see" else 30,
+                     "pre_tool_speech": "auto" if t.name == "see" else "off",
                      "tool_error_handling_mode": "passthrough",
                      **({"parameters": {"type": "object", "properties": {
                          k: {"description": k, **v} for k, v in t.properties.items()}, "required": list(t.required)}}

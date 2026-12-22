@@ -62,6 +62,9 @@ class Body:
     def moves(self) -> list[dict]:
         return [{"name": n, "ok": True, "description": d} for n, d in SKILLS.items()]
 
+    def tools(self) -> dict:
+        return {}
+
     def context(self) -> str:
         return "You are standing, still."
 

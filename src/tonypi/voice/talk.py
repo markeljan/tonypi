@@ -47,6 +47,9 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          ("question",), None),
     Tool("feel", "How your body is right now: posture, battery, heat, and what just happened to it.", {}, (), None),
     *memory_tools.TOOLS.values(),
+    Tool("daydream", "Try out ways to move in your head for a minute while your body rests. One that works becomes a move "
+         "of yours; you will notice when it does.",
+         {"about": {**_S, "description": "What kind of move, exactly as listed in your instructions."}}, ("about",), None),
     Tool("think", "Give something to your slower, deeper mind and go on talking: anything you are not sure of, facts, "
          "news, weather, the web, plans, your own code, your phone, the house, learning a new move, long work. You will "
          "hear yourself say the answer when it is ready.",
@@ -59,14 +62,15 @@ SEE = "This is what your {eye} camera shows, {age:.0f} s ago. {question} Answer 
 
 def moves_text(body: BodyClient) -> str:
     try:
-        rows = body.moves()
+        rows, dream = body.moves(), body.tools().get("daydream")
     except (BodyError, OSError):
         return "# Your moves\n\nYour body does not answer right now, so you cannot move."
     can = [m["name"] + (f" ({d})" if (d := m.get("description") or "") and d != m["name"].replace("_", " ") else "")
            for m in rows if m.get("ok")]
     cannot = [m["name"] for m in rows if not m.get("ok")]
     return ("# Your moves\n\nFor `act`: " + (", ".join(can) or "none") + "." +
-            (f"\nNot possible right now: {', '.join(cannot)}." if cannot else ""))
+            (f"\nNot possible right now: {', '.join(cannot)}." if cannot else "") +
+            (f"\n\nFor `daydream`: {', '.join(dream.properties['about']['enum'])}." if dream else ""))
 
 
 class Talk:
@@ -81,6 +85,7 @@ class Talk:
         self.over = asyncio.Event()  # it ended, whoever ended it
         self.calls = 0  # tool calls being answered
         self.jobs: set[int] = set()  # moves this conversation started
+        self.dreaming = False  # he was asked for a new move and has not found one yet
         self.asked_t = NEVER  # when it last got words to answer
         self.saying = ""  # his answer, on its way through the loudspeaker
         self._tasks: set[asyncio.Task] = set()
@@ -217,6 +222,8 @@ class Talk:
         got = self.body.call_tool(name, {k: v for k, v in args.items() if v not in (None, "")})
         if name == "act" and got["ok"]:
             self.jobs.add(got.get("job"))
+        if name == "daydream" and got["ok"]:
+            self.dreaming = True
         if name == "see" and got["ok"]:
             return {"ok": True, **self.look_at(got.pop("jpeg"), question, got["eye"], got["age_s"])}
         return got

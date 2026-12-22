@@ -400,7 +400,7 @@ class Hub:
         self.audio.mic_listeners.append(self._hear)
         self.senses = True
         loop = self._loop = asyncio.get_running_loop()
-        bus.subscribe("felt", "moved", "fell", "recovered", "warn", "home", "seen",
+        bus.subscribe("felt", "moved", "fell", "recovered", "dreamed", "warn", "home", "seen",
                       on_event=lambda ev: loop.call_soon_threadsafe(self.on_event, ev))
 
     def on_event(self, ev: bus.Event) -> None:
