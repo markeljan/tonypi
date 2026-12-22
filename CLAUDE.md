@@ -9,7 +9,7 @@ indexes the nested `AGENTS.md` files and `docs/BRAIN.md` (architecture of his mi
 hardware/service reference for Claude Code and for Tony when he needs a detail.
 
 ## Hard rules
-- **One process owns `/dev/ttyAMA0`: `tonyd`** (`tonypi.hal.board.Board` opens it exclusively; a second open fails with EBUSY). Everything else goes through tonyd's socket or the MCP server. tonyd also owns the camera.
+- **One process owns `/dev/ttyAMA0`: `tonyd`** (`tonypi.hal.board.Board` opens it exclusively; a second open fails with EBUSY). tonyd also owns the camera. Everything else acts through its socket (`core.client.BodyClient`) or the MCP server, and reads the body, the camera and events from shared memory (docs/CORE.md).
 - **Library motions first** (owner's direction, 2026-10-31): everyday agents choose validated named motions and
   composites through `move`, `posture`, `get_up`, `gesture`, `look`, `perceive`, `say`, `stop`, `status`, `run_skill`.
   No joint-angle invention outside the Motion Lab and no silent fallback to shell/socket authoring. The owner
@@ -68,37 +68,42 @@ Positions 0–1000, 500 = centre, ≈0.24°/count. Stand pose in robot.yaml. Rig
 were 160 from the factory files until 2026-10-29, which pulled the right arm out after every turn/walk).
 
 ## Motion library
-`data/motions/*.json` — 83 keyframe motions converted from the factory `.d6a` files (`{"frames":[{"ms":..,"pos":{"1":..}}]}`).
-Key ones: `stand`, `stand_slow`, `stand_up_front`, `stand_up_back`, `go_forward_start` → `go_forward` (loop) → `go_forward_end`,
-`back_start/back/back_end`, `turn_left/right(_small_step)`, `left_move/right_move*`, `left_shot/right_shot` (kicks), `wave`, `bow`, `squat`, `sit_ups`, `lie_down`, dances.
-Played by `tonypi.motion.library.Player` (one batched frame per keyframe, interruptible). Availability in this raw
-archive is not everyday permission: `status` and the curated verification catalog govern everyday actions.
+docs/MOVES.md has every move, how it was made and how sure we are of it. Everyday moves are the files in `data/moves/`
+(Motion Lab format, simulator degrees): `stand`, `rest`, the two get-ups, seven walks and turns, 34 gestures. tonyd plays
+one only while it carries `verified` for exactly its content, so after any change:
+`tonypi-lab check --write data/moves/<name>.json` (64 random worlds). Walks are steered from the IMU while they run
+(`motion/gait.py`). `data/original/` holds Hiwonder's 116 official moves (MIT, with their notice; results in
+`data/original_moves.json`); they are material to learn from, not everyday moves. The 23 other recordings from the old
+Hiwonder image are not covered by that licence: they live on the robot (`~/.local/share/tonypi/factory-motions/`,
+docs/FACTORY_MOTIONS.md) and stay out of Git, like everything in `data/motions/`.
 
-## Architecture (target)
+## Architecture (rebuilt 2026-12-22; docs/CORE.md has the picture, the numbers and every event)
 ```
-tonyd (hal + 100 Hz state: IMU filter, battery, servo temps, keys)  ← only process on ttyAMA0
-  └ control: motion player + editable motion library (studio), thermal/battery watchdog, e-stop
-perception: camera loop (OpenCV) + image questions to LFM3-Omni-2B (same llama-server, --mmproj)
-audio: mic → VAD → STT → text events; TTS → speaker (barge-in)
-mcp: robot MCP server (Streamable HTTP, localhost/LAN) — the stable interface for every brain
-brain: live mode (GPT-Live-1 voice + Codex brain, docs/BRAIN.md); offline fallback: LFM3-Omni-2B agent
+tonyd      the body: reflexes, moves, 100 Hz senses, camera     ← only process on ttyAMA0 and the camera
+core       shared memory (BodyFeed, Eye), events (bus), BodyClient: what every brain plugs into
+lab        the one simulator (MuJoCo): gate for self-made moves, twin beside every real move, dashboard :8770
+dreamer    tries out moves in the simulator on idle time and keeps what works (tonypi-dream.service)
+mcp        the robot's MCP server (:8765), thin: tonyd, the lab, home
+voice      ears, mouth and the brain behind them (docs/BRAIN.md); offline fallback: LFM3-Omni-2B agent
 ```
+Try anything on a simulated Tony first: `TONYPI_RUN_DIR=/tmp/tonypi-sim uv run python -m tonypi.tonyd.server --sim` is the
+real daemon on an emulated controller board (`hal/emulator.py`) with a body in MuJoCo. `tools/latency.py` measures it.
 
 ## tonyd (body daemon, `tonypi-tonyd.service`, since M1 2026-10-29)
 `src/tonypi/tonyd/` — the only process on `/dev/ttyAMA0` and the camera. **Stop it (`sudo systemctl stop tonypi-tonyd`)
 before `tools/bench.py`** or anything else that opens the board.
-- Socket `/run/tonypi/tonyd.sock`, JSON lines (`tonypi.tonyd.client.TonydClient`): ops `ping, skills, run, stop, state, head,
-  snapshot, relax, subscribe`. `run` takes a skill name from `tonyd/skills.py` (the only list of body skills) + count 1–5;
-  one skill at a time, the newest preempts; `wait: true` returns the finished job (`done/failed/cancelled` + `said`).
-- Kept here whatever a brain does: `body.py` temperature guard per motion, **torque off 1.5 s after the last job** in
-  whatever pose it ended (going limp mid-step can tip Tony over: end in a stable pose, run `settle`, or `hold_s`), 20 s watchdog
-  (re-unloads torque left on, warns on overheating / low battery as `warn` events, which the agent speaks).
-- `head` takes degrees (pan + = left, ±60; tilt + = up, −40..25). `snapshot` writes `/run/tonypi/snap-NNNNNN.jpg` from the
-  latest frame (the camera thread keeps capturing at 15 fps), with capture-time head/UTC metadata.
-  Head commands remain available during camera requests; moving-head frames are labelled (history skips them).
-  A stop latch survives a service restart; startup does not move the head. See `docs/CAMERA_HEAD.md`.
-  Camera unplugged / back → `warn` event (`kind: "camera"`), which the agent says ("Camera disconnected." /
-  "Camera reconnected."; after the current command if busy; at startup if the camera is missing).
+- Socket `/run/tonypi/tonyd.sock`, JSON lines (`tonypi.tonyd.client.TonydClient`). Everyday: `act {move, count, wait}`,
+  `moves`, `stop {latch}`, `unlatch`, `state`, `head`, `relax`, `job`, `snapshot`, `scan`, `burst`, `tether`. One job at a
+  time, the newest preempts; `wait: true` returns the finished job (`done/failed/cancelled` + `said`). `run` plays the older
+  built-in skills of `tonyd/skills.py` without fall recovery.
+- Reflexes, whatever a brain does (docs/CORE.md, `tonyd/AGENTS.md`): `stop` freezes the servos at once and its latch survives
+  a restart; a fall is seen coming, the servos let go, he gets up and finishes the interrupted part; after a fall outside a job
+  he gets up by himself (`TONYPI_SELF_RIGHT=0` turns this off); temperature, battery and IMU guards; **torque off 1.5 s after
+  the last job** in whatever pose it ended (end in the stand or `rest`); 20 s watchdog with `warn` events.
+- Every everyday move begins and ends in `motion/gait.stand()`: knees bent, he keeps standing with the motors off.
+- Head: tilt −40..25 (+ = up), pan ±35 (+ = left) and **off until its broken servo is replaced** (`TONYPI_PAN=1`). Looks go in
+  small steps that the camera checks. The camera (30 fps, `TONYPI_CAMERA_FPS`) goes to shared memory; `snapshot` writes
+  `/run/tonypi/snap-NNNNNN.jpg`. Startup does not move the head. See `docs/CAMERA_HEAD.md`. Camera unplugged / back → `warn`.
 - **Tether** (charging cable): the board reports only voltage, so it's a setting (`tether.json` in the user dir, default
   on, `max_steps` 10): walking skills (walk_*, step_left/right, any skill named *walk*) share a step budget since set/reset;
   turns don't count. `tether {on, max_steps, reset}` op / MCP tool. Turn it off when Tony runs on battery.
@@ -110,11 +115,12 @@ before `tools/bench.py`** or anything else that opens the board.
   2026-10-29: default turn_left ≈ 6–13°/step and turn_right ≈ 0–3°/step on the living-room rug), plus `rot_deg` [x, y, z];
   state has `heading_deg` (drifts slowly: use differences).
 - Looking around: tonyd `scan {pans, tilt_deg}` (one photo per head angle, each sampled after the head settled, head
-  returns unless cancelled; ~3.5 s for 3 at defaults) and `burst {frames, seconds}` (a short "video"); MCP `scan` / `video` return labelled images.
+  returns unless cancelled) and `burst {frames, seconds}` (a short "video"); MCP `scan` / `video` return labelled images.
 - Every finished job is appended to `~/.local/share/tonypi/jobs.jsonl` (wall-clock times, tilt, yaw, temps, battery);
   op `job {id}` reads one (last 200 in memory); `trace: true` writes an IMU trace to `~/.local/share/tonypi/traces/`.
 - MCP: `tonypi-mcp.service` → `http://127.0.0.1:8765/mcp` (Streamable HTTP, localhost by default).
-  Everyday surface: `move, posture, get_up, gesture, look, perceive, say, stop, status, run_skill`.
+  Everyday surface: `move, posture, get_up, gesture, look, perceive, say, stop, status, run_skill`, the lab's `lab_*` and
+  the home's tools. It is thin: the simulator runs in the lab's process only.
   The explicit learning profile (`TONYPI_MCP_PROFILE=learning`) retains joint/frame/torque tools, calibration,
   measured trials and simulation. Never connect that profile to the everyday brain by default.
   See `docs/MOTION_LAYER.md` and `docs/BODY_LEARNING.md`.
@@ -163,9 +169,16 @@ voice.sock. Auth: Hermes stays installed only as the ChatGPT token refresher (`t
 `src/tonypi/lab/`, `tonypi-lab`, `tonypi-lab.service` (:8770 on the LAN, token in `~/.local/share/tonypi/lab/token`),
 docs/MOTION_LAB.md. Per-joint calibration (servo counts <-> MuJoCo degrees: zero capture, hand-recorded ranges,
 direction checks, speed, IMU-tilt fit in MuJoCo), a move format in simulator degrees, a MuJoCo gate, a guarded
-executor over tonyd `play`, a library of saved moves, a Claude chat agent (Opus 5.5 default) and a dashboard (3D sim
-stream with the measured robot as a ghost, chat by text/image/voice, moves, pose sliders, learning, calibration,
-console). Everyday MCP adds `lab_moves`, `lab_try`, `lab_save`, `lab_run` (body ones hidden in no-body sessions).
+executor over tonyd `play`, a library of saved moves, a Claude chat agent (Opus 5.6 default, on the owner's Claude plan
+when Claude Code is signed in on the robot, else the API key) and a dashboard (3D sim stream with the measured robot as a
+ghost, chat by text/image/voice, moves, dreams, pose sliders, learning, calibration, console).
+- **For every brain:** the lab answers on `/run/tonypi/lab.sock` (`core.client.LabClient`; `BodyClient.act` finds self-made
+  moves there by name). Everyday MCP: `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream` (body ones hidden in
+  no-body sessions). These need no "arm" switch: the gate and the preflight decide.
+- **Twin** (`twin.py`): simulates every real move while it runs, says how it will end (`foreseen`), compares (`compared`) and
+  learns the floor, the weight and the servos from the difference (`belief.json`).
+- **Dreamer** (`dream.py`, `tonypi-dream.service`, idle CPU only): varies moves in many worlds, saves what holds up in 90 %
+  of 64 of them. It never moves the body.
 The lab never clears a stop latch and holds the robot lock while a move runs.
 
 ## Home (2026-12-22): Homebridge, the desk camera, the home's devices

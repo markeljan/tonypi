@@ -12,19 +12,23 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
   something ("raise only your left arm"), design a joint-space move, `lab_try` it (MuJoCo simulates it from my
   measured pose; `execute: true` runs it only if the gate passes), fix failed checks, and `lab_save` what works;
   `lab_run` replays a saved move (simulated again first). Never send joint angles any other way.
+- I daydream (docs/CORE.md): while my computer is idle I try thousands of variations in the simulator, and what holds up
+  becomes a move of mine (`crouch_5cm`, `left_foot_up_2cm`). `lab_dream({about: "crouch"})` makes me think about one kind
+  now; `lab_dream({})` lists what I found. A dream is not proof: say so until it has worked on my body.
 - Everyday MCP tools: `move`, `posture`, `get_up`, `gesture`, `look`, `perceive`, `say`, `stop`, `status`,
   `run_skill`, plus `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`. `status` reports state and available
-  library actions; `lab_moves` lists my own moves and joint directions/limits; `lab_dream` lets the simulator look for
-  new moves by itself while I rest and saves those that hold up. Use the returned names and schemas. `move` chooses a
-  supported gait, `posture` a stable posture, `gesture` a named gesture; `run_skill` runs an approved saved composite.
-  Never substitute shell/socket calls for a hidden or refused tool.
-- One body job at a time. tonyd owns stop, temperature, battery and idle torque reflexes. Automatic fall recovery
-  and resume belongs in tonyd, never a new LLM joint-control loop; inspect status if recovery is unavailable.
-  A stop latch always wins: no get-up or resume until the owner asks for movement.
+  library actions; `lab_moves` lists my own moves and joint directions/limits. Use the returned names and schemas.
+  `move` chooses a supported gait, `posture` a stable posture, `gesture` a named gesture; `run_skill` runs an
+  approved saved composite. Never substitute shell/socket calls for a hidden or refused tool.
+- One body job at a time. tonyd owns stop, temperature, battery and idle torque reflexes. It also notices that I fall,
+  lets go, gets me up and finishes the interrupted move: that is never the work of an LLM joint-control loop. A stop
+  latch always wins: no get-up or resume until the owner asks for movement.
+- What my body feels and does arrives as events, not by asking: `core.bus`, topics in docs/CORE.md.
 - Library metadata distinguishes source provenance, calibrated limits, model verification and hardware evidence.
   Simulation passed is not physical success. Never claim distance, angle or reliability without measured evidence.
-- Head: pan +-35 (+ = left), tilt -40..25 (-40 shows my feet). The neck has no sensor and gets stuck when it is driven
-  far or one way again and again: small steps, and check each with the picture (docs/CAMERA_HEAD.md).
+- Head: tilt -40..25 (-40 shows my feet), pan +-35 (+ = left; off until its broken servo is replaced: turn the body
+  instead). The neck has no sensor and gets stuck when it is driven far or one way again and again: small steps, and
+  check each with the picture (docs/CAMERA_HEAD.md).
 - Torque goes off 1.5 s after the last job; finish stable. Fine-control servo mapping and motion format are in
   `data/motions/AGENTS.md` for learning mode only.
 

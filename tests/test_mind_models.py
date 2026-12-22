@@ -3,6 +3,7 @@
 import json
 import stat
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -71,6 +72,14 @@ def test_claude_on_the_subscription(tools):
     a = ran["args"]
     assert a[a.index("--model") + 1] == "claude-opus-5-6" and a[a.index("--tools") + 1] == ""
     assert a[a.index("--system-prompt") + 1] == "You watch a robot."
+    assert models.ask("Did he fall?") == "No."
+
+
+def test_the_claude_code_inside_the_agent_sdk_will_do(tools, tmp_path, monkeypatch):
+    monkeypatch.setattr(models, "find_spec", lambda name: SimpleNamespace(origin=str(tmp_path / "sdk/__init__.py")))
+    (tmp_path / "sdk/_bundled").mkdir(parents=True)
+    (tmp_path / "bin/claude").rename(tmp_path / "sdk/_bundled/claude")
+    assert models.binary("claude") == str(tmp_path / "sdk/_bundled/claude")
     assert models.ask("Did he fall?") == "No."
 
 

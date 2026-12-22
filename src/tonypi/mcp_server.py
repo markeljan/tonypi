@@ -23,6 +23,7 @@ from mcp.server.mcpserver.utilities.types import Image
 
 from tonypi.core.client import LabClient
 from tonypi.home import tools as home_tools
+from tonypi.mind import tools as mind_tools
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.video_context import FrameHistory
 
@@ -54,7 +55,7 @@ mcp = MCPServer(
         "a saved one (simulated again first). Never send joint angles any other way. "
         "tonyd owns guarded fall recovery; stop never waits for a model. "
         "see_myself shows Tony from outside, through the camera on the desk; the home_ tools find, set up, read and "
-        "switch the home's devices. "
+        "switch the home's devices. recall, remember and forget are his long-term memory. "
         "Learning tools require a separately launched owner-requested learning profile. Model validation is not "
         "hardware validation. Walking distance has no measured calibration; inspect after short moves."
     ),
@@ -70,6 +71,7 @@ EVERYDAY_TOOLS = {"move", "posture", "get_up", "gesture", "look", "perceive", "s
                   "lab_moves", "lab_run", "lab_try", "lab_save", "lab_dream"}
 # The desk camera and the home's devices (owner, 2026-12-22; docs/HOME.md): they ask tonypi-home, none moves the body.
 HOME_TOOLS = set(home_tools.register(mcp))
+MIND_TOOLS = set(mind_tools.register(mcp))  # his memory (docs/MIND.md)
 
 
 def _tool():

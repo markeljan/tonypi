@@ -1,51 +1,34 @@
-# Camera and head concurrency
+# Camera and head
 
-`tonyd` remains the only camera/servo owner. Its capture thread continuously reads UVC frames at the configured
-15 fps and publishes one frame plus its metadata under a short lock. No camera, body-job or command lock is held
-across an exposure. JPEG encoding uses a reference to that published frame outside the camera lock.
+`tonyd` is the only owner of the camera and of the head servos.
 
-The camera was already threaded before this fix. The reproducible contention came from sequential socket dispatch:
-`scan`/`burst` occupied the connection shared by MCP head and stop commands. Snapshot freshness polling also waited
-up to 1.5 seconds and could return an older frame after timing out. There was no camera/body-job-lock refusal in the
-investigated code, and retained logs did not prove the precise cause of the owner's reported incident.
+## Pictures
 
-Camera requests now run outside command dispatch, with two process-wide slots and no waiting queue. Capacity
-exhaustion returns an error; head and stop still run. Head is a short PWM command, never a body job. It serializes
-only its send/metadata update against stop and other head commands. Stop latches also refuse head movement and
-persist in `/run/tonypi/stop-latched` across service restarts; the existing authorized unlatch removes that marker.
-Startup no longer centers the head, so an unknown startup head pose stays explicitly unknown until commanded.
-Legacy head gestures use the same timeline and preserve single-channel writes.
+The capture thread reads the USB camera (640x480, `TONYPI_CAMERA_FPS`, default 30) and writes every frame to shared memory.
+Any process reads the newest one with `core.feed.Eye("head").latest()` in about 0.1 ms, without asking tonyd. A snapshot,
+a scan or a burst through the socket gives JPEG files in `/run/tonypi` (the last 40 are kept).
 
-Each snapshot carries `captured_monotonic_s`, `captured_epoch_s`, capture-read start time, `head_deg`,
-`head_revision`, `head_pose_known`, `head_moving`, and timestamp/pose basis. UTC is UVC dequeue time, **not a sensor
-exposure timestamp**. Angles are commanded targets, **not encoder measurements**. Frames whose read interval
-crosses a command, head travel/settle interval, or conservative two-frame buffering margin are labelled moving.
-A raw snapshot exposes that label; rolling history skips such frames and retains daemon timestamps and pose tags.
-The history remains capped at 2 fps, 120 frames, 60 seconds and 8 MiB; completed snapshot files are capped at 40,
-including when encoders complete out of order.
+Every frame carries when it was read (`captured_monotonic_s`, `captured_epoch_s`; the time it left the USB buffer, **not**
+the exposure) and where the head was told to look (`head_deg`, `head_pose_known`, `head_moving`). A frame read while the
+head moves, settles or could still be in the USB buffer is labelled moving. Nobody waits for the camera: "newer than" is a
+filter, and a camera that stopped gives a clear error instead of an old picture.
 
-A scan moves the head, waits a fixed settling interval including UVC buffering margin, and samples the latest
-published frame. Freshness is a filter: it never waits on the camera for a future exposure and never substitutes a
-stale/moving frame. A stalled camera produces a clear error. A newer head command or stop cancels the scan; a
-cancelled scan never returns the head to its old target. A dispatch-time generation/revision token also prevents a
-scan worker that starts late from moving after a stop or newer head request.
+## The neck
 
-## Verification
+The head servos have no sensor, and the pan servo ran to one side and stuck there until it broke (December 2026). So:
 
-The fake-hardware suite `tests/test_camera_head.py` covers same-client head/stop during blocked snapshot, scan
-and burst, a stalled camera exposure, capture/encoding pose races, capacity limits, delayed scan cancellation,
-legacy one-axis writes, stop latch restart and snapshot retention. `tests/test_video_context.py` checks history
-bounds and capture metadata. Existing daemon, motion-runtime and MCP-profile tests protect the integrated path.
+- Pan is **off** until the servo has been replaced (`TONYPI_PAN=1` in `/home/pi/tonypi/.env` turns it on). Tilt works.
+- Every look goes in small steps (`motion/neck.py`). After each step the camera tells how far the view really turned; a neck
+  that does not follow, or goes the wrong way, goes back once and is then locked until the owner clears it. It never stays far to one side, and what is
+  further than 35 degrees to the side is a job for the body (`turn_body_deg`).
+- A new look, a stop or the latch overrules a look at once. `looked` on the bus tells how it went.
+- Startup does not move the head; its pose is unknown until the first look.
 
-For a supervised live head check, only after the owner requests movement and the stop latch is clear:
+A scan is one picture per angle (default 30, 0, -30), each taken after the head has settled, then the head returns. A stop
+or a newer look ends the scan and leaves the head where that wants it.
 
-1. Read fresh state. Require idle, fresh IMU, standing or safely resting, >=10.9 V and hottest servo <70 C.
-2. Record a known initial head pose. Start a bounded burst and send a small head change (for example +5 degrees
-   pan and -3 degrees tilt) through the same client while capture continues. No body motion.
-3. Confirm prompt command completion, unchanged body-job history, advancing capture timestamps, moving labels
-   during the turn and settled pose tags afterward. Check hardware PWM readback or visually verify actual motion;
-   a successful command alone does not prove physical head movement.
-4. Restore the initial head pose. Confirm the camera and MCP context remain healthy. Keep voice muted if requested.
+## Checks
 
-Fast-loop tracking is deferred. It needs its own detector/control-loop validation and an explicit decision about
-the ten-tool everyday interface; this camera fix does not add tracking tools.
+`tests/test_camera_head.py` and `tests/test_neck.py` cover this with a simulated head and camera. On the robot, once the
+owner wants him to move: look 5 degrees up and back, and compare `looked.seen` with your own eyes. Then small angles to the
+sides, and only then further.

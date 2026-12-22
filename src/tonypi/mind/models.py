@@ -26,6 +26,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -91,10 +92,12 @@ def routes(job: str) -> list[Route]:
 # ---- is a route worth trying? ---------------------------------------------------------------------------------------
 
 def binary(name: str) -> str | None:
-    """A command line tool, also where a systemd service's short PATH does not look."""
-    home = Path.home()
+    """A command line tool, also where a systemd service's short PATH does not look. The Claude Agent SDK, which the lab's
+    chat uses, brings a Claude Code of its own."""
+    home, sdk = Path.home(), find_spec("claude_agent_sdk") if name == "claude" else None
     return shutil.which(name) or shutil.which(name, path=os.pathsep.join(map(str, (
-        home / ".local/bin", home / ".bun/bin", home / ".npm-global/bin", "/usr/local/bin", "/opt/homebrew/bin"))))
+        home / ".local/bin", home / ".bun/bin", home / ".npm-global/bin", "/usr/local/bin", "/opt/homebrew/bin",
+        *([Path(sdk.origin).parent / "_bundled"] if sdk else [])))))
 
 
 def missing(via: str) -> str:

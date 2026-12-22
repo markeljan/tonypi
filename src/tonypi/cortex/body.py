@@ -396,7 +396,7 @@ VISION_PROMPT = (
     "from the robot in metres, null if you cannot tell) and confidence (0..1).")
 
 
-def claude_vision(model: str = "claude-opus-5-5", effort: str = "low", client=None):
+def claude_vision(model: str = "claude-opus-5-6", effort: str = "low", client=None):
     """Perception on the flagship cloud model (owner, 2026-12-09: flagship models over wifi, nothing local).
     Returns labelled objects with a bearing from the image column and the model's distance estimate."""
     import base64
@@ -418,7 +418,7 @@ def claude_vision(model: str = "claude-opus-5-5", effort: str = "low", client=No
                 {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
                 {"type": "text", "text": VISION_PROMPT}]}],
         )
-        if response.stop_reason == "refusal":
+        if response.stop_reason != "end_turn":  # declined, cut off, or it never fitted the schema
             return []
         import json
 

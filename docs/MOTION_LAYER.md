@@ -1,20 +1,24 @@
 # Motion library and MCP profiles
 
 Everyday requests select named library actions; the model does not generate joint angles. tonyd alone owns
-servos/camera and reflexes. The HTTP MCP service defaults to the everyday profile, with ten tools:
+servos/camera and reflexes. The HTTP MCP service defaults to the everyday profile:
 
 | Tool | Arguments / purpose |
 |---|---|
 | `move` | `direction`: forward, backward, turn_left, turn_right, side_left, side_right; `steps=1`, `wait=true` |
-| `posture` | `name`: stand, squat, rest; `wait=true` |
-| `get_up` | `wait=true`; choose recovery from IMU orientation |
+| `posture` | `name`: stand, squat, rest (a low squat that stays up with the motors off), lie_down; `wait=true` |
+| `get_up` | `wait=true`; tonyd chooses the get-up from how he lies |
 | `gesture` | known catalog `name`, `wait=true` |
-| `look` | `pan_deg=0`, `tilt_deg=0` within head limits |
+| `look` | `pan_deg=0` (-35..35), `tilt_deg=0` (-40..25); goes in small checked steps, returns at once |
 | `perceive` | `mode`: snapshot (default) or context |
 | `say` | `text` |
 | `stop` | stop and latch without motion; never clears the latch |
-| `status` | body/job state and curated catalog names/availability |
-| `run_skill` | approved composite `skill`, `count=1`, `wait=true` |
+| `status` | body/job state and every move `run_skill` can do, with the reason when one is not available |
+| `run_skill` | `skill`, `count=1`, `wait=true` |
+| `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream` | his own moves: list, design and simulate, save, run by name, dream up (docs/MOTION_LAB.md). They ask the running lab; the MCP server has no simulator of its own |
+| `see_myself`, `home_*` | the desk camera and the home's devices (docs/HOME.md) |
+
+Without MCP, any brain has the same through `core.client.BodyClient` (docs/CORE.md).
 
 Unknown names and invalid counts/arguments fail. A requested distance or turn angle needs measured calibration;
 step count is not distance. If no available action fits, Tony says so and waits for an owner request to learn,
@@ -62,10 +66,9 @@ The idle-only `tools/archive_motion_candidates.py --apply` moves legacy user mot
 with checksums and restore instructions. Archive superseded user motions/skills under `~/.local/share/tonypi` with an inventory and restore path; never delete
 them as cleanup or silently overwrite a user-authored override.
 
-Fall detection → get-up → resume is a tonyd responsibility. It must preserve stop/cancel, battery, thermal,
-preconditions and job bounds. If recovery cannot run, report failure and remain stopped; an LLM must not improvise
-joint-level recovery. The short tool schema and compact status/observation support a future small offline selector;
-this rework does not add an offline runtime.
+Fall detection → get-up → resume is a tonyd responsibility (docs/CORE.md, "Reflexes"). It must preserve stop/cancel,
+battery, thermal, preconditions and job bounds. If recovery cannot run, report failure and remain stopped; an LLM must
+not improvise joint-level recovery.
 
 ## Supervised real-robot acceptance (owner runs later)
 
@@ -77,7 +80,7 @@ need an explicitly authorized learning investigation and fresh validation first.
 variants have model evidence only; their physical distance, angle and reliability still require measurement.
 
 1. Read `status`: idle, no active job, battery at least 10.9 V, hottest servo below 70 C; inspect catalog evidence.
-   Check tool discovery: exactly ten everyday tools; the separate learning client exposes fine tools.
+   Check tool discovery: the everyday tools of the table above; the separate learning client exposes fine tools.
 2. Call `stop`, then `status`; confirm latch and no motion. Invalid names/counts and unverified composites must fail
    without starting a body job. The owner explicitly requests movement before continuing past a latch.
 3. Run available stand, wave and bow individually from their documented starting posture; record jobs, peak/end tilt and video.

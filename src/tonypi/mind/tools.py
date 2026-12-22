@@ -96,8 +96,8 @@ def call(name: str, args: dict | None = None) -> str:
         return f"That did not work: {type(e).__name__}."
 
 
-def register(mcp) -> None:
-    """Add the memory tools to an MCP server."""
+def register(mcp) -> tuple[str, ...]:
+    """Adds the memory tools to an MCPServer and returns their names."""
 
     def _recall(query: str) -> str:
         return call("recall", {"query": query})
@@ -110,3 +110,4 @@ def register(mcp) -> None:
 
     for name, fn in (("recall", _recall), ("remember", _remember), ("forget", _forget)):
         mcp.tool(name=name, description=TOOLS[name].description)(fn)
+    return tuple(TOOLS)

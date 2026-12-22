@@ -31,7 +31,7 @@ behaviour.
 | Cerebellum | `cerebellum.py` | Per library skill forward model (yaw/step, tilt, fall risk, duration, stride), delta-rule learning from prediction error, turn/step planning with the learned models. Seeded from `jobs.jsonl`. | Forward models, climbing-fibre error |
 | Basal ganglia | `basal_ganglia.py` | Go (value, urgency, Q) vs NoGo (predicted fall risk, recent failure, vetoes). A softmax picks among proposals over threshold. Reward prediction error updates Q. | Disinhibition, dopamine RPE |
 | Hippocampus | `hippocampus.py` | Path integration (IMU heading + predicted displacement), place map of objects, episodic log, replay of surprising episodes | Grid/place cells, sharp-wave replay |
-| Prefrontal | `prefrontal.py` | Goals (find, approach, face, turn, gesture, explore, rest, say) and System 1 policies. An optional System 2 `Deliberator` is called only for unparsed requests or impasses: Claude Opus 5.5 by default (`claude_deliberator`), Claude Fable 5.2 with `--deliberate fable` for hard cases, or Gemini (`gemini_deliberator`). Its replies use structured output, so they stay in the goal vocabulary. | Executive control, dual process |
+| Prefrontal | `prefrontal.py` | Goals (find, approach, face, turn, gesture, explore, rest, say) and System 1 policies. An optional System 2 `Deliberator` is called only for unparsed requests or impasses: Claude Opus 5.6 by default (`claude_deliberator`), Claude Fable 5.2 with `--deliberate fable` for hard cases, or Gemini (`gemini_deliberator`). Its replies use structured output, so they stay in the goal vocabulary. | Executive control, dual process |
 | Workspace | `workspace.py` | Up to `slots` contents ignite each cycle. Salience is base × (1 + surprise) × drive gain, with habituation. | Global Workspace Theory |
 | Precision | `brain.py` | REBUS dial. An impasse relaxes precision: hotter selection, lower ignition, faster learning, weaker lateral priors, less fear of falling. Precision consolidates again after a few cycles. | REBUS / entropic brain |
 
@@ -60,7 +60,7 @@ uv run tonypi-cortex run "go to the red ball" --allow-motion       # moves with 
 ```
 
 On the robot, logs go to `~/.local/share/tonypi/cortex/` (`stream.jsonl`, `episodes.jsonl`, `cerebellum.json`).
-Perception runs on Claude Opus 5.5 over wifi (owner's direction: flagship cloud models, nothing local). Each look
+Perception runs on Claude Opus 5.6 over wifi (owner's direction: flagship cloud models, nothing local). Each look
 sends the head-camera snapshot and gets back labelled objects with their image column and an estimated distance.
 Bearing comes from the column and the ~60° HFOV. A look is reused for 4 s unless the head or body moved, so a cycle
 does not cost a call. `--vision colors` uses LAB colour blobs from `data/lab_colors.yaml` instead (plain OpenCV, no
