@@ -344,6 +344,7 @@ class Audio:
         self.hold = collections.deque(list(self.open_ring)[-round(seconds / CHUNK_S):], maxlen=HOLD_MAX_CHUNKS)
         self.hold_open, self._quiet_run, self.let_in_t = True, 0, time.monotonic()
         self.release_hold(speed=speed)
+        self._quiet_rms = 0.0  # skip nothing: without his own voice, what is left of theirs can be as soft as silence
 
     @property
     def replaying(self) -> bool:
