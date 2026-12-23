@@ -100,10 +100,13 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   checks. The voice is the one called Teddy in that workspace (`ELEVENLABS_VOICE_ID` picks another).
 - **What is sent.** The prompt (soul, role, moves, what he knows, the body, the time) goes with each conversation. The
   agent keeps no sound and deletes transcripts after a day.
-- **Hearing.** Transcription is `scribe_v3_live`, with the names Teddy and Tony as hints; turn taking is set to eager,
-  and the model starts thinking before it is sure that a sentence is over. The agent keeps the words to itself until the
-  turn is over, so a second transcription reads along for "stop", for words that are not for him, and for whoever talks
-  over him (docs/COMPANION.md).
+- **Hearing.** Transcription is `scribe_v3_live`, with the names Teddy and Tony as hints, and the model starts thinking
+  before it is sure that a sentence is over. The agent keeps the words to itself until the turn is over, so a second
+  transcription reads along for "stop", for words that are not for him, and for whoever talks over him
+  (docs/COMPANION.md).
+- **Patience.** Turn taking is set to normal. Tried on 2026-12-23 with 12 sentences that have a pause of half a second in
+  the middle: eager took 4 of the pauses for the end, normal 1, patient none. After whole sentences all three are equally
+  quick, within 0.1 s. Patient is out because a lone "Stop." then took 5 s in 2 of 8 tries.
 - **Several moves in one breath.** "Wave, then bow, then turn left" is one `act` with the rest in `then`. The next one
   starts when tonyd reports the one before it as done; a stop, a failure or another `act` ends the row.
 - **What the prompt leaves out.** The factory's recordings (nobody has written down what they look like), most of a row
