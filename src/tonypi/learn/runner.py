@@ -29,6 +29,7 @@ from math import isfinite
 from pathlib import Path
 
 from tonypi.core import paths
+from tonypi.core.files import keep, kept
 from tonypi.learn import gait, metrics
 from tonypi.learn.phone import Phone, PhoneError
 from tonypi.tonyd.client import TonydClient, TonydError
@@ -126,16 +127,10 @@ class Lab:
             f.write(json.dumps(row, separators=(",", ":")) + "\n")
 
     def _load(self, name: str) -> dict:
-        try:
-            return json.loads((self.root / name).read_text())
-        except (OSError, ValueError):
-            return {}
+        return kept(self.root / name, {})
 
     def _save(self, name: str, obj: dict) -> None:
-        self.root.mkdir(parents=True, exist_ok=True)
-        tmp = self.root / f".{name}.tmp"
-        tmp.write_text(json.dumps(obj, indent=1) + "\n")
-        tmp.replace(self.root / name)
+        keep(self.root / name, obj)
 
     def ledger(self, skill: str | None = None, label: str | None = None, limit: int = 20) -> list[dict]:
         """The newest ledger rows (oldest first), filtered by skill key / candidate / what, and label."""

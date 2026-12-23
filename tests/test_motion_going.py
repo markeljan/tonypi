@@ -25,11 +25,11 @@ class Body:
         self.tonyd = self
 
     def now(self):
-        return SimpleNamespace(heading=300.0 + self.turned, up=(-1.0, 0.0, 0.0), tilt=1.0, job=0)
+        return SimpleNamespace(heading=300.0 + self.turned, up=(-1.0, 0.0, 0.0), tilt=1.0, head=(0.0, 0.0), job=0)
 
     def state(self):
         return {"tether": {"ahead_cm": round(100 * self.x), "left_cm": round(100 * self.y),
-                           "turned_deg": round(self.turned)}}
+                           "turned_deg": round(self.turned)}, "head": {"locked": {"pan": "switched off"}}}
 
     def act(self, move, count, wait, hold_s):
         turned = self.turned + {"turn_left": 12, "turn_right": -12}.get(move, 0) * count

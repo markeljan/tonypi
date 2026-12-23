@@ -17,10 +17,10 @@ shown and what it still has to confirm.
 | `push_ups` | `data/moves/` | Over his hands into a plank, three times down and up, and then he stays on his front |
 | 10 gestures for talking | `data/moves/talk_*.json`, picked by `voice/hands.py` | Small, 1.5 to 2.2 s: a hand opens, offers, beats time, weighs. No brain knows them; tonyd plays them by the way (`aside`), as it does the gestures of the arms alone that he puts into his words as a sign (`SIGNS` in `voice/hands.py`). The tag `talk` is all a new one needs |
 | 10 poses and `model` | `data/moves/pose_*.json`, `model.json` | Held for a photo: hand on the hip, disco, hero, archer, teapot, victory, fly, ta-da, robot, crane. `model` goes through six of them. The ones on one leg balance |
-| Look around | `motion/around.py` `look_around` | Turns his whole body to the left, to the right and back, and joins what he saw into one wide picture |
+| Look around | `motion/around.py` `look_around` | Turns his head, or his whole body, to the left, to the right and back, and joins what he saw into one wide picture |
 | Turn to somebody | `motion/around.py` `face`, `turn_by` | Looks who is there, ahead, to the left and to the right, and turns to them; or turns by so many degrees |
 | Come, and go back | `motion/going.py` `come`, `go_back` | Turns to somebody, walks up and stops in front of them; or walks back to his place |
-| Turn the head | `motion/neck.py` `Neck`, off until the pan servo is replaced | Small steps, each checked with the camera |
+| Turn the head | `motion/neck.py` `Neck`; to the side only with `TONYPI_PAN=1` | Small steps, each checked with the camera |
 | Hiwonder's 116 originals | `data/original/`, results in `data/original_moves.json` | Recorded by the manufacturer |
 
 tonyd plays a file from `data/moves` only while it carries `verified` with the digest of exactly this move. After any
@@ -324,16 +324,22 @@ longer pause he should still go to `rest`; `stand` brings him back up from there
 
 ## Looking around
 
-His neck cannot turn, so he turns himself: `look_around(BodyClient())` stands, takes a picture ahead, 40 degrees to the
-left and 40 to the right with the everyday turns, and turns back. That takes 25 seconds. He goes by his gyro and
-corrects until he is within 9 degrees; in the simulator he then stood within 4 degrees of where he had begun. The
-pictures become one, 170 degrees wide, with a scale in degrees on top ("30 left" is what he faces after two counts of
-`turn_left`): his lens, his lean and the tilt of his head are taken out, so upright things are upright and the horizon
-is a line.
+`look_around(BodyClient())` takes a picture ahead, one with his head 16 degrees to the left and one 16 to the right, and
+looks ahead again: four of the neck's careful steps to each side, with a rest in between, about 10 seconds. No foot
+moves, so it works as he stands, kneels or sits; only when he lies he gets up first. The pictures become one, 122
+degrees wide, with a scale in degrees on top ("30 left" is what he faces after two counts of `turn_left`): his lens, his
+lean and how his head was turned are taken out, so upright things are upright and the horizon is a line. How far the
+head really turned he knows from the pictures themselves.
 
-Everything that watches over a turn does here too: a stop, a fall or another command ends it, and when his cable does
-not allow a side he shows what he saw and turns back. `tools/look_around.py --watch` asks the desk camera before every
-turn, and puts the picture to his others.
+`look_around(BodyClient(), STOPS)` does it with his whole body, and so does the plain one while his neck may not turn
+(the servo is switched off, or the neck has locked it): ready, ahead, 40 degrees to the left, 40 to the right with the
+everyday turns, and back, 170 degrees in 25 seconds. He goes by his gyro and corrects until he is within 9 degrees; in
+the simulator he then stood within 4 degrees of where he had begun. Everything that watches over a turn does here too.
+
+A stop, a fall or another wish for his head or his body ends either. When his cable does not allow a side, or his neck
+cannot be watched (it is dark, somebody carries him), he shows what he saw, looks ahead again and says why it is not
+more. `tools/look_around.py` puts the picture to his others; with `--body --watch` it asks the desk camera before every
+turn.
 
 ## Turning to somebody
 

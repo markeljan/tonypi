@@ -1,8 +1,9 @@
-"""Tony turns to the left and to the right and puts what he sees into one wide picture (motion/around.py).
+"""Tony looks to the left and to the right and puts what he sees into one wide picture (motion/around.py).
 
-    uv run python tools/look_around.py                  # ahead, 40 degrees to the left, to the right, and back: 25 s
-    uv run python tools/look_around.py 0 40 80 -40 -80  # these directions, + = left
-    uv run python tools/look_around.py --watch          # first the desk camera has to see that there is room to turn
+    uv run python tools/look_around.py                  # his head alone, as far as his neck may turn: 10 s
+    uv run python tools/look_around.py --body           # all of him, 40 degrees to the left, to the right, back: 25 s
+    uv run python tools/look_around.py 0 40 80 -40 -80  # all of him, to these directions, + = left
+    uv run python tools/look_around.py --body --watch   # first the desk camera has to see that there is room to turn
 
 He has to be cool and charged, and a stop ends it, as in tools/try_moves.py. The picture goes to his others: the page
 "Pictures and clips" of the dashboard, and his memory. It works on the simulated body too (tonyd --sim, same
@@ -41,13 +42,15 @@ def seen(headings: list[float]) -> str:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("stops", nargs="*", type=float, help="degrees from where he looks now, + = left")
-    p.add_argument("--watch", action="store_true")
+    p.add_argument("--body", action="store_true", help="turn with all of him, also when his neck may turn")
+    p.add_argument("--watch", action="store_true", help="the desk camera films it, and says whether he may turn")
     args = p.parse_args()
     body = BodyClient()
     try:
         with robot_lock(), desk.watching("looking around", 600) if args.watch else nullcontext():
             ready(body.tonyd)
-            got = look_around(body, args.stops or STOPS, room_to_turn if args.watch else lambda: None)
+            stops = args.stops or (STOPS if args.body else ())
+            got = look_around(body, stops, room_to_turn if args.watch else lambda: None)
     except (Over, BodyError, RobotError, desk.HomeError) as e:
         print(f"He did not look around: {e}")
         return 1

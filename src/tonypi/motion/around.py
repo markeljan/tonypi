@@ -1,19 +1,20 @@
-"""He turns with his whole body, to look around or to somebody: his neck cannot turn, and further than 35 degrees it
-never could.
+"""He looks around, or turns to somebody.
 
-    from tonypi.motion.around import face, look_around, turn_by
-    got = look_around(BodyClient())           # about 25 s: ahead, 40 degrees to the left, to the right, and back
-    got.wide                                  # all that in one picture (height x width x 3, BGR), 170 degrees wide
+    from tonypi.motion.around import STOPS, face, look_around, turn_by
+    got = look_around(BodyClient())           # about 10 s: ahead, his head to the left, to the right, and back
+    got.wide                                  # all that in one picture (height x width x 3, BGR), 122 degrees wide
     got.why                                   # why he saw less than that, or None
+    look_around(BodyClient(), STOPS)          # the same with his whole body: 25 s and some steps for 170 degrees
     turn_by(BodyClient(), 45)                 # 45 degrees to the left, 7 s
     face(BodyClient(), look)                  # to whoever is there; look(jpeg).people says where (companion/sight.py)
 
 The wide picture has a scale: 0 is where he looked when he began, and looks again now; "30 left" is what he faces after
 turning 30 degrees to the left, two counts of `turn_left`. Straight things stay upright in it, whatever he leaned.
 
-He turns with the everyday moves, so everything that watches over them does here too: his cable, the stop, his balance.
-Whoever sends him somewhere else meanwhile, or stops him, ends it. Turns come out a little different every time; he goes
-by his gyro and corrects until he is close enough.
+His neck may turn 20 degrees at most, in small steps that the camera checks (motion/neck.py), and not at all while its
+servo is off or locked. Then, and for anything further to the side, he turns with his everyday moves, so everything that
+watches over them does here too: his cable, the stop, his balance. Whoever sends him somewhere else meanwhile, or stops
+him, ends it. Turns come out a little different every time; he goes by his gyro and corrects until he is close enough.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import json
 import math
 import time
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -29,9 +31,12 @@ import numpy as np
 from tonypi.core import bus
 from tonypi.core.client import BodyClient, BodyError
 from tonypi.core.feed import Eye
+from tonypi.motion import neck
 from tonypi.motion.library import REPO_DATA_DIR
 
-STOPS = (0, 40, -40)  # degrees from where he begins, + = left
+GLANCES = (0, 16, -16)  # of his head, degrees, + = left: four of its small steps to each side, short of its limit
+LOOK_S, THERE_DEG = 15.0, 3.0  # so long a look may take, and so close it has arrived
+STOPS = (0, 40, -40)  # of his whole body, degrees from where he begins, + = left
 SEARCH = (0, 60, -60)  # the same when he looks for somebody: people he sees about 40 degrees to each side
 NEAR_DEG = 9.0  # close enough: less than one count of a turn
 TRIES, MOST = 3, 4  # turns that may miss for one goal, and counts in one turn
@@ -48,9 +53,10 @@ class View:
     """What he saw at one stop."""
 
     bgr: np.ndarray | None
-    heading: float  # degrees from where he began, + = left
+    heading: float  # of his eyes, degrees from where he began, + = left
     up: tuple = (-1.0, 0.0, 0.0)  # which way is up for his balance sensor (x down, y right, z backward)
     tilt: float = 0.0  # of his head, degrees, + = up
+    pan: float = 0.0  # the same, + = left: his body faces heading - pan
 
 
 LEVEL = View(None, 0.0)
@@ -80,22 +86,32 @@ class Ended(Exception):
 
 
 class Turning:
-    """Turns by his gyro. Degrees count from where he looked at the beginning, + = left. may_turn is asked before every
-    turn and raises BodyError when there is no room."""
+    """Turns by his gyro, and looks. Degrees count from where he faced at the beginning, + = left. may_turn is asked
+    before every turn and raises BodyError when there is no room."""
 
     def __init__(self, body: BodyClient, may_turn: Callable[[], None] = lambda: None) -> None:
         self.body, self.may_turn = body, may_turn
         self.per_count = {way: measured(f"turn_{way}") for way in ("left", "right")}
         self._began, self._job, self._since = _now(body).heading, _now(body).job, time.monotonic()
+        self.neck_turns = "pan" not in body.tonyd.state()["head"]["locked"]  # what is switched off counts as locked
+        self._head: dict | None = None  # where he was last told to look, by this
 
     @property
     def heading(self) -> float:
         return _now(self.body).heading - self._began
 
-    def act(self, move: str, count: int = 1) -> None:
+    @property
+    def pan(self) -> float:
+        """So far his head is turned, degrees, + = left. A neck that may not turn hangs straight."""
+        return _now(self.body).head[0] if self.neck_turns else 0.0
+
+    def _still_mine(self) -> None:
         others = bus.recent("moved", n=1, max_age_s=time.monotonic() - self._since)
         if _now(self.body).job not in (0, self._job) or any(e.data["job"] != self._job for e in others):
             raise Ended("I was given something else to do")
+
+    def act(self, move: str, count: int = 1) -> None:
+        self._still_mine()
         job = self.body.act(move, count, wait=True, hold_s=NEXT_S)
         self._job, self._since = job["id"], time.monotonic()
         if job["state"] != "done":
@@ -116,30 +132,77 @@ class Turning:
     def view(self) -> View:
         """What he sees now, standing still."""
         time.sleep(QUIET_S)
+        return self._seen()
+
+    def glance(self, pan: float) -> View:
+        """What he sees with his head turned so far, + = left; the body does nothing for it. BodyError when his neck
+        cannot get there, Ended when somebody else wants his head or his body meanwhile, or stops him."""
+        self._still_mine()
+        if self._head not in (None, self.body.tonyd.state()["head"]["goal_deg"]):
+            raise Ended("I was told to look somewhere else")
+        self._seen()  # whoever moves his head just now ends first, and without a camera his neck stays still
+        with bus.subscribe("looked") as ends:
+            self._head = {axis: round(deg, 1) for axis, deg in self.body.look(pan=pan).items()}
+            end = ends.get(LOOK_S)
+        if end is None:
+            raise BodyError("my neck does not answer")
+        if "stop" in (why := end.data["why"]):  # "stopped", or "overruled by a stop or a newer head command"
+            raise Ended("I was told to stop, or to look somewhere else")
+        if abs(end.data["pan"] - pan) > THERE_DEG:
+            raise BodyError(why)
+        return self._seen()
+
+    def straighten(self) -> None:
+        """Somebody asked him to look aside a moment ago: who turns with his body looks ahead."""
+        if abs(self.pan) > THERE_DEG:
+            with suppress(BodyError):
+                self.glance(0.0)
+
+    def _seen(self) -> View:
         eye, since = Eye("head"), time.monotonic()
         while (frame := eye.latest()) is None or frame.mono < since or frame.meta.get("head_moving"):
             if time.monotonic() > since + PICTURE_S:
                 raise BodyError("the camera in my head gives no picture")
             time.sleep(0.03)
-        tilt = (frame.meta.get("head_deg") or {}).get("tilt") if frame.meta.get("head_pose_known", True) else None
-        # he goes on turning a little as he settles
-        return View(frame.bgr, self.heading, tuple(_now(self.body).up), float(tilt or 0.0))
+        s, pan = _now(self.body), self.pan
+        return View(frame.bgr, s.heading - self._began + pan, tuple(s.up), s.head[1], pan)
 
 
-def look_around(body: BodyClient, stops: Sequence[float] = STOPS,
-                may_turn: Callable[[], None] = lambda: None) -> Around:
-    """Stand, turn to each of `stops` and back, with a picture at each. What went wrong is in `why`; he turns back
-    unless he was stopped or fell."""
+def look_around(body: BodyClient, stops: Sequence[float] = (), may_turn: Callable[[], None] = lambda: None) -> Around:
+    """A picture ahead, one to the left and one to the right, by his head alone. With `stops`, or while his neck may not
+    turn, he turns to each of them with his whole body (STOPS), and back. What went wrong is in `why`; he looks ahead
+    again unless he was stopped, fell or was given something else to do."""
     out, turning = Around(), Turning(body, may_turn)
+    if turning.neck_turns and not stops:
+        return _by_head(turning, out)
     try:
         try:
+            turning.straighten()
             turning.act("ready")  # every picture from the same height
-            for stop in stops:
+            for stop in stops or STOPS:
                 turning.to(stop)
                 out.views.append(turning.view())
         except BodyError as e:
             out.why = str(e)
         turning.to(0.0)
+    except Ended as e:
+        out.why = str(e)
+    except BodyError as e:
+        out.why = out.why or str(e)
+    out.heading = round(turning.heading, 1)
+    return out
+
+
+def _by_head(turning: Turning, out: Around) -> Around:
+    try:
+        try:
+            if (s := _now(turning.body)).busy or s.tilt > UPRIGHT_DEG:
+                turning.act("stand")
+            for pan in GLANCES:
+                out.views.append(turning.glance(pan))
+        except BodyError as e:
+            out.why = str(e)
+        turning.glance(0.0)
     except Ended as e:
         out.why = str(e)
     except BodyError as e:
@@ -169,8 +232,9 @@ def face(body: BodyClient, look: Callable[[bytes], object], x: float | None = No
 
 def find(turning: Turning, look: Callable[[bytes], object], x: float | None = None) -> Faced:
     """`face`, as the beginning of something longer."""
-    out, goal = Faced(x is not None), None if x is None else turning.heading + bearing(x)
+    out, goal = Faced(x is not None), None if x is None else turning.heading + turning.pan + bearing(x)
     try:
+        turning.straighten()
         if goal is None and _now(turning.body).tilt > UPRIGHT_DEG:
             turning.act("stand")
         for stop in SEARCH if goal is None else ():
@@ -219,20 +283,20 @@ def _lens() -> tuple[np.ndarray, np.ndarray]:
 
 
 def _axes(view: View) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Ahead (level), to his right, and up, in camera axes: x right, y down, z ahead."""
-    t, (down, right, back) = math.radians(view.tilt), view.up
-    nod = np.array([[1, 0, 0], [0, math.cos(t), math.sin(t)], [0, -math.sin(t), math.cos(t)]])
-    up = nod @ (right, down, -back)
+    """Where he looks (level), to the right of that, and up, in camera axes: x right, y down, z ahead."""
+    torso, (down, right, back), pan = neck.axes(view.pan, view.tilt).T, view.up, math.radians(view.pan)
+    up = torso @ (-back, -right, -down)  # his torso's axes: ahead, left, up
     up = up / np.linalg.norm(up)
-    ahead = nod[:, 2] - (nod[:, 2] @ up) * up
+    ahead = torso[:, 0] - (torso[:, 0] @ up) * up
     ahead /= np.linalg.norm(ahead)
+    ahead = math.cos(pan) * ahead - math.sin(pan) * np.cross(ahead, up)
     return ahead, np.cross(ahead, up), up
 
 
 def bearing(x: float, view: View | None = None, y: float = 0.5) -> float:
-    """How far to the left (degrees, to the right is negative) something is that he sees there in his picture: x from
-    0, left, to 1, right, y from 0, top, to 1, bottom. view: with his lean and his head's tilt; without it both are
-    level."""
+    """How far to the left (degrees, to the right is negative) of where he looks something is that he sees there in his
+    picture: x from 0, left, to 1, right, y from 0, top, to 1, bottom. view: with his lean and his head's tilt; without
+    it both are level."""
     import cv2
 
     ahead, aside, _ = _axes(view or LEVEL)
