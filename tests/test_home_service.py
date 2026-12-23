@@ -2,6 +2,7 @@
 import json
 import sys
 import threading
+import time
 from http.server import ThreadingHTTPServer
 from types import ModuleType, SimpleNamespace
 
@@ -299,6 +300,55 @@ def test_where_he_is_and_whether_he_may_walk(home):
     with pytest.raises(desk.HomeError, match="every route is down") as e:
         desk.where()
     assert e.value.code == "no_model"
+
+
+def test_the_last_look_is_remembered_until_he_goes_somewhere(home):
+    def happens(topic, **data):
+        home._on_event(SimpleNamespace(topic=topic, src="tonyd", data=data))
+
+    def moves_(name, **more):
+        now = time.time()
+        happens("moving", move=name)
+        happens("moved", move=name, job=1, result="done", t_start=now - 1, t_end=now, **more)
+        return now
+
+    def known(age=900):
+        try:
+            return desk.where(wait_s=0, max_age_s=age)
+        except desk.HomeError as e:
+            assert e.code == "no_picture"
+
+    def seen_by(seconds=20):
+        end = time.time() + seconds
+        while not (found := known()) and time.time() < end:
+            time.sleep(0.1)
+        return found
+
+    asked = []
+    home.scorer.ask = lambda prompt, images, schema: (asked.append(1), SEEN)[1]
+    home.scorer.add = lambda move: None
+    assert known() is None and home.desk.session is None  # it does not even open the camera for that
+    happens("heard", text="The weather is nice.", to_me=False)
+    assert not home._look_now.is_set() and home._talked == 0
+    happens("heard", text="Teddy, are you there?")
+    first = seen_by()
+    assert first["may_walk"] and first["age_s"] < 5 and len(asked) == 1
+    happens("heard", text="How are you?")  # the same conversation
+    moves_("wave_left", turn_deg=1.0)
+    time.sleep(0.5)
+    assert known()["taken"] == first["taken"] and known(age=0) is None and len(asked) == 1
+    went = moves_("turn_left", turn_deg=24.0)
+    assert known() is None
+    then = seen_by()
+    assert then["taken"] >= went + home_service.STILL_S - 0.2 and len(asked) == 2
+    happens("felt.lifted", text="Somebody lifts you.")
+    assert known() is None
+    assert desk.where()["taken"] > then["taken"] and len(asked) == 3  # who can wait gets a new one, and so does the next
+    assert known() and len(asked) == 3
+    home._talked, home._where = 0.0, {}
+    home.desk._today["seconds"] = 0.61 * 60 * home.desk.cfg.daily_minutes
+    happens("heard", text="Hello?")
+    assert not home._look_now.is_set()  # the rest of the day's minutes is for who asks
 
 
 def test_the_agents_tools(home):

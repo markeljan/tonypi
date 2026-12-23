@@ -1,6 +1,6 @@
 """tonypi-home: the one process that holds the live views and talks to Homebridge. It answers on 127.0.0.1:8771:
 
-    GET  /status /devices /cameras /moves /scan /plugins
+    GET  /status /devices /cameras /moves /where /scan /plugins
     GET  /picture /still                       one JPEG: live, or the camera's last still picture
     GET  /clip /sheet /sound                   MP4, contact sheet (JPEG), WAV of ?last=8 | job=12 | t0=..&t1=..
     GET  /stream                               live MJPEG
@@ -39,6 +39,12 @@ log = logging.getLogger("tonypi.home")
 
 LOOK_S = 30.0  # asking for one picture keeps the camera open this long
 AUTO_S = 90.0  # and so does Tony moving
+STILL_S = 0.3  # after a move ended, the pictures show him at rest
+AHEAD_S = 0.7  # standing still for so long, he will not go on at once
+TALK_S, SOON_S = 180.0, 600.0  # a word after so much quiet begins a conversation; so long after one he may be sent somewhere
+OLD_S, SHARE = 900.0, 0.6  # a look that old is taken again then, unless so much of the day's minutes is used up
+GOES = ("walk_", "step_", "turn_", "get_up", "lie_down", "sit_down", "kneel", "push_ups")  # he is elsewhere after these
+HANDS = ("felt.lifted", "felt.tilted", "felt.turned", "felt.set_down", "fell")  # ... and may be after these
 BATTERY_MINUTES = 10.0  # Blink's two years on one set of batteries include 98 minutes of live view in all
 PLUGGED_IN_MINUTES = 120.0
 
@@ -53,11 +59,19 @@ class Home:
         self.bus = importlib.import_module("tonypi.core.bus") if importlib.util.find_spec("tonypi.core") else None
         self.desk = self.eye()
         self.scorer = scorer(self.desk, self.publish, settings.DATA / "moves", about=_about)
+        self._where: dict = {}  # the last look at where he stands, good until he goes somewhere
+        # when that was, when the move he is in began (0 = he rests), when the last one ended, when somebody talked to him
+        # and when somebody asked where he stands
+        self._went = self._began = self._rests = self._talked = self._asked = 0.0
+        self._looks, self._look_now = threading.Lock(), threading.Event()
+        threading.Thread(target=self._look_ahead, name="home-looks", daemon=True).start()
         threading.Thread(target=self._follow_devices, name="home-devices", daemon=True).start()
-        self._events = self.bus.subscribe("moved", "mode", "home.watch", on_event=self._on_event) if self.bus else None
+        self._events = self.bus.subscribe("moving", "moved", "mode", "home.watch", "heard", "felt", "fell",
+                                          on_event=self._on_event) if self.bus else None
 
     def close(self) -> None:
         self._closing.set()
+        self._look_now.set()
         if self._events:
             self._events.close()
         for eye in self._eyes.values():
@@ -123,12 +137,51 @@ class Home:
     def _on_event(self, ev) -> None:
         if ev.topic == "home.watch":
             self.desk.watch(float(ev.data.get("seconds") or 120), str(ev.data.get("why") or ""), ev.src or "someone")
+        elif ev.topic == "moving":
+            self._began = time.time()
+        elif ev.topic in HANDS:
+            self._went = time.time()
+        elif ev.topic == "heard":
+            now, before = time.time(), self._talked
+            if ev.data.get("to_me", True):
+                self._talked = now
+                today = self.desk.status()["today"]
+                if now - before > TALK_S and self._may_watch() and today["minutes"] < SHARE * today["limit"]:
+                    self._look_now.set()
         elif ev.topic == "moved" or ev.data.get("mode") == "active":
-            config = settings.load()
-            if config.get("auto_watch", True) and config.get("homebridge"):
+            if self._may_watch():
                 self.desk.watch(AUTO_S, "Tony is moving", "auto")
             if ev.topic == "moved":
+                self._moved(ev.data)
                 self.scorer.add(ev.data)
+
+    @staticmethod
+    def _may_watch() -> bool:
+        config = settings.load()
+        return bool(config.get("auto_watch", True) and config.get("homebridge"))
+
+    def _moved(self, move: dict) -> None:
+        self._began, self._rests = 0.0, float(move.get("t_end") or time.time())
+        if (str(move.get("move", "")).startswith(GOES) or abs(move.get("turn_deg") or 0) >= 5
+                or any(move.get(k) for k in ("lying", "recoveries", "got_up_first"))):
+            self._went = self._rests
+            if time.time() - max(self._talked, self._asked) < SOON_S and self._may_watch():
+                self._look_now.set()
+
+    def _look_ahead(self) -> None:
+        """Look where he stands before somebody has to wait for it: when a conversation begins, and after he went
+        somewhere while he is talked to or was asked about it."""
+        while self._look_now.wait() and not self._closing.is_set():
+            self._look_now.clear()
+            while time.time() < max(self._began + 60, self._rests + AHEAD_S):  # on his way, or about to go on
+                if self._closing.wait(0.1):
+                    return
+            try:
+                self._look(45.0, time.time() - OLD_S)
+            except (NoPicture, judge.NoVerdict) as e:
+                log.info("nobody sees where he stands: %s", e)
+            except Exception:
+                log.exception("looking where he stands")
 
     def _follow_devices(self) -> None:
         """Hand on every change of a device (a motion sensor, a light, a doorbell) as home.changed."""
@@ -161,14 +214,36 @@ class Home:
         f = eye.frame(wait)
         return "image/jpeg", media.jpeg(f.image), _headers(f, eye)
 
-    def get_where(self, wait: float = 45.0) -> dict:
-        """Where Tony is, for his next step (judge.where). It takes some seconds, so ask while he stands still."""
-        eye = self._looking("desk", max(LOOK_S, wait))
-        taken = eye.frame(wait).t
-        (t, image), = eye.frames(taken - 0.2, taken, 1, width=1920)
-        found = judge.where(media.jpeg(image), settings.place(), self.scorer.ask)
-        self.scorer.saw(found["box"])
-        return {"taken": round(t, 2), **found}
+    def get_where(self, wait: float = 45.0, max_age_s: float = 0.0) -> dict:
+        """Where Tony is, for his next step (judge.where), and how old that look is (age_s). A new one takes some seconds:
+        ask while he stands still. max_age_s: one so old will do, if he has not gone anywhere since. wait=0: only such a
+        one, so the answer comes at once."""
+        self._asked = time.time()
+        found = self._look(wait, self._asked - max_age_s)
+        return found | {"age_s": round(time.time() - found["taken"], 1)}
+
+    def _look(self, wait: float, since: float) -> dict:
+        def known() -> bool:
+            return bool(self._where) and self._where["taken"] > max(self._went, since)
+
+        if known():
+            return self._where
+        if wait <= 0 or not self._looks.acquire(timeout=wait):
+            raise NoPicture("nobody has looked where he stands since he went there")
+        try:
+            if known():  # somebody else was just looking
+                return self._where
+            eye, end = self._looking("desk", max(LOOK_S, wait)), time.time() + wait
+            f = eye.frame(wait)
+            while f.t - 0.2 < max(self._rests + STILL_S, self._went):  # on his way, or in somebody's hands
+                f = eye.frame(end - time.time(), f.seq)
+            (t, image), = eye.frames(f.t - 0.2, f.t, 1, width=1920)
+            found = judge.where(media.jpeg(image), settings.place(), self.scorer.ask)
+            self.scorer.saw(found["box"])
+            self._where = {"taken": round(t, 2), **found}
+            return self._where
+        finally:
+            self._looks.release()
 
     def get_still(self, camera: str = "") -> tuple:
         hb = self.homebridge()

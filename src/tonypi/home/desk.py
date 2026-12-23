@@ -85,11 +85,12 @@ def watching(why: str, seconds: float = 900, wait_s: float = 45) -> Iterator[Non
             pass
 
 
-def where(wait_s: float = 45) -> dict:
+def where(wait_s: float = 45, max_age_s: float = 0) -> dict:
     """Where Tony is now (judge.where): {"may_walk": True, "why_not": "", "may_go": ["left", "turn"], "free_cm": {"forward":
-    8, ...}, "room": {"forward": "little", ...}, "place": "on", ...}. It takes some seconds; ask before and after he
-    walks."""
-    return get("where", wait=wait_s, timeout=wait_s + 120).json()
+    8, ...}, "room": {"forward": "little", ...}, "place": "on", "age_s": 0.9, ...}. It takes some seconds; ask before and
+    after he walks. max_age_s: a look so old will do, if he has not gone anywhere since; with wait_s=0 nothing else, and
+    the answer comes at once (HomeError "no_picture" when there is none)."""
+    return get("where", wait=wait_s, max_age_s=max_age_s, timeout=wait_s + 120).json()
 
 
 def verdict(job: int, wait_s: float = 60, since: float | None = None) -> dict:
