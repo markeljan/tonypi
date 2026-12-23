@@ -108,6 +108,7 @@ class BodyClient:
         self.lab = LabClient()
         self.feed = BodyFeed()
         self._moves: tuple[float, list[dict]] = (-1e9, [])
+        self._asides: list[str] = []  # gestures for while he talks
         self._about: dict[str, str] = {}  # what he can dream about; empty while the lab is not running
 
     def close(self) -> None:
@@ -125,6 +126,17 @@ class BodyClient:
             return got["body"]["job"] if wait else {"id": None, "skill": move, "state": "running"}
         return self.tonyd.call("act", timeout=timeout + 5 if wait else 5, move=move, count=count, wait=wait,
                                wait_s=timeout, label=label)["job"]
+
+    def aside(self, move: str) -> float:
+        """One of `asides()`, by the way: only when his body has nothing else to do, and whatever he is asked for takes
+        over from it. "stand" ends one early. It is no event and no job. Returns the seconds it takes; BodyError = not
+        now."""
+        return self.tonyd.call("aside", timeout=2, move=move)["ms"] / 1000
+
+    def asides(self) -> list[str]:
+        """Small gestures for while he talks. No brain has to know them, so they are not among his `moves`."""
+        self.moves()
+        return self._asides
 
     def stop(self, latch: bool = False) -> None:
         """Stand still now. latch: and refuse to move until `unlatch` (the human said stop)."""
@@ -149,6 +161,8 @@ class BodyClient:
         asked, rows = self._moves
         if time.monotonic() - asked > MOVES_S or bus.recent("skill_saved", n=1, max_age_s=time.monotonic() - asked):
             rows = self.tonyd.call("moves")["moves"]
+            self._asides = [m["name"] for m in rows if m.get("aside") and m["ok"]]
+            rows = [m for m in rows if not m.get("aside")]
             try:
                 own, known, self._about = self.lab.moves(), {m["name"] for m in rows}, self.lab.dreams()["about"]
             except BodyError:

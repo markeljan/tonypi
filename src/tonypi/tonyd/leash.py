@@ -19,7 +19,7 @@ log = logging.getLogger("tonypi.tonyd")
 DEFAULT = {"on": True, "max_steps": 10}
 STEP_M = 0.05  # a step forward: `max_steps` of them are the reach
 DOUBT_M = 0.01  # how much less he knows where he is after a step
-RISES = {"get_up_back": -0.05, "get_up_front": 0.27}  # how far forward he stands afterwards (24 simulated worlds) ...
+RISES = {"get_up_back": -0.03, "get_up_front": 0.27}  # how far forward he stands afterwards (24 simulated worlds) ...
 RISE_STEPS = 10  # ... give or take: as much doubt as after so many steps
 TURN_DEG = 120  # the most he may be turned to one side, all turns together
 

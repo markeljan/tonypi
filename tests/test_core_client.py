@@ -1,5 +1,6 @@
 """The door every brain uses, against the real daemon on the simulated board."""
 
+import fcntl
 import json
 import sys
 import time
@@ -11,7 +12,8 @@ from conftest import until
 
 from tonypi.core import bus
 from tonypi.core.client import BodyClient, BodyError
-from tonypi.core.feed import EyeWriter
+from tonypi.core.feed import BodyFeed, EyeWriter
+from tonypi.core.paths import robot_lock
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import file_digest, move_digest, standing
 from tonypi.motion.library import Frame
@@ -53,6 +55,40 @@ def test_a_checked_move_runs_from_where_the_joints_are_and_a_changed_one_does_no
         client.act("arm_higher")
     rows = {m["name"]: m for m in client.moves()}
     assert rows["arm_up"]["ok"] and rows["arm_up"]["ms"] == 800 and not rows["arm_higher"]["ok"]
+
+
+def test_a_gesture_by_the_way_is_in_nobodys_way(client, tony, monkeypatch):
+    """While he talks: it is no event and no job, everything else comes first, and after a stop there is none."""
+    assert "talk_open_left" in client.asides() and not any(m["name"].startswith("talk") for m in client.moves())
+    arm = lambda: [goal for sid, goal, _ in tony.moves() if sid == 8]  # noqa: E731
+    monkeypatch.setattr(tony.d.touch, "feed", lambda *a: [])  # the fixture has just put his joints where they are ...
+    tony.d.touch.held = False  # ... and that felt like hands
+    with bus.subscribe("moving", "moved") as told:
+        assert 1.5 < client.aside("talk_open_left") < 2.5
+        until(arm)
+        assert not BodyFeed().latest().busy and not tony.c.state()["busy"] and tony.d.current
+        with pytest.raises(BodyError, match="busy"):
+            client.aside("talk_beat_left")
+        job = client.act("arm_up")  # what he is asked for takes over at once
+        with pytest.raises(BodyError, match="busy"):
+            client.aside("talk_open_left")
+        events = [told.get(2)]
+        while events[-1].topic != "moved":
+            events.append(told.get(2))
+        assert {ev.data["job"] for ev in events} == {job["id"]}  # not a word about the gesture
+    assert tony.c.job()["id"] == job["id"]
+    client.aside("talk_open_left")
+    until(lambda: arm()[-1] < STANDING[8] - 100)
+    assert client.aside("stand") > 1  # somebody interrupts him: the arm comes down
+    until(lambda: tony.d.current is None)
+    assert arm()[-1] == STANDING[8] and client.aside("stand") == 0
+    with open(robot_lock(), "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        with pytest.raises(BodyError, match="somebody works"):
+            client.aside("talk_open_left")
+    client.stop()
+    with pytest.raises(BodyError, match="told to stop"):
+        client.aside("talk_open_left")
 
 
 def test_a_model_can_use_the_body(client, tony):

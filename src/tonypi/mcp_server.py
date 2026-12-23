@@ -134,7 +134,8 @@ def status() -> dict:
     with _robot():
         state = tonyd.state(fresh=True)
         catalog = {m["name"]: {"description": m.get("description", ""), "available": m["ok"]}
-                   | ({} if m["ok"] else {"availability_reason": m.get("why")}) for m in tonyd.call("moves")["moves"]}
+                   | ({} if m["ok"] else {"availability_reason": m.get("why")})
+                   for m in tonyd.call("moves")["moves"] if not m.get("aside")}
         from tonypi.motion.provisional import library, registry
         from tonypi.simulation.catalog import calibration as current_calibration
         from tonypi.tonyd.studio import USER_DIR

@@ -9,8 +9,8 @@ lines (`client.TonydClient`, or `core.client.BodyClient` for a brain):
   event    {"event": "job" | "warn", ...}          (only to connections that sent {"op": "subscribe"})
 
 everyday:  act {move, count, wait}, moves, stop {latch}, unlatch, state, head {pan_deg, tilt_deg, ms}, relax, job {id},
-           snapshot, scan, burst, tether {on, max_steps, reset}, ping, subscribe; execute and catalog are the older
-           names of act and moves
+           snapshot, scan, burst, tether {on, max_steps, reset}, ping, subscribe, aside {move} (a gesture while he
+           talks); execute and catalog are the older names of act and moves
 learning:  run, play, pose, torque, joints, skills, motions, motion_get/save/delete, skill_save/delete, calibration,
            servo_calibration, servo_calibrate
 
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import fcntl
 import gc
 import hashlib
 import itertools
@@ -41,7 +42,7 @@ from pathlib import Path
 
 from tonypi.core import bus
 from tonypi.core.feed import UNKNOWN, BodyFeedWriter, BodyState, flags
-from tonypi.core.paths import run_dir, user_dir
+from tonypi.core.paths import robot_lock, run_dir, user_dir
 from tonypi.motion import neck
 from tonypi.motion.catalog import is_promoted
 from tonypi.simulation.catalog import digest
@@ -60,6 +61,7 @@ log = logging.getLogger("tonypi.tonyd")
 IDLE_RELAX_S = 1.5  # torque off this long after the last job (a brain's next step usually comes sooner)
 WATCH_S = 20
 IDLE_HOT_C = 80
+ASIDE_HOT_C = 60  # no gestures by the way with a servo this warm
 WARN_EVERY_S = 300
 KEEP_JOBS = 200  # finished job records answered by the `job` op
 JOBS_LOG = Path(os.environ.get("TONYPI_JOBS_LOG") or user_dir() / "jobs.jsonl")
@@ -98,6 +100,7 @@ class Job:
     battery_mv: int | None = None
     trace: str | None = None  # path of the IMU trace when asked for (trace: true)
     everyday: bool = False  # verified library moves with bounded recovery
+    aside: bool = field(default=False, repr=False)  # a gesture by the way (Tonyd.aside): nobody is told about it
     in_hands: bool = field(default=False, repr=False)  # somebody was handling him when it was asked for
     frames: list | None = field(default=None, repr=False)  # a brain's own keyframes ("_play")
     finished: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -129,6 +132,7 @@ class Tonyd:
         self.generation = 0
         self.queue: queue.Queue[Job] = queue.Queue(maxsize=1)
         self.current: Job | None = None
+        self.latest: Job | None = None  # the last one that was asked for
         self.stop_latched = self.latch_file.exists()
         self.head.overrule(blocked=self.stop_latched)
         self.leash = Leash(body.studio.user_dir / "tether.json", self.run_dir / "leash.json")
@@ -152,7 +156,7 @@ class Tonyd:
         self.camera_slots = threading.BoundedSemaphore(2)  # no unbounded request/thread queue
         self.feed = BodyFeedWriter()
         self.running = True
-        body.notify = self.publish
+        body.notify = self._body_says
         body.in_hands = lambda: self.current is not None and self.current.in_hands
         body.senses.on_sample.append(self._sample)
         if camera is not None:
@@ -193,6 +197,10 @@ class Tonyd:
     def publish(self, topic: str, **data) -> None:
         self.outbox.put(lambda: bus.publish(topic, data, src="tonyd"))
 
+    def _body_says(self, topic: str, **data) -> None:
+        if topic != "moving" or self.doing:  # a gesture by the way is no news; a fall during one is
+            self.publish(topic, **data)
+
     def emit(self, event: str, **kw) -> None:
         """To the connections that subscribed on the socket; `warn` also goes to the bus."""
         line = (json.dumps({"event": event, "t": round(time.time(), 2), **kw}) + "\n").encode()
@@ -220,6 +228,12 @@ class Tonyd:
 
     # ---- jobs -------------------------------------------------------------------------------------------------------
 
+    @property
+    def doing(self) -> Job | None:
+        """What he is doing. A gesture by the way does not count."""
+        job = self.current
+        return None if job is None or job.aside else job
+
     def skills(self) -> dict[str, dict]:
         """Every skill a learning brain can run: the built-in ones plus the studio's (defaults + the user's)."""
         out = {k: {"description": v, "source": "builtin"} for k, v in SKILLS.items()}
@@ -236,7 +250,8 @@ class Tonyd:
         return (everyday and self.body.book.step(skill)) or older(skill)
 
     def submit(self, skill: str, count: int = 1, frames=None, hold_s: float = 0.0, guard_tilt_deg: float | None = None,
-               label: str | None = None, trace: bool = False, everyday: bool = False, since: int | None = None) -> Job:
+               label: str | None = None, trace: bool = False, everyday: bool = False, since: int | None = None,
+               aside: bool = False) -> Job:
         """Queue a job; it starts within a millisecond and takes over from a running one. ValueError = refused.
         since: the `generation` it was decided at; refused when a stop or another job came in between."""
         params = None
@@ -264,7 +279,7 @@ class Tonyd:
         job = Job(next(self.ids), skill, steps, hold_s=max(0.0, min(120.0, float(hold_s or 0))), frames=frames,
                   guard_tilt_deg=None if guard_tilt_deg is None else max(5.0, min(120.0, float(guard_tilt_deg))),
                   label=None if label is None else str(label)[:80], params=params, want_trace=bool(trace),
-                  everyday=everyday, in_hands=self.touch.held)
+                  everyday=everyday, in_hands=self.touch.held, aside=aside)
         with self.command_lock:
             if since not in (None, self.generation):
                 raise ValueError("overtaken by a stop or a newer command")
@@ -273,9 +288,36 @@ class Tonyd:
             job.generation = self.generation
             self.body.cancel()
             self._drop_queued()
+            self.latest = job
             self.queue.put(job)
-        self.emit("job", **job.public())
+        self._announce(job)
         return job
+
+    def aside(self, name: str) -> int:
+        """A small gesture by the way, while he talks: only when his body has nothing else to do and he stands free.
+        Whatever he is asked for takes over from it at once. Nobody is told about it: no events, no entry in the job
+        log, and he does not count as busy. "stand" ends one early. Returns how many milliseconds it takes; ValueError =
+        not now."""
+        generation, s, hot = self.generation, self.body.senses, self.body.hottest()
+        running = self.latest if self.latest and not self.latest.finished.is_set() else None
+        if name == "stand" and running is None:
+            return 0
+        if name != "stand" and not self.body.book.is_aside(name):
+            raise ValueError(f"{name} is not a gesture for talking")
+        if running and not (name == "stand" and running.aside) or time.monotonic() - self.last_end < self.hold_s:
+            raise ValueError("not now: my body is busy")
+        if self.stay_down or self.touch.held or self.body.asleep or s.tilt is None or s.tilt > UPRIGHT_DEG:
+            raise ValueError("not now: I was told to stop, or I don't stand free")
+        if hot and hot[2] >= ASIDE_HOT_C:
+            raise ValueError(f"not now: my {hot[1]} is warm")
+        if reserved():
+            raise ValueError("not now: somebody works with my body")
+        self.submit(name, everyday=True, since=generation, aside=True)
+        return sum(m.duration_ms for m in self.body.book.resolve(name))
+
+    def _announce(self, job: Job) -> None:
+        if not job.aside:
+            self.emit("job", **job.public())
 
     def stop(self, latch: bool = False) -> None:
         """latch: the user said stop; refuse new motion until unlatch (the voice service unlatches when they speak
@@ -343,7 +385,7 @@ class Tonyd:
         cal = body.studio.calibration()
         job.params = {**(job.params or {}), "start_tilt_deg": s.tilt, "start_lying": body.lying(), "calibration_digest": digest(
             {k: {str(i): v for i, v in cal.get(k, {}).items()} for k in ("trim", "limits")})}
-        self.emit("job", **job.public())
+        self._announce(job)
         log.info("skill %s x%d (job %d)", job.skill, job.count, job.id)
         done = threading.Event()
         tracer = threading.Thread(target=self._trace, args=(job, done), daemon=True) if job.want_trace else None
@@ -398,9 +440,10 @@ class Tonyd:
                              self.body.report.rose if job.everyday else [])
         job.battery_mv = self.body.board.battery_mv
         rec = job.public()
-        self.recent.append(rec)
         job.finished.set()
-        self.outbox.put(lambda: self._report(job, rec))
+        if not job.aside:
+            self.recent.append(rec)
+            self.outbox.put(lambda: self._report(job, rec))
 
     def _report(self, job: Job, rec: dict) -> None:
         for entry in [w for w in self.waiting if w[1] is job]:
@@ -486,7 +529,7 @@ class Tonyd:
     def _sample(self) -> None:
         """Every IMU sample (board thread, 102 a second): into shared memory, and remember how a fall went."""
         b, s = self.body, self.body.senses
-        now, job, trim, head = s.t, self.current, b._cal["trim"], self.head
+        now, job, trim, head = s.t, self.doing, b._cal["trim"], self.head
         tilt = s.tilt or 0.0
         if tilt < UPRIGHT_DEG:
             self.upright_t, self.fall_rate, self.fall_hit = now, 0.0, 0.0
@@ -619,10 +662,10 @@ class Tonyd:
 
     def state(self) -> dict:
         """Everything at once, from the last readings (temperatures at most a few seconds old, the rest much newer)."""
-        b, s, cur = self.body, self.body.senses, self.current
+        b, s, cur = self.body, self.body.senses, self.doing
         now, tilt, raw = time.monotonic(), s.tilt, s.tilt_raw
         return {
-            "busy": self._busy(), "job": cur.public() if cur else None,
+            "busy": cur is not None or not self.queue.empty(), "job": cur.public() if cur else None,
             "tilt_deg": None if tilt is None else round(tilt, 1), "tilt_raw_deg": None if raw is None else round(raw, 1),
             "heading_deg": self.heading(), "lying": b.lying(), "asleep": b.asleep, "held": self.touch.held,
             "battery_mv": b.board.battery_mv, "imu_age_s": None if s.t is None else round(now - s.t, 2),
@@ -693,6 +736,9 @@ class Tonyd:
             reply(self.look.scan(msg.get("pans") or (30, 0, -30), msg.get("tilt_deg"), msg.get("settle_s", 0.2), asked_at))
         else:
             raise ValueError(f"unknown op {op!r}")
+
+    def _op_aside(self, msg):
+        return {"ms": self.aside(str(msg.get("move") or ""))}
 
     def _op_ping(self, msg):
         return {"pong": True}
@@ -877,6 +923,18 @@ class Tonyd:
             conn, _ = srv.accept()
             conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 1, 0))  # never wait for a stuck reader
             threading.Thread(target=self._client, args=(conn,), daemon=True).start()
+
+
+def reserved() -> bool:
+    """Does somebody hold the robot lock: a test, a learning batch, a person at work?"""
+    try:
+        with open(robot_lock()) as f:
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)  # closing the file lets go of it again
+    except BlockingIOError:
+        return True
+    except OSError:  # nobody ever held it
+        pass
+    return False
 
 
 def simulated_board(start: str, puppet: bool) -> str:

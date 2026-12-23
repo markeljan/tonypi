@@ -1,0 +1,101 @@
+{
+ "name": "talk_beat_both",
+ "description": "talking: both hands beat time in front",
+ "keyframes": [
+  {
+   "ms": 600,
+   "pose": {
+    "left_ankle_roll": 0.2,
+    "left_ankle_pitch": -37.1,
+    "left_knee": 47.8,
+    "left_hip_pitch": -12.2,
+    "left_hip_roll": -0.2,
+    "left_elbow": -22.0,
+    "left_shoulder_roll": 17.0,
+    "left_shoulder_pitch": -52.0,
+    "right_ankle_roll": -0.2,
+    "right_ankle_pitch": -37.1,
+    "right_knee": 47.8,
+    "right_hip_pitch": -12.2,
+    "right_hip_roll": 0.2,
+    "right_elbow": 22.0,
+    "right_shoulder_roll": -17.0,
+    "right_shoulder_pitch": -52.0
+   }
+  },
+  {
+   "ms": 340,
+   "pose": {
+    "left_ankle_roll": 0.2,
+    "left_ankle_pitch": -40.0,
+    "left_knee": 51.5,
+    "left_hip_pitch": -13.4,
+    "left_hip_roll": -0.2,
+    "left_elbow": -18.0,
+    "left_shoulder_roll": 18.0,
+    "left_shoulder_pitch": -41.0,
+    "right_ankle_roll": -0.2,
+    "right_ankle_pitch": -40.0,
+    "right_knee": 51.5,
+    "right_hip_pitch": -13.4,
+    "right_hip_roll": 0.2,
+    "right_elbow": 18.0,
+    "right_shoulder_roll": -18.0,
+    "right_shoulder_pitch": -41.0
+   }
+  },
+  {
+   "ms": 340,
+   "pose": {
+    "left_ankle_roll": 0.2,
+    "left_ankle_pitch": -37.1,
+    "left_knee": 47.8,
+    "left_hip_pitch": -12.2,
+    "left_hip_roll": -0.2,
+    "left_elbow": -10.0,
+    "left_shoulder_roll": 20.0,
+    "left_shoulder_pitch": -50.0,
+    "right_ankle_roll": -0.2,
+    "right_ankle_pitch": -37.1,
+    "right_knee": 47.8,
+    "right_hip_pitch": -12.2,
+    "right_hip_roll": 0.2,
+    "right_elbow": 10.0,
+    "right_shoulder_roll": -20.0,
+    "right_shoulder_pitch": -50.0
+   },
+   "hold_ms": 160
+  },
+  {
+   "ms": 600,
+   "pose": {
+    "left_ankle_roll": 0.2,
+    "left_ankle_pitch": -32.4,
+    "left_knee": 45.8,
+    "left_hip_pitch": -13.4,
+    "left_hip_roll": -0.2,
+    "left_elbow": -8.0,
+    "left_shoulder_roll": 10.0,
+    "left_shoulder_pitch": 4.0,
+    "right_ankle_roll": -0.2,
+    "right_ankle_pitch": -32.4,
+    "right_knee": 45.8,
+    "right_hip_pitch": -13.4,
+    "right_hip_roll": 0.2,
+    "right_elbow": 8.0,
+    "right_shoulder_roll": -10.0,
+    "right_shoulder_pitch": 4.0
+   }
+  }
+ ],
+ "tags": [
+  "talk"
+ ],
+ "verified": {
+  "digest": "4a286be2640ea13f08ed",
+  "worlds": 64,
+  "passed": 60,
+  "tilt_deg": 10.9,
+  "t": "2026-12-23"
+ }
+}

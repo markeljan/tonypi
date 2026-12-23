@@ -75,8 +75,8 @@ were 160 from the factory files until 2026-10-29, which pulled the right arm out
 ## Motion library
 docs/MOVES.md has every move, how it was made and how sure we are of it. Everyday moves are the files in `data/moves/`
 (Motion Lab format, simulator degrees): `stand`, `rest`, `lie_down`, `lie_down_front`, the two get-ups, seven walks and
-turns, 44 gestures (wave, bow, squat, kicks, punches, a dance ...), 10 poses for photos and `model`, which goes through
-six of them. tonyd plays one only while it carries `verified` for exactly its content, so after any change:
+turns, 44 gestures (wave, bow, squat, kicks, punches, a dance ...), 10 small ones for while he talks (`talk_*`), 10 poses
+for photos and `model`, which goes through six of them. tonyd plays one only while it carries `verified` for exactly its content, so after any change:
 `tonypi-lab check --write data/moves/<name>.json` (64 random worlds). Walks are steered from the IMU while they run
 (`motion/gait.py`). `data/original/` holds Hiwonder's 116 official moves (MIT, with their notice; results in
 `data/original_moves.json`); they are material to learn from, not everyday moves. The 23 other recordings from the old
@@ -100,7 +100,8 @@ real daemon on an emulated controller board (`hal/emulator.py`) with a body in M
 `src/tonypi/tonyd/` — the only process on `/dev/ttyAMA0` and the camera. **Stop it (`sudo systemctl stop tonypi-tonyd`)
 before `tools/bench.py`** or anything else that opens the board.
 - Socket `/run/tonypi/tonyd.sock`, JSON lines (`tonypi.tonyd.client.TonydClient`). Everyday: `act {move, count, wait}`,
-  `moves`, `stop {latch}`, `unlatch`, `state`, `head`, `relax`, `job`, `snapshot`, `scan`, `burst`, `tether`. One job at a
+  `moves`, `stop {latch}`, `unlatch`, `state`, `head`, `relax`, `job`, `snapshot`, `scan`, `burst`, `tether`, `aside`
+  (a gesture while he talks, `voice/hands.py`: no job, no event, everything else comes first). One job at a
   time, the newest preempts; `wait: true` returns the finished job (`done/failed/cancelled` + `said`). `run` plays the older
   built-in skills of `tonyd/skills.py` without fall recovery.
 - Reflexes, whatever a brain does (docs/CORE.md, `tonyd/AGENTS.md`): `stop` freezes the servos at once and its latch survives

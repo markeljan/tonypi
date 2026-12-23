@@ -243,6 +243,10 @@ class MoveBook:
 
         return name == "lie_down" or lies_down(self._row(name).get("move") or {})
 
+    def is_aside(self, name: str) -> bool:
+        """A gesture for while he talks, which tonyd plays by the way (`Tonyd.aside`)."""
+        return "talk" in ((self._row(name).get("move") or {}).get("tags") or ())
+
     def step(self, name: str) -> Step | None:
         """How far one count of a walk or a turn takes him, as measured when it was checked."""
         found = self._row(name).get("verified") or {}
@@ -264,7 +268,8 @@ class MoveBook:
             row, path = self._row(name), self._own(name)
             if path and (name not in rows or self._checked(path)) and not self._promoted(name):
                 rows[name] = {"description": row.get("description") or row.get("move", {}).get("description", ""),
-                              "source": "basic moves", "digest": (row.get("verified") or {}).get("digest")}
+                              "source": "basic moves", "digest": (row.get("verified") or {}).get("digest"),
+                              **({"aside": True} if self.is_aside(name) else {})}
         out = []
         for name, row in sorted(rows.items()):
             entry = {"name": name, **row}

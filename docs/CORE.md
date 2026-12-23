@@ -39,7 +39,12 @@ tony = BodyClient()
 tony.act("wave")                              # also moves he made up; those are simulated first
 tony.tool_schemas("openai")                   # act, stop, look, see, feel, daydream; or "gemini", "anthropic"
 tony.call_tool("act", {"move": "bow"})        # {"ok": true, ...} or {"ok": false, "why": "..."}
+tony.aside("talk_open_left")                  # a gesture by the way, while he talks; BodyError = not now
 ```
+
+A gesture by the way (`asides()` lists them) is played only when his body has nothing else to do and he stands free: not
+told to stop, not held, not lying, no warm servo, nobody holding the robot lock. It is no job: no events, not `busy`, and
+whatever he is asked for takes over from it at once. `aside("stand")` ends one early. `voice/hands.py` uses them.
 
 ## How long things take
 
