@@ -191,11 +191,19 @@ class Hub:
 
     def _hear(self, chunk: bytes) -> None:
         """Every 20 ms: the engine's ears. Muted chunks and his own voice are not the world."""
-        self.engine.on_mic(chunk, deaf=self.audio.talking or not any(chunk[:64]))
-        if self.word_over_t > NEVER and (now := time.monotonic()) > self.audio.voice_until:  # he has finished
+        audio, now = self.audio, time.monotonic()
+        self.engine.on_mic(chunk, deaf=audio.talking or not any(chunk[:64]))
+        if not audio.talking or not (talk := self.live.talk):
+            return
+        audio.whirrs = talk.hands.moving or bool((s := self.body_now()) and s.busy)
+        if now > audio.voice_until and audio.let_in_t < audio.began_t:
+            # He has said his last word, and somebody began to talk before the microphone is open again: a quick answer, or
+            # "yes" while he talked. After a stop only the latter: what was said before it must not come after it.
+            since = audio.others_s() if now - self.engine.stop_t > 30 else 0
             if (ago := now - self.word_over_t) < 1:
-                self.let_in(ago + 1)
-            self.word_over_t = NEVER
+                since = max(since, ago + 1)
+            if since:
+                self.let_in(since)
 
     def reads(self, text: str) -> None:
         """What the second pair of ears makes out so far. It hears on while he talks; his own words do not count."""
@@ -215,7 +223,7 @@ class Hub:
 
     def _over_him(self, text: str) -> None:
         """Somebody talks while he does. At a stop, or at more than a word, he is quiet and listens. A single word ("yes")
-        waits until he has finished."""
+        waits until he has finished (`_hear`)."""
         stop, words, now = STOP_WORDS.match(text), len(text.split()), time.monotonic()
         if now - self.audio.began_t < READ_LATE_S or now - self.last_heard_t < 2 and part_of(text, self.answering):
             return  # it was said before he began
@@ -226,10 +234,9 @@ class Hub:
             return
         log.info("somebody talks over him: %r", text)
         self.live.talk.interrupted()
-        self.let_in(0.6 + 0.35 * words)
+        self.let_in(max(0.6 + 0.35 * words, self.audio.others_s()))
 
     def let_in(self, seconds: float) -> None:
-        self.word_over_t = NEVER
         self.audio.let_in(min(seconds, 2.0), self.live.replay()["speed"])
 
     def hearing(self, so_far: str) -> None:

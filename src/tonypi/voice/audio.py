@@ -10,7 +10,7 @@ Out: 48 kHz mono, from a thread of its own at the pace of the sound card, so a b
 
 While he talks, and until the room is quiet again, the microphone gives silence: he would answer himself. Only
 `open_listeners` hear on, with his own voice taken out as far as that goes (`Echo`). When one of them makes out somebody
-else's words, `let_in` gives them to the session.
+else's words, or somebody is still talking when he has finished (`others_s`), `let_in` gives them to the session.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import fcntl
+import itertools
 import logging
 import os
 import struct
@@ -28,7 +29,7 @@ import time
 
 import numpy as np
 
-from .echo import CLIPPED, Echo
+from .echo import CLIPPED, Echo, others_since
 
 log = logging.getLogger("tonypi.voice")
 
@@ -231,10 +232,13 @@ class Audio:
         self.mic_chunks = self.sent_chunks = 0
         self.ring: collections.deque[bytes] = collections.deque(maxlen=PREROLL_CHUNKS)  # for the next hold
         self.open_ring: collections.deque[bytes] = collections.deque(maxlen=PREROLL_CHUNKS)
+        self.words_ring: collections.deque[bool] = collections.deque(maxlen=PREROLL_CHUNKS)  # is somebody else in it?
+        self.whirrs = False  # his servos are to be heard: what there is besides his voice is not somebody else
         self.hold: collections.deque[bytes] | None = None  # the microphone since shortly before he was woken
         self.hold_released = False  # ... and the session is ready for it
         self.hold_open = False  # ... and it goes on while he talks (let_in)
         self.began_t = self.let_in_t = NEVER  # he began to talk; somebody who talks over him was let in
+        self.began_n = 0  # the piece from the microphone at which he began
         self.replay_done_t = NEVER  # when a replay last caught up with the live microphone
         self.replay = {"held": 0, "sent": 0, "skipped": 0, "t0": 0.0}  # the last one, for the log and status
         self._talked = False  # during the last chunk
@@ -316,8 +320,11 @@ class Audio:
         buf = clear = louder(self.echo.clean(buf, time.monotonic() < self.speaker.until + ECHO_GONE_S), self.louder)
         self._learn_room()
         if talking := self.talking:
-            self.began_t = self.began_t if self._talked else time.monotonic()
-            buf = clear if DUPLEX else bytes(len(buf))
+            now = time.monotonic()
+            if not self._talked:
+                self.began_t, self.began_n = now, self.mic_chunks
+            if not (DUPLEX or self.let_in_t > self.began_t and now > self.speaker.until):
+                buf = bytes(len(buf))
         self._talked = talking
         for f, heard in [*((f, buf) for f in self.mic_listeners), *((f, clear) for f in self.open_listeners)]:
             try:
@@ -326,6 +333,7 @@ class Audio:
                 log.exception("mic listener")
         self.ring.append(buf)
         self.open_ring.append(clear)
+        self.words_ring.append(self.echo.gate.words and not self.whirrs)
         if self.hold is not None:
             self.hold.append(clear if self.hold_open else buf)
             if self.hold_released:
@@ -345,11 +353,19 @@ class Audio:
             self.hold_released, self.hold_open, self._quiet_run = False, False, 0
 
     def let_in(self, seconds: float, speed: float = 1.5) -> None:
-        """Somebody talks over him: the session hears them from `seconds` ago on, although he may still be talking."""
-        self.hold = collections.deque(list(self.open_ring)[-round(seconds / CHUNK_S):], maxlen=HOLD_MAX_CHUNKS)
+        """Somebody else talks: the session hears them from `seconds` ago on, although he may still be talking. What came
+        before he began it has heard already."""
+        n = min(round(seconds / CHUNK_S), self.mic_chunks - self.began_n)
+        self.hold = collections.deque(list(self.open_ring)[-max(n, 1):], maxlen=HOLD_MAX_CHUNKS)
         self.hold_open, self._quiet_run, self.let_in_t = True, 0, time.monotonic()
         self.release_hold(speed=speed)
         self._quiet_rms = 0.0  # skip nothing: without his own voice, what is left of theirs can be as soft as silence
+
+    def others_s(self) -> float:
+        """Since he began to talk: for how long has somebody else been talking, who still does or did a moment ago? 0:
+        nobody has."""
+        words = itertools.islice(reversed(self.words_ring), self.mic_chunks - self.began_n)
+        return others_since(words, round(max(0, time.monotonic() - self.speaker.until) / CHUNK_S)) * CHUNK_S
 
     @property
     def replaying(self) -> bool:

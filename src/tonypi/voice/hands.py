@@ -89,6 +89,11 @@ class Hands:
         if ON and (not self._chosen or self._chosen.done()):
             self._chosen = asyncio.create_task(self._show(random.choice(SIGNS[sign][1:]), in_s))
 
+    @property
+    def moving(self) -> bool:
+        """They are to be heard: his arms move, or did a moment ago."""
+        return time.monotonic() < self._until + 0.3
+
     def end(self) -> None:
         """He was interrupted: the arms come down."""
         for task in (self._task, self._chosen):

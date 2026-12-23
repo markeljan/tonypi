@@ -10,8 +10,8 @@ import pytest
 from conftest import until
 
 from tonypi.voice import audio
-from tonypi.voice.audio import MIC_CHUNK, MIC_RATE, OUT_BYTES, Audio, Speaker, rms
-from tonypi.voice.echo import SILENCE, Echo, Gate
+from tonypi.voice.audio import CHUNK_S, MIC_CHUNK, MIC_RATE, OUT_BYTES, Audio, Speaker, rms
+from tonypi.voice.echo import SILENCE, Echo, Gate, others_since
 
 
 def chunk(level: int) -> bytes:
@@ -251,6 +251,62 @@ def test_who_talks_over_him_is_heard_from_the_first_word():
         assert got == list(a.open_ring)[-51:]  # the last second and the rest, the soft pieces too
         assert not any(any(b) for b in a.ring)  # nobody else hears himself
     asyncio.run(run())
+
+
+def test_since_when_is_somebody_else_talking():
+    assert others_since([]) == others_since([True] * 5) == 0  # what he leaves behind looks like somebody now and then
+    assert others_since([True] * 6) == 6 + Gate.BACK
+    assert others_since([True] * 2 + [False] * 30, quiet=3) == 2 + Gate.BACK  # he had finished: that was somebody else
+    assert others_since([False] * 70 + [True] * 6) == 76 + Gate.BACK  # "yes", a second ago
+    assert others_since([False] * 80 + [True] * 6) == 0
+    assert others_since([True] * 6 + [False] * 20 + [True] * 9 + [False] * 30 + [True] * 9) == 35 + Gate.BACK
+
+
+def test_who_answers_his_last_word_is_heard_without_a_gap():
+    async def run():
+        a, rng = Audio(), np.random.default_rng(4)
+
+        def hears(pieces, level):
+            for _ in range(pieces):
+                a.on_chunk(rng.normal(0, level, MIC_CHUNK).astype(np.int16).tobytes())
+        a.speaker.until = time.monotonic() + 60
+        hears(60, 30)
+        a.speaker.until = time.monotonic() - 0.1  # his last word was 0.1 s ago, the room still rings
+        assert a.talking and not a.others_s()
+        hears(4, 3000)
+        assert a.talking and 0.1 < a.others_s() < 0.25
+        a.let_in(a.others_s(), speed=50)
+        assert len(a.hold) == round(a.others_s() / CHUNK_S)
+        while a.replaying:
+            await a.next_chunk()
+        hears(3, 3000)
+        assert a.talking and all(any(a.mic_q.get_nowait()) for _ in range(3))
+        a.speaker.until = time.monotonic() + 60  # he goes on talking
+        hears(3, 3000)
+        assert not any(any(a.mic_q.get_nowait()) for _ in range(3))
+    asyncio.run(run())
+
+
+def test_neither_his_servos_nor_the_question_before_are_somebody_who_answers():
+    a, rng = Audio(), np.random.default_rng(5)
+
+    def hears(pieces, level):
+        for _ in range(pieces):
+            a.on_chunk(rng.normal(0, level, MIC_CHUNK).astype(np.int16).tobytes())
+    hears(60, 30)
+    hears(50, 3000)  # the question
+    a.speaker.until = time.monotonic() + 60
+    hears(20, 30)
+    a.whirrs = True
+    hears(20, 3000)
+    hears(10, 30)
+    a.whirrs = False
+    hears(5, 30)
+    a.speaker.until = time.monotonic() - 0.1
+    hears(3, 30)
+    assert a.talking and not a.others_s()
+    hears(4, 3000)
+    assert 0.1 < a.others_s() < 0.25
 
 
 def test_held_words_are_replayed_when_the_session_is_there_without_long_silences():

@@ -12,6 +12,7 @@ It learns little from his answers, which are short, so it is given a soft hiss f
 from __future__ import annotations
 
 import collections
+from collections.abc import Iterable
 
 import numpy as np
 
@@ -23,6 +24,20 @@ SILENCE = bytes(6 * PIECE)  # 20 ms at 48 kHz
 
 def power(spectrum: np.ndarray) -> np.ndarray:
     return spectrum.real ** 2 + spectrum.imag ** 2
+
+
+def others_since(words: Iterable[bool], quiet: int = 0) -> int:
+    """How many pieces ago somebody else began to talk, who still does or did until a moment ago (0: nobody). `words` says
+    of each piece, the newest first, whether there was more in it than he leaves behind; for the `quiet` newest he had
+    finished. While he talks that happens in 4 pieces a second at the most without anybody there, and after his last word
+    hardly ever (160 answers in four simulated rooms); of somebody who begins half a second before he ends it is 10 to 50."""
+    since = heard = 0
+    for n, there in enumerate(words, 1):
+        if there:
+            since, heard = n, heard + (3 if n <= quiet else 1)
+        elif n - since > (25 if heard else 75):  # half a second between two words, 1.5 s after the last one
+            break
+    return since + Gate.BACK if heard > 5 else 0
 
 
 class Filter:
@@ -86,6 +101,7 @@ class Gate:
     BANDS = np.array([12, 18, 26, 36, 50, 70, 100, 130, 160])  # x 25 Hz: 300 to 4000 Hz, where words are
     OVER_DB = 7.0  # this much more than he leaves behind is somebody else
     HOLD, BACK = 40, 6  # pieces: it stays open for 0.8 s, and what was said in the 0.12 s before is not lost
+    DIES = 0.75  # his power, from piece to piece, as in a room that rings for a second: furnished ones do for half of that
 
     def __init__(self) -> None:
         self.sound = np.zeros(2 * PIECE, np.float32)
@@ -95,7 +111,8 @@ class Gate:
         self.room_db, self.n = 0.0, 0  # the quiet, and for how many pieces it has been listened to
         self.over_db = 0.0
         self.open = 0  # pieces that it stays open
-        self.waiting: collections.deque[np.ndarray] = collections.deque()
+        self.waiting: collections.deque[tuple[np.ndarray, bool]] = collections.deque()
+        self.words = False  # somebody else is to be heard in the piece that it has just given back
 
     def __call__(self, left: np.ndarray, him: np.ndarray | None = None, lessons: int = 0) -> np.ndarray | None:
         """20 ms, or None for silence. Where it had to open it runs 0.12 s behind, until nobody talks any more."""
@@ -111,15 +128,18 @@ class Gate:
         room = 10 ** (self.room_db / 10)
         over_db, was_db = float(band_db - 10 * np.log10(his + room)), self.over_db
         self.over_db = over_db
-        self.open = self.HOLD if (over_db + was_db) / 2 > self.OVER_DB else max(0, self.open - 1)
+        words = (over_db + was_db) / 2 > self.OVER_DB
+        self.open = self.HOLD if words else max(0, self.open - 1)
         nothing_of_him = his < 0.5 * room
         if nothing_of_him and not self.open:
             self.waiting.clear()
-        self.waiting.append(left)
+        self.waiting.append((left, words))
         if nothing_of_him or self.open:
-            return self.waiting.popleft()
+            left, self.words = self.waiting.popleft()
+            return left
         if len(self.waiting) > self.BACK:
             self.waiting.popleft()
+        self.words = False
         return None
 
     def _bands(self, x: np.ndarray) -> np.ndarray:
@@ -127,7 +147,7 @@ class Gate:
 
     def _his(self, sound: np.ndarray, him: np.ndarray | None, lessons: int) -> float:
         """The power that he can have left behind."""
-        self.rings = 0.6 * self.rings
+        self.rings = self.DIES * self.rings
         if him is not None:
             self.him = np.concatenate((self.him[PIECE:], him))
             his = self._bands(self.him)

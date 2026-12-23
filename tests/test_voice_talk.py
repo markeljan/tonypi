@@ -708,6 +708,35 @@ def test_one_word_waits_until_he_has_finished(house):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_quick_answer_is_heard_from_its_first_word(house, stopped):
+    async def run():
+        async with house() as h:
+            await h.somebody_says("Teddy, hello.", lambda e: e.speaks("Shall I wave?", 1.5))
+            await soon(lambda: h.hub.audio.talking and time.monotonic() > h.hub.audio.voice_until)
+            if stopped:  # what was said before a stop must not come after it, and lift its latch
+                h.hub.engine.stop_t = time.monotonic()
+            before = h.eleven.heard_s
+            await h.somebody_says("Yes.", lambda e: e.speaks("Good."), 0.4)  # over before the room has been quiet for long
+            await asyncio.sleep(0.3)
+            assert 0.35 < h.eleven.heard_s - before < 0.6 if not stopped else h.eleven.heard_s - before < 0.1
+            if not stopped:
+                await soon(lambda: said() == ["Shall I wave?", "Good."])
+    asyncio.run(run())
+
+
+def test_a_short_answer_does_not_bring_the_question_back(house):
+    async def run():
+        async with house() as h:
+            await h.somebody_says("Teddy, are you there?", lambda e: e.speaks("Yes.", 0.3))
+            await soon(lambda: h.hub.audio.talking)
+            before = h.eleven.heard_s
+            await soon(lambda: said() == ["Yes."])
+            await asyncio.sleep(1)
+            assert h.eleven.heard_s == before
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("words", ["Sarah, did you take the keys?",  # to somebody else
                                    "tell you a fairy long story"])  # himself, as his own ears make it out
 def test_what_does_not_interrupt_him(house, words):
@@ -734,6 +763,7 @@ def test_he_talks_with_his_hands_and_they_come_down_when_he_is_interrupted(house
             await tells_a_story(h)
             await soon(lambda: body.current is None)
             await soon(lambda: body.current)  # the next gesture begins
+            await soon(lambda: h.hub.audio.whirrs)  # that noise is his own
             assert not h.hub.body_now().busy  # it is by the way: he can be asked for a move at any time
             await h.somebody_says("Teddy, what time is it?", lambda e: e.speaks("Late."), 1.5)
             await soon(lambda: said()[1:] == ["Late."] and body.current is None)

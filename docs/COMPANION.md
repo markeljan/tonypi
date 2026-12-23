@@ -84,6 +84,12 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
   was said from its first word. A single word ("yes") waits until he has finished. His own words, should his ears make
   them out, are recognised by comparing them with what he is saying. If a television was heard in the last ten minutes,
   only his name, a stop or a command interrupts him.
+- **A quick answer.** The microphone stays closed until 0.45 s after his last word, because the room still rings with it.
+  Whoever begins to talk in that time, or just before it, is played to the conversation from the first word
+  (`echo.others_since`: there is clearly more to be heard than he leaves behind). In simulated rooms, of an answer that
+  begins within 0.4 s of his last word 98 % of the words arrive (39 % before), and in 120 sentences that nobody answered
+  he never heard himself. While his arms move their noise could be anybody, so then it is as before. Nor within 30 s of a
+  stop: words from before it must not come after it and lift its latch.
 - **How his voice is taken out:** a filter learns the way from his loudspeaker to his microphone and subtracts it, and a
   gate holds back what it cannot learn. Whenever his sound card is opened he hisses for three seconds, as softly as a
   breath: from that the filter learns the room. From his answers alone it needs about ten, and until then he hears
