@@ -1,8 +1,8 @@
-"""Offline unit tests for TonyPi's Gemini 4 + Gemini Robotics ER 2 + Gemini 3.8 Live stack."""
+"""Offline unit tests for the Gemini 4 + Gemini Robotics ER 2 parts of the offline agent. Google's live voice is tested in
+test_voice_talk.py."""
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import io
 import json
@@ -11,10 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import numpy as np
 import pytest
 from google.genai import interactions as genai_interactions
-from google.genai import types as genai_types
 
 from tonypi.agent import brain, gemini_brain, vision
 from tonypi.agent.gemini_brain import (
@@ -29,13 +27,6 @@ from tonypi.agent.gemini_brain import (
     describe_image_gemini,
     make_beta_client,
     make_v1_client,
-)
-from tonypi.voice import service
-from tonypi.voice.gemini_live import (
-    DELEGATE_TOOL_NAME,
-    GeminiLiveVoice,
-    build_live_connect_config,
-    resample_pcm24_to_48,
 )
 
 
@@ -294,221 +285,3 @@ def test_vision_describe_auto_routing_and_local_fallback(tmp_path: Path, monkeyp
     monkeypatch.setenv("TONYPI_VISION_PROVIDER", "local")
     assert vision._should_use_gemini() is False
     assert vision.describe(img, threading.Event()) == "I see a wooden table."
-
-
-# ---------------------------------------------------------------------------
-# Gemini 3.8 Live (`gemini-3.8-live`) & service.py wiring tests
-# ---------------------------------------------------------------------------
-
-
-def test_build_live_connect_config_and_24k_to_48k_resample() -> None:
-    cfg = build_live_connect_config()
-    assert isinstance(cfg, genai_types.LiveConnectConfig)
-    assert cfg.response_modalities == [genai_types.Modality.AUDIO]
-    assert cfg.input_audio_transcription is not None
-    assert cfg.output_audio_transcription is not None
-    decls = cfg.tools[0].function_declarations
-    assert len(decls) == 1
-    assert decls[0].name == DELEGATE_TOOL_NAME
-    assert decls[0].behavior == genai_types.Behavior.NON_BLOCKING
-
-    # 24 kHz -> 48 kHz doubles sample count
-    pcm24 = np.linspace(-10000, 10000, 480, dtype=np.int16).tobytes()
-    pcm48 = resample_pcm24_to_48(pcm24)
-    assert pcm48.dtype == np.int16
-    assert len(pcm48) == 960
-
-
-def test_gemini_live_session_audio_video_stop_interrupt_and_nonblocking_tool() -> None:
-    async def run() -> None:
-        sent_inputs: list[dict[str, Any]] = []
-        tool_responses: list[Any] = []
-        connect_calls: list[dict[str, Any]] = []
-        msg_queue: asyncio.Queue[Any] = asyncio.Queue()
-
-        class _FakeLiveSession:
-            async def send_realtime_input(self, **kwargs: Any) -> None:
-                sent_inputs.append(kwargs)
-
-            async def send_tool_response(self, *, function_responses: Any) -> None:
-                tool_responses.append(function_responses)
-
-            async def send_client_content(self, **kwargs: Any) -> None:
-                sent_inputs.append({"client_content": kwargs})
-
-            async def receive(self):
-                while True:
-                    item = await msg_queue.get()
-                    if item is None:
-                        break
-                    yield item
-
-        class _FakeConnectCM:
-            def __init__(self, model: str, config: Any) -> None:
-                connect_calls.append({"model": model, "config": config})
-                self.session = _FakeLiveSession()
-
-            async def __aenter__(self):
-                return self.session
-
-            async def __aexit__(self, *a: object) -> None:
-                return None
-
-        fake_live_client = SimpleNamespace(
-            aio=SimpleNamespace(
-                live=SimpleNamespace(connect=lambda *, model, config: _FakeConnectCM(model, config))
-            )
-        )
-
-        # Fake GeminiBrain for non-blocking tool delegation
-        fake_v1 = _FakeClient(
-            interaction_responses=[
-                SimpleNamespace(output_text='{"actions":[{"action":"wave","count":1}],"say":"Waving now!"}')
-            ]
-        )
-        gb = GeminiBrain(client=fake_v1)
-
-        executed: list[tuple[list[tuple[str, int]], str]] = []
-        hard_stops: list[str] = []
-
-        audio = service.Audio()
-        hub = SimpleNamespace(
-            audio=audio,
-            voice="on",
-            last_heard_t=0.0,
-            transcripts=[],
-            on_transcript=lambda text: hub.transcripts.append(text),
-            _stop_body=lambda text: hard_stops.append(text),
-        )
-
-        live_voice = GeminiLiveVoice(
-            hub,
-            client=fake_live_client,
-            brain=gb,
-            action_executor=lambda actions, req: executed.append((actions, req)) or {"ok": True},
-        )
-        await live_voice.start_brain()
-        await live_voice.start_voice()
-
-        assert live_voice.voice_on is True
-        assert connect_calls[0]["model"] == "gemini-3.8-live"
-        assert connect_calls[0]["config"].tools[0].function_declarations[0].behavior == genai_types.Behavior.NON_BLOCKING
-
-        # 1. Stream 16 kHz mic PCM chunk + JPEG video frame
-        mic_chunk = (np.full(320, 1200, dtype=np.int16)).tobytes()
-        jpeg_frame = b"\xff\xd8\xff\xe0live-cam\xff\xd9"
-        await live_voice.send_audio_chunk(mic_chunk)
-        await live_voice.send_video_frame(jpeg_frame)
-        assert sent_inputs[0]["audio"].mime_type == "audio/pcm;rate=16000"
-        assert sent_inputs[0]["audio"].data == mic_chunk
-        assert sent_inputs[1]["video"].mime_type == "image/jpeg"
-        assert sent_inputs[1]["video"].data == jpeg_frame
-
-        # 2. Receive 24 kHz PCM model audio -> resampled to 48 kHz in audio.remote
-        pcm24 = (np.full(240, 4000, dtype=np.int16)).tobytes()
-        await msg_queue.put(
-            SimpleNamespace(
-                server_content=SimpleNamespace(
-                    interrupted=False,
-                    input_transcription=None,
-                    output_transcription=SimpleNamespace(text="Hello!"),
-                    turn_complete=False,
-                    model_turn=SimpleNamespace(
-                        parts=[
-                            SimpleNamespace(
-                                inline_data=SimpleNamespace(data=pcm24, mime_type="audio/pcm;rate=24000")
-                            )
-                        ]
-                    ),
-                ),
-                tool_call=None,
-            )
-        )
-        await asyncio.sleep(0.03)
-        assert len(audio.remote) == 480  # 240 @ 24kHz -> 480 @ 48kHz
-        assert live_voice.last_output_transcript == "Hello!"
-
-        # 3. Interruption clears audio.remote immediately
-        await msg_queue.put(
-            SimpleNamespace(
-                server_content=SimpleNamespace(
-                    interrupted=True,
-                    input_transcription=None,
-                    output_transcription=None,
-                    turn_complete=False,
-                    model_turn=None,
-                ),
-                tool_call=None,
-            )
-        )
-        await asyncio.sleep(0.03)
-        assert len(audio.remote) == 0
-
-        # 4. Non-blocking tool delegation executes actions via GeminiBrain and returns FunctionResponse
-        await msg_queue.put(
-            SimpleNamespace(
-                server_content=None,
-                tool_call=SimpleNamespace(
-                    function_calls=[
-                        SimpleNamespace(
-                            id="call-42",
-                            name=DELEGATE_TOOL_NAME,
-                            args={"request": "wave hello"},
-                        )
-                    ]
-                ),
-            )
-        )
-        await asyncio.sleep(0.05)
-        assert executed == [([("wave", 1)], "wave hello")]
-        assert len(tool_responses) == 1
-        fr = tool_responses[0][0]
-        assert fr.id == "call-42"
-        assert fr.name == DELEGATE_TOOL_NAME
-        assert fr.response["status"] == "ok"
-        assert fr.response["actions"] == [{"action": "wave", "count": 1}]
-
-        # 5. Hard non-LLM STOP_WORDS reflex triggers immediately on input_transcription
-        audio.add_remote(np.full(480, 2000, dtype=np.int16))
-        await msg_queue.put(
-            SimpleNamespace(
-                server_content=SimpleNamespace(
-                    interrupted=False,
-                    input_transcription=SimpleNamespace(text="Hey Tony, stop!", finished=True),
-                    output_transcription=None,
-                    turn_complete=False,
-                    model_turn=None,
-                ),
-                tool_call=None,
-            )
-        )
-        await asyncio.sleep(0.03)
-        assert hard_stops == ["Hey Tony, stop!"]
-        assert len(audio.remote) == 0
-
-        await msg_queue.put(None)
-        await live_voice.close()
-        assert live_voice.closed.is_set()
-        assert live_voice.voice_closed.is_set()
-
-    asyncio.run(run())
-
-
-def test_voice_service_wires_gemini_live_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(service, "VOICE_MODE", "gemini-live")
-    assert service._is_live_brain_mode() is True
-    assert service._live_session_mode() == "gemini-live"
-
-    hub = service.Hub(live_enabled=False)
-    session = hub._create_live_session()
-    assert isinstance(session, GeminiLiveVoice)
-
-    async def run() -> None:
-        hub.live = session
-        hub.mode = "gemini-live"
-        st = await hub.handle({"op": "status"}, None)
-        assert st["voice_mode"] == "gemini-live"
-        assert st["mode"] == "gemini-live"
-        assert st["voice"] == session.model
-
-    asyncio.run(run())

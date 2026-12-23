@@ -147,11 +147,16 @@ as_user bash -c "cd '$REPO' && uv sync --extra agent --extra voice --extra visio
 # MuJoCo model for the simulator and the Motion Lab (pinned PAB47/TonyPi checkout; refuses to touch a modified one)
 as_user bash -c "cd '$REPO' && .venv/bin/tonypi-sim install" || log "  tonypi-sim install failed (network?); the lab needs it"
 
-# Optional Gemini credentials directory (never store API keys in Git)
-install -d -m 0750 -o root -g "$USER_NAME" /etc/tonypi
-if [[ ! -f /etc/tonypi/gemini.env ]]; then
-  log "Gemini stack: create /etc/tonypi/gemini.env with GEMINI_API_KEY=... and TONYPI_VOICE_MODE=gemini-live (chmod 640, chgrp $USER_NAME) to enable Gemini 3.8 Live + Gemini 4 + ER 2"
+# The deep half of his mind on the owner's ChatGPT plan. Claude Code needs no step: the lab extra brings it.
+if [[ ! -x $HOME_DIR/.local/bin/codex ]]; then
+  log "codex"
+  as_user sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' || log "  codex install failed (network?); re-run"
 fi
+
+# Keys stay out of Git: $REPO/.env, or Google's in /etc/tonypi/gemini.env
+install -d -m 0750 -o root -g "$USER_NAME" /etc/tonypi
+[[ -f $REPO/.env || -f /etc/tonypi/gemini.env ]] || \
+  log "no keys yet: copy .env.example to $REPO/.env (chmod 600), fill in what you have, restart tonypi-voice, see: tony models"
 
 # ---------------------------------------------------------------------------
 # Explicit owner source only: never download/redistribute factory recordings for the user.
@@ -173,7 +178,7 @@ for u in tonypi-brain@.service tonypi-switch@.service; do
   [[ -f /etc/systemd/system/$u ]] && { systemctl stop "${u%@.service}@*" 2>/dev/null; rm -f "/etc/systemd/system/$u"; }
 done
 systemctl daemon-reload
-ln -sf "$REPO/.venv/bin/tonypi-chat" /usr/local/bin/tonypi-chat
+for b in tony tonypi-chat; do ln -sf "$REPO/.venv/bin/$b" /usr/local/bin/$b; done
 # USB mic gain to max (default ~82%): the robot's mic is weak at a distance
 amixer -c 0 -q cset name='Mic Capture Volume' 496 && alsactl store || log "  could not set mic gain"
 log "homebridge and tonypi-home (the desk camera and the home's devices)"

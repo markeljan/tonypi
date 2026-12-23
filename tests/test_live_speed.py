@@ -34,10 +34,11 @@ def test_brain_speed_settings_apply_on_start_and_resume(monkeypatch, resume):
     assert asyncio.run(brain.setup_thread()) == "brain"
     method, params = calls[0]
     assert method == ("thread/resume" if resume else "thread/start")
-    assert params["model"] == live.MODEL == "gpt-6.2-sol"
+    assert params["model"] == live.DEEP.model == "gpt-6.2-sol"
     assert params["serviceTier"] == live.SERVICE_TIER
     assert params["config"]["model_reasoning_effort"] == "low"
-    assert params["developerInstructions"].endswith("## Memory snapshot\nMEM")
+    told = params["developerInstructions"]
+    assert told.startswith("# Soul") and told.endswith("# What you know now\n\nMEM")
 
 
 @pytest.mark.parametrize("state", [
@@ -52,7 +53,7 @@ def test_brain_thread_rotates_with_a_continuity_note(monkeypatch, state):
     assert asyncio.run(brain.setup_thread()) == "brain"
     assert [m for m, _ in calls] == ["thread/start", "thread/inject_items"]
     note = calls[1][1]["items"][0]["content"][0]["text"]
-    assert "old" in note and str(live.BRAIN_DIR) in note and "tony recall" in note
+    assert "old" in note and "tony recall" in note and "tony history" in note
     assert state["thread"] == "brain" and state["l_input_tokens"] == 0 and state["previous_thread"] == "old"
 
 
@@ -78,7 +79,7 @@ def test_workers_use_fast_settings_and_preserve_effort_override(monkeypatch, for
     assert asyncio.run(brain._start_task(args)).startswith("started 1030-t1")
     method, params = calls[0]
     assert method == ("thread/fork" if fork else "thread/start")
-    assert params["model"] == live.MODEL
+    assert params["model"] == live.DEEP.model
     assert params["ephemeral"] is False
     assert params["serviceTier"] == live.SERVICE_TIER
     assert params["config"]["service_tier"] == live.SERVICE_TIER

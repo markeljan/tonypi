@@ -35,6 +35,9 @@ Status markers: [x] done · [~] in progress · [ ] todo
 - [ ] Detectors on the live frame (person/YOLO26n, AprilTag)
 - [x] Audio: always-on mic → "hey Tony" wake word → streaming STT → command; Piper TTS → speaker (2026-10-28)
 - [ ] Barge-in while speaking; better far-field mic
+- [x] No wake word: the companion engine hears, sees and feels all the time (2026-12-09, `docs/COMPANION.md`)
+- [~] "Stop" while it is being said, with every voice: live transcription reads along while he moves or talks
+  (2026-12-22); its speed is to be measured on the robot
 
 ## 4. Brain
 - [x] Robot MCP server `tonypi-mcp` (Streamable HTTP :8765); current everyday and learning profiles are documented
@@ -44,13 +47,15 @@ Status markers: [x] done · [~] in progress · [ ] todo
   `deprecated/harness-*`; live mode (GPT-Live-1 voice + Codex brain) is the one harness, LFM3 agent the offline fallback
 - [x] Live mode default at boot; root `AGENTS.md` self-model, skills in `.agents/skills/`, robot-specific compaction
   (2026-10-30, `docs/BRAIN.md`)
-- [~] Memory, goals, journal, recall (`tony` CLI, `~/.local/share/tonypi/brain`) and the autonomy scheduler: built
-  2026-10-30, to be proven by `docs/ACCEPTANCE.md`
-- [ ] Voice relay quality: >= 9/10 spoken commands reach the brain exactly once; first motion after "wave" < 8 s
+- [~] Goals and the autonomy scheduler: built 2026-10-30, to be proven by `docs/ACCEPTANCE.md`
+- [x] Teddy (2026-12-22, `docs/MIND.md`): `soul.md` in every prompt; a voice of his own that acts by itself while the deep
+  brain works; a list of models for every job, subscriptions first; the memory in one searchable file, tidied at night
+- [ ] The same on the robot: >= 9/10 spoken commands done exactly once; first motion after "wave" < 2 s
+  (`docs/ACCEPTANCE.md`)
+- [ ] Finish the memory test with answers (`tools/memory_eval.py`): 6 of 45 questions are done
 - [ ] "Go get that": phone/camera target → turn by gyro → walk in checked legs (skill walk-to-target), then visual servoing
 - [~] Cortex harness (2026-12-09, `docs/CORTEX.md`): brain-region modules (columns, cerebellum, basal ganglia,
   hippocampus, prefrontal, global workspace) in simulation; next: observe-only run on hardware, then supervised motion
-- [ ] Nightly memory curation session (merge Recent into sections, dedupe, keep MEMORY.md <= 4 KB)
 
 ## 5. Better motion
 - [~] Library-first motion layer (2026-10-31): ten everyday tools; explicit separate learning profile, provenance,

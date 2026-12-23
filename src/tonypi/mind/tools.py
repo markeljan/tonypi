@@ -1,0 +1,113 @@
+"""recall, remember and forget: the memory as tools for any brain (a live voice, Codex, the MCP server).
+
+`TOOLS` is the one definition of each tool; `call()` runs one and always answers with a line the model can use.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+
+from tonypi.mind import when
+from tonypi.mind.memory import memory, tell
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    properties: dict
+    required: tuple[str, ...]
+    run: Callable[..., str]
+
+    @property
+    def schema(self) -> dict:
+        return {"type": "object", "properties": self.properties, "required": list(self.required)}
+
+
+def recall(query: str, **_) -> str:
+    hits = memory().recall(query, k=6, touch=True)
+    return "\n".join(tell(h) for h in hits) or "Nothing. You do not remember anything about that."
+
+
+def remember(text: str, about: str = "human", remind_at: str = "", say: str = "", changes: str = "", **_) -> str:
+    m, now = memory(), time.time()
+    due = None
+    if remind_at:
+        try:
+            due = datetime.fromisoformat(remind_at).timestamp()
+        except ValueError:
+            return f"Not noted: {remind_at!r} is not a time like 2026-12-31T18:00."
+        if due < now:
+            return f"Not noted: {when.stamp(due, now)} is in the past. It is {when.stamp(now, now)} now."
+    replaces = [int(changes[1:])] if changes[:1] == "n" and changes[1:].isdigit() else []
+    heard = [int(e["id"][1:]) for e in m.events(("heard",), since=now - 300, n=2)]
+    m.note(text, "promise" if due else "fact", about, weight=4, source="owner", due=due, say=say, replaces=replaces,
+           evidence=heard)
+    return f"Noted. You will remind them {when.ago(due, now)}, at {when.stamp(due, now)}." if due else "Noted."
+
+
+def forget(what: str, sure: bool = False, **_) -> str:
+    got = memory().forget(what, limit=2000 if sure else 25)
+    if got["found"] and not got["notes"] and not got["events"]:
+        return (f"Nothing deleted yet. {got['found']} memories match, for example: {'; '.join(got['texts'][:3])}. Ask "
+                "whether to delete all of them, then call forget again with sure=true.")
+    if not got["found"]:
+        return "There was nothing about that to forget."
+    from tonypi.mind.legacy import scrub
+
+    left = scrub(got["texts"], what)
+    return (f"Deleted for good: {got['notes']} notes and {got['events']} things said or seen." +
+            (f" It may still be in: {left}." if left else ""))
+
+
+_S = {"type": "string"}
+TOOLS: dict[str, Tool] = {t.name: t for t in (
+    Tool("recall", "Look something up in your long-term memory: people, plans, things said or done, where something is. "
+         "Use it before you say that you do not know or do not remember. Takes no noticeable time.",
+         {"query": {**_S, "description": "What to look for, in plain words, with names and any time (\"last Tuesday\"). "
+                                         "Add other words it may have been said with."}}, ("query",), recall),
+    Tool("remember", "Keep something for good, or set a reminder. Use it when your human asks you to remember or remind, "
+         "or tells you something that clearly matters. Everything else is remembered without you.",
+         {"text": {**_S, "description": "One fact in one plain sentence, with names and real dates."},
+          "about": {**_S, "description": "\"human\", \"self\", \"home\" or the name of a person, place or thing."},
+          "remind_at": {**_S, "description": "Only for a reminder: the local time, as 2026-12-31T18:00."},
+          "say": {**_S, "description": "Only for a reminder: the one short sentence you will say then."},
+          "changes": {**_S, "description": "The id (n12) of a memory this corrects, if you saw one."}}, ("text",), remember),
+    Tool("forget", "Delete memories for good. Only when your human asks you to forget or delete something, never for "
+         "\"forget it\" or \"never mind\".",
+         {"what": {**_S, "description": "The words that name it, as few as possible (\"Wilhelmina\")."},
+          "sure": {"type": "boolean", "description": "true only after your human confirmed a large deletion."}},
+         ("what",), forget),
+)}
+
+
+def call(name: str, args: dict | None = None) -> str:
+    """Run a memory tool; a mistake comes back as words, never as an exception."""
+    try:
+        return TOOLS[name].run(**(args or {}))
+    except Exception as e:
+        log.exception("memory tool %s", name)
+        return f"That did not work: {type(e).__name__}."
+
+
+def register(mcp) -> tuple[str, ...]:
+    """Adds the memory tools to an MCPServer and returns their names."""
+
+    def _recall(query: str) -> str:
+        return call("recall", {"query": query})
+
+    def _remember(text: str, about: str = "human", remind_at: str = "", say: str = "", changes: str = "") -> str:
+        return call("remember", dict(text=text, about=about, remind_at=remind_at, say=say, changes=changes))
+
+    def _forget(what: str, sure: bool = False) -> str:
+        return call("forget", {"what": what, "sure": sure})
+
+    for name, fn in (("recall", _recall), ("remember", _remember), ("forget", _forget)):
+        mcp.tool(name=name, description=TOOLS[name].description)(fn)
+    return tuple(TOOLS)

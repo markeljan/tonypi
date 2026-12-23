@@ -1,15 +1,20 @@
-"""`tony`: Tony's memory, goals, journal, recall and autonomy from the shell (for the brain's own threads and for us).
+"""`tony`: Tony's memory, goals and autonomy from the shell (for the brain's own threads and for us).
 
   tony memory                                   the snapshot a new thread gets
-  tony remember [--kind K] TEXT                 K: fact (default), lesson, owner, body, home
-  tony journal [--kind K] TEXT                  K: talk task goal autonomy learn fall code note
+  tony recall QUESTION [--limit N]              search everything he remembers; times work too ("the rug last Tuesday")
+  tony remember [--kind K] [--about WHO] [--replaces nID] [--at TIME --say WORDS] TEXT
+                                                K: owner (default), home, body, lesson; --at makes it a reminder
+  tony forget WORDS [--sure]                    delete for good
+  tony journal [--kind K] TEXT                  something I did: task goal learn code note
+  tony history [--today] [--days N]             what happened, in order
+  tony diary [--days N]                         one line for each day
+  tony sleep                                    read what is new and tidy the memory now (happens by itself at night)
   tony goal list [--all] | show ID | add TITLE [...] | update ID [...] | note ID TEXT | done ID [EVIDENCE]
             | drop ID [WHY] | block ID REASON | activate ID | pause ID
-  tony recall QUERY [--days N] [--limit N] [--source talk|task|learn|journal]
   tony inbox [add TEXT | take]
   tony say TEXT                                 speak through tonypi-voice
   tony autonomy status | wander [MIN] | stop | now | pause [MIN] | resume | body-pause [MIN]
-  tony history [--today] [--days N]             journal lines
+  tony models                                   which model does which job, and what is missing
 Add --json (after the subcommand) for machine output where it applies.
 """
 
@@ -17,11 +22,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import socket
 import sys
 import time
 
 from tonypi.brain import store
+from tonypi.mind import tools
+from tonypi.mind.memory import memory, tell
+
+# What the brain can file with `tony remember`: kind, about, and what it rests on.
+KINDS = {"owner": ("fact", "human", "owner"), "fact": ("fact", "human", "owner"), "home": ("fact", "home", "seen"),
+         "body": ("fact", "self", "felt"), "lesson": ("lesson", "self", "felt")}
 
 
 def _ts(t: float) -> str:
@@ -121,32 +131,59 @@ def cmd_autonomy(args) -> int:
 
 
 def cmd_say(args) -> int:
-    from tonypi.voice import SOCK
+    from tonypi.voice.client import VoiceClient
 
-    text = " ".join(args.text).strip()
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(5)
-            s.connect(SOCK)
-            s.sendall((json.dumps({"op": "say", "text": text}) + "\n").encode())
-            reply = s.makefile("r").readline()
-    except OSError as e:
-        print(f"voice not reachable: {e}", file=sys.stderr)
+        said = VoiceClient(timeout=6).say(" ".join(args.text).strip())
+    except (OSError, RuntimeError) as e:
+        print(f"not said: {e}", file=sys.stderr)
         return 1
-    print(reply.strip() or "{}")
+    print("ok" if said else "not yet: he says it as soon as nobody is talking")
+    return 0
+
+
+def cmd_remember(args) -> int:
+    text = " ".join(args.text)
+    if args.at:
+        said = tools.call("remember", {"text": text, "about": args.about or "human", "remind_at": args.at, "say": args.say})
+        print(said)
+        return int(not said.startswith("Noted"))
+    kind, about, source = KINDS[args.kind]
+    print(f"n{memory().note(text, kind, args.about or about, weight=4, source=source,
+                            replaces=[int(x.lstrip('n')) for x in args.replaces])}")
     return 0
 
 
 def cmd_history(args) -> int:
-    days = store.journal_days()
-    days = [time.strftime("%Y-%m-%d")] if args.today else days[-max(1, args.days):]
-    lines = []
-    for d in days:
-        got = store.journal_lines(d)
-        if got:
-            lines += [f"{d} {x[2:]}" for x in got]
-    lines = lines[-args.limit:] if args.limit else lines
-    _out(args, lines, "\n".join(lines) or "journal empty")
+    midnight = time.mktime((*time.localtime()[:3], 0, 0, 0, 0, 0, -1))
+    events = memory().events(since=midnight - 86400 * (0 if args.today else max(1, args.days) - 1), n=args.limit)
+    _out(args, events, "\n".join(f"{_ts(e['t'])} [{e['kind']}] {e['text'][:400]}" for e in events) or "nothing yet")
+    return 0
+
+
+def cmd_sleep(args) -> int:
+    from tonypi.mind import observer
+
+    while (read := observer.observe()) is not None:
+        print("read:", json.dumps(read))
+    print("slept:", json.dumps(observer.sleep(), ensure_ascii=False))
+    return 0
+
+
+def cmd_models(args) -> int:
+    """As the voice service sees it: it has the keys and knows what failed lately. Else as this shell does."""
+    from tonypi.mind.models import status
+    from tonypi.voice.client import VoiceClient
+
+    try:
+        jobs = VoiceClient(timeout=5).call("models")["jobs"]
+    except (OSError, RuntimeError):
+        jobs = status()
+
+    def line(r: dict) -> str:
+        state = r["missing"] or (f"rests: {r['resting']}" if r["resting"] else f"{r['seconds']:.1f} s" if r["seconds"] else "")
+        return r["route"] + (f" ({state})" if state else "")
+    _out(args, jobs, "\n".join(f"{j['job']:6s} " + ", ".join(map(line, j["routes"])) for j in jobs))
     return 0
 
 
@@ -156,10 +193,17 @@ def main(argv: list[str] | None = None) -> int:
     js = argparse.ArgumentParser(add_help=False)
     js.add_argument("--json", action="store_true")
 
-    sub.add_parser("memory", help="print the memory snapshot").add_argument("--max-bytes", type=int, default=6000)
-    r = sub.add_parser("remember", help="keep a fact in MEMORY.md")
-    r.add_argument("--kind", default="fact")
+    sub.add_parser("memory", help="print the memory snapshot").add_argument("--max-chars", type=int, default=8000)
+    r = sub.add_parser("remember", help="keep a fact, or set a reminder")
+    r.add_argument("--kind", choices=KINDS, default="owner")
+    r.add_argument("--about", help="human, self, home, or the name of a person, place or thing")
+    r.add_argument("--replaces", nargs="*", default=[], help="ids (n12) of memories this makes untrue")
+    r.add_argument("--at", default="", help="reminder: local time, 2026-12-31T18:00")
+    r.add_argument("--say", default="", help="reminder: the sentence to say then")
     r.add_argument("text", nargs="+")
+    f = sub.add_parser("forget", help="delete memories for good")
+    f.add_argument("--sure", action="store_true", help="also when many match")
+    f.add_argument("text", nargs="+")
     j = sub.add_parser("journal", help="add a journal line")
     j.add_argument("--kind", default="note")
     j.add_argument("text", nargs="+")
@@ -176,11 +220,9 @@ def main(argv: list[str] | None = None) -> int:
     for opt in ("--title", "--why", "--success", "--next-step", "--blocked-on", "--evidence"):
         g.add_argument(opt)
 
-    rc = sub.add_parser("recall", parents=[js], help="search conversations, journal, tasks, ledger")
+    rc = sub.add_parser("recall", parents=[js], help="search everything he remembers")
     rc.add_argument("query", nargs="+")
-    rc.add_argument("--days", type=float)
     rc.add_argument("--limit", type=int, default=8)
-    rc.add_argument("--source", choices=["talk", "task", "learn", "journal"])
 
     ib = sub.add_parser("inbox", parents=[js], help="things to tell the owner")
     ib.add_argument("action", nargs="?", choices=["list", "add", "take"], default="list")
@@ -193,17 +235,23 @@ def main(argv: list[str] | None = None) -> int:
     au.add_argument("action", nargs="?", choices=["status", "wander", "stop", "now", "pause", "resume", "body-pause"], default="status")
     au.add_argument("minutes", nargs="?", type=float)
 
-    h = sub.add_parser("history", parents=[js], help="journal lines")
+    h = sub.add_parser("history", parents=[js], help="what happened, in order")
     h.add_argument("--today", action="store_true")
     h.add_argument("--days", type=int, default=2)
     h.add_argument("--limit", type=int, default=60)
+    dy = sub.add_parser("diary", help="one line for each day")
+    dy.add_argument("--days", type=int, default=14)
+    sub.add_parser("sleep", help="read what is new and tidy the memory now")
+    sub.add_parser("models", parents=[js], help="which model does which job")
 
     args = p.parse_args(argv)
     try:
         if args.cmd == "memory":
-            print(store.memory_snapshot(args.max_bytes))
+            print(store.memory_snapshot(args.max_chars))
         elif args.cmd == "remember":
-            print(store.remember(" ".join(args.text), args.kind))
+            return cmd_remember(args)
+        elif args.cmd == "forget":
+            print(tools.call("forget", {"what": " ".join(args.text), "sure": args.sure}))
         elif args.cmd == "journal":
             store.journal(args.kind, " ".join(args.text))
             print("ok")
@@ -212,11 +260,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.priority = 2 if args.owner else 3
             return cmd_goal(args)
         elif args.cmd == "recall":
-            from tonypi.brain.recall import recall
-
-            hits = recall(" ".join(args.query), days=args.days, limit=args.limit, source=args.source)
-            _out(args, hits, "\n".join(f"{_ts(h['t'])} [{h['source']}] {h['text'][:300]}" for h in hits)
-                 or "no matches")
+            hits = memory().recall(" ".join(args.query), args.limit, touch=True)
+            _out(args, hits, "\n".join(map(tell, hits)) or "no matches")
         elif args.cmd == "inbox":
             if args.action == "add":
                 n = store.inbox_add(" ".join(args.text))
@@ -228,8 +273,11 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_say(args)
         elif args.cmd == "autonomy":
             return cmd_autonomy(args)
-        elif args.cmd == "history":
-            return cmd_history(args)
+        elif args.cmd == "diary":
+            days = memory().notes(("day",))[-args.days:]
+            print("\n".join(f"{time.strftime('%a %d %b', time.localtime(d['t']))}: {d['text']}" for d in days) or "empty")
+        elif args.cmd in ("history", "sleep", "models"):
+            return {"history": cmd_history, "sleep": cmd_sleep, "models": cmd_models}[args.cmd](args)
     except (KeyError, ValueError) as e:
         print(f"error: {e.args[0] if e.args else e}", file=sys.stderr)
         return 1

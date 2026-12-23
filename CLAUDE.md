@@ -3,10 +3,11 @@
 Hiwonder TonyPi humanoid (16 bus servos + 2 PWM head servos) on a Raspberry Pi 5 8 GB, rebuilt from scratch
 on Raspberry Pi OS Lite 64-bit (trixie) with one user (`pi`). This repo replaces all Hiwonder software.
 Goal: a self-thinking, self-improving humanoid that hears, sees, controls and learns its own body, upgrades its own
-code, uses the owner's iPhone and AI tools, and works on its own goals when told to wander.
-**Agents:** Codex (Tony's own brain) reads `AGENTS.md`, not this file: the root `AGENTS.md` is Tony's self-model and
-indexes the nested `AGENTS.md` files and `docs/BRAIN.md` (architecture of his mind, runbook). This file is the full
-hardware/service reference for Claude Code and for Tony when he needs a detail.
+code, uses the owner's iPhone and AI tools, and works on its own goals when told to wander. The robot and its programs are
+called Tony; who lives in it is **Teddy** (`soul.md`), and he answers to both names.
+**Agents:** Codex (the deep half of his mind) reads `AGENTS.md`, not this file: the root `AGENTS.md` is his self-model and
+indexes the nested `AGENTS.md` files, `docs/MIND.md` (soul, voice, models, memory) and `docs/BRAIN.md` (runbook). This file
+is the full hardware/service reference for Claude Code and for Teddy when he needs a detail.
 
 ## Hard rules
 - **One process owns `/dev/ttyAMA0`: `tonyd`** (`tonypi.hal.board.Board` opens it exclusively; a second open fails with EBUSY). tonyd also owns the camera. Everything else acts through its socket (`core.client.BodyClient`) or the MCP server, and reads the body, the camera and events from shared memory (docs/CORE.md).
@@ -85,7 +86,8 @@ core       shared memory (BodyFeed, Eye), events (bus), BodyClient: what every b
 lab        the one simulator (MuJoCo): gate for self-made moves, twin beside every real move, dashboard :8770
 dreamer    tries out moves in the simulator on idle time and keeps what works (tonypi-dream.service)
 mcp        the robot's MCP server (:8765), thin: tonyd, the lab, home
-voice      ears, mouth and the brain behind them (docs/BRAIN.md); offline fallback: LFM3-Omni-2B agent
+voice      ears, mouth and the quick half of the mind; behind it the deep half (docs/MIND.md, docs/BRAIN.md)
+mind       who he is (soul.md), which model does which job, and the memory: for every part of Tony
 ```
 Try anything on a simulated Tony first: `TONYPI_RUN_DIR=/tmp/tonypi-sim uv run python -m tonypi.tonyd.server --sim` is the
 real daemon on an emulated controller board (`hal/emulator.py`) with a body in MuJoCo. `tools/latency.py` measures it.
@@ -127,43 +129,58 @@ before `tools/bench.py`** or anything else that opens the board.
   measured trials and simulation. Never connect that profile to the everyday brain by default.
   See `docs/MOTION_LAYER.md` and `docs/BODY_LEARNING.md`.
 
-## Voice (`tonypi-voice.service`, enabled at boot): Tony's ears + mouth
-`src/tonypi/voice/` owns the USB mic + speaker (conflicts with tonypi-agent: starting one stops the other).
-GPT-Live-1 (`gpt-live-1-codex`) via `codex app-server` realtime v3 over WebRTC (aiortc) on the shared ChatGPT login
-(docs/GPT_LIVE.md). Socket `/run/tonypi/voice.sock` (`VoiceClient`): say,
-text (typed request), status, tasks, ping, inject (a WAV as if the user spoke; tests). Half duplex by
-default (mic silenced while Tony talks: no echo cancellation). **No wake word** (owner, 2026-12-09; docs/COMPANION.md):
-the companion engine (`src/tonypi/companion/`) runs the mic, head camera and tonyd's IMU/joints all the time, reconnects
-the GPT-Live session when someone starts talking (held mic replayed; it disconnects after 60 s idle), judges who
-speech is for (name, conversation, someone facing Tony, imperative, loudness vs habituated background) and tells the
-brain its doubt; it notices people arriving/waving and being handled. Stop is an engine intent, never a model: a
-moving body stops (latched) on the partial transcript; idle, only a stop meant for Tony latches; a shout or being
-held pauses a move; the latch lifts when the owner talks to Tony again. **Local models** (`tonypi-models`, default
-off): off = never load LFM3/sherpa/Piper; on = the offline agent only; fallback = local ears + Piper while GPT-Live
-fails, the offline agent while the cloud brain is unreachable. The speaker
-(aplay, also when stalled) and mic (arecord) reopen themselves after a USB drop. Details: docs/BRAIN.md.
+## The mind (2026-12-22): soul, models, memory
+**docs/MIND.md** has the picture, the reasons and the measurements.
+- **Soul**: `soul.md` comes first in every prompt except GPT-Live's and is read again for each conversation. The character
+  is there and nowhere else; `mind/roles/*.md` and `voice/prompts/*.md` only add what each role does.
+- **Models** (`src/tonypi/mind/models.py`): one list per job (`voice deep hard ask judge look point note sleep`), best
+  first. Subscriptions first (`claude -p`, `codex exec`), API keys for what has no plan. A route that fails rests and the
+  next one answers. Any part of Tony: `from tonypi.mind.models import ask`. `TONYPI_MODEL_<JOB>` replaces a list,
+  `tony models` shows what works. With an API key in its environment `claude -p` or `codex` bills the key, not the plan:
+  `models.py` takes it out.
+- **Memory** (`src/tonypi/mind/memory.py`): one SQLite file, `~/.local/share/tonypi/brain/memory.sqlite`. Events are all
+  that was heard, said, seen, felt and done; notes are what he knows, each with its source and how long it was true. A
+  small model writes notes minutes after a talk, a big one tidies up at night, and none is asked when he remembers.
+  `recall`, `remember`, `forget` in MCP and in every voice; the `tony` CLI (`memory recall remember forget history diary
+  goal inbox say autonomy models sleep`). Beside it goals.json, inbox, curriculum and the learning ledger (`brain/`).
+  The repository is public: nothing about the owner goes into it, only into the memory.
 
-## Live mode (default, 2026-10-30): GPT-Live-1 + Tony's own Codex brain, full access
+## Voice (`tonypi-voice.service`, enabled at boot): his ears + mouth
+`src/tonypi/voice/` owns the USB mic + speaker (conflicts with tonypi-agent: starting one stops the other). The quick half of
+his mind is one live conversation that hears, talks and acts by itself with ten tools (`talk.py`). `eleven.py` is the Teddy
+voice: an agent in the owner's ElevenLabs workspace that the code makes and keeps up to date. GPT-Live on the ChatGPT login
+(`codex.py`, docs/GPT_LIVE.md) and Google's (`gemini_live.py`) stand in, in the order of the job `voice`. Socket
+`/run/tonypi/voice.sock` (`VoiceClient`): say, text (typed request), status, models, tasks, ping, record, inject (a WAV as if
+the user spoke; tests). Half duplex by default (mic silenced while he talks: no echo cancellation). `tools/voice_check.py`
+talks to the real voice without a robot and prints how quickly it answers.
+**No wake word** (owner, 2026-12-09; docs/COMPANION.md): the companion engine (`src/tonypi/companion/`) runs the mic, head
+camera and what tonyd feels all the time, opens the voice when someone starts talking (held mic replayed; it closes after
+3 min of quiet, GPT-Live after 60 s), judges who speech is for (name, conversation, someone facing him, imperative, loudness
+vs habituated background) and tells the voice its doubt; it notices people arriving/waving and being handled. Stop is an
+engine intent, never a model: a moving body stops (latched) on the words so far; idle, only a stop meant for him latches;
+a shout or being held pauses a move; the latch lifts when the owner talks to him again. An ElevenLabs agent tells its words
+only when the turn is over, so `eleven.read_along` (live transcription) reads along for the engine while he moves or talks.
+**Local models** (`tonypi-models`, default off): off = never load LFM3/sherpa/Piper; on = the offline agent only; fallback =
+local ears + Piper while no voice works, the offline agent while the cloud brain is unreachable. The speaker (aplay, also
+when stalled) and mic (arecord) reopen themselves after a USB drop.
+
+## The deep half (2026-10-30): a Codex brain with full access
 Architecture, data files and runbook: **docs/BRAIN.md** (docs/LIVE_MODE_SPEC.md is the older spec; BRAIN.md wins).
-`src/tonypi/voice/live.py`: GPT-Live is the voice (prompt `prompts/live_voice.md`: delegate every request); with
-`clientManagedHandoffs:false` its Codex app-server thread L (gpt-6.2-sol, effort low, fast tier,
-`danger-full-access`, approval never, CODEX_HOME `~/.config/tonypi/codex-live`, config =
-provision/files/codex-live.config.toml, keep both identical) is the brain: shell, file edits incl. its own code, live
-web search, images, subagents (`.codex/agents/`), skills (`.agents/skills/`), the robot MCP and the phone MCP. L reads
-root `AGENTS.md` + `prompts/codex_developer.md` + a memory snapshot; it is persistent (`~/.local/share/tonypi/live/
-state.json`), compacts at 80k tokens and rotates after 20 h. Codex speaks its `[FINAL]` messages (bemTags). Tools
-`tony_*`: speak now, background tasks (persistent worker threads, tier sol/astra, optional Codex goal; result spoken
-once), steer/cancel tasks, restart its own voice. The voice service merges utterance fragments and bridges requests
-GPT-Live or Codex missed.
+`src/tonypi/voice/live.py`: what the voice hands on with `think` goes to thread L of a Codex app-server (gpt-6.2-sol, effort
+low, fast tier, `danger-full-access`, approval never, CODEX_HOME `~/.config/tonypi/codex-live`, config =
+provision/files/codex-live.config.toml, keep both identical): shell, file edits incl. its own code, live web search,
+images, subagents (`.codex/agents/`), skills (`.agents/skills/`), the robot MCP and the phone MCP. L reads root `AGENTS.md`
++ `soul.md` + `prompts/codex_developer.md` + what he knows; it is persistent (`~/.local/share/tonypi/live/state.json`),
+compacts at 80k tokens and rotates after 20 h. Its `[FINAL]` messages are spoken. Tools `tony_*`: speak now, background tasks
+(persistent worker threads, tier sol/astra, optional Codex goal; result spoken once), steer/cancel tasks, restart its own
+voice. Out of reach, Claude answers instead, without those tools. When GPT-Live is the voice it hands on every request
+(`clientManagedHandoffs:false`, bemTags), and the service bridges what it or Codex missed.
 - **Autonomy** (`src/tonypi/voice/autonomy.py`): off unless told to wander (owner, 2026-10-30: no tokens while he
-  only waits for the wake word). `tony autonomy wander [MIN]` (default 30; "go wander") / `now` (one session) / `stop`.
+  only waits). `tony autonomy wander [MIN]` (default 30; "go wander") / `now` (one session) / `stop`.
   While allowed, after ~75 s of quiet a session thread works on the next goal (owner goals first, then self goals /
   the curriculum); owner speech ends it within 2 s.
-- **Memory** (`src/tonypi/brain/`, `~/.local/share/tonypi/brain/`, local git): MEMORY.md, goals.json, journal,
-  inbox, curriculum, learning ledger, FTS recall; the `tony` CLI (`tony memory|remember|journal|goal|recall|inbox|say|
-  autonomy|history`).
 - **Learning**: docs/BODY_LEARNING.md. Acceptance checks: docs/ACCEPTANCE.md.
-Logs: `~/.local/share/tonypi/live/conversation.jsonl`, `tasks.jsonl`, the brain journal. Typed: `{"op":"text"}` on
+What happened: `tony history` (talk, tasks, sessions), `journalctl -u tonypi-voice`. Typed: `{"op":"text"}` on
 voice.sock. Auth: Hermes stays installed only as the ChatGPT token refresher (`tools/share_chatgpt_login.py`); never
 `codex login/logout` in a tonypi CODEX_HOME.
 
@@ -213,7 +230,7 @@ echo). It never moves Tony: on tonyd.sock it only
 subscribes, reads state/skills/joints (≈2 Hz while recording) and sends plain `stop` (no latch); on voice.sock `say`
 and, in companion mode only, commands the phone heard as `text` with source `phone_mic` (`phone_app` = typed is
 reserved; the bridge doesn't send it yet). live.py drops a `phone_mic` request when Tony's own mic heard the user within
-8 s before to 2.5 s after it (same words, GPT-Live already has them), and labels the rest for the brain, also on steers.
+8 s before to 2.5 s after it (same words, the voice already has them), and labels the rest for the brain, also on steers.
 Phone speech does not clear the stop latch (only Tony's own mic does). Codex connects to the phone MCP when the voice
 starts and doesn't retry: if the bridge was down then, `sudo systemctl restart tonypi-voice` once it is up.
 

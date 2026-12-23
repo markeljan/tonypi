@@ -1,18 +1,23 @@
 # TonyPi
 
-TonyPi is an experimental from-scratch software stack for a Hiwonder TonyPi humanoid on a Raspberry Pi 5. `tonyd` owns the robot's body, sensors and camera; local reflexes and safety checks do not depend on a language model. The stack pairs a **Gemini-native voice/brain/vision pipeline** (`gemini-3.8-live` bidirectional voice, `gemini-4-hydrogen` / `gemini-4-neon` brain, `gemini-robotics-er-2-preview` vision, and `gemini-decision-1` 0-output-token safety gating) with Streamable HTTP MCP body tools for **RoboHarness** (`http://127.0.0.1:8765/mcp`), **MuJoCo 4.0.1 + MuJoCo Studio** physics simulation, and a full **local offline fallback** (LFM3-Omni via llama.cpp + Piper TTS + sherpa-onnx wake word). An optional [iPeripheral](https://github.com/markeljan/iPeripheral) iPhone app supplies additional sensing and a face.
+TonyPi is an experimental from-scratch software stack for a Hiwonder TonyPi humanoid on a Raspberry Pi 5. Who lives in it is **Teddy**, a small mechanical companion in the spirit of the bear from *A.I. Artificial Intelligence*: calm, loyal, slightly weary ([soul.md](soul.md)). He listens and looks all the time, without a wake word, remembers what he is told, tries out new moves in a simulation of himself while nobody needs him, and keeps the ones that work.
+
+`tonyd` owns the robot's body, sensors and camera; local reflexes and safety checks do not depend on a language model. On top of it a quick mind talks and moves (a live voice at ElevenLabs), a deep one works things out (Codex or Claude, on their subscriptions), and a memory keeps the days ([the mind](docs/MIND.md)). An optional [iPeripheral](https://github.com/markeljan/iPeripheral) iPhone app supplies additional sensing and a face.
 
 ```mermaid
 flowchart LR
-  Voice["Gemini 3.8 Live voice<br/>(gemini-3.8-live)"] <--> Brain["Gemini 4 brain & vision<br/>(gemini-4-hydrogen / neon<br/>+ robotics-er-2 + decision-1)"]
-  RoboHarness["RoboHarness<br/>(Streamable HTTP MCP)"] <--> MCP["tonypi-mcp<br/>127.0.0.1:8765/mcp"]
-  Brain <--> MCP
-  Local["Offline fallback<br/>(LFM3-Omni / llama.cpp + Piper)"] <--> Agent["Local agent fallback"]
-  MCP <--> Body["tonyd: body, camera, reflexes"]
-  Agent <--> Body
-  Phone["iPhone / iPeripheral"] <--> Bridge["phone bridge"]
-  Bridge <--> Body
-  Studio["MuJoCo 4.0.1 + MuJoCo Studio<br/>(Filament PBR / WASM / SimHistory)"] --> Body
+  Human(["his human"]) <--> Quick["the quick half<br/>a live voice: hears, talks, acts"]
+  Quick -- think --> Deep["the deep half<br/>Codex or Claude: web, code, long work"]
+  Deep -- answer --> Quick
+  Engine["companion engine<br/>notices, wakes the voice, stops the body"] --> Quick
+  Quick <--> Memory[("memory<br/>one SQLite file")]
+  Deep <--> Memory
+  Quick --> Body["tonyd<br/>body, camera, reflexes"]
+  Deep --> MCP["tonypi-mcp<br/>127.0.0.1:8765/mcp"] --> Body
+  Engine <--> Body
+  Dreamer["dreamer and lab<br/>MuJoCo"] <--> Body
+  Phone["iPhone / iPeripheral"] <--> Bridge["phone bridge"] <--> Body
+  Local["offline fallback<br/>LFM3-Omni + Piper, off by default"] --> Body
 ```
 
 Everyday motion uses [ten named tools](docs/MOTION_LAYER.md); joint control (`play_frames`, `simulate_motion`, `set_pose`) is available only in an explicit, loopback-only learning profile (`TONYPI_MCP_PROFILE=learning` + `TONYPI_MCP_ALLOW_LOCAL_HTTP=1` on `127.0.0.1:8765`). [Motion provenance and model results](docs/MOTION_SOURCES.md) distinguish available library candidates from actions still blocked pending validation. Hardware acceptance remains supervised.
@@ -34,17 +39,18 @@ cd ~/tonypi
 sudo ./provision/provision.sh
 ```
 
-Provisioning installs Python dependencies (`uv sync --extra agent --extra voice --extra vision --extra gemini --extra simulation`, including `google-genai>=3.2.0`, `mujoco>=4.0.1`, and `mink>=1.4.0`), builds `llama.cpp`, and downloads local offline models. Configure your own credentials outside Git in `/etc/tonypi/gemini.env` (loaded automatically by `tonypi-mcp`, `tonypi-voice`, and `tonypi-agent`):
+Provisioning installs the Python dependencies, the simulator's model, Claude Code and Codex, builds `llama.cpp`, and downloads the models of the offline fallback. Then tell him who pays for his thoughts, in `/home/pi/tonypi/.env` (from [.env.example](.env.example), `chmod 600`, never in Git):
 
 ```sh
-# /etc/tonypi/gemini.env (chmod 640, chgrp pi — never commit API keys)
-GEMINI_API_KEY=your-key-here
-TONYPI_VOICE_MODE=gemini-live
-TONYPI_BRAIN_PROVIDER=auto
-TONYPI_VISION_PROVIDER=auto
+# his voice: an ElevenLabs workspace with a voice called Teddy
+ELEVENLABS_API_KEY=
+# your Claude plan: `claude setup-token` on any computer makes this
+CLAUDE_CODE_OAUTH_TOKEN=
+# Google: quick looks through the camera, and a third voice
+GEMINI_API_KEY=
 ```
 
-When `GEMINI_API_KEY` is configured, TonyPi activates **Gemini 3.8 Live** (`gemini-3.8-live`) voice, **Gemini 4 Hydrogen** (`gemini-4-hydrogen`, stable `v1`) brain planning, **Gemini Robotics ER 2** (`gemini-robotics-er-2-preview`, `v1beta`) first-person camera vision, and **Gemini Decision 1** (`gemini-decision-1`, `v1beta`) safety gating. When offline or when `GEMINI_API_KEY` is unset (or `TONYPI_BRAIN_PROVIDER=local`), the stack falls back seamlessly to the local **LFM3-Omni / llama.cpp** and **Piper** pipeline.
+ChatGPT comes through a Codex sign-in instead of a key ([the brain](docs/BRAIN.md)). Everything is optional: each job has a list of models, the first one that works does it, and `tony models` shows which that is and what is missing. [Which model does what, and why](docs/MIND.md#which-model-does-which-job).
 
 ### RoboHarness Streamable HTTP MCP
 
@@ -82,7 +88,7 @@ Keep a person at the robot and a clear, padded area during testing. Use the stop
 
 ## Models and documentation
 
-[Models and benchmarks](docs/MODELS.md) describes the local LFM3-Omni-2B offline fallback setup and alternatives. Before downloading, review and accept [each model's terms](THIRD_PARTY.md). LFM3-Omni-2B and LFM3-1.7B use Liquid's LFM Open License v1.0 with a US$10 million annual-revenue commercial-use threshold. Piper's runtime is GPL-3.0-or-later; the configured Lessac voice's card points to research-only dataset terms, so unrestricted/commercial weight rights remain unresolved. The two configured sherpa-onnx models identify Apache-2.0 terms separately from the Apache-2.0 runtime. No weights are distributed here. [Brain](docs/BRAIN.md), [Cortex](docs/CORTEX.md) (experimental brain-region harness: Thousand-Brains columns, cerebellar forward models, basal ganglia, global workspace; `tonypi-cortex`), [GPT-Live](docs/GPT_LIVE.md), [body experiments](docs/BODY_EXPERIMENTS.md), and the [roadmap](docs/ROADMAP.md) describe implementation and outstanding work. Robot behavior, reliable walking, fall recovery and autonomy remain active areas of testing.
+[The mind](docs/MIND.md) says which cloud model does which job, how the memory works and what both were measured against. [Models and benchmarks](docs/MODELS.md) describes the local LFM3-Omni-2B offline fallback setup and alternatives. Before downloading, review and accept [each model's terms](THIRD_PARTY.md). LFM3-Omni-2B and LFM3-1.7B use Liquid's LFM Open License v1.0 with a US$10 million annual-revenue commercial-use threshold. Piper's runtime is GPL-3.0-or-later; the configured Lessac voice's card points to research-only dataset terms, so unrestricted/commercial weight rights remain unresolved. The two configured sherpa-onnx models identify Apache-2.0 terms separately from the Apache-2.0 runtime. No weights are distributed here. [Brain](docs/BRAIN.md), [Companion](docs/COMPANION.md) (how he notices without a wake word), [Cortex](docs/CORTEX.md) (experimental brain-region harness: Thousand-Brains columns, cerebellar forward models, basal ganglia, global workspace; `tonypi-cortex`), [GPT-Live](docs/GPT_LIVE.md), [body experiments](docs/BODY_EXPERIMENTS.md), and the [roadmap](docs/ROADMAP.md) describe implementation and outstanding work. Robot behavior, reliable walking, fall recovery and autonomy remain active areas of testing.
 
 The previous harness experiments remain on `deprecated/harness-own` (custom Claude SDK loop), `deprecated/harness-hermes` (Hermes Agent) and `deprecated/harness-pi` (pi agent). See the [archived bake-off](docs/archive/HARNESS_BAKEOFF.md).
 

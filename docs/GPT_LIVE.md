@@ -1,5 +1,9 @@
 # GPT-Live-1 integration brief (TonyPi, 2026-10-29)
 
+Since 2026-12-22 this is the second voice, for when ElevenLabs is out of reach or has no key (docs/MIND.md). `mind/models.py`
+asks for `gpt-live-1.2`; when the plan does not know it, `voice/codex.py` takes the app-server's own default. What follows
+was measured in October with codex-cli 0.166.0 and `gpt-live-1-codex`.
+
 **[V]** means verified live on this Pi or in the installed codex-cli 0.166.0 source/binary. **[U]** means unverified or inferred.
 
 ## 1. Our subscription token today
