@@ -22,7 +22,7 @@ the owner has requested learning and an identified shortfall calls for it.
 
 ## 1. Start from something close
 `list_skills`, `list_motions`, then `get_motion` of the nearest default (`wave`, `both_arms_up`, `squat`,
-`left_move`, `climb_stairs`, `left_shot`...). Joint table, stand pose and mirror rules: `data/motions/AGENTS.md`.
+`left_move`, `climb_stairs`, `left_shot`...). Joint table: `CLAUDE.md`, "Joint map".
 `body_model()` has measured signs and ranges: use them over guesses.
 
 ## 2. Draft 3-6 frames
@@ -49,6 +49,7 @@ the owner has requested learning and an identified shortfall calls for it.
 After limits/simulation checks and measured hardware comparison meet `docs/BODY_LEARNING.md` criteria:
 1. `save_motion("<name>", frames, "<what it is>; max tilt N, n=3, 0 falls")`.
 2. `save_skill("<name>", ["<name>"], "...")`; `["*<name>"]` if it should repeat with count.
-3. Submit exact content to the library verification gate; only then use it through everyday `run_skill`.
+3. `uv run tonypi-lab convert <name>` writes it as a move file, `uv run tonypi-lab check --write <that file>` lets the
+   simulator check exactly this content in 64 worlds; only then everyday `run_skill` plays it.
 4. `tony journal --kind learn "new motion <name>: ..."`; a general lesson goes to `tony remember --kind lesson`.
-Never overwrite a factory default name with an unmeasured move; a better default goes through `compare` first.
+Never give an unmeasured move the name of one there is; a better one goes through `compare` first.

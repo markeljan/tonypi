@@ -136,17 +136,6 @@ def status() -> dict:
         catalog = {m["name"]: {"description": m.get("description", ""), "available": m["ok"]}
                    | ({} if m["ok"] else {"availability_reason": m.get("why")})
                    for m in tonyd.call("moves")["moves"] if not m.get("aside")}
-        from tonypi.motion.provisional import library, registry
-        from tonypi.simulation.catalog import calibration as current_calibration
-        from tonypi.tonyd.studio import USER_DIR
-
-        with _learning():
-            if registry(USER_DIR):
-                provisional = library(USER_DIR / "brain/learning/ledger.jsonl", USER_DIR / "jobs.jsonl",
-                                      USER_DIR, current_calibration(tonyd))
-                for name, entry in provisional.items():
-                    if name not in catalog:  # Corrupt/colliding entries never shadow curated actions.
-                        catalog[name] = entry
         try:
             last = tonyd.job()
         except TonydError:
@@ -223,34 +212,24 @@ def _robot():
 
 @_tool()
 def list_skills() -> dict:
-    """Every skill the body can run: description, source (builtin / default / user) and, for sequence skills,
-    the motions it plays. count repeats steps for walking/turning skills."""
+    """Everything the body can run, with description and source: library (checked moves: run_skill), builtin and user
+    (saved with save_skill, with the recordings they play: practice_skill)."""
     with _robot():
         return tonyd.call("skills")["details"]
 
 
 @_tool()
 def run_skill(skill: str, count: StepCount = 1, wait: StrictBool = True) -> dict:
-    """Run a library skill; status lists available names and evidence. count: 1..5 for curated actions.
-    Provisional skills require count=1 and wait=True, and use the guarded simulation bridge without positioning."""
+    """Run any move that status lists. count: 1..5 steps of a walk or a turn."""
     if type(count) is not int or not 1 <= count <= 5 or type(wait) is not bool:
         raise ToolError("count must be an integer from 1 to 5 and wait must be boolean")
-    from tonypi.motion.provisional import execute, registry
-    from tonypi.simulation.catalog import calibration as current_calibration
-    from tonypi.tonyd.studio import USER_DIR
-
-    with _learning():
-        if skill in registry(USER_DIR):
-            if count != 1 or not wait:
-                raise ToolError("provisional skills require count=1 and wait=True")
-            return execute(tonyd, skill, USER_DIR / "brain/learning/ledger.jsonl", USER_DIR / "jobs.jsonl",
-                           USER_DIR, current_calibration(tonyd))
     return _execute(skill, count, wait)
 
 
 @_tool()
 def practice_skill(skill: str, count: int = 1, wait: bool = True, guard_tilt_deg: float | None = None) -> dict:
-    """LEARNING ONLY: run experimental skills/overrides with an optional measured-trial tilt guard."""
+    """LEARNING ONLY: run a sequence that save_skill keeps (or sleep, settle), if you like with a tilt guard of your own.
+    Checked moves are run_skill's."""
     with _robot():
         return tonyd.call("run", timeout=185 if wait else 10, skill=skill, count=count, wait=wait, wait_s=180,
                           guard_tilt_deg=guard_tilt_deg)["job"]
@@ -431,15 +410,15 @@ def delete_motion(name: str) -> dict:
 
 @_tool()
 def save_skill(name: str, motions: list[str], description: str = "") -> dict:
-    """Define a skill as a motion sequence; "*name" repeats with count. E.g. a better walk:
-    save_skill("walk_forward", ["my_walk_start", "*my_step", "my_walk_end"])."""
+    """Keep a sequence of motions for practice_skill; "*name" repeats with count. E.g. a walk of your own:
+    save_skill("my_walk", ["my_walk_start", "*my_step", "my_walk_end"]). It changes no everyday move of that name."""
     with _robot():
         return tonyd.call("skill_save", name=name, motions=motions, description=description)
 
 
 @_tool()
 def delete_skill(name: str) -> dict:
-    """Delete a user skill (restores the default skill of that name, if any)."""
+    """Delete a sequence that save_skill kept."""
     with _robot():
         return tonyd.call("skill_delete", name=name)
 
@@ -572,95 +551,15 @@ def library() -> dict:
 
 
 @_tool()
-def simulation_status() -> dict:
-    """Pinned PAB47/TonyPi installation, MuJoCo readiness and simulation-to-hardware limitations. Read only."""
-    from tonypi.simulation.service import status
-
-    return status()
-
-
-@_tool()
-def simulation_catalog() -> dict:
-    """Discover all upstream .d6a actions and Tony's current motions/skills, with simulation support reasons.
-    Identifiers are upstream:NAME, motion:NAME, skill:NAME. Never moves the robot."""
-    from tonypi.simulation.catalog import catalog, repository
-
-    return catalog(repository(), tonyd)
-
-
-@_tool()
-def simulate_motion(motion: str = "", frames: list[dict] | None = None, count: int = 1, start: str = "home",
-                    initial_raw: dict | None = None, objective: str = "stability", settle_s: float = 1.0,
-                    render: bool = True) -> dict:
-    """Run headless MuJoCo, NEVER hardware. Select a catalog motion OR motion-space frames (servos1..16).
-    start=home|prone|supine; optional initial_raw gives all 16 measured raw pulses for an upright home start.
-    objective=stability|recover. Returns measured model-only success, tilt, displacement, clipping, report id
-    and an optional PNG (start/middle/end). Success cannot authorize body work or prove real-world safety.
-    Scripted skills/live IK generation are unsupported. Count1..5, <=120 motion seconds, <=90 wall seconds."""
-    from tonypi.simulation.service import simulate
-
-    try:
-        return simulate(tonyd, motion, frames, count, start, initial_raw, objective, settle_s, render)
-    except (OSError, ValueError, RuntimeError) as e:
-        raise ToolError(str(e)) from e
-
-
-@_tool()
-def simulation_execute(report_id: str) -> dict:
-    """PHYSICAL BODY WORK: only with current owner authorization, never after STOP or for simulation-only tasks.
-    Separately run one 30-degree-guarded Lab trial for an unclipped successful simulation report; locks/preflight,
-    stop/cancellation, recovery, stable finish and ledger use existing interfaces. Never clears a stop latch.
-    Requires unchanged frames/calibration, upright initial pose within20 raw counts, battery>=10.9V, temp<70C.
-    All bridge trials are refused while tethered; native skills retain their name and count.
-    Model success is only a screening step; inspect physical results and repeat trials before promotion."""
-    from tonypi.simulation.service import execute
-
-    with _learning():
-        return execute(tonyd, report_id)
-
-
-@_tool()
-def promote_skill(name: str, report_id: str, description: str = "") -> dict:
-    """LEARNING ONLY: promote immutable count-one frames after a matching model pass and five matched no-fall jobs.
-    Reads evidence; never moves. Missing/stale simulation, calibration, trial or job provenance is refused."""
-    from tonypi.motion.promotion import promote
-    from tonypi.simulation.catalog import calibration as current_calibration, root
-    from tonypi.tonyd.studio import USER_DIR
-
-    if len(report_id) != 32 or any(c not in "0123456789abcdef" for c in report_id):
-        raise ToolError("report_id must be 32 lowercase hexadecimal characters")
-    with _learning():
-        result = promote(name, root() / "reports" / report_id, USER_DIR / "brain/learning/ledger.jsonl",
-                         USER_DIR / "jobs.jsonl", USER_DIR, current_calibration(tonyd), description)
-    return {k: v for k, v in result.items() if k != "frames"}
-
-
-@_tool()
-def promote_provisional_skill(name: str, report_id: str, description: str = "") -> dict:
-    """LEARNING ONLY: save provisional access after exact model checks and one guarded matched no-fall trial.
-    Reads evidence, never moves. Everyday run_skill retains the bridge guards; repeated-trial reliability remains unverified."""
-    from tonypi.motion.provisional import promote
-    from tonypi.simulation.catalog import calibration as current_calibration, root
-    from tonypi.tonyd.studio import USER_DIR
-
-    if len(report_id) != 32 or any(c not in "0123456789abcdef" for c in report_id):
-        raise ToolError("report_id must be 32 lowercase hexadecimal characters")
-    with _learning():
-        return promote(name, root() / "reports" / report_id, USER_DIR / "brain/learning/ledger.jsonl",
-                       USER_DIR / "jobs.jsonl", USER_DIR, current_calibration(tonyd), description)
-
-
-@_tool()
-def provisional_library() -> dict:
-    """LEARNING ONLY: discover provisional access and stale/refused evidence; no frames and no body movement."""
-    from tonypi.motion.provisional import library
-    from tonypi.simulation.catalog import calibration as current_calibration
-    from tonypi.tonyd.studio import USER_DIR
-
-    with _learning():
-        return library(USER_DIR / "brain/learning/ledger.jsonl", USER_DIR / "jobs.jsonl",
-                       USER_DIR, current_calibration(tonyd))
-
+def simulate_motion(frames: list[dict] | None = None, motion: str = "", start: str = "auto", friction: float = 1.0,
+                    settle_s: float = 1.0, render: bool = False) -> dict:
+    """Your keyframes (as for play_frames), or a recording by name (list_motions), in the Motion Lab's simulator and never
+    on the body. Nothing judges them here, a bad one falls over: lab_try is for moves that shall reach the body.
+    start: auto (as he is now), stand, home (all joints straight), face_down, on_back, on_side. friction: 1 = his floor,
+    0.5 = half the grip. render: the last moment as a JPEG in frame_b64."""
+    with _robot():
+        frames = frames or tonyd.call("motion_get", name=motion)["frames"]
+        return lab.call("frames", timeout=90, frames=frames, start=start, friction=friction, settle_s=settle_s, render=render)
 
 
 @_tool()

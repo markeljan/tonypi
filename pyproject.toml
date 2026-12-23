@@ -17,7 +17,7 @@ tonypi-mcp = "tonypi.mcp_server:main"
 tonypi-voice = "tonypi.voice.service:main"
 tonypi-models = "tonypi.local_models:main"
 tony = "tonypi.brain.cli:main"
-tonypi-sim = "tonypi.simulation.cli:main"
+tonypi-sim = "tonypi.lab.model:main"
 tonypi-cortex = "tonypi.cortex.cli:main"
 tonypi-lab = "tonypi.lab.cli:main"
 tonypi-home = "tonypi.home.cli:main"
@@ -26,7 +26,7 @@ tonypi-home = "tonypi.home.cli:main"
 vision = ["opencv-python-headless>=5.1"]
 gemini = ["google-genai>=3.8.0"]
 agent = ["openai>=3.66", "mcp>=2.3", "claude-agent-sdk>=0.2.190", "google-genai>=3.8.0", "anthropic>=2.19"]
-simulation = ["mujoco>=4.1.0", "mink>=1.4.0"]
+simulation = ["mujoco>=4.1.0"]
 # Motion Lab dashboard (src/tonypi/lab, docs/MOTION_LAB.md): MuJoCo gate + web control plane + Claude chat
 lab = ["mujoco>=4.1.0", "starlette>=1.10.0", "uvicorn>=0.56.0", "websockets>=17.4", "anthropic>=2.19",
        "claude-agent-sdk>=0.2.190", "pillow>=13", "segno>=1.6"]

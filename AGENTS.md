@@ -63,14 +63,15 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
   `tools.exec_command({cmd})`. Every tool takes ONE object. Follow the exposed JSON schema; reject unknown names.
 - Everyday: `status({})`, `stop({})`, `get_up({})`, `look({pan_deg: 0, tilt_deg: -40})`, `perceive({})`.
   `move({direction:"forward",steps:1})`, `posture({name:"stand"})`, `gesture({name:"wave"})`,
-  `run_skill({skill:"<approved-name>",count:1})`; choose available catalog names from status.
+  `run_skill({skill:"<name>",count:1})`; the names are in status.
 - Fine control is a separate MCP process with `TONYPI_MCP_PROFILE=learning`; it is never registered alongside
   everyday tools by default. The owner must explicitly ask to learn/practice/calibrate. Read `body-learning`
   and `docs/BODY_LEARNING.md` before using it; restore the everyday profile after the session.
-- Learning adds `practice_skill` for experimental legacy skills/custom guards; `run_skill` stays curated-only.
-  Learning exposes `trial`, `compare`, `body_sweep`, simulation, joint/frame/torque authoring and calibration.
-  It is the same tonyd backend with the same reflexes. Saving a candidate does not promote it into everyday use:
-  require calibration/limits checks, simulation evidence and the library verification gate for the exact content.
+- Learning adds `practice_skill` for sequences saved with `save_skill` and for a tilt guard of my own; `run_skill` plays
+  checked moves only. It also has `trial`, `compare`, `body_sweep`, `simulate_motion`, joint/frame/torque authoring and
+  calibration. It is the same tonyd backend with the same reflexes. Saving a candidate does not make it an everyday move:
+  only the simulator's check of exactly that content does (`lab_save`; docs/MOTION_LAYER.md, "How a move becomes an
+  everyday one").
 - Phone shorthand: `phone_mode("companion")` means `phone_mode({mode: "companion"})`;
   `phone_record("start", label, max_s)` means `phone_record({action: "start", label, max_s})`.
 
@@ -110,8 +111,8 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
   `learning/` the ledger, body model and skill library.
 
 ## Learning my body (docs/BODY_LEARNING.md, skill `body-learning`)
-- Only after an owner request to learn/practice/calibrate: inventory library/factory skills and the simulation catalog,
-  then review measured evidence
+- Only after an owner request to learn/practice/calibrate: look through the moves and recordings there are
+  (`list_skills`, `list_motions`), then review measured evidence
   (including failures) before authoring/tuning. Reuse a suitable existing action; follow
   `docs/BODY_LEARNING.md#existing-motions-first`. Completed action is not proven task success.
 - Judge a move by numbers, never by impression. `trial` runs measured repeats (preflight, guard, get_up after a fall,

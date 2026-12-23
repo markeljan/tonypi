@@ -105,8 +105,8 @@ before `tools/bench.py`** or anything else that opens the board.
 - Socket `/run/tonypi/tonyd.sock`, JSON lines (`tonypi.tonyd.client.TonydClient`). Everyday: `act {move, count, wait}`,
   `moves`, `stop {latch}`, `unlatch`, `state`, `head`, `relax`, `job`, `snapshot`, `scan`, `burst`, `tether`, `aside`
   (a gesture while he talks, `voice/hands.py`: no job, no event, everything else comes first). One job at a
-  time, the newest preempts; `wait: true` returns the finished job (`done/failed/cancelled` + `said`). `run` plays the older
-  built-in skills of `tonyd/skills.py` without fall recovery.
+  time, the newest preempts; `wait: true` returns the finished job (`done/failed/cancelled` + `said`). `run` is for learning:
+  `sleep`, `settle`, the head's gestures and sequences saved with `skill_save`, without fall recovery.
 - Reflexes, whatever a brain does (docs/CORE.md, `tonyd/AGENTS.md`): `stop` freezes the servos at once and its latch survives
   a restart; a fall is seen coming, the servos let go, he gets up and finishes the interrupted part; after a fall outside a job
   he gets up by himself, but not after any `stop` or in somebody's hands (`TONYPI_SELF_RIGHT=0` turns this off); temperature,
@@ -120,9 +120,10 @@ before `tools/bench.py`** or anything else that opens the board.
   on, `max_steps` 10). He goes no further than 10 steps (half a metre) from where the cable was laid out and turns at most
   120° to one side, reckoned from the moves' measured steps and the gyro (`tonyd/leash.py`); the way back is free. Set down on
   his feet by hand he starts anew. `tether {on, max_steps, reset}` op / MCP tool. Turn it off when Tony runs on battery.
-- Learning-profile internals, not an everyday tool path: writing moves (`studio.py`): user layer in `~/.local/share/tonypi/` (`motions/*.json` override `data/motions` by name,
-  `skills.json` = name → motion sequence with `"*step"` repeated by count, `calibration.json` = per-servo `trim` +
-  soft `limits`). Ops `joints, play {frames, hold_s}, pose {positions, ms, hold_s}, torque {ids, on}, motions,
+- Learning-profile internals, not an everyday tool path: writing moves (`studio.py`): user layer in `~/.local/share/tonypi/` (`motions/*.json` =
+  recordings in servo counts, before Hiwonder's of the same name; `skills.json` = name → sequence of them with `"*step"`
+  repeated by count, for `run` alone; `calibration.json` = per-servo `trim` + soft `limits`). `tonypi-lab convert NAME` makes
+  such a recording a move file for `tonypi-lab check --write`, the only way into the everyday library. Ops `joints, play {frames, hold_s}, pose {positions, ms, hold_s}, torque {ids, on}, motions,
   motion_get/save/delete, skill_save/delete, calibration, servo_calibration, servo_calibrate {id, offset, limits,
   save, reason}` (EEPROM; every call logged to `servo-calibration-log.jsonl`). Jobs take an opt-in `guard_tilt_deg`. Every job reports `max_tilt_deg` and `yaw_deg` (gyro X integral, + = left; matched camera shift within ~1° on
   2026-10-29: default turn_left ≈ 6–13°/step and turn_right ≈ 0–3°/step on the living-room rug), plus `rot_deg` [x, y, z];

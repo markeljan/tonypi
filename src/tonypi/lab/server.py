@@ -489,6 +489,7 @@ def brain_app(lab) -> Starlette:
         "moves": moves, "dreams": lambda b: lab.dreams(),
         "world": lambda b: lab.belief.summary() | {"soles_off_mm": lab.soles_off_mm()},
         "try": lambda b: lab.try_move(b.get("move"), b.get("name"), execute=b.get("run") is True),
+        "frames": lambda b: lab.simulate_frames(**b),
         "run": lambda b: lab.run_move(b["name"], b.get("wait") is not False),
         "save": lambda b: lab.save_move(b["move"], note=str(b.get("note", ""))),
         "dream": lambda b: lab.dream(b.get("about"), b.get("seconds", 60), b.get("idea")),

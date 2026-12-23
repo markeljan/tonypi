@@ -8,6 +8,7 @@
     tonypi-lab moves | save FILE.json | mirror NAME NEW              library
     tonypi-lab calibration                                           calibration summary
     tonypi-lab check [--write] FILE.json ...                         everyday moves, each in 64 worlds (check.py)
+    tonypi-lab convert RECORDING [--travels]                         one in servo counts as a move file, for `check`
     tonypi-lab dream [--seconds 60] [--about crouch]                 daydream (dream.py); without --seconds as a service
     tonypi-lab refine FILE.json|NAME --objective '{"type": "stability"}'
 """
@@ -72,6 +73,9 @@ def main(argv=None) -> None:
     p.add_argument("--write", action="store_true", help='store the result in the files that pass, as "verified"')
     p.add_argument("--worlds", type=int, default=64)
     p.add_argument("--seed", type=int, default=0)
+    p = sub.add_parser("convert", help="a recording in servo counts as a move file, for `check`")
+    p.add_argument("recording", help="its name: one that save_motion kept, or one of Hiwonder's")
+    p.add_argument("--travels", action="store_true", help="a walk or a turn: his feet may leave their place")
     p = sub.add_parser("dream")
     p.add_argument("--seconds", type=float, help="think for this long whatever the body does, then stop")
     p.add_argument("--about", help="one of the effects in dream.py, such as crouch or turn_left")
@@ -89,9 +93,22 @@ def main(argv=None) -> None:
         from .check import check
         from .sim import World
 
-        out = check(World(), args.files, n=args.worlds, seed=args.seed, write=args.write)
+        try:
+            out = check(World(), args.files, n=args.worlds, seed=args.seed, write=args.write)
+        except (ValueError, OSError) as e:  # MoveError: which step he cannot follow, or no such file
+            sys.exit(str(e))
         print(json.dumps(out, indent=1))
         sys.exit(0 if all(r["ok"] for r in out.values()) else 1)
+    if args.cmd == "convert":
+        from tonypi.tonyd.studio import Studio
+
+        from .check import from_recording
+
+        try:
+            print(from_recording(args.recording, Studio(), args.travels))
+        except (ValueError, OSError) as e:  # no such recording, or there is a move of that name already
+            sys.exit(str(e))
+        return
     if args.cmd == "dream":
         import logging
 

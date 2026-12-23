@@ -20,7 +20,7 @@ flowchart LR
   Local["offline fallback<br/>LFM3-Omni + Piper, off by default"] --> Body
 ```
 
-Everyday motion uses [ten named tools](docs/MOTION_LAYER.md); joint control (`play_frames`, `simulate_motion`, `set_pose`) is available only from a separate, loopback-only learning server that runs when you start it (`tonypi-mcp-learning.service`, `127.0.0.1:8768`). [Motion provenance and model results](docs/MOTION_SOURCES.md) distinguish available library candidates from actions still blocked pending validation. Hardware acceptance remains supervised.
+Everyday motion uses [ten named tools](docs/MOTION_LAYER.md). `tonyd` plays [a move](docs/MOVES.md) only while its file carries the proof that exactly this content held up in simulation. Joint control (`play_frames`, `set_pose`) is available only from a separate, loopback-only learning server that runs when you start it (`tonypi-mcp-learning.service`, `127.0.0.1:8768`). Hardware acceptance remains supervised.
 
 ## Hardware
 
@@ -76,25 +76,19 @@ uv run tonypi-lab link             # on the Pi: the address of the live page, wi
 Calibrate every servo against MuJoCo, chat with Claude by text, image or voice, design moves in joint space,
 simulate them, run them on Tony only after the simulation gate passes, refine them numerically and save them.
 Tony's voice brain gets the same lab through MCP (`lab_try`, `lab_save`, `lab_run`). See
-[docs/MOTION_LAB.md](docs/MOTION_LAB.md).
-
-### MuJoCo 4.0.1 + MuJoCo Studio simulation
-
-For local development or pre-hardware motion verification (macOS or Linux Pi 5):
+[docs/MOTION_LAB.md](docs/MOTION_LAB.md). MuJoCo's own viewer shows the bare body model, to pull at it and look inside:
 
 ```sh
-uv sync --extra agent --extra gemini --extra simulation --group dev
-uv run --extra simulation tonypi-sim status
-uv run --extra simulation tonypi-sim studio --gfx web --port 8080
+uv run mujoco-studio --gfx web --private ~/.local/share/tonypi/simulation/PAB47-TonyPi/model/scene.xml
 ```
 
-MuJoCo 4.0.1 Studio serves an interactive 3D WebAssembly viewer (Filament PBR, Dear ImGui, and `SimHistory` timeline scrubbing) at `http://localhost:8080/`, while headless simulation automatically picks `MUJOCO_GL=cgl` on macOS and `MUJOCO_GL=osmesa` on Linux Pi 5. See [docs/SIMULATION.md](docs/SIMULATION.md).
+### Moves
 
-Tony's own moves are in `data/moves` and Hiwonder's 116 official ones in `data/original` (MIT, Copyright (c) 2026 Hiwonder); [moves](docs/MOVES.md) says what works. 23 older recordings in the catalog exist only on the owner's Hiwonder image/SD card: import those from your own `.d6a` files into `~/.local/share/tonypi/factory-motions`, see [factory motions](docs/FACTORY_MOTIONS.md). Without them the library actions that use them stay unavailable.
+Tony's own moves are in `data/moves`, Hiwonder's 116 official ones in `data/original` (MIT, Copyright (c) 2026 Hiwonder); [moves](docs/MOVES.md) says what works. The recordings on your own Hiwonder image or SD card can be imported as well, outside Git: [factory motions](docs/FACTORY_MOTIONS.md).
 
 ## Safety
 
-Keep a person at the robot and a clear, padded area during testing. Use the stop controls, secure the robot against falls, watch battery and servo temperatures, and test unfamiliar motions in simulation before hardware. `tonyd` owns the hardware; avoid competing processes and never assume a model or simulation guarantees physical safety. See [body learning](docs/BODY_LEARNING.md), [simulation](docs/SIMULATION.md) and [acceptance](docs/ACCEPTANCE.md).
+Keep a person at the robot and a clear, padded area during testing. Use the stop controls, secure the robot against falls, watch battery and servo temperatures, and test unfamiliar motions in simulation before hardware. `tonyd` owns the hardware; avoid competing processes and never assume a model or simulation guarantees physical safety. See [body learning](docs/BODY_LEARNING.md), [simulation](docs/MOTION_LAB.md) and [acceptance](docs/ACCEPTANCE.md).
 
 ## Models and documentation
 

@@ -28,14 +28,13 @@ from tonypi.core import bus
 from tonypi.core.feed import UNKNOWN
 
 from . import gate
-from .joints import JOINTS
+from .gate import FALL_DEG
 from .moves import balanced
 from .physics import SIDS, Program
 from .sim import controller
 
 log = logging.getLogger(__name__)
 WORLDS = 32
-FALL_DEG = 45  # leaning this far, he is gone
 TELL = 0.25  # share of the worlds in which he falls from which on it is worth saying
 LEAN_SD, TURN_SD, ROCK_SD, JOINT_SD = 2.5, 6.0, 1.0, 0.4  # how far a right world is usually off (degrees)
 MOMENTS, FLOOR = 10.0, 0.4  # the course of one move is worth so many independent looks; no world fits better than this
@@ -88,18 +87,6 @@ class Twin:
         return {"idx": idx, "worlds": worlds, "models": models, "state": self.p.settle(q, worlds, models, seconds=0.2),
                 "goal": np.degrees(q), "tilt": np.zeros(n), "turn": np.zeros(n), "parts": [], "down": False, "to_floor": False}
 
-    def _poses(self, frames: list, goal: np.ndarray) -> list[dict]:
-        """tonyd's frames ([ms, {servo: counts}], calibration trim taken out) as joint angles in degrees."""
-        trim = {int(k): v for k, v in (self.lab.robot.tonyd_calibration().get("trim") or {}).items()}
-        out = []
-        for ms, pos in frames:
-            goal = goal.copy()
-            for i, v in pos.items():
-                if int(i) in JOINTS:
-                    goal[SIDS.index(int(i))] = self.lab.cal.to_deg(int(i), v + trim.get(int(i), 0))
-            out.append({"ms": ms, "pose": dict(zip(SIDS, goal))})
-        return out
-
     def ahead(self, d: dict, began: float) -> None:
         job = self.jobs.get(d["job"])
         if job is None:
@@ -111,7 +98,8 @@ class Twin:
         if job is None or job["down"]:
             return
         worlds, job["to_floor"] = job["worlds"], bool(d.get("to_floor"))
-        poses, begin = self._poses(d.get("frames") or [], job["goal"]), dict(zip(SIDS, job["goal"]))
+        begin = dict(zip(SIDS, job["goal"]))
+        poses = self.lab.in_degrees(d.get("frames") or [], begin)
         if poses:
             job["goal"] = np.array([poses[-1]["pose"][s] for s in SIDS])
         if "gait" in d or "balance" in d:

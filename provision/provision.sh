@@ -142,7 +142,7 @@ for t in "$MODELS"/*.tar.bz2; do
 done
 
 # ---------------------------------------------------------------------------
-log "python env (agent, voice, vision, gemini>=3.2.0, mujoco>=4.0.1 + mink>=1.4.0)"
+log "python env"
 as_user bash -c "cd '$REPO' && uv sync --extra agent --extra voice --extra vision --extra gemini --extra simulation --extra lab --extra home" || \
   log "  uv sync failed (fix and re-run)"
 # MuJoCo model for the simulator and the Motion Lab (pinned PAB47/TonyPi checkout; refuses to touch a modified one)
@@ -160,12 +160,10 @@ install -d -m 0750 -o root -g "$USER_NAME" /etc/tonypi
   log "no keys yet: copy .env.example to $REPO/.env (chmod 600), fill in what you have, restart tonypi-voice, see: tony models"
 
 # ---------------------------------------------------------------------------
-# Explicit owner source only: never download/redistribute factory recordings for the user.
+# Hiwonder's official moves ship with the repository. Recordings of the owner's own image: only from where the owner says.
 if [[ -n ${TONYPI_FACTORY_SOURCE:-} ]]; then
   as_user python3 "$REPO/tools/import_factory_motions.py" "$TONYPI_FACTORY_SOURCE" || \
-    log "  factory import incomplete; review docs/FACTORY_MOTIONS.md before motion use"
-else
-  log "Factory motions: import your own SD/image/official actions per docs/FACTORY_MOTIONS.md"
+    log "  those recordings were not imported, see docs/FACTORY_MOTIONS.md"
 fi
 
 # ---------------------------------------------------------------------------

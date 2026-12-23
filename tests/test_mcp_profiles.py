@@ -28,8 +28,7 @@ def test_everyday_has_only_the_curated_lab_home_and_memory_tools_and_learning_is
     learning = profile_tools('learning')
     assert everyday < learning
     assert {'set_pose', 'play_frames', 'set_torque', 'get_joints', 'calibration', 'servo_calibrate',
-            'body_sweep', 'trial', 'compare', 'simulate_motion', 'simulation_execute',
-            'promote_provisional_skill', 'provisional_library'} <= learning
+            'body_sweep', 'trial', 'compare', 'simulate_motion'} <= learning
 
 
 def test_on_the_robot_the_learning_tools_have_a_server_that_runs_only_when_asked():

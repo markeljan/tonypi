@@ -3,6 +3,7 @@
     tonypi-lab check data/moves/wave.json                       one move, or a sequence of moves in the same folder
     tonypi-lab check data/moves/get_up_*.json                   the get-ups together, from real falls
     tonypi-lab check --write ...                                and store the result in the file as "verified"
+    tonypi-lab convert my_wave                                  a recording in servo counts as such a file, to check it
 
 tonyd plays a move file only with `verified`, and only while it is exactly the move that was checked (its digest).
 An everyday move has to pass the gate in 9 of 10 worlds; a gait or a move with `balance` is steered in each of them. The
@@ -22,7 +23,8 @@ from tonypi.motion.recovery import TRIES, recovery
 
 from . import gate
 from .calibration import Calibration
-from .moves import MoveError, compile_move, file_digest, from_anywhere, read_file, standing, steering
+from .joints import JOINTS
+from .moves import MoveError, compile_move, file_digest, from_anywhere, read_file, standing, steering, validate
 from .physics import SIDS, Program, Variant
 from .sim import World, controller, radians
 from .worlds import sample
@@ -32,6 +34,23 @@ EVERYDAY, STANDS_UP = 0.9, 0.95  # shares that have to work out
 START_NOISE_DEG = 0.7  # he never stands exactly the same way (0.65 in the legs after his first round on the carpet)
 GAIT_TILT_DEG = 25
 STEPS = 3  # how often the "*" part of a sequence is repeated
+
+
+def from_recording(name: str, studio, travels: bool = False) -> Path:
+    """A recording in servo counts (tonyd/studio.py: one that a learning brain saved, or Hiwonder's) as a move file beside
+    his own everyday moves: the same keyframes in degrees, from the stand and back into it. travels: a walk or a turn."""
+    cal, trim = Calibration.load(studio.user_dir / "lab" / "calibration.json"), studio.calibration()["trim"]
+    move = {"name": name, "description": studio.get_motion(name)["description"], "return_to_start": True,
+            "limits": {"locomotion": travels},
+            "keyframes": [{"ms": f.ms, "ease": "linear",
+                           "pose": {JOINTS[s].name: round(cal.to_deg(s, p + trim.get(s, 0)), 2)
+                                    for s, p in f.pos.items() if s in JOINTS}} for f in studio.load_motion(name).frames]}
+    path = studio.user_dir / "moves" / f"{name}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(validate(move), indent=1)
+    with path.open("x") as file:  # never over one that is there
+        file.write(text + "\n")
+    return path
 
 
 def parts(path: Path) -> list[dict]:

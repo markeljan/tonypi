@@ -56,8 +56,9 @@ supported action needs a relevant guarded execution, not a tuning project.
 
 ## Promote and record
 1. "promote": `save_motion(name, frames, description)` with the evidence in the description ("time_scale 1.3: 23.8
-   deg/step vs 20.4, tilt 15.8 vs 18.0, n=5, 0 falls, exp ids ..."), then `save_skill` under the skill's name or a new
-   one. Get the frames with `uv run python tools/learn.py gait <base> --gait '<json>'`.
+   deg/step vs 20.4, tilt 15.8 vs 18.0, n=5, 0 falls, exp ids ..."). Get the frames with
+   `uv run python tools/learn.py gait <base> --gait '<json>'`. Everyday tools play it once the simulator has checked it:
+   `uv run tonypi-lab convert <name>`, then `uv run tonypi-lab check --write <that file>` (docs/MOTION_LAYER.md).
 2. `tony goal note <id> "<numbers>"`; done only when the goal's success criteria are met by measurements.
 3. `tony remember --kind lesson "<one general line>"` only for lessons that transfer ("slower frames cut turn tilt").
 4. Update the matching skill text when a procedure changed. Commit skill edits (`live:` or `auto:`).

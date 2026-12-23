@@ -8,7 +8,7 @@ servos/camera and reflexes. The HTTP MCP service defaults to the everyday profil
 | `move` | `direction`: forward, backward, turn_left, turn_right, side_left, side_right; `steps=1`, `wait=true` |
 | `posture` | `name`: stand, squat, rest (a low squat that stays up with the motors off), lie_down; `wait=true` |
 | `get_up` | `wait=true`; tonyd chooses the get-up from how he lies |
-| `gesture` | known catalog `name`, `wait=true` |
+| `gesture` | a `name` from `status`, `wait=true` |
 | `look` | `pan_deg=0` (-35..35), `tilt_deg=0` (-40..25); goes in small checked steps, returns at once |
 | `perceive` | `mode`: snapshot (default) or context |
 | `say` | `text` |
@@ -38,56 +38,53 @@ For a client that needs HTTP (RoboHarness): `sudo systemctl start tonypi-mcp-lea
 on the robot itself or through an SSH tunnel.
 
 Do not add either to the everyday Codex configuration. End the learning session by closing its client/process (or
-`sudo systemctl stop tonypi-mcp-learning`); the everyday HTTP service (:8765) remains separate. Learning adds `practice_skill` for experimental/legacy skill execution with an optional custom tilt guard.
-`run_skill` keeps the same curated-only contract and `skill/count/wait` schema in both profiles.
-Learning retains joint/frame/torque authoring, calibration, trials,
-comparison, body sweeps, detailed inspection, simulation and evidence-gated `promote_skill` tools. It does not bypass tonyd or clear a stop latch.
-EEPROM calibration and safety-code changes still require their specific owner authorization.
+`sudo systemctl stop tonypi-mcp-learning`); the everyday HTTP service (:8765) remains separate.
+`run_skill` is the same in both profiles: checked moves only. Learning adds `practice_skill` for the sequences of
+recordings that `save_skill` keeps, with a tilt guard of your choice, and `simulate_motion`, which plays any keyframes in
+servo counts, or a recording by name, in the lab's simulator without judging them. It also has joint/frame/torque
+authoring, calibration, trials, comparison, body sweeps and detailed inspection. It does not bypass tonyd or clear a stop
+latch. EEPROM calibration and safety-code changes still require their specific owner authorization.
 
-## Evidence and promotion
+## How a move becomes an everyday one
 
-Keep provenance (source revision, license, original action name), preconditions, duration, calibration/servo limits
-and safety metadata with a motion. Imported or saved frames are candidates, not automatically everyday actions.
-Reject unknown channels, invalid frames, limit clipping and stale calibration/content evidence. Validate exact
-content through kinematic/servo-limit checks and simulation before library verification. Composite skills must
-resolve entirely to allowed verified actions; saving a composite cannot launder an unverified motion.
+There is one library. tonyd plays a move file (Motion Lab format, docs/MOTION_LAB.md) from `~/.local/share/tonypi/moves/`,
+or else from `data/moves/`. It has to carry `verified` for exactly its content, and nothing else is played in its place. The
+simulator alone gives that proof:
 
-Report evidence separately: source available, model verification passed, hardware action completed, measured task
-success. A stable simulator run does not prove a wave, kick, distance, obstacle crossing or real-robot reliability.
-The audit entrypoint is `uv run python tools/audit_motion_library.py`; it reads calibration and runs model-only
-experiments, never physical moves. Inspect the source/license findings in `docs/MOTION_SOURCES.md` and exact
-per-action evidence in `data/motion_catalog.json`; a raw asset's presence does not make its action available.
-For an owner-authorized learned candidate, after the verification and measured-trial gates are satisfied,
-`uv run python tools/promote_motion.py <name> <simulation-report-id>` records the promoted exact frame sequence.
-It never moves the body and refuses missing/stale/insufficient evidence. Promotion requires at least five
-exact-frame, calibration/start-matched, no-fall job and ledger records. Promoted sequences support count 1 only
-and are refused while tethered until their walking accounting is verified. This is not an everyday MCP tool.
+```sh
+uv run tonypi-lab convert my_step --travels                                # a recording in servo counts, as such a file
+uv run tonypi-lab check --write ~/.local/share/tonypi/moves/my_step.json   # 64 worlds, written when 90 % of them hold
+```
 
-Physical acceptance is supervised and records exact motion/calibration hashes, job IDs, conditions and failures.
-An improved motion additionally follows the repeated comparison criteria in `BODY_LEARNING.md` before promotion.
-The idle-only `tools/archive_motion_candidates.py --apply` moves legacy user motions/skills to a timestamped archive
-with checksums and restore instructions. Archive superseded user motions/skills under `~/.local/share/tonypi` with an inventory and restore path; never delete
-them as cleanup or silently overwrite a user-authored override.
+What he makes up himself is kept by the lab (`lab_save` after a passed gate, a dream after 90 % of 64 likely worlds) and is
+simulated again from his measured pose before every run. Recordings in servo counts, Hiwonder's and those of
+`save_motion`, are material to learn from: `simulate_motion`, `trial`, `compare` and `practice_skill` use them, everyday
+tools never do. `convert` writes the same keyframes in degrees, from the stand and back into it (`--travels` for a walk or a
+turn); most recordings then need slower steps before they hold up on his carpet. A sequence that `save_skill` keeps under
+the name of a library move does not change that move.
+
+Keep a move's provenance (source revision, license, original name) with it. Report evidence for what it is: held up in
+simulation, completed on the body, or measured success. A stable simulated run does not prove a wave, a kick, a distance,
+an obstacle crossing or reliability on the real robot. An improved move also has to win the repeated comparison in
+`BODY_LEARNING.md`. Never delete the owner's own motions as cleanup, and never overwrite one silently.
 
 Fall detection → get-up → resume is a tonyd responsibility (docs/CORE.md, "Reflexes"). It must preserve stop/cancel,
 battery, thermal, preconditions and job bounds. If recovery cannot run, report failure and remain stopped; an LLM must
 not improvise joint-level recovery.
 
-## Supervised real-robot acceptance (owner runs later)
+## Supervised real-robot acceptance
 
-No physical motion is part of this rework's deployment verification. Leave the deliberately muted voice stopped.
+Run only what `status` calls available; watching him does not replace the simulator's check. Every move has model evidence
+only until it was measured on the robot; walking distance, turning angle and reliability still require measurement. What
+the real body has shown so far, and the order for the rest: the last section of docs/MOVES.md.
 
-The checklist is conditional: run only actions currently available in `status`. Model failures and clipping
-remain blocked; supervised acceptance does not bypass that gate. Every move has model evidence only until it was measured
-on the robot; walking distance, turning angle and reliability still require measurement.
-
-1. Read `status`: idle, no active job, battery at least 10.9 V, hottest servo below 70 C; inspect catalog evidence.
+1. Read `status`: idle, no active job, battery at least 10.9 V, hottest servo below 70 C.
    Check tool discovery: the everyday tools of the table above; the separate learning client exposes fine tools.
-2. Call `stop`, then `status`; confirm latch and no motion. Invalid names/counts and unverified composites must fail
+2. Call `stop`, then `status`; confirm latch and no motion. Invalid names and counts must fail
    without starting a body job. The owner explicitly requests movement before continuing past a latch.
 3. Run available stand, wave and bow individually from their documented starting posture; record jobs, peak/end tilt and video.
 4. Run available one-step forward/backward, turn and side-step actions separately. Measure gyro yaw and phone displacement;
    do not derive distance from step count or screenshots. Check stable finish and stop response between jobs.
 5. Run squat and rest, then the get-ups from `lie_down` and `lie_down_front`. Confirm orientation choice and stable finish. Test recovery/resume only with a short job and confirm stop cancels pending recovery.
-6. Only after applicable prior checks pass, test available kicks and composites individually. Record failures and withhold affected actions;
-   repeat reliability trials before claiming them proven. Leave voice stopped until the owner chooses to unmute it.
+6. Only after applicable prior checks pass, test the kicks and the poses on one leg, one by one. Record failures and
+   withhold affected moves; repeat reliability trials before claiming them proven.

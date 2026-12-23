@@ -23,8 +23,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from tonypi.hal.emulator import Emulator, Puppet, tonys_eeprom  # noqa: E402
-from tonypi.motion.catalog import frame_digest  # noqa: E402
+from tonypi.config import eeprom  # noqa: E402
+from tonypi.hal.emulator import Emulator, Puppet  # noqa: E402
+from tonypi.lab.calibration import Calibration  # noqa: E402
+from tonypi.lab.moves import move_digest, standing  # noqa: E402
 from tonypi.tonyd.client import TonydClient, TonydError  # noqa: E402
 
 LAUNCH = """
@@ -44,15 +46,12 @@ def slow_wave() -> list[dict]:
 
 
 def home(tmp: Path) -> dict[str, str]:
-    """A private user directory with one verified everyday move, so the everyday path can be timed."""
+    """A private user directory with one checked move, so the everyday path can be timed."""
     user = tmp / "user"
-    user.mkdir()
-    frames = slow_wave()
-    (user / "tether.json").write_text(json.dumps({"on": False, "max_steps": 10}))
-    (user / "promoted_skills.json").write_text(json.dumps({"bench_wave": {
-        "description": "timing", "frames": frames, "frames_sha256": frame_digest(frames),
-        "calibration": {"trim": {}, "limits": {}}, "model_verified": True, "hardware_verified": True,
-        "physical_jobs": [1, 2, 3, 4, 5], "count_limit": 1}}))
+    (user / "moves").mkdir(parents=True)
+    move = {"name": "bench_wave", "description": "timing", "return_to_start": True, "return_ms": 800,
+            "keyframes": [{"ms": 800, "pose": {"left_shoulder_pitch": -60, "right_shoulder_pitch": -60}}]}
+    (user / "moves/bench_wave.json").write_text(json.dumps(move | {"verified": {"digest": move_digest(move)}}))
     return {"TONYPI_RUN_DIR": str(tmp), "TONYPI_USER_DIR": str(user), "TONYPI_JOBS_LOG": str(user / "jobs.jsonl"),
             "TONYPI_BRAIN_DIR": str(user / "brain"), "TONYPI_LIVE_DIR": str(user / "live"),
             "TONYD_SOCK": str(tmp / "tonyd.sock"), "TONYD_SNAP_DIR": str(tmp)}
@@ -101,7 +100,9 @@ def main() -> None:
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
     out: dict[str, list[float]] = {}
-    with tempfile.TemporaryDirectory() as td, Emulator(Puppet(), eeprom=tonys_eeprom()) as e:
+    puppet, cal = Puppet(), Calibration()
+    puppet.pos.update({s: cal.to_pulse(s, deg) for s, deg in standing().items()})
+    with tempfile.TemporaryDirectory() as td, Emulator(puppet, eeprom=eeprom()) as e:
         env = os.environ | home(Path(td)) | {"PYTHONPATH": args.src}
         proc = subprocess.Popen([sys.executable, "-c", LAUNCH, e.device], env=env, stderr=subprocess.DEVNULL)
         try:

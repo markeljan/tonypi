@@ -23,6 +23,7 @@ from tonypi.motion import gait
 from tonypi.motion.body_model import load_spec
 
 from .joints import JOINTS
+from .model import repository
 from .moves import steering
 from .physics import SIDS, Physics, Program, Trace, Variant
 
@@ -35,12 +36,7 @@ DIGITS = {"deg": 2, "dps": 1, "mm": 1, "s": 3, "m": 4}
 
 
 def model_path() -> Path:
-    env = os.environ.get("TONYPI_LAB_MODEL")
-    if env:
-        return Path(env)
-    from tonypi.simulation.catalog import repository
-
-    return repository() / "model" / "scene.xml"
+    return Path(os.environ.get("TONYPI_LAB_MODEL") or repository() / "model" / "scene.xml")
 
 
 def ensure_gl() -> None:
@@ -166,9 +162,9 @@ class World:
         return rows
 
     def evaluate(self, compiled: dict, up=None, settle_s: float = 1.0, render: bool = False,
-                 sample_hz: int = SAMPLE_HZ) -> dict:
-        """One move in the unchanged world, with everything a person or a model wants to know about it."""
-        trace = self.run([compiled], ups=[up], settle_s=settle_s)
+                 sample_hz: int = SAMPLE_HZ, world: Variant = Variant()) -> dict:
+        """One move in one world, with everything a person or a model wants to know about it."""
+        trace = self.run([compiled], [world], [up], settle_s)
         out = self.judged(trace)[0]
         ground, touching = self._names(trace, 0)
         out["ground_contacts"], out["self_collisions"] = sorted(ground), sorted(touching | trace.pressed[0])

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,11 +12,6 @@ import tempfile
 
 DEFAULT_DEST = Path(os.environ.get("TONYPI_FACTORY_MOTIONS_DIR", Path.home() / ".local/share/tonypi/factory-motions"))
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = REPO_ROOT / "data/motion_catalog.json"
-
-
-def digest(frames: list[dict]) -> str:
-    return hashlib.sha256(json.dumps(frames, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def read_action(path: Path) -> dict:
@@ -32,7 +26,7 @@ def read_action(path: Path) -> dict:
             frames = [{"ms": r[1], "pos": {str(int(c[5:])): v for c, v in zip(columns[2:], r[2:])}}
                       for r in db.execute('SELECT * FROM ActionGroup ORDER BY "Index"')]
         raw = {"name": path.stem, "frames": frames}
-    frames = raw["frames"]
+    frames = raw.get("frames") if isinstance(raw, dict) else None
     if not isinstance(frames, list) or not frames:
         raise ValueError(f"{path.name}: no frames")
     for f in frames:
@@ -45,42 +39,33 @@ def read_action(path: Path) -> dict:
             "source": str(path.resolve()), "license": "Owner-supplied manufacturer data; not project MIT"}
 
 
-def import_actions(source: Path, dest: Path, manifest_path: Path = MANIFEST) -> dict:
+def import_actions(source: Path, dest: Path) -> dict:
     source, dest = source.resolve(), dest.resolve()
     if source == dest or not source.is_dir():
         raise ValueError("source must be a separate existing directory of your own .d6a or legacy JSON actions")
     if dest.is_relative_to(REPO_ROOT) and not any(dest.is_relative_to(allowed) for allowed in
             (REPO_ROOT / "factory-motions", REPO_ROOT / "data/motions")):
         raise ValueError("repository destinations must be ignored factory-motions/ or data/motions/")
-    expected = json.loads(manifest_path.read_text())["motions"]
-    candidates = {}
-    for path in sorted(source.rglob("*")):
-        if path.suffix in (".d6a", ".json") and path.stem in expected:
-            # Conflicting copies must be resolved by the owner, never silently chosen.
-            raw = read_action(path)
-            if path.stem in candidates and digest(candidates[path.stem]["frames"]) != digest(raw["frames"]):
-                raise ValueError(f"conflicting source copies: {path.stem}; select a narrower source directory")
-            candidates[path.stem] = raw
-    if not candidates:
-        raise ValueError("no recognized factory action files found")
-    # Validate everything before writing any file. Never replace an existing different local action.
-    for name, raw in candidates.items():
+    found = {}
+    for path in sorted(p for p in source.rglob("*") if p.suffix in (".d6a", ".json")):
+        raw = read_action(path)
+        if path.stem in found and found[path.stem]["frames"] != raw["frames"]:
+            raise ValueError(f"conflicting source copies: {path.stem}; select a narrower source directory")
+        found[path.stem] = raw
+    if not found:
+        raise ValueError("no action files found")
+    # Look at everything before the first file is written, and never replace an existing different one.
+    for name, raw in found.items():
         target = dest / f"{name}.json"
-        if target.exists() and digest(json.loads(target.read_text())["frames"]) != digest(raw["frames"]):
+        if target.exists() and json.loads(target.read_text())["frames"] != raw["frames"]:
             raise ValueError(f"existing local action differs: {name}; preserve it and choose another destination")
     dest.mkdir(parents=True, exist_ok=True)
-    for name, raw in candidates.items():
+    for name, raw in found.items():
         with tempfile.NamedTemporaryFile(mode="w", dir=dest, prefix=".import-", delete=False) as file:
             json.dump(raw, file, indent=1)
             file.write("\n")
-            temporary = Path(file.name)
-        temporary.replace(dest / f"{name}.json")
-    matching = sorted(n for n, r in candidates.items() if digest(r["frames"]) == expected[n]["frames_sha256"])
-    report = {"imported": len(candidates), "validated_hash_matches": matching,
-              "different_requires_audit": sorted(set(candidates) - set(matching)),
-              "missing": sorted(set(expected) - set(candidates)), "destination": str(dest)}
-    (dest / "import-report.txt").write_text(json.dumps(report, indent=2) + "\n")
-    return report
+        Path(file.name).replace(dest / f"{name}.json")
+    return {"imported": sorted(found), "destination": str(dest)}
 
 
 def main() -> None:
@@ -93,8 +78,6 @@ def main() -> None:
     except (ValueError, KeyError, sqlite3.Error) as exc:
         parser.exit(1, f"Import failed: {exc}\n")
     print(json.dumps(report, indent=2))
-    if report["missing"] or report["different_requires_audit"]:
-        parser.exit(2, "Import incomplete for the pinned catalog; missing/different actions remain unavailable. See docs/FACTORY_MOTIONS.md.\n")
 
 
 if __name__ == "__main__":

@@ -8,11 +8,13 @@ import pytest
 from test_lab import needs_model
 
 from tonypi.lab.calibration import Calibration
-from tonypi.lab.check import check, get_ups, parts
-from tonypi.lab.moves import file_digest
+from tonypi.lab.check import check, from_recording, get_ups, parts
+from tonypi.lab.moves import file_digest, standing
 from tonypi.lab.physics import SIDS
 from tonypi.lab.worlds import FIELDS, Belief, sample
 from tonypi.motion.library import REPO_DATA_DIR
+from tonypi.tonyd.movebook import MoveBook
+from tonypi.tonyd.studio import Studio
 
 
 @pytest.fixture(scope="module")
@@ -43,6 +45,26 @@ def test_a_good_move_is_marked_with_what_it_is_and_a_bad_one_is_not(world, tmp_p
     before = file_digest(twice)
     write(good, {"left_shoulder_pitch": -65})  # a sequence is what its parts are
     assert file_digest(twice) != before
+
+
+@needs_model
+def test_a_recording_in_servo_counts_can_become_an_everyday_move(world, tmp_path):
+    """What a learning brain tuned on the body: as a file in degrees, checked, and tonyd plays the very same counts."""
+    studio, cal = Studio(tmp_path), Calibration()
+    studio.set_calibration(trim={"8": 6})
+    stand = {s: cal.to_pulse(s, deg) for s, deg in standing().items()}
+    arm = [cal.to_pulse(8, deg) - 6 for deg in (-60, -30)]
+    studio.save_motion("reach", [{"ms": 900, "pos": {"8": arm[0]}}, {"ms": 400, "pos": {"8": arm[1]}}], "an arm forward")
+    book = MoveBook(studio, lambda: {"raw": stand, "held": stand}, shipped=tmp_path / "nothing")
+    path = from_recording("reach", studio)
+    with pytest.raises(ValueError, match="never was"):
+        book.resolve("reach")
+    assert check(world, [path], n=8, write=True)["reach"]["ok"]
+    frames = book.resolve("reach")[0].make().frames
+    assert [(f.ms, f.pos[8]) for f in frames[:2]] == [(900, arm[0]), (400, arm[1])]
+    assert frames[-1].pos == stand | {8: stand[8] - 6}  # and back into the stand
+    with pytest.raises(FileExistsError):
+        from_recording("reach", studio)
 
 
 @needs_model

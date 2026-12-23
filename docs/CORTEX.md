@@ -111,7 +111,7 @@ real robot.
 
 ## Limits and next steps
 
-- The simulator is kinematic: there is no MuJoCo body and falls are random draws. `tonypi.simulation` (MuJoCo) could back a `SimBody` later.
+- The simulator is kinematic: there is no MuJoCo body and falls are random draws. The Motion Lab's MuJoCo world (`lab/sim.py`) could back a `SimBody` later.
 - Cloud vision gives labels and guessed distances, not object parts, so on the robot each object is a single-feature model. The phone's LiDAR (`phone_depth_at`) could replace the guessed distances.
 - Displacement is never measured by tonyd. The cerebellum learns stride only from visual odometry, which is noisy at range.
 - Not yet on hardware: first run observe-only, then `--allow-motion` with the owner present (docs/ACCEPTANCE.md).

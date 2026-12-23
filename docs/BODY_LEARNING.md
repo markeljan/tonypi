@@ -8,8 +8,8 @@ How Tony learns and improves movement. Replaces the procedure in `docs/BODY_EXPE
 This procedure runs only after the owner explicitly asks to learn/practice/calibrate, using the separate
 `TONYPI_MCP_PROFILE=learning` stdio server (see `MOTION_LAYER.md`). Ordinary demos and body goals use the ten
 everyday library tools. If no action fits, explain the missing action; do not enable fine control or invoke it
-through shell/socket as a workaround. The tool table below describes the learning profile, not everyday tools. Experimental/legacy execution uses
-`practice_skill`; `run_skill` remains curated-only in both profiles.
+through shell/socket as a workaround. The tool table below describes the learning profile, not everyday tools. Sequences
+saved with `save_skill` run through `practice_skill`; `run_skill` plays checked moves only, in both profiles.
 
 ## Principles
 - **Measure, don't judge.** Every candidate is scored from numbers: tonyd's job record (max tilt, gyro yaw, end tilt,
@@ -29,9 +29,8 @@ Everyday: consult `status` and use the suitable available library action/composi
 Within owner-requested learning, before authoring or tuning:
 1. Define the actual outcome: showing an action, turning a measured angle, crossing an edge, or holding balance.
    Do not silently turn a request to demonstrate a built-in action into a development project.
-2. Inventory `list_skills()` and `list_motions()` (local/factory), plus `simulation_catalog()` for supported
-   PAB47/TonyPi actions. Inspect the nearest candidate with `get_motion`; check catalog support reasons before
-   assuming an upstream action is executable. Use the `tonypi-simulation` skill for imported actions.
+2. Look through `list_skills()` (the checked moves first) and `list_motions()` (Hiwonder's recordings and your own).
+   Inspect the nearest candidate with `get_motion`, and see what a recording does with `simulate_motion(motion=...)`.
 3. Review `library()`, `ledger(skill=...)`, relevant `get_job` records and `tony recall <task or motion>`.
    Match exact variant, count, starting pose, surface/obstacle and objective; include failures and recent
    contradictory results. Rank comparable measured task success first (factory or custom), then suitable factory
@@ -94,10 +93,10 @@ ends the batch without the closing settle / get_up, so it never overrides the mo
 fell = lying or end tilt > 45 deg.
 
 ## Candidate verification
-Every newly authored or changed candidate must pass calibrated servo-limit/kinematic checks and simulation
-before a physical trial or everyday promotion. Keep the exact content/calibration evidence. A saved motion stays
-a candidate until the library verification gate accepts it; a description claiming success is not verification.
-Approved composite skills may reference only permitted verified motions. Preserve hardware results separately.
+Every newly authored or changed candidate is simulated first (`simulate_motion`), before a physical trial and before it
+becomes an everyday move. A saved motion stays a candidate until the simulator has checked exactly its content in 64 worlds
+([how a move becomes an everyday one](MOTION_LAYER.md#how-a-move-becomes-an-everyday-one)); a description claiming success
+is not a check. Keep hardware results separately.
 
 ## Candidates and search
 - A candidate is a base motion plus a few parameters (`learn/gait.py`): `time_scale` (>1 slower), `amplitude`
@@ -106,9 +105,12 @@ Approved composite skills may reference only permitted verified motions. Preserv
 - One hypothesis per round, 3-4 candidates, the best repeated. Noise: yaw +-3-7 deg/step, phone distance +-2 cm,
   tilt a few degrees. A difference inside the noise is no difference.
 - A turn must keep >= 90 % of the default's yaw; a steadier move that does less is not a fix.
-- **Hardware comparison criterion** (in addition to limits, simulation and library verification): `compare` says "promote": candidate mean better by > 1 pooled std over >= 5 trials with 0 falls.
-  Save as a candidate with `save_motion` and a validated composite with `save_skill`; only the library gate
-  promotes exact verified content. Archive superseded user data instead of deleting it. Record the result in the goal notes, the journal, and a lesson if it transfers.
+- **When a candidate has won** (on the body, besides the simulator's check): `compare` says "promote": candidate mean
+  better by > 1 pooled std over >= 5 trials with 0 falls. Keep it with `save_motion` (a sequence with `save_skill`), then
+  `tonypi-lab convert NAME` and `tonypi-lab check --write FILE` make it an everyday move. The everyday walks and turns are
+  steered from the balance sensor while they run (`motion/gait.py`): an open recording has to beat them first. Archive
+  superseded user data instead of deleting it. Record the result in the goal notes, the journal, and a lesson if it
+  transfers.
 
 ## Curriculum (`~/.local/share/tonypi/brain/curriculum.json`)
 0. Joint map (lying for legs, standing for arms): sign, range, speed, error for all 16 servos.

@@ -13,6 +13,7 @@ import uuid
 from tonypi.core import bus
 from tonypi.core.feed import BodyFeed
 from tonypi.motion.gait import MOVES as WALKS
+from tonypi.tonyd.studio import parse_frames
 
 from . import calibration as calib
 from . import gate
@@ -21,7 +22,7 @@ from .check import STEPS, walked
 from .joints import JOINTS, resolve, table
 from .library import BASIC, Library
 from .moves import MoveError, compile_move, mirror_move, read_file, standing, validate
-from .physics import LYING
+from .physics import LYING, Variant
 from .robot import NoRobot, RobotError
 from .sim import LiveSim, radians, torso_up
 from .worlds import Belief
@@ -29,6 +30,10 @@ from .worlds import Belief
 log = logging.getLogger(__name__)
 
 OTHER_WORLDS, HOLDS_UP = 12, 0.75  # a move has to pass in this share of a dozen likely worlds too
+LONGEST_S = 120  # of somebody's frames
+MEASURED = ("max_tilt_deg", "end_tilt_deg", "min_support_margin_mm", "ground_contacts", "self_collisions",
+            "torque_saturation_s", "saturated_joint", "peak_joint_speed_dps", "end_tracking_error_deg", "displacement_m",
+            "yaw_deg", "sim_seconds")
 TOLD = ("dreaming", "dreamed", "foreseen", "compared", "moving", "moved", "fell", "recovered", "stopped", "warn")
 
 
@@ -199,6 +204,33 @@ class Lab:
         return {"move": name, "passed": passed, "verdict": verdicts[k]["summary"], "start": "stand",
                 "metrics": {q: rows[k][q] for q in ("max_tilt_deg", "forward_m", "left_m", "yaw_deg")}}
 
+    def in_degrees(self, frames: list, pose: dict[int, float]) -> list[dict]:
+        """tonyd's frames ([ms, {servo: counts}], its calibration trim taken out) as poses of all joints, from `pose` on."""
+        trim = self.robot.tonyd_calibration()["trim"] if self.robot.available else {}
+        out = []
+        for ms, pos in frames:
+            goals = {int(s): v + trim.get(int(s), 0) for s, v in pos.items() if int(s) in JOINTS}
+            pose = pose | {s: self.cal.to_deg(s, raw) for s, raw in goals.items()}
+            out.append({"ms": ms, "pose": pose})
+        return out
+
+    def simulate_frames(self, frames: list[dict], start="auto", friction: float = 1.0, settle_s: float = 1.0,
+                        render: bool = False) -> dict:
+        """What tonyd's `play` would do with these frames ([{"ms", "pos": {servo: counts}}]). Nothing judges them: a bad
+        one falls over, here, and nothing leads from here to the body."""
+        parsed = parse_frames(frames)
+        if sum(f.ms for f in parsed) > 1000 * LONGEST_S:
+            raise LabError(f"longer than {LONGEST_S} s")
+        pose, up, source = self.start_pose(start)
+        compiled = {"start_deg": pose, "frames_deg": self.in_degrees([(f.ms, f.pos) for f in parsed], pose), "move": {}}
+        p = self.world.evaluate(compiled, up, min(10.0, max(0.0, settle_s)), render, world=Variant(friction=friction))
+        if self.live:
+            self.live.play_trajectory(p["trajectory"], "sim: frames that nobody checked")
+        tilt = p["max_tilt_deg" if up is None else "end_tilt_deg"]
+        return {"start": source, "finite": p["finite"], "fell": tilt is None or tilt > gate.FALL_DEG,
+                "contacts": p["ground_contacts"] + p["self_collisions"], "frame_b64": (p["images"] or [None])[-1]
+                } | {k: p[k] for k in MEASURED}
+
     def _elsewhere(self, compiled: dict, up) -> dict:
         """The same move where the floor, the servos and the joints are a bit different, as they always are."""
         trace = self.world.run([compiled] * OTHER_WORLDS, self.belief.worlds(OTHER_WORLDS, seed=1), [up] * OTHER_WORLDS, seed=1)
@@ -212,14 +244,11 @@ class Lab:
     @staticmethod
     def brief(report: dict) -> dict:
         p = report["physics"]
-        keys = ("max_tilt_deg", "end_tilt_deg", "min_support_margin_mm", "ground_contacts", "self_collisions",
-                "torque_saturation_s", "saturated_joint", "peak_joint_speed_dps", "end_tracking_error_deg",
-                "displacement_m", "yaw_deg", "sim_seconds")
         return {"report_id": report["id"], "move": report["compiled"]["move"]["name"],
                 "passed": report["verdict"]["passed"], "verdict": report["verdict"]["summary"],
                 "warnings": report["verdict"]["warnings"], "start": report["start_source"],
                 "duration_s": report["compiled"]["duration_ms"] / 1000,
-                "metrics": {k: p.get(k) for k in keys},
+                "metrics": {k: p.get(k) for k in MEASURED},
                 "failed_checks": [r for r in report["checks"] if not r["ok"]],
                 "compile_errors": report["compiled"]["errors"]}
 

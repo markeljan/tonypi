@@ -42,12 +42,14 @@ At most ~20-30 counts per servo per round.
 - Heading by gyro `yaw_deg`, distance by phone. Never judge a turn or walk from photos.
 
 ## Save
-- Winner: `save_motion("<skill>_v<N>", frames, "<params>: <numbers> vs <baseline>, n, falls, exp ids")`, then
-  `save_skill("<skill>", ["*<skill>_v<N>"], "...")` to make it the default (`delete_skill` restores the factory one).
+- Winner: `save_motion("<skill>_v<N>", frames, "<params>: <numbers> vs <baseline>, n, falls, exp ids")`; with
+  `save_skill("<skill>_v<N>", ["*<skill>_v<N>"], "...")` `practice_skill` repeats it `count` times. It becomes an everyday
+  move only when the simulator says so: `uv run tonypi-lab convert <skill>_v<N> --travels`, then
+  `uv run tonypi-lab check --write <that file>` (docs/MOTION_LAYER.md).
 - Losers stay in the ledger; don't save them as motions.
 - `tony goal note`, `tony journal --kind learn`, and one lesson line if it generalises.
 
 ## Calibration
-Standing crooked (idle upright tilt > 5 deg): `calibration(trim={"<servo>": +-5..10})`, `practice_skill("stand")`,
+Standing crooked (idle upright tilt > 5 deg): `calibration(trim={"<servo>": +-5..10})`, `run_skill("stand")`,
 `get_state`, compare tilt. Soft `limits` keep a servo in range for every motion. `servo_calibrate` (EEPROM) only with
 a measured reason and the owner's yes.

@@ -75,10 +75,10 @@ def ready(tonyd: TonydClient) -> dict:
             raise Over(f"he cannot get up ({job.get('error') or job['state']})")
 
 
-def play(tonyd: TonydClient, name: str, count: int, own: set[str], skills: set[str]) -> dict:
+def play(tonyd: TonydClient, name: str, count: int, own: set[str], saved: set[str]) -> dict:
     if name in own:
         return tonyd.call("act", timeout=125, move=name, count=count, wait=True, wait_s=120, label="try")["job"]
-    if name in skills:
+    if name in saved:
         return tonyd.run(name, count, guard_tilt_deg=GUARD_DEG, label="try")
     tonyd.call("act", timeout=35, move="stand", wait=True, wait_s=30, label="try")  # they start from a stand
     frames = [{"ms": f.ms, "pos": f.pos} for f in load(name).frames]
@@ -137,6 +137,7 @@ def main() -> int:
     args = p.parse_args()
     tonyd = TonydClient()
     own = {m["name"]: m.get("ms", 0) for m in tonyd.call("moves")["moves"] if m["ok"] and m["source"] == "basic moves"}
+    saved = {name for name, row in tonyd.call("skills")["details"].items() if row["source"] == "user"}
     if args.original:
         safe = {n: r for n, r in SIMULATED.items() if share(r["stays_up"]) >= EVERYDAY}
         names = args.names or sorted(safe, key=lambda n: safe[n]["tilt_deg"])
@@ -156,7 +157,7 @@ def main() -> int:
                 if args.watch:
                     may_go(name)
                 with Tape() as tape:
-                    job = play(tonyd, name, int(count or 1), set() if args.original else set(own), set(tonyd.skills()))
+                    job = play(tonyd, name, int(count or 1), set() if args.original else set(own), saved)
                     seen = tape.wait("compared", 2, job=job["id"])
                 tape.save(folder / f"{n + 1:03}-{name}.npz")
             except Over as e:

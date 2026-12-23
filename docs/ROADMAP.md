@@ -58,9 +58,9 @@ Status markers: [x] done · [~] in progress · [ ] todo
   hippocampus, prefrontal, global workspace) in simulation; next: observe-only run on hardware, then supervised motion
 
 ## 5. Better motion
-- [~] Library-first motion layer (2026-10-31): ten everyday tools; explicit separate learning profile, provenance,
-  calibrated-limit/model verification and guarded composite promotion. See `docs/MOTION_LAYER.md`.
-- [ ] Owner-supervised physical acceptance of the imported/verified catalog; model success is not hardware success.
+- [~] Library-first motion layer (2026-10-31): ten everyday tools; explicit separate learning profile. One library since
+  2026-12-23: a move file that the simulator has checked, or nothing. See `docs/MOTION_LAYER.md`.
+- [ ] Owner-supervised physical acceptance of the checked moves; model success is not hardware success.
 - [~] Body learning (2026-10-30, `docs/BODY_LEARNING.md`): measured `trial` / `compare` / `body_sweep`, job log,
   ledger, body model, skill library, phone as observer; curriculum joint map → weight shift → step → turn → walk 1 m
 - [ ] Goals g1-g4: body model of 16 servos, get_up >= 9/10 both sides, walk 1 m straight 3/3, turn 90 deg +-10

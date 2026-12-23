@@ -2,9 +2,11 @@
 
 MuJoCo tests run when the pinned PAB47 model is installed (tonypi-sim install) or TONYPI_LAB_MODEL points at it."""
 
+import base64
 import json
 import math
 import os
+import subprocess
 import time
 
 import numpy as np
@@ -82,7 +84,7 @@ class FakeRobot:
     available = True
 
     def __init__(self, raw=None, **state):
-        self.raw = dict(raw or {})
+        self.raw, self.trim = dict(raw or {}), {}
         self.played, self.torqued = [], []
         self.state_ = {"busy": False, "stop_latched": False, "battery_mv": 11800, "hottest": [6, "elbow", 40],
                        "tilt_deg": 2.0, "lying": False, "tether": {"on": True}} | state
@@ -97,6 +99,9 @@ class FakeRobot:
         return dict(self.raw)
 
     joints_held = joints_raw
+
+    def tonyd_calibration(self):
+        return {"trim": self.trim, "limits": {}}
 
     def torque(self, ids, on, hold_s=0):
         self.torqued.append((list(ids), on))
@@ -362,6 +367,57 @@ def test_the_lab_shows_a_get_up_from_the_floor_to_his_feet(tmp_path, world, name
     assert out["passed"], out["verdict"]
     assert out["metrics"]["max_tilt_deg"] > 60 and out["metrics"]["end_tilt_deg"] < 10
     assert out["metrics"]["sim_seconds"] == pytest.approx(out["duration_s"] + 1.0, abs=0.2)  # all of it, and a second after
+
+
+@needs_model
+def test_frames_that_nobody_checked_fall_over_in_the_simulator_and_nowhere_else(tmp_path, world):
+    from tonypi.lab.service import Lab
+
+    cal = Calibration()
+    robot = FakeRobot({s: cal.to_pulse(s, 0.0) for s in JOINTS})
+    lab = Lab(world, robot, cal, root=tmp_path, live=False)
+    lift = [{"ms": 600, "pos": {"8": cal.to_pulse(8, -60), "17": 500}}]  # he has no servo 17, Hiwonder's files do
+    fine = lab.simulate_frames(lift, render=True)
+    assert fine["start"] == "measured body pose" and not fine["fell"] and fine["contacts"] == []
+    assert fine["max_tilt_deg"] < 5 and base64.b64decode(fine["frame_b64"]).startswith(b"\xff\xd8")
+    lean = [{"ms": 300, "pos": {"5": 700, "13": 700}}]
+    over = lab.simulate_frames(lean, start="home")
+    assert over["fell"] and over["max_tilt_deg"] > 60 and over["contacts"] and over["frame_b64"] is None
+    assert lab.simulate_frames(lift, start="on_back")["fell"]  # he lay there before and still does
+    assert lab.simulate_frames(lean, start="home", friction=0.1)["displacement_m"] != over["displacement_m"]
+    robot.trim = {8: 20}  # tonyd adds it, so the simulator has to
+    assert lab.in_degrees([[100, {"8": 500}]], HOME)[0]["pose"] == HOME | {8: cal.to_deg(8, 520)}
+    for bad, why in ([], "1..400"), ([{"ms": 9999, "pos": {"1": 500}}] * 13, "longer than"), ([{"ms": 9}], "frame 0"):
+        with pytest.raises(ValueError, match=why):
+            lab.simulate_frames(bad)
+    assert not robot.played
+
+
+def test_the_model_is_one_revision_and_a_changed_one_is_left_alone(tmp_path, monkeypatch):
+    from tonypi.lab import model
+
+    def git(*args):
+        who = "-c", "user.name=t", "-c", "user.email=t"
+        return subprocess.run(["git", "-C", str(origin), *who, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    (origin := tmp_path / "origin").joinpath("model").mkdir(parents=True)
+    git("init", "-q")
+    for text in "the pinned one", "a newer one":
+        (origin / "model/scene.xml").write_text(text)
+        git("add", ".")
+        git("commit", "-qm", text)
+    monkeypatch.setenv("TONYPI_SIM_DIR", str(tmp_path / "sim"))
+    monkeypatch.setattr(model, "URL", str(origin))
+    monkeypatch.setattr(model, "REVISION", git("rev-parse", "HEAD~1"))
+    for _ in range(2):
+        assert (model.install() / "model/scene.xml").read_text() == "the pinned one"
+    monkeypatch.setattr(model, "REVISION", git("rev-parse", "HEAD"))
+    scene = model.install() / "model/scene.xml"
+    assert scene.read_text() == "a newer one"
+    scene.write_text("mine")
+    with pytest.raises(ValueError, match="was changed"):
+        model.install()
+    assert scene.read_text() == "mine"
 
 
 @needs_model
@@ -714,6 +770,9 @@ def test_everyday_mcp_lab_tools(tmp_path, world):
         with pytest.raises(ToolError, match="outside its calibrated range"):
             server.lab_save({"name": "bad", "keyframes": [{"ms": 3000, "pose": {"left_shoulder_pitch": -172}}]})
         assert "crouch" in server.lab_dream()["about"]
+        assert server.simulate_motion([{"ms": 300, "pos": {"5": 700, "13": 700}}], start="home")["fell"]
+        with pytest.raises(ToolError, match="unknown start pose 'prone'"):
+            server.simulate_motion([{"ms": 300, "pos": {"5": 700}}], start="prone")
         robot.state_["stop_latched"] = True
         with pytest.raises(ToolError, match="latch"):
             server.lab_run("salute_low")

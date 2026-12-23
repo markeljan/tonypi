@@ -33,7 +33,7 @@ body samples, camera frames and events are in shared memory (docs/CORE.md). Acti
 - `senses.py` balance (tilt, heading, where a lean is heading), joints, temperatures, read in the background.
 - `touch.py` being lifted, tilted, turned, a limb moved. `head.py` looks and head gestures. `look.py` snapshot, scan, burst.
 - `camera.py` frames into shared memory. `studio.py` user motions, skills, calibration (`~/.local/share/tonypi/`).
-- `skills.py` names and descriptions of the older built-in skills. `client.py` the socket client.
+- `leash.py` how far his cables let him go. `client.py` the socket client.
 - `pulse.py` one row a minute about battery, heat and the computer in `~/.local/share/tonypi/pulse.csv` (what came before
   he fell silent?), and the word that his charger does not charge.
 
@@ -43,7 +43,8 @@ relax, tether, ping, subscribe, aside {move}` (a gesture of the arms while he ta
 nothing else is going on; `execute` and `catalog` are the older names of `act` and `moves`). Learning: `run {skill,
 count, wait, guard_tilt_deg, trace}, play {frames, hold_s, guard_tilt_deg, balance, balance_from}, pose, torque, joints,
 skills, motions, motion_get/save/delete, skill_save/delete, calibration, servo_calibration, servo_calibrate {id, offset,
-limits, save, reason}`. `balance` is "left", "right" or "both", the legs that carry him from frame `balance_from` on: their
+limits, save, reason}`. `run` knows no library move: only `sleep`, `settle`, the head's gestures and the sequences saved with
+`skill_save`. `balance` is "left", "right" or "both", the legs that carry him from frame `balance_from` on: their
 ankles answer the balance sensor meanwhile (`motion/balance.py`).
 - Every finished job is appended to `~/.local/share/tonypi/jobs.jsonl` (wall-clock t_start/t_end, max_tilt_deg,
   yaw_deg, rot_deg, end tilt, lying_after, hottest servo before/after, battery). The last 200 stay in memory for `job`.

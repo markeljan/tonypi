@@ -122,6 +122,7 @@ Every save changes the calibration digest, which invalidates older simulation re
 | Tony's brains (MCP `lab_*`, or `BodyClient.act` with the name of a move he made up) | yes | yes | yes, through the gate; hidden in no-body sessions |
 | The dreamer | yes | yes (90 % of 64 likely worlds) | never by itself |
 | CLI `tonypi-lab run` | yes | yes | yes, through the gate |
+| A learning brain or RoboHarness (learning profile, `simulate_motion`) | any keyframes in servo counts, unjudged | no | not from here |
 
 STOP (header button or Esc) latches tonyd's stop; only the owner clears it (Unlatch).
 

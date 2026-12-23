@@ -151,7 +151,7 @@ def test_the_twin_balances_as_he_does(lab, tony):
 
 
 @pytest.mark.parametrize("late", [0.01, 0.04])
-def test_he_learns_how_stiffly_his_servos_hold(world, late):
+def test_he_learns_how_stiffly_his_servos_hold(world, late, tmp_path):
     """The same moves in a hidden world; all he gets to know is what the body feed says, and that is always late: by the
     way over the servo bus and back, and by what a servo itself may take to start."""
     from tonypi.core.feed import BODY_DTYPE
@@ -165,9 +165,10 @@ def test_he_learns_how_stiffly_his_servos_hold(world, late):
     hidden = variant([1.8 if name == "stiffness" else typical for name, (typical, _) in FIELDS.items()])
     model, q = p.variant(hidden), np.radians([stand[s] for s in SIDS])
     start, belief = p.settle(q, [hidden], [model], seconds=0.5), Belief(seed=3)
-    twin = Twin(SimpleNamespace(
-        world=world, cal=cal, belief=belief, robot=SimpleNamespace(tonyd_calibration=dict),
-        feed=SimpleNamespace(window=lambda s: rows[0], latest=lambda max_age: None)))
+    robot = SimpleNamespace(available=True, tonyd_calibration=lambda: {"trim": {}})
+    lab = Lab(world, robot, cal, root=tmp_path, live=False)
+    lab.belief, lab.feed = belief, SimpleNamespace(window=lambda s: rows[0], latest=lambda max_age: None)
+    twin = Twin(lab)
     before = belief.summary()["stiffness"]
     for job, name in enumerate(["bow", "crouch"] * 6):
         c = compile_move(read_file(REPO_DATA_DIR / "moves" / f"{name}.json")["move"], cal, stand)
