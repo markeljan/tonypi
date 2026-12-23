@@ -109,7 +109,7 @@ class Hub:
         self.wakes = 0  # times the engine woke the voice (status, tests)
         self.last_heard_t = self.last_wake_t = self.last_stop_t = self.last_switch_t = self.last_cannot_t = NEVER
         self.answering = ""  # the last words he got to answer
-        self.word_over_t = NEVER  # somebody said a word while he talked
+        self.word_over, self.word_over_t = "", NEVER  # somebody said a word while he talked
         self.over: list[str] = []  # somebody talks over him: what they have said so far, pause by pause
         self._word_alone: asyncio.TimerHandle | None = None
         self.looks_up = False  # at whoever talks to him
@@ -170,7 +170,7 @@ class Hub:
         """He looks up at whoever talks to him, and ahead again when the conversation is over: each of it once, and a head
         that was turned for something else meanwhile stays where it is."""
         s = self.body_now()
-        if up == self.looks_up or s is None or s.busy or s.latched or s.held or s.lying or s.asleep:
+        if up == self.looks_up or s is None or s.busy or s.latched or s.lying or s.asleep or self.engine.handled():
             return
         self.looks_up = up
         if abs(s.head[1]) < 8 if up else s.head[1] > 4:
@@ -206,14 +206,23 @@ class Hub:
         if not audio.talking or self.over or not (talk := self.live.talk):
             return
         audio.whirrs = self._whirrs()
-        if now > audio.voice_until and audio.let_in_t < audio.began_t:
-            # He has said his last word, and somebody began to talk before the microphone is open again: a quick answer, or
-            # "yes" while he talked. After a stop only the latter: what was said before it must not come after it.
-            since = audio.others_s() if now - self.engine.stop_t > 30 else 0
-            if (ago := now - self.word_over_t) < 1:
-                since = max(since, ago + 1)
-            if since:
-                self.let_in(since)
+        if now < audio.voice_until or audio.let_in_t > audio.began_t:
+            return
+        # He has said his last word. Has somebody begun to talk before the microphone is open again, a quick answer, or said
+        # "yes" while he talked?
+        stopped, ago = now - self.engine.stop_t < 30, now - self.word_over_t
+        if self.reading and not (stopped and audio.began_t < self.engine.stop_t):
+            # He is told it in words. In the sound there can be a rest of his own last sentence, and he answers himself. In
+            # words he recognises it.
+            if ago < 1 or audio.others_s():
+                self.over, audio.shut = [self.word_over if ago < 1 else ""], True
+                self._word_alone = asyncio.get_running_loop().call_later(PAUSED_S if ago < 1 else READ_LATE_S, self._pass_on, now)
+            return
+        since = 0 if stopped else audio.others_s()  # what was said before a stop must not come after it
+        if ago < 1:
+            since = max(since, ago + 1)
+        if since:
+            self.let_in(since)
 
     def reads(self, text: str, paused: bool = False) -> None:
         """What the second pair of ears makes out so far, until somebody pauses. It hears on while he talks; his own words
@@ -252,9 +261,12 @@ class Hub:
         if self.engine.hearing.speaking and not self._whirrs() and time.monotonic() - since < SILENT_S:
             self._word_alone = asyncio.get_running_loop().call_later(0.1, self._pass_on, since)
             return
-        text, self.over = " ".join(filter(None, self.over)), []
-        self.audio.shut, self.audio.let_in_t = False, time.monotonic()  # from now on he hears for himself again
-        if talk := self.live.talk:
+        text, self.over, now = " ".join(filter(None, self.over)), [], time.monotonic()
+        self.audio.shut, self.audio.let_in_t = False, now  # from now on he hears for himself again
+        if not text:
+            if (talks := self.engine.hearing.segment) and not self._whirrs():  # somebody has begun just now
+                self.let_in(now - talks.start + 0.2)
+        elif talk := self.live.talk:
             log.info("somebody talked over him: %r", text)
             talk.hush()
             talk.heard(text)
@@ -273,7 +285,7 @@ class Hub:
         if not stop and not self.engine.talked_over(text):
             return
         if not (stop or wait) and words == 1 and now < self.audio.voice_until:
-            self.word_over_t = now
+            self.word_over, self.word_over_t = text, now
             return
         self.live.talk.interrupted()
         self.over, self.audio.shut = [text], True

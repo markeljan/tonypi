@@ -33,7 +33,7 @@ class Tool:
 
 def recall(query: str, **_) -> str:
     hits = memory().recall(query, k=6, touch=True)
-    return "\n".join(tell(h) for h in hits) or "Nothing. You do not remember anything about that."
+    return "\n".join(tell(h) for h in hits) or "Nothing more than what you know already."
 
 
 def remember(text: str, about: str = "human", remind_at: str = "", say: str = "", changes: str = "", **_) -> str:

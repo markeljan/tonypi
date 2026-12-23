@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import contextlib
 import difflib
 import hashlib
 import itertools
@@ -28,6 +29,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import subprocess
 import time
 from pathlib import Path
@@ -211,6 +213,7 @@ class Conversation:
 
     def __init__(self) -> None:
         self._seen: dict[tuple[str, str], float] = {}
+        self.overheard: int | None = None  # the last line of somebody else in the memory, if it was not said to him
 
     def add(self, role: str, text: str, source: str = "voice", to_me: bool = True) -> bool:
         """role: "user" or "assistant". to_me=False: overheard, said to somebody else."""
@@ -220,9 +223,18 @@ class Conversation:
             return False
         self._seen = {k: t for k, t in self._seen.items() if now - t < DEDUPE_S} | {key: now}
         kind = "said" if role == "assistant" else "heard"
-        remember_event(kind, text, None if to_me else {"to_me": False}, src=source)
+        event = remember_event(kind, text, None if to_me else {"to_me": False}, src=source)
+        if kind == "heard":
+            self.overheard = None if to_me else event
         bus.publish(kind, {"text": text, "via": source, **({} if to_me else {"to_me": False})}, src="voice")
         return True
+
+    def was_to_me(self) -> None:
+        """He has answered the last line that he heard."""
+        if self.overheard:
+            with contextlib.suppress(sqlite3.Error, OSError):
+                memory().was_to_me(self.overheard)
+            self.overheard = None
 
     def tail(self, n: int) -> list[dict]:
         """The last n lines, oldest first: {t, role, text}."""
@@ -484,6 +496,11 @@ class LiveBrain(Codex):
         verdict = self.hub.heard(text)
         self.convo.add("user", text, to_me=verdict is None or verdict.addressed != "no")
 
+    def on_answered(self) -> None:
+        """He answers what somebody said, or does what it asks for: it was meant for him."""
+        self.hub.engine.on_answered()
+        self.convo.was_to_me()
+
     def on_said(self, text: str) -> None:
         self.last_lines.append(text)
         self.convo.add("assistant", text)
@@ -742,7 +759,7 @@ class LiveBrain(Codex):
         told = self.hub.last_stop_latched  # else his body was only startled, or somebody has him in their hands
         if self.talk:
             await self.tell_voice("<senses>" + (
-                "You were told to stop. Your body is still, and stays still until your human asks for a move." if told else
+                "You were told to stop, and your body is still. As soon as your human asks for a move, it moves again." if told else
                 "Your body broke off what it did: a sudden loud sound startled it, or somebody has you in their hands. "
                 "Nobody told you to stop.") + "</senses>", answer=False)
         if self.l_turn:

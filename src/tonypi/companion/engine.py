@@ -20,8 +20,8 @@ import os
 import time
 from typing import Protocol
 
-from tonypi.companion.attention import (IMPERATIVE, NAME_EDGE, STOP_ANY, STOP_WORDS, WAIT_WORDS, Social, Verdict,
-                                        is_question, judge)
+from tonypi.companion.attention import (NAME_EDGE, STOP_ANY, STOP_WORDS, WAIT_WORDS, Social, Verdict, commands, is_question,
+                                        judge)
 from tonypi.companion.hearing import Hearing
 from tonypi.companion.sight import Motion, MotionDetector, Percept, bearing
 
@@ -33,8 +33,10 @@ STARTLE = os.environ.get("TONYPI_STARTLE", "1") == "1"  # a shout, or a bang, pa
 WORDS_S = 1.2  # what startled him is no talk when no words were read along after so long
 GESTURES = ("wav", "point", "beckon", "call")
 HELD_S = 0.5  # tonyd forgets that he is held the moment a move of his own starts
+HANDLED_S = 120.0  # somebody who puts him into a pose has not finished before nobody has touched him for so long
 DOUBT_WORDS = 3  # an utterance is judged from this many words on, while it is still being said
 EARLY_S = 6.0  # what the first words led to belongs to the utterance that ends within this time
+SOUND_S = 5.0  # the words come at most so long after the sound
 STILL_S = 120.0  # nothing has moved for so long since he saw somebody: one more look whether they are still there
 GONE_S = 300.0  # somebody who was away for so long arrives, when a look in between showed nobody
 LONG_GONE_S = 1800.0  # ... and when no look did: legs under a desk that have not moved for a while are no arrival
@@ -63,11 +65,12 @@ class CompanionEngine:
         self.hearing = Hearing(clock=clock)
         self.social = Social()
         self.held_t = NEVER  # somebody had him in their hands
-        self.others_t = NEVER  # people talked, and not to him
+        self.others_t = self.others_before_t = NEVER  # people talked, and not to him
         self.motion = MotionDetector()
         self.early_stop_t = NEVER  # the first words of an utterance stopped the body
         self.early_doubt_t = NEVER  # ... were probably not for him
         self.stop_t, self.stop_latched = NEVER, False
+        self.utterance_t, self.utterance = NEVER, None  # the last one: when it was over, and how it sounded (a Segment)
         self.startled_t = NEVER  # a sudden sound while he moves: words, or something else?
         self.last_notice_t = NEVER
         self.notices: dict[str, float] = {}
@@ -148,6 +151,11 @@ class CompanionEngine:
         s = self.social
         return max(s.addressed_t, s.person_t, s.facing_t, s.gesture_t, s.handled_t, s.typed_t) > self.clock() - within_s
 
+    def handled(self) -> bool:
+        """Has somebody just had their hands on him? Then he moves only when he is asked to: they may be putting him into a
+        pose, and a gesture beside his answer undoes it."""
+        return self.social.handled_t > self.clock() - HANDLED_S
+
     def on_mic(self, chunk: bytes, deaf: bool = False) -> list[str]:
         events = self.hearing.feed(chunk, deaf=deaf)
         for ev in events:
@@ -196,15 +204,19 @@ class CompanionEngine:
         now = self.clock()
         self.social.tony_spoke_t = now  # he is at it
         if now - self.others_t < OTHERS_S:
-            return bool(NAME_EDGE.search(text) or IMPERATIVE.search(text))
+            return bool(NAME_EDGE.search(text)) or commands(text)
         v = judge(text, self.social, now, ambient_db=self.hearing.ambient_db)
         return v.addressed == "yes" or not v.against
 
     def on_utterance(self, text: str, source: str = "mic", replayed_stop: bool = False) -> Verdict:
         """One finished utterance. source: mic (the voice session), local_asr, phone_mic, typed.
         replayed_stop: these words are the held mic replayed around a stop already handled (don't unlatch)."""
-        now = self.clock()
+        now = self.utterance_t = self.clock()
+        self.others_before_t = self.others_t
         seg = self.hearing.last if source in ("mic", "local_asr") else None
+        if seg is not None and now - seg.end > SOUND_S:  # said while he talked, when nobody measures how loud it is
+            seg = None
+        self.utterance = seg
         v = judge(text, self.social, now, source=source, loud_db=None if seg is None else seg.peak_db,
                   ambient_db=self.hearing.ambient_db)
         stopped = now - self.early_stop_t < EARLY_S  # already, on its first words
@@ -219,8 +231,7 @@ class CompanionEngine:
             self.fx.unlatch(f"owner spoke to Tony: {v.text!r}")
         self.early_stop_t = self.early_doubt_t = NEVER
         if v.addressed == "yes":
-            self.social.addressed_t, self.social.ambient_since = now, None
-            self.hearing.dishabituate()
+            self._was_for_him()
         elif v.addressed == "no":
             self.others_t = now
             if seg is not None:
@@ -233,6 +244,20 @@ class CompanionEngine:
                     db=seg and round(seg.held_db))
         self.fx.attention(v)
         return v
+
+    def on_answered(self) -> None:
+        """The voice answered the last utterance, or did what it asked for. It has heard the whole conversation and knows
+        better than these cues, which else take a whole talk for background noise: whoever was once taken for it is so more
+        easily the next time. A stop latch stays where it is."""
+        if self.social.addressed_t < self.utterance_t:
+            self.others_t = self.others_before_t
+            self._was_for_him()
+
+    def _was_for_him(self) -> None:
+        self.social.addressed_t, self.social.ambient_since = self.clock(), None
+        if self.utterance is not None:
+            self.social.voice_db = self.utterance.peak_db
+        self.hearing.dishabituate()
 
     def on_tony_spoke(self, text: str) -> None:
         now = self.clock()

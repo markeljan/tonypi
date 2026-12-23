@@ -128,7 +128,7 @@ def test_reminders_wait_for_someone_to_hear_them():
 # ---- tools ----------------------------------------------------------------------------------------------------------
 
 def test_memory_tools():
-    assert tools.call("recall", {"query": "sister"}).startswith("Nothing.")
+    assert tools.call("recall", {"query": "sister"}).startswith("Nothing")
     memory().event("heard", "remember that my sister Kayleigh lives in Bath")
     assert tools.call("remember", {"text": "Their sister Kayleigh lives in Bath.", "about": "Kayleigh"}) == "Noted."
     n = memory().notes()[0]

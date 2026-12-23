@@ -26,12 +26,14 @@ def chunk(level):
 
 @pytest.mark.parametrize("text", ["Tony, wave", "hey Tony what time is it", "walk forward", "can you turn left?",
                                   "Tony stop", "Teddy, are you there", "Good night, Teddy", "Eddie, what are you doing",
-                                  "Teddy stop"])
+                                  "Teddy stop", "Hey, can you dance?", "Yeah, just sit down.", "Fine. Now wave with both arms.",
+                                  "Very good. Could you turn a little?", "Okay, cool, and then bow."])
 def test_speech_for_tony_is_addressed(text):
     assert judge(text, Social(), 0.0).addressed == "yes", judge(text, Social(), 0.0).reasons
 
 
-@pytest.mark.parametrize("text", ["Sarah, did you take the keys", "mm", "the quarterly numbers were fine",
+@pytest.mark.parametrize("text", ["Sarah, did you take the keys", "hey Sarah, have you seen it", "mm",
+                                  "the quarterly numbers were fine",
                                   "and in other news the storm moved east across the region overnight bringing heavy "
                                   "rain and strong winds to most of the coast while officials urged residents to stay "
                                   "indoors until the weather clears later this week"])
@@ -230,10 +232,37 @@ def test_a_television_does_not_talk_over_him():
     c.t += 60
     e.on_utterance("and now the weather for the weekend with sunny spells in the north")
     e.on_utterance("Teddy, how are you?")
+    e.on_answered()  # him, and not the television
     assert not e.talked_over("Heavy rain is") and not e.talked_over("No, not like")
     assert e.talked_over("Teddy, not like that") and e.talked_over("Turn around") and e.talked_over("Stop.")
     c.t += 700  # nothing more was heard of it
     assert e.talked_over("No, not like")
+
+
+def test_what_he_answered_was_meant_for_him():
+    """The conversation knows it better than the cues. Else one wrong guess makes the next one more likely."""
+    c, fx = Clock(), Fx()
+    e = CompanionEngine(fx, clock=c)
+    fx.state["latched"] = True
+
+    def hears(*levels):
+        for level in levels:
+            c.t += 0.02
+            e.on_mic(chunk(level))
+
+    def says(text, level=3000):
+        hears(*[level] * 50, *[20] * 40)
+        return e.on_utterance(text).addressed
+    hears(*[20] * 300)
+    assert says("It is a bit cold in here today") == "no"
+    assert not e.talked_over("No, not like") and e.hearing.ambient_db
+    e.on_answered()
+    assert e.talked_over("No, not like") and not e.hearing.ambient_db
+    assert "unlatch" not in fx.kinds()  # an answer of his does not, the next words for him do
+    assert says("It was warmer in the other room") == "yes" and "unlatch" in fx.kinds()
+    c.t += 100  # a while later the same voice still counts for something, and another one does not
+    assert says("I will open the window for a while") == "maybe"
+    assert says("I will open the window for a while", level=300) == "no"
 
 
 def test_engine_startle_pauses_only_a_moving_body():
@@ -336,6 +365,11 @@ def test_engine_tells_what_tonyd_feels_and_lets_no_move_start_in_somebodys_hands
     fx.calls = []
     c.t += 1
     assert not e.on_felt("set_down", "Someone put me down.")  # too soon after the last notice
+    assert e.handled()
+    c.t += 100
+    assert e.handled()  # they may be putting him into a pose, and think about the next joint
+    c.t += 100
+    assert not e.handled()
 
     e.on_body(busy=False, held=True)
     c.t += 0.1

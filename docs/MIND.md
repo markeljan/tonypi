@@ -5,7 +5,7 @@ together, which model does what, how the memory works, and what all of it was me
 
 ```
 microphone ─> companion engine ─ wakes ─> THE QUICK HALF: a live voice (ElevenLabs, voice/eleven.py)
-camera ────>  (docs/COMPANION.md)          hears, talks and acts by itself, 11 tools
+camera ────>  (docs/COMPANION.md)          hears, talks and acts by itself, 12 tools
 body ──────>   stops the body itself         │ think                         ▲ the answer, spoken
                                              ▼                               │
                                            THE DEEP HALF: Codex or Claude (voice/live.py, docs/BRAIN.md)
@@ -124,7 +124,7 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   and nobody is talking.
 - **What the prompt leaves out.** The factory's recordings (nobody has written down what they look like), and all but four
   of the lessons about his own servos. He can `recall` those. Moves he dreamed up that differ in one number are one entry,
-  `crouch_2/3/4/5cm`: half the words, and "Lift your left foot three centimetres" was right 6 of 6 times.
+  `crouch_2cm/3cm/4cm/5cm`: half the words, and "Lift your left foot three centimetres" was right 6 of 6 times.
 - **When the model is slow or gone.** If it has not begun to answer after 2 s, ElevenLabs asks the other one by itself.
   If ElevenLabs does not have it any more, the agent gets the other one and he keeps his voice.
 - **When ElevenLabs is out of reach** nobody else speaks for him (owner, 2026-12-22). Somebody who talks to him hears "I

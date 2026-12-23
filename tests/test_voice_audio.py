@@ -10,7 +10,7 @@ import pytest
 from conftest import until
 
 from tonypi.voice import audio
-from tonypi.voice.audio import CHUNK_S, MIC_CHUNK, MIC_RATE, OUT_BYTES, Audio, Speaker, rms
+from tonypi.voice.audio import CHUNK_S, MIC_CHUNK, MIC_RATE, OUT_BYTES, Audio, Speaker, drain, rms
 from tonypi.voice.echo import SILENCE, Echo, Gate, others_since
 
 
@@ -393,3 +393,13 @@ def test_the_voice_check_hears():
     code = "import voice_check; a = voice_check.Brain().audio; a.on_chunk(bytes(640)); print(a.mic_q.qsize())"
     tools = Path(__file__).parents[1] / "tools"
     assert subprocess.check_output([sys.executable, "-c", code], cwd=tools, text=True).strip() == "1"
+
+
+def test_the_same_complaint_a_thousand_times_is_logged_once(caplog):
+    async def complains():
+        for n in range(1000):
+            yield f"overrun!!! (at least {n}.5 ms long)\n".encode()
+        yield b"read error: No such device\n"
+    asyncio.run(drain(complains(), "arecord"))
+    assert [r.getMessage() for r in caplog.records] == [
+        "arecord: overrun!!! (at least 0.5 ms long)", "arecord: read error: No such device"]
