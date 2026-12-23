@@ -34,8 +34,11 @@ cd /home/pi/tonypi
 TONYPI_MCP_PROFILE=learning uv run tonypi-mcp --transport stdio
 ```
 
-Do not add that server to the everyday Codex configuration. End the learning session by closing its client/process;
-HTTP everyday service remains separate. Learning adds `practice_skill` for experimental/legacy skill execution with an optional custom tilt guard.
+For a client that needs HTTP (RoboHarness): `sudo systemctl start tonypi-mcp-learning`, then `http://127.0.0.1:8768/mcp`
+on the robot itself or through an SSH tunnel.
+
+Do not add either to the everyday Codex configuration. End the learning session by closing its client/process (or
+`sudo systemctl stop tonypi-mcp-learning`); the everyday HTTP service (:8765) remains separate. Learning adds `practice_skill` for experimental/legacy skill execution with an optional custom tilt guard.
 `run_skill` keeps the same curated-only contract and `skill/count/wait` schema in both profiles.
 Learning retains joint/frame/torque authoring, calibration, trials,
 comparison, body sweeps, detailed inspection, simulation and evidence-gated `promote_skill` tools. It does not bypass tonyd or clear a stop latch.

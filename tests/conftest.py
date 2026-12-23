@@ -39,6 +39,7 @@ class FakeSenses:
     def __init__(self):
         self.up, self.temp = [-1.0, 0.0, 0.0], dict.fromkeys(range(1, 17), 40)
         self.age, self.ahead, self.acc = 0.0, 0.0, (-1.0, 0.0, 0.0)
+        self.heading, self.rot, self.peak = 0.0, [0.0, 0.0, 0.0], None
 
     def lie(self, z):
         """z > 0: face-down, z < 0: on his back, near 0: on his side."""
@@ -63,6 +64,9 @@ class FakeSenses:
 
     def still_for(self):
         return 1.0
+
+    def reset_peaks(self):
+        self.peak = None
 
 
 def until(cond, timeout: float = 3.0, step: float = 0.005):

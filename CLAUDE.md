@@ -47,7 +47,9 @@ is the full hardware/service reference for Claude Code and for Teddy when he nee
 ## Hardware facts (verified live 2026-10-28 with `tools/bench.py`)
 - Controller: STM32 board on `/dev/ttyAMA0` @ 1,000,000 8N1 (needs `dtparam=uart0=on`; no serial console).
 - Frame: `AA 55 FUNC LEN DATA CRC8` — CRC-8/MAXIM over FUNC,LEN,DATA. FUNC: 0 SYS, 1 LED, 2 BUZZER, 4 PWM servo, 5 bus servo, 6 KEY, 7 IMU, 11 RGB. See `src/tonypi/hal/proto.py`.
-- IMU: streamed automatically at **~102 Hz** (dt p50 9.8 ms), `<6f` = accel in **g** (|a|≈0.975), gyro probably **deg/s** (bias ≈ -1.05, 0.14, -0.37).
+- IMU: streamed automatically at **~102 Hz** (dt p50 9.8 ms), `<6f` = accel in **g** (|a|≈0.975), gyro in **deg/s**. Its zero
+  points (≈ -1.05, 2.8, -0.37) drift by several deg/s as he warms up, and its y axis (pitch) comes only in **steps of 15.6 deg/s**
+  (`proto.GYRO_STEP`; x and z are fine). `tonyd/senses.py` copes with both; the emulated board does the same.
   **Upright standing ⇒ gravity ≈ -X** (ax ≈ -0.96 g). Old fall logic: `atan2(ax, az)`; ≈0° face-down, ≈180° on back.
 - Battery: board pushes SYS frames (~10 Hz), 11.56 V measured (3S LiPo, ~12.6 V full; set low-voltage stop ≈ 10.5 V, verify).
 - Bus servos 1–16 respond; 17/18 absent (no grippers). Per-servo read ≈ 2.8 ms; **all 16 positions in 33 ms (~30 Hz)**.
@@ -126,7 +128,8 @@ before `tools/bench.py`** or anything else that opens the board.
   Everyday surface: `move, posture, get_up, gesture, look, perceive, say, stop, status, run_skill`, the lab's `lab_*` and
   the home's tools. It is thin: the simulator runs in the lab's process only.
   The explicit learning profile (`TONYPI_MCP_PROFILE=learning`) retains joint/frame/torque tools, calibration,
-  measured trials and simulation. Never connect that profile to the everyday brain by default.
+  measured trials and simulation. It is a server of its own (stdio, or `sudo systemctl start tonypi-mcp-learning` →
+  :8768 for RoboHarness; it never starts by itself). Never connect that profile to the everyday brain by default.
   See `docs/MOTION_LAYER.md` and `docs/BODY_LEARNING.md`.
 
 ## The mind (2026-12-22): soul, models, memory
@@ -269,6 +272,9 @@ starts and doesn't retry: if the bridge was down then, `sudo systemctl restart t
 ## Status / next steps
 See `docs/ROADMAP.md`. Provisioning: `sudo provision/provision.sh` (idempotent; runs once automatically on first boot via
 `tonypi-provision.service`, log in `/var/log/tonypi-provision.log`).
+A new version on the robot: `tools/update.sh [branch or commit]` (refuses while he moves, keeps masked units masked, says
+how to go back; from another computer `ssh pi@tonypi.local bash -s < tools/update.sh`). `tools/health.py` checks every
+part of him and only looks.
 
 ## Dev
 - `uv sync` then `uv run pytest`. Python package lives in `src/tonypi`.

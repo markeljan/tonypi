@@ -44,6 +44,7 @@ def describe(topic: str, d: dict) -> str:
         facts = [f"{d['t_end'] - d['t_start']:.1f} s"] if d.get("t_end") and d.get("t_start") else []
         facts += [f"leaned up to {d['max_tilt_deg']:.0f} degrees"] if d.get("max_tilt_deg") else []
         facts += [f"turned {d['turn_deg']:.0f} degrees"] if abs(d.get("turn_deg") or 0) >= 5 else []
+        facts += ["got up from the floor first"] if d.get("got_up_first") else []
         facts += ["fell on the way and got up"] if d.get("recoveries") else []
         return f"{move}: done" + (f" ({', '.join(facts)})" if facts else "")
     if topic == "fell":

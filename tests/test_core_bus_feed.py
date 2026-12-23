@@ -8,7 +8,7 @@ import time
 import numpy as np
 import pytest
 
-from tonypi.core import bus, feed
+from tonypi.core import bus, feed, paths
 from tonypi.core.feed import BodyFeed, BodyFeedWriter, BodyState, Eye, EyeWriter
 
 
@@ -223,3 +223,14 @@ def test_eye_frames():
     with pytest.raises(ValueError):
         w.write(img.astype(np.float32))
     w.close()
+
+
+def test_the_real_tony_keeps_his_places_and_a_simulated_one_has_his_own(monkeypatch):
+    for name in ("TONYPI_USER_DIR", "TONYPI_ROBOT_LOCK", "TONYPI_RUN_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", "/home/pi")
+    for name in ("", "/run/tonypi", "/run/tonypi/"):  # not set, or the real one named by hand: a reboot empties it
+        monkeypatch.setenv("TONYPI_RUN_DIR", name)
+        assert [str(paths.user_dir()), str(paths.robot_lock())] == ["/home/pi/.local/share/tonypi", "/run/lock/tonypi-robot.lock"]
+    monkeypatch.setenv("TONYPI_RUN_DIR", "/tmp/sim")
+    assert [str(paths.user_dir()), str(paths.robot_lock())] == ["/tmp/sim/user", "/tmp/sim/robot.lock"]

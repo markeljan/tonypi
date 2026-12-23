@@ -664,16 +664,17 @@ def test_cli_reads_without_the_robot(monkeypatch, tmp_path, capsys):
     assert cli.main(["ledger"]) == 0 and json.loads(capsys.readouterr().out) == []
 
 
-def test_mcp_say_prefers_the_voice_socket_then_the_agent(monkeypatch):
+def test_mcp_say_prefers_the_voice_socket_then_the_agent():
     import socket
-    import tempfile
     import threading
 
     from tonypi import mcp_server
+    from tonypi.core.paths import run_dir
 
     got = []
 
-    def serve(path):
+    def serve(path, answer=b'{"ok": true}\n'):
+        path.unlink(missing_ok=True)
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         srv.bind(str(path))
         srv.listen(1)
@@ -682,24 +683,29 @@ def test_mcp_say_prefers_the_voice_socket_then_the_agent(monkeypatch):
             conn, _ = srv.accept()
             with conn:
                 got.append((path.name, json.loads(conn.makefile("r").readline())))
-                conn.sendall(b'{"ok": true}\n')
+                conn.sendall(answer)
             srv.close()
 
         threading.Thread(target=run, daemon=True).start()
 
-    # Keep AF_UNIX socket paths short (<104 bytes on macOS)
-    with tempfile.TemporaryDirectory(prefix="tp_") as sock_dir:
-        base = Path(sock_dir)
-        voice, agent = base / "voice.sock", base / "agent.sock"
-        monkeypatch.setattr(mcp_server, "VOICE_SOCK", str(voice))
-        monkeypatch.setattr(mcp_server, "AGENT_SOCK", str(agent))
-        serve(agent)  # live mode is down: the local agent speaks
-        assert mcp_server.say("hi") == {"said": "hi"}
-        serve(voice)
-        assert mcp_server.say("yo") == {"said": "yo"}
-        assert got == [("agent.sock", {"op": "say", "text": "hi"}), ("voice.sock", {"op": "say", "text": "yo"})]
-        with pytest.raises(Exception, match="no speech service"):
-            mcp_server.say("nobody")
+    # a simulated Tony has a run dir of his own, as this test does: he never talks through the real one's mouth
+    serve(run_dir() / "agent.sock")  # live mode is down: the local agent speaks
+    assert mcp_server.say("hi") == {"said": "hi"}
+    serve(run_dir() / "voice.sock")
+    assert mcp_server.say("yo") == {"said": "yo"}
+    assert got == [("agent.sock", {"op": "say", "text": "hi"}), ("voice.sock", {"op": "say", "text": "yo"})]
+    with pytest.raises(Exception, match="no speech service"):
+        mcp_server.say("nobody")
+    del got[:]
+    serve(run_dir() / "agent.sock")
+    for answer, error in ((b'{"ok": false, "error": "nothing was said: the loudspeaker is gone"}\n', "the loudspeaker is gone"),
+                          (b"", "nothing was said")):
+        serve(run_dir() / "voice.sock", answer)
+        with pytest.raises(Exception, match=error):
+            mcp_server.say("hm")
+    serve(run_dir() / "voice.sock", b'{"ok": true, "spoken": false}\n')
+    assert mcp_server.say("later") == {"saying": "later", "when": "as soon as nobody is talking"}
+    assert {name for name, _ in got} == {"voice.sock"}  # and nobody else said it instead
 
 
 def test_mcp_learning_http_guard_enforces_loopback_and_opt_in(monkeypatch):

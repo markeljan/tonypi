@@ -1,7 +1,13 @@
 """The body daemon on a simulated board: the real driver, protocol and servo timing, no physics."""
 
+import contextlib
 import json
 import math
+import os
+import random
+import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -13,8 +19,9 @@ from conftest import STAND, frames, until
 from tonypi.agent.brain import ACTIONS
 from tonypi.core import bus
 from tonypi.core.feed import BodyFeed
+from tonypi.core.paths import run_dir
 from tonypi.tonyd import server
-from tonypi.tonyd.client import TonydError
+from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.tonyd.senses import Senses
 from tonypi.tonyd.skills import SKILLS
 from tonypi.tonyd.studio import Studio, StudioError
@@ -81,6 +88,31 @@ def test_idle_relaxes_torque_but_never_early(tony, monkeypatch):
     assert tony.torque() == 16
     until(lambda: tony.torque() == 0)
     assert time.monotonic() - ended > 0.55 and not tony.d.torque_maybe_on
+
+
+def test_told_to_end_in_the_middle_of_a_move_he_goes_limp(tony, caplog):
+    """systemctl stop: from here on nobody watches how warm his servos get."""
+    tony.c.play(frames(900, ms=5000), wait=False)
+    until(lambda: tony.torque() == 16)
+    tony.d.close()
+    until(lambda: tony.torque() == 0)
+    assert tony.d.recent[-1]["state"] == "cancelled"
+    assert not [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert not {"servo-reader", "worker", "housekeeping", "postman", "neck"} & {t.name for t in threading.enumerate()}
+
+
+def test_a_simulated_tony_keeps_to_his_own_folder_and_systemctl_stop_ends_him_without_an_error(tmp_path):
+    p = subprocess.Popen([sys.executable, "-m", "tonypi.tonyd.server", "--sim", "--puppet"], text=True,
+                         stderr=subprocess.PIPE, env={**os.environ, "HOME": str(tmp_path)})
+    try:
+        until((run_dir() / "tonyd.sock").exists, 20)
+        with contextlib.closing(TonydClient()) as c:
+            assert c.play(frames(520, 500))["state"] == "done"
+        p.terminate()
+        assert "Traceback" not in p.communicate(timeout=10)[1] and p.returncode == 0
+        assert len((run_dir() / "user/jobs.jsonl").read_text().splitlines()) == 1 and not list(tmp_path.iterdir())
+    finally:
+        p.kill()
 
 
 def test_torque_left_on_by_somebody_is_switched_off(tony, monkeypatch):
@@ -402,6 +434,76 @@ def test_fused_tilt_ignores_short_accelerometer_spikes_but_follows_real_leans():
     assert 35 < s.tilt < 55
     lean, ahead, rate = ahead[24]
     assert ahead - lean == pytest.approx(90 / 7, abs=2) and rate == pytest.approx(90, abs=5)  # it sees where he is going
+
+
+def on_his_board(s, seconds, pitch=lambda t: 0.0, zero=0.0, coarse=True):
+    """What Tony's sensor sends while he pitches (degrees, + = forward): the y axis in steps, its zero point off."""
+    worst = 0.0
+    for _ in range(round(seconds * 100)):
+        t = s.t = (s.t or 0.0)
+        a, rate = math.radians(pitch(t + 0.01)), -(pitch(t + 0.01) - pitch(t)) / 0.01 + zero
+        gyro = (-1.05, 15.625 * round(rate / 15.625) if coarse else rate, -0.37)
+        s.on_imu(NS(t=t + 0.01, accel=(-math.cos(a), 0.0, math.sin(a)), gyro=gyro))
+        worst = max(worst, abs(math.degrees(math.atan2(s.up[2], -s.up[0])) - math.degrees(a)))
+    return worst
+
+
+@pytest.mark.parametrize("zero", [0.0, 7.0, 9.0, -11.0])
+def test_standing_still_he_does_not_seem_to_lean_whatever_his_coarse_gyro_reads(zero):
+    s = senses()
+    on_his_board(s, 1.0, zero=2.8)
+    s.moving = zero < 0  # also while a motion plays that only holds him
+    on_his_board(s, 3.0, zero=zero)  # it warmed up: 9 reads as 15.6 all the time
+    assert on_his_board(s, 2.0, zero=zero) < 0.5 and s.ahead < 0.5
+    assert s.gyro == (0.0, 0.0, 0.0) and s.still_for() > 1.9  # so a fall is over when it is over, and he gets up
+    assert s.heading == 0.0 and s.bias[0] == pytest.approx(-1.05) and s.bias[2] == pytest.approx(-0.37)
+
+
+def test_zero_points_that_have_moved_far_are_found_at_rest():
+    s, t = senses(), 0.0
+    for _ in range(900):
+        t += 0.01
+        s.on_imu(NS(t=t, accel=(-1.0, 0.0, 0.0), gyro=(4.0, 15.625, -5.0)))
+    assert s.tilt < 0.1 and s.bias[0] == pytest.approx(4.0, abs=0.1) and s.bias[2] == pytest.approx(-5.0, abs=0.1)
+    assert 7.7 < s.bias[1] < 8.0  # half a step: the least that reads as 15.6
+
+
+def test_while_he_moves_he_learns_the_zero_point_of_the_coarse_axis():
+    s, sway = senses(), lambda t: 8 * math.sin(4.5 * t)
+    on_his_board(s, 1.0, zero=6.0)
+    s.moving = True
+    on_his_board(s, 6.0, sway, zero=6.0)
+    assert on_his_board(s, 3.0, sway, zero=6.0) < 2.0 and s.bias[1] == pytest.approx(6.0, abs=2.5)
+
+
+def test_a_fine_gyro_is_taken_at_its_word():
+    s = senses()
+    on_his_board(s, 6.0, zero=3.0, coarse=False)
+    assert s.step == [0.0, 0.0, 0.0] and s.bias[1] == pytest.approx(3.0, abs=0.1)
+    s.moving = True
+    assert on_his_board(s, 1.0, lambda t: 20 * (t - 6.0), zero=3.0, coarse=False) < 0.5  # he tips evenly: no rest
+    assert s.gyro[1] == pytest.approx(-20, abs=0.5)
+
+
+def test_lying_he_is_still_although_his_coarse_gyro_flickers():
+    s, rnd = senses(), random.Random(1)
+    on_his_board(s, 1.5, lambda t: max(0.0, 180 * (t - 1)), zero=7.9)  # onto his face; lying it reads 15.6
+    s.bias[1] = 0.3  # the fall confused it
+    on_his_board(s, 1.3, lambda t: 90.0, zero=7.9)
+    assert s.still_for() > 0.8
+    for _ in range(150):  # he rocks a little, and now and then it reads one step
+        s.on_imu(NS(t=s.t + 0.01, accel=(rnd.uniform(-0.04, 0.04), 0.0, 1.0),
+                    gyro=(rnd.uniform(-3, 1), 15.625 * (rnd.random() < 0.15), -0.37)))
+    assert s.still_for() > 1
+
+
+def test_one_broken_frame_does_not_make_a_fine_gyro():
+    s = senses()
+    on_his_board(s, 1.0, zero=9.0)
+    s.on_imu(NS(t=s.t + 0.01, accel=(-1.0, 0.0, 0.0), gyro=(-1.05, 3.3, -0.37)))
+    assert s.step[1] == 15.625
+    on_his_board(s, 1.0, zero=9.0)
+    assert s.tilt < 0.5
 
 
 def test_joint_positions_are_ready_without_waiting(tony):

@@ -1,5 +1,5 @@
 [Unit]
-Description=TonyPi MCP server (Streamable HTTP on 127.0.0.1:8765/mcp; wraps tonyd + agent speech)
+Description=TonyPi MCP server: the everyday tools (Streamable HTTP on 127.0.0.1:8765/mcp)
 After=tonypi-tonyd.service
 Wants=tonypi-tonyd.service
 StartLimitIntervalSec=300
@@ -8,11 +8,10 @@ StartLimitBurst=5
 [Service]
 User=pi
 Environment=PYTHONUNBUFFERED=1
-# Strictly loopback-only for learning profile (RoboHarness connects via localhost or SSH tunnel).
-# Never bind 0.0.0.0 when TONYPI_MCP_PROFILE=learning; Streamable HTTP MCP has no built-in auth.
+# Loopback only: MCP over HTTP has no login of its own. This is what his everyday brain connects to; joints, torque and
+# calibration have their own server (tonypi-mcp-learning.service), which runs only when the owner asks for it.
 Environment=TONYPI_MCP_HOST=127.0.0.1 TONYPI_MCP_PORT=8765
-Environment=TONYPI_MCP_PROFILE=learning TONYPI_MCP_ALLOW_LOCAL_HTTP=1
-# Optional Gemini credentials & overrides (e.g. GEMINI_API_KEY, TONYPI_MCP_PROFILE=default)
+# Optional Gemini credentials
 EnvironmentFile=-/etc/tonypi/gemini.env
 # API keys (gitignored, chmod 600; see .env.example)
 EnvironmentFile=-/home/pi/tonypi/.env

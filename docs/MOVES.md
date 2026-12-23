@@ -155,3 +155,6 @@ Nothing on this page has run on Tony yet (22 December 2026). First, with the gen
 4. `stand` and the gestures; `tools/try_moves.py lie_down lie_down_front stand` for the get-ups; then walking and turning,
    and the kicks last.
 5. The original moves that end on his feet in simulation.
+
+Both tools keep the whole course of every move (`tools/tape.py`: joints told and measured, balance, what the simulator
+beside him expected) in `~/.local/share/tonypi/trials/<time>/`, so the simulator can be compared with him afterwards.

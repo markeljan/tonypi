@@ -39,7 +39,7 @@ uv run --extra simulation tonypi-sim studio --gfx opengl
 ## MCP learning profile and RoboHarness integration
 
 The following detailed tools are served only by the explicit learning MCP profile
-(`TONYPI_MCP_PROFILE=learning`), never the ten-tool everyday HTTP profile. Over Streamable HTTP (`http://127.0.0.1:8765/mcp`), the learning profile is permitted **strictly on loopback** (`127.0.0.1`, `localhost`, `::1`) when explicitly opted in via `TONYPI_MCP_ALLOW_LOCAL_HTTP=1` (or `--allow-local-http`) so external harnesses such as **RoboHarness** (Gemini 4 + Managed Agent + `gemini-decision-1` safety gate) can drive `status`, `perceive`, `say`, `play_frames`, and `simulate_motion` locally or over an SSH tunnel while non-loopback HTTP bindings continue to refuse the learning profile:
+(`TONYPI_MCP_PROFILE=learning`), never the everyday HTTP profile. On the robot it is a server of its own that the owner starts (`sudo systemctl start tonypi-mcp-learning`, `http://127.0.0.1:8768/mcp`). Over Streamable HTTP, the learning profile is permitted **strictly on loopback** (`127.0.0.1`, `localhost`, `::1`) when explicitly opted in via `TONYPI_MCP_ALLOW_LOCAL_HTTP=1` (or `--allow-local-http`) so external harnesses such as **RoboHarness** (Gemini 4 + Managed Agent + `gemini-decision-1` safety gate) can drive `status`, `perceive`, `say`, `play_frames`, and `simulate_motion` locally or over an SSH tunnel while non-loopback HTTP bindings continue to refuse the learning profile:
 
 | Tool | Effect |
 | --- | --- |

@@ -1,7 +1,8 @@
 """tonypi-mcp: the robot as an MCP server (Streamable HTTP), for Tony's Codex brain, Claude Code, or any MCP client.
 
-A layer over tonyd's socket (body, camera) and the agent's socket (speech). It retains bounded camera history
-but never touches the hardware, so it can restart freely. Default: http://127.0.0.1:8765/mcp
+A layer over tonyd's socket (body, camera) and the voice's (speech). It retains bounded camera history
+but never touches the hardware, so it can restart freely. Everyday tools: http://127.0.0.1:8765/mcp. The learning tools
+(TONYPI_MCP_PROFILE=learning) have a server of their own, :8768 or stdio, that runs only when the owner asks for it.
 """
 
 from __future__ import annotations
@@ -22,13 +23,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.utilities.types import Image
 
 from tonypi.core.client import LabClient
+from tonypi.core.paths import run_dir
 from tonypi.home import tools as home_tools
 from tonypi.mind import tools as mind_tools
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.video_context import FrameHistory
-
-AGENT_SOCK = os.environ.get("TONYPI_SOCK", "/run/tonypi/agent.sock")
-VOICE_SOCK = os.environ.get("TONYPI_VOICE_SOCK", "/run/tonypi/voice.sock")
 
 context_camera = TonydClient()
 frame_history = FrameHistory(lambda: context_camera.call("snapshot", timeout=2))
@@ -662,22 +661,26 @@ def provisional_library() -> dict:
 
 @_tool()
 def say(text: str) -> dict:
-    """Speak out loud through Tony's speaker (interrupts nothing; returns as soon as speaking starts)."""
+    """Speak out loud through Tony's speaker. It interrupts nobody: while somebody talks, the words come right after. An
+    error means that nothing was said."""
     if not text.strip() or len(text) > 2000:
         raise ToolError("speech must contain 1..2000 characters")
     errors = []
-    for path in (VOICE_SOCK, AGENT_SOCK):  # live mode (tonypi-voice) first, then the local fallback agent
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(5)
-        try:
-            s.connect(path)
-            s.sendall((json.dumps({"op": "say", "text": text}) + "\n").encode())
-            s.makefile("r").readline()
-            return {"said": text}
-        except OSError as e:
-            errors.append(f"{path}: {e}")
-        finally:
-            s.close()
+    for name in ("voice.sock", "agent.sock"):  # live mode (tonypi-voice) first, then the local fallback agent
+        path = str(run_dir() / name)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(5)
+            try:
+                s.connect(path)
+                s.sendall((json.dumps({"op": "say", "text": text}) + "\n").encode())
+                line = s.makefile("r").readline()
+            except OSError as e:
+                errors.append(f"{path}: {e}")
+                continue
+        answer = json.loads(line) if line else {"ok": False}
+        if answer.get("ok") is False:  # he has heard it, so the other one must not say it too
+            raise ToolError(answer.get("error") or "nothing was said: his voice went away")
+        return {"said": text} if answer.get("spoken", True) else {"saying": text, "when": "as soon as nobody is talking"}
     raise ToolError("no speech service reachable (" + "; ".join(errors) + ")")
 
 

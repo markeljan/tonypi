@@ -28,13 +28,14 @@ import time
 from math import isfinite
 from pathlib import Path
 
+from tonypi.core import paths
 from tonypi.learn import gait, metrics
 from tonypi.learn.phone import Phone, PhoneError
 from tonypi.tonyd.client import TonydClient, TonydError
 
 log = logging.getLogger(__name__)
 
-ROBOT_LOCK = os.environ.get("TONYPI_ROBOT_LOCK", "/run/lock/tonypi-robot.lock")
+ROBOT_LOCK = str(paths.robot_lock())
 MIN_BATTERY_MV = 10_900
 MAX_HOT_C = 70  # pause body work at this servo temperature (tonyd itself skips at 81, stops at 83)
 TAIL_S = 1.5  # after the move: let Tony settle (or finish falling) before reading the state

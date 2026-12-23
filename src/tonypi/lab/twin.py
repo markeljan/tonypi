@@ -57,17 +57,21 @@ class Twin:
 
     # ---- before -----------------------------------------------------------------------------------------------------
 
-    def _begin(self) -> dict | None:
-        """The body as it is now, in many worlds. None when he is not standing: rolling on the floor is chaos."""
-        body = self.lab.body()
-        if body is None or body["up"] is not None:
+    def _begin(self, began: float) -> dict | None:
+        """The body as it was right before the move, in many worlds. By now his servos have the first frame, so asking for
+        his pose would be too late. None when he was not standing: rolling on the floor is chaos."""
+        rows = self.lab.feed.window(2.0)
+        rows = rows[rows["mono"] <= began]
+        if not len(rows) or (was := rows[-1])["tilt"] > gate.UPRIGHT_DEG:
+            return None
+        q = np.radians(self._degrees(np.where(was["goals"] == UNKNOWN, was["joints"], was["goals"])))
+        if np.isnan(q).any():
             return None
         idx, worlds = self.lab.belief.suspects(WORLDS)
         models = [self.p.variant(w) for w in worlds]
-        q = np.radians([body["held"][s] for s in SIDS])
         n = len(worlds)
         return {"idx": idx, "worlds": worlds, "models": models, "state": self.p.settle(q, worlds, models, seconds=0.2),
-                "goal": np.degrees(q), "tilt": np.zeros(n), "turn": np.zeros(n), "parts": [], "down": False}
+                "goal": np.degrees(q), "tilt": np.zeros(n), "turn": np.zeros(n), "parts": [], "down": False, "to_floor": False}
 
     def _program(self, frames: list, goal: np.ndarray) -> Program:
         """tonyd's frames ([ms, {servo: counts}], calibration trim taken out) as joint angles."""
@@ -84,14 +88,14 @@ class Twin:
     def ahead(self, d: dict, began: float) -> None:
         job = self.jobs.get(d["job"])
         if job is None:
-            job = self.jobs[d["job"]] = self._begin()
+            job = self.jobs[d["job"]] = self._begin(began)
             for old in list(self.jobs)[:-KEEP]:
                 del self.jobs[old]
         elif (now := self.lab.feed.latest(max_age=1.0)) is not None and now.tilt > gate.UPRIGHT_DEG:
             job["down"] = True  # he fell, and now he gets up: another story
         if job is None or job["down"]:
             return
-        worlds = job["worlds"]
+        worlds, job["to_floor"] = job["worlds"], bool(d.get("to_floor"))
         if "gait" in d:
             from tonypi.motion import gait
 
@@ -106,7 +110,7 @@ class Twin:
         job["state"], job["tilt"] = trace.end, np.maximum(job["tilt"], tilt.max(1))
         job["turn"] = job["turn"] + np.nan_to_num(trace.yaw()[:, -1])
         fell = tilt.max(1) > FALL_DEG
-        if fell.mean() >= TELL and not d.get("to_floor"):
+        if fell.mean() >= TELL and not job["to_floor"]:
             left = began + float(np.median(np.argmax(tilt[fell] > FALL_DEG, 1))) * self.p.dt - time.monotonic()
             if left > 0:
                 bus.publish("foreseen", {"job": d["job"], "move": d["move"], "p_fall": round(float(fell.mean()), 2),
@@ -115,9 +119,13 @@ class Twin:
             k = slice(None, None, self.every)
             job["parts"].append((began, trace.up[:, k], np.degrees(trace.joints[:, k])))
 
+    def _fell(self, job: dict) -> np.ndarray:
+        """In which worlds he fell. Lying down on purpose is no fall."""
+        return (job["tilt"] > FALL_DEG) & (not job["to_floor"])
+
     def _expects(self, job: dict) -> dict:
         w = self.lab.belief.weights[job["idx"]]
-        up = job["tilt"] < FALL_DEG
+        up = ~self._fell(job)
         mean = lambda x: round(float(np.average(x[up], weights=w[up])), 1) if up.any() else None  # noqa: E731
         return {"turn_deg": mean(job["turn"]), "tilt_deg": mean(job["tilt"])}
 
@@ -127,9 +135,10 @@ class Twin:
         job = self.jobs.pop(d["job"], None)
         if job is None or d.get("result") not in ("done", "failed") or d.get("max_tilt_deg") is None:
             return
-        fell, real_fell = job["tilt"] > FALL_DEG, bool(d.get("recoveries")) or d["max_tilt_deg"] > FALL_DEG
+        fell = self._fell(job)
+        real_fell = not job["to_floor"] and (bool(d.get("recoveries")) or d["max_tilt_deg"] > FALL_DEG)
         once = np.where(fell != real_fell, 20.0, 0.0)
-        if not real_fell:  # how he falls is chance
+        if not (real_fell or job["to_floor"]):  # how he lands is chance
             once = once + ((job["turn"] - (d.get("turn_deg") or 0.0)) / TURN_SD) ** 2
         lean, course = self._off(job)
         once, best = once + lean, float(course.min())
@@ -145,6 +154,7 @@ class Twin:
         the floor slopes), and the course of the move, how his joints gave way and how he rocked. Squares, about 1 for a
         right world."""
         rows, n, dt = self.lab.feed.window(KEEP_S)[::5], len(job["worlds"]), self.every * self.p.dt
+        rows = rows[rows["mono"] > job["parts"][0][0]] if job["parts"] else rows[:0]  # before that he may have got up
         fallen = np.flatnonzero(rows["tilt"] > FALL_DEG)
         rows = rows[:fallen[0]] if len(fallen) else rows
         real, leans, joints = self._degrees(rows["joints"]), [], []

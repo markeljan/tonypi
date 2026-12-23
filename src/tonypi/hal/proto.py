@@ -57,6 +57,10 @@ class PwmCmd(enum.IntEnum):
     READ_OFFSET = 0x09
 
 
+# The gyro in the IMU frame, as Tony's board sends it: x and z are fine, but y (his pitch) comes only in multiples of
+# 15.625 degrees/s = 2000 / 128, as if its low byte were lost. 23,800 samples of 220 recordings, October 2026.
+GYRO_STEP = (0.0, 15.625, 0.0)
+
 # Reply layouts for bus servo reads: (id u8, cmd u8, success i8, payload...)
 BUS_READ_FORMATS = {
     BusCmd.READ_POSITION: "<BBbh",

@@ -240,6 +240,19 @@ class Physics:
                 low = min(low, z - m.geom_rbound[g])
         return low
 
+    def soles_off(self, joints_rad: np.ndarray) -> float:
+        """Whoever stands on a flat floor has both soles in one plane. How far (m) are their corners from it at most?"""
+        mj, m, d = self.mj, self.model, self.mj.MjData(self.model)
+        mj.mj_resetDataKeyframe(m, d, self.home)
+        d.qpos[self.qadr] = joints_rad
+        mj.mj_kinematics(m, d)
+        hx, hy, _ = self.sole_half
+        flat = np.array([(x, y, 0.0) for x in (-hx, hx) for y in (-hy, hy)])
+        soles = [d.site(f"{side}_ankle_roll_site") for side in "lr"]
+        corners = np.concatenate([s.xpos + flat @ s.xmat.reshape(3, 3).T for s in soles])
+        corners -= corners.mean(0)
+        return float(np.abs(corners @ np.linalg.svd(corners)[2][2]).max())
+
     def state_of(self, d, model=None) -> np.ndarray:
         out = np.zeros(self.nstate)
         self.mj.mj_getState(self.model if model is None else model, d, out, self._spec)

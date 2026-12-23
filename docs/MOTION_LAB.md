@@ -86,7 +86,12 @@ end lying, 70–110°, and may not drop faster than 0.4 m/s).
 
 `pulse = zero + sign · rad(deg) · 1000/240°`. Defaults are PAB47's ZERO/SIGN (another TonyPi). Steps:
 
-1. **Zero**: hold Tony in the home pose the simulator shows (torque goes off), capture all 16 counts.
+1. **Zero**: usually nothing to do. The servos' own EEPROM offsets line the joints up, so the nominal zeros fit: on
+   2026-12-22 the real Tony stood with both soles flat within 2 mm. (A set captured by hand on 2026-12-09 had the left knee
+   24° off, and every move in degrees would have been bent by that.) `tools/health.py` says how flat they are whenever he
+   stands; above 5 mm a zero is wrong. To measure anyway: hold Tony in the home pose the simulator shows (torque goes off)
+   and capture all 16 counts; zeros more than 8° from the nominal ones are refused unless you insist. "nominal zeros" is the
+   way back.
 2. **Ranges**: torque off on one limb, move each joint through its comfortable range by hand; min/max (−3° margin)
    become the joint's allowed range.
 3. **Directions**: with the body armed, each check turns one joint +15° in the simulator and on Tony; answer same /
