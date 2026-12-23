@@ -88,6 +88,7 @@ PY
     install -b -m 0600 "$files/codex-live.config.toml" "$to"
     echo "new: $to (the old one: $to~)"
   fi
+  sudo systemctl reset-failed "${parts[@]}" || true # one that failed again and again and gave up gets a new chance
   sudo systemctl restart tonypi-tonyd
   sudo systemctl restart "${parts[@]:1}"
   if running tonypi-home; then sudo systemctl restart tonypi-home; fi
