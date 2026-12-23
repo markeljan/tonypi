@@ -8,7 +8,7 @@
     body.now()                               # BodyState from shared memory, no request
     body.context()                           # the body in a few words, for a model's prompt
     body.picture("head")                     # JPEG of the newest frame
-    body.look_around()                       # he turns left and right: one wide JPEG of the whole room
+    body.look_around()                       # his head turns left and right: one wide JPEG of the room
     body.turn(90)                            # to the left, by his gyro; face() = to whoever is there
     body.come(); body.go_back()              # up to somebody; back to his place
 
@@ -205,9 +205,9 @@ class BodyClient:
         return None if frame is None else frame.jpeg(max_side=max_side)
 
     def look_around(self) -> dict:
-        """The whole room in one wide picture with a scale in degrees. His neck cannot turn, so all of him does, to the
-        left, to the right and back: about 25 s (motion/around.py). {"jpeg", "shows": how far it reaches, "why": what
-        kept him from seeing more, or None}. BodyError when he saw nothing."""
+        """The room in one wide picture with a scale in degrees. His head turns to the left, to the right and back, about
+        10 s; while his neck may not turn, all of him does, 25 s, and sees further (motion/around.py). {"jpeg", "shows":
+        how far it reaches, "why": what kept him from seeing more, or None}. BodyError when he saw nothing."""
         import cv2
 
         from tonypi.motion.around import SIDE_DEG, look_around
@@ -318,8 +318,8 @@ class BodyClient:
             Tool("look", "Turn your head.", {"to": {"type": "string", "enum": list(LOOKS)}}, ("to",), self._look),
             Tool("see", "Take a look: the newest picture from one of your eyes.", {
                 "eye": {"type": "string", "enum": ["head", "around", "desk"],
-                        "description": "head: what is in front of you. around: the whole room in one wide picture; you "
-                                       "turn left and right for it, about 25 s. desk: yourself, seen from the desk camera."}},
+                        "description": "head: what is in front of you. around: the room in one wide picture; your head "
+                                       "turns left and right for it, about 10 s. desk: yourself, seen from the desk camera."}},
                  (), self._see),
             Tool("feel", "How your body is: posture, battery, heat, what just happened to it.", {}, (),
                  lambda: {"body": self.context()}))}

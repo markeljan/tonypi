@@ -12,7 +12,7 @@ servos/camera and reflexes. The HTTP MCP service defaults to the everyday profil
 | `get_up` | `wait=true`; tonyd chooses the get-up from how he lies |
 | `gesture` | a `name` from `status`, `wait=true` |
 | `look` | `pan_deg=0` (-20..20, the rest is for the body), `tilt_deg=0` (-40..25); goes in small checked steps, returns at once |
-| `look_around` | `keep=false`; he turns left, right and back (about 25 s) and returns the room as one wide picture with a scale in degrees (docs/MOVES.md). `keep=true` puts it among his pictures |
+| `look_around` | `keep=false`; his head turns left, right and back (about 10 s; all of him while his neck may not turn, 25 s), and the room comes as one wide picture with a scale in degrees (docs/MOVES.md). `keep=true` puts it among his pictures |
 | `perceive` | `mode`: snapshot (default) or context |
 | `say` | `text` |
 | `stop` | stop and latch without motion; never clears the latch |

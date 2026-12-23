@@ -134,11 +134,11 @@ $("real").onclick = async () => {
   } catch (e) { if (mine === turn) tell(e.message); }
 };
 
-// All of him turns, because his neck cannot; what he saw is one wide picture.
+// His head turns, or all of him while his neck may not; what he saw is one wide picture.
 const AROUND = { name: "look around" };
 $("around").onclick = () => {
   pick(AROUND);
-  tell(body ? "He turns himself to the left, to the right and back, which takes about 25 seconds." : "His body is not answering.", body);
+  tell(body ? "He turns his head to the left, to the right and back, which takes about 10 seconds." : "His body is not answering.", body);
 };
 async function lookAround(mine) {
   try {
