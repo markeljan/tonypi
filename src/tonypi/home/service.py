@@ -62,6 +62,7 @@ class Home:
         self.bus = importlib.import_module("tonypi.core.bus") if importlib.util.find_spec("tonypi.core") else None
         self.desk = self.eye()
         self.scorer = scorer(self.desk, self.publish, settings.DATA / "moves", about=_about)
+        self.ask = judge.ask_soon
         self._where: dict = {}  # the last look at where he stands
         self._path: deque[tuple] = deque(maxlen=60)  # his steps and turns: when, and as judge.carried wants them
         # since when nobody knows where he is without a new look; when the move he is in began (0 = he rests) and the last
@@ -255,7 +256,7 @@ class Home:
             while self._moving() or f.t - 0.2 < max(self._rests + STILL_S, self._lost):  # on his way, or in a hand
                 f = eye.frame(end - time.time(), f.seq)
             (t, image), = eye.frames(f.t - 0.2, f.t, 1, width=1920)
-            look = judge.where(media.jpeg(image), settings.place(), self.scorer.ask)
+            look = judge.where(media.jpeg(image), settings.place(), self.ask)
             self.scorer.saw(look["box"])
             self._where = {"taken": round(t, 2), **look}
             if not (found := self._known(0.0)):

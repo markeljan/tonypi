@@ -1,13 +1,16 @@
-"""How well does the judge of the desk camera see where Tony may walk (docs/HOME.md)? It looks at drawn rooms, of which
-every distance is known.
+"""How well does a model see on the desk camera's picture where Tony may walk (docs/HOME.md)? It looks at drawn rooms, of
+which every distance is known.
 
     uv run python tools/where_eval.py                   # 24 rooms, some minutes; needs the simulator (docs/MOTION_LAB.md)
     uv run python tools/where_eval.py --first 24        # 24 others, to see that a change was not made for the first ones
     uv run python tools/where_eval.py --out FOLDER      # keeps the pictures and answers.jsonl there
     uv run python tools/where_eval.py --draw --out FOLDER    # only draws them
+    TONYPI_MODEL_ASK=codex:gpt-6.2-sol:low uv run python tools/where_eval.py    # another model
+
+A run asks as many questions as there are rooms, on the owner's plan: a few runs in a row use up a good part of its limit.
 
 Each room is a carpet with a few things on it and Tony standing among them, turned any way, his two cables behind him, as
-the camera on the desk would see it. Free floor is measured as the judge is asked to: from his feet, in a lane as wide as
+the camera on the desk would see it. Free floor is measured as the model is asked to: from his feet, in a lane as wide as
 he is, to the next thing, the end of the carpet or the edge of the picture. "plenty" with less than NEEDS_CM is the
 mistake that counts: there he would walk into something.
 """

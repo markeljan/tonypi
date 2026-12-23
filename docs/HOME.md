@@ -84,7 +84,7 @@ The judge also gets the whole view after the move and says whether all of him is
 ## Where he may walk
 
 He may walk only where the camera sees him: on his place, `place` in the settings ("the carpet"). `desk.where()` (or
-`tonypi-home where`) takes one picture and lets the same judge say where he is, for his next step:
+`tonypi-home where`) takes one picture and lets a model say where he is, for his next step:
 
 ```json
 {"may_walk": true, "why_not": "", "may_go": ["left"], "into_view": [], "place": "on", "whole": true,
@@ -100,7 +100,8 @@ word: none, little (less than the five steps he takes at once need), plenty (35 
 lies beside his feet. `into_view` are the free ways that bring him back into the picture when its edge cuts him off: then
 one or two steps that way, and another look. It never steers him while he walks.
 
-A look takes 10 to 20 seconds, and up to 20 more while the camera opens: far too long to wait for before every few steps.
+A look takes about 20 seconds, nearly all of it thinking (`claude-opus-5-6`, low effort; medium was no better at this), and
+up to 20 more while the camera opens: far too long to wait for before every few steps.
 So the service looks by itself when somebody begins to talk to him, and again when he has gone somewhere while he is talked
 to or was asked about it (not once 60 % of the day's minutes are used up). And a look stays good while he goes on: what he
 walked and turned since then, as his body reckons it (`went_cm` and `turn_deg` of its `moved` event), is taken off, with
@@ -115,8 +116,15 @@ perfect eyes in 1.6.
 
 A "yes" from an earlier look is enough to walk; before believing a "no", look anew.
 
-How good the judge is at this shows `tools/where_eval.py`: it draws rooms in the simulator, of which every distance is
-known, asks the judge about them and counts what matters, above all how often it says "plenty" where there is not.
+How good a model is at this shows `tools/where_eval.py`: it draws rooms in the simulator, of which every distance is
+known, asks about them and counts what matters, above all how often "plenty" is said where there is not. One run costs 24
+questions of the owner's plan.
+
+| 24 rooms, 2026-12-23 | which way he faces | "plenty", of these wrong | enough floor (40 cm) called plenty | one look |
+|---|---|---|---|---|
+| `claude-opus-5-6` low | 22 right | 23, 3 | 13 of 18 | 18 s |
+| `claude-opus-5-6` medium | 22 right | 22, 3 | 13 of 18 | 22 s |
+| `claude-sonnet-5-6` low | 18 right | 35, 15 | 12 of 18 | 15 s |
 
 ## Devices
 
