@@ -7,7 +7,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-pytest.importorskip("av")
+av = pytest.importorskip("av")
 pytest.importorskip("pylibsrtp")
 cv2 = pytest.importorskip("cv2")
 
@@ -15,6 +15,8 @@ from home_fakes import BLINK_SETTINGS, HomeKitCamera, Page, camera_service, film
 
 from tonypi.home import desk, homebridge, judge, moves, scan, settings  # noqa: E402
 from tonypi.home import service as home_service  # noqa: E402
+from tonypi.home.film import best  # noqa: E402
+from tonypi.home.film import film as make_film  # noqa: E402
 from tonypi.home.homebridge import Homebridge, HomebridgeError  # noqa: E402
 from tonypi.home.sync import Lag  # noqa: E402
 
@@ -186,6 +188,12 @@ def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
     assert "wave, 2 times (raises one arm)" in prompt and "at most 4 degrees" in prompt and "-1 degrees" in prompt
     assert sheet[:2] == b"\xff\xd8" and desk.get("sheet", job=7).data == sheet
     assert desk.get("clip", job=7).data[4:8] == b"ftyp"
+    kept = best(settings.DATA / "moves")
+    assert [m["job"] for m in kept] == [7]
+    seconds = make_film(kept, str(settings.DATA / "film.mp4"))
+    with av.open(str(settings.DATA / "film.mp4")) as f:
+        assert [s.type for s in f.streams] == ["video", "audio"] and 5 < seconds < 8  # title, move, a little around
+        assert all(abs(float(s.duration * s.time_base) - seconds) < 0.1 for s in f.streams)
     photo = cv2.imread(found["photo"])
     x0, y0, x1, y1 = found["box"]
     assert abs(photo.shape[1] - (x1 - x0) * 0.64) < 2 and x1 - x0 < 1000 > y1 - y0  # near him, in the camera's own size

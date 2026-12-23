@@ -52,7 +52,7 @@ For sound, Audio Streaming must be on in the Blink app (the camera's settings, P
 | Python, any process | `from tonypi.home import desk`: `with desk.watching("why"): ...`, `desk.get("picture").data`, `desk.verdict(job)`, `desk.where()` |
 | Python, every picture | `Eye("desk").latest(None)` (`tonypi.core.feed`); `frame.t` is when it was taken, with the delay taken off |
 | A browser, a dashboard | `http://127.0.0.1:8771/stream` (MJPEG), `/picture`, `/clip?last=8`, `/sheet?last=8`, `/sound?last=5` |
-| A terminal | `tonypi-home status`, `tonypi-home picture > now.jpg`, `tonypi-home where`, `tonypi-home check` |
+| A terminal | `tonypi-home status`, `tonypi-home picture > now.jpg`, `tonypi-home where`, `tonypi-home check`, `tonypi-home film > night.mp4` (his best moves as one film) |
 
 A look opens the camera (some seconds, at most half a minute) and it stays open for 30 s; `watching` keeps it open for
 the length of its block. While Tony moves it opens by itself (`auto_watch`). The last 4 minutes stay in memory, still
