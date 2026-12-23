@@ -333,7 +333,7 @@ class Body:
         moves, now, ends = self.book.resolve(action, count), self.posture(), self.book.ends(action)
         if now == ends != "standing":
             say(ALREADY[ends])
-            return True
+            return now != "kneeling" or self._perform("stand", 1, say, aside=True)  # there his arms come down
         to_floor, recovered = ends == "lying", False
         arms_alone = now == "kneeling" and (aside or self.book.is_aside(action))  # there his hands are free
         if not self.on_his_feet() and not arms_alone:

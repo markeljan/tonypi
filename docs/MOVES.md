@@ -209,8 +209,8 @@ A shove of 6 N from the side or 10 N from the front does not throw him over.
 the floor: of 14 gestures 12 tipped him over backwards. So on his seat he gestures with nothing.
 
 tonyd sees from his joints and his balance sensor how he is (`motion/recovery.py` `posture`): upright on his knees his
-soles look backward, sitting they look forward. On his knees he plays a gesture of the arms with the arm joints alone.
-For everything else he first gets up, with the get-up that fits (`"after"` in its file names the way down; it is checked
+soles look backward, sitting they look forward. On his knees he plays a gesture of the arms with the arm joints alone,
+and `kneel` there just brings his arms down. For everything else he first gets up, with the get-up that fits (`"after"` in its file names the way down; it is checked
 from where that left him in each world).
 
 | Move | Seconds | Worlds | Floor he needs: ahead, behind, to each side of his weight |

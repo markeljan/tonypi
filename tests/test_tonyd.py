@@ -232,6 +232,13 @@ def test_on_his_knees_his_arms_are_free_and_his_legs_rest():
         assert c.state(fresh=True)["torque_on"] == 6 and c.state()["posture"] == "kneeling"  # his arms, not his legs
         job = c.call("act", move="wave", wait=True, timeout=30)["job"]
         assert job["state"] == "done" and not job["params"]["got_up_first"] and c.state()["posture"] == "kneeling"
+        shoulder = lambda: BodyClient().now().joints[7]  # noqa: E731
+        hangs = shoulder()
+        c.call("act", move="left_arm_up")
+        until(lambda: abs(shoulder() - hangs) > 150, 5)
+        c.stop(latch=False)
+        job = c.call("act", move="kneel", wait=True, timeout=30)["job"]  # "arms down"
+        assert job["state"] == "done" and abs(shoulder() - hangs) < 25 and c.state()["posture"] == "kneeling"
         bus.publish("sim.push", {"n": 9, "deg": 0})
         until(lambda: c.state()["lying"], 5)
         until(lambda: c.state()["posture"] == "standing" and not c.state()["busy"], 25)
