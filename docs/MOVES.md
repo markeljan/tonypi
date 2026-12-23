@@ -13,7 +13,8 @@ shown and what it still has to confirm.
 | `get_up_kneeling`, `get_up_sitting` | `data/moves/`, chosen by `motion/recovery.py` | From there over his hands or over his back; the ends are those of the two get-ups below |
 | `get_up_front`, `get_up_back` | `data/moves/`, chosen by `motion/recovery.py` | Hiwonder's moves; the second one tuned in thousands of simulated falls |
 | `walk_forward`, `walk_backward`, `step_left`, `step_right`, `step_in_place`, `turn_left`, `turn_right` | `data/moves/`, steered by `motion/gait.py` `Walk` | A formula that watches the IMU 20 times a second and balances with the ankles |
-| 44 gestures | `data/moves/` | Designed for this body: arms, waving (`wave` is `wave_right`), pointing, bowing, squatting, punches, kicks, a dance. The kicks balance (`motion/balance.py`) |
+| 51 gestures | `data/moves/` | Designed for this body: arms, waving (`wave` is `wave_right`), pointing, bowing, squatting, punches, kicks, a dance, and seven with people (`high_five`, `shake_hands`, `fist_bump`, `peekaboo` ...). The kicks balance (`motion/balance.py`) |
+| `push_ups` | `data/moves/` | Over his hands into a plank, three times down and up, and then he stays on his front |
 | 10 gestures for talking | `data/moves/talk_*.json`, picked by `voice/hands.py` | Small, 1.5 to 2.2 s: a hand opens, offers, beats time, weighs. No brain knows them; tonyd plays them by the way (`aside`), as it does the gestures of the arms alone that he puts into his words as a sign (`SIGNS` in `voice/hands.py`). The tag `talk` is all a new one needs |
 | 10 poses and `model` | `data/moves/pose_*.json`, `model.json` | Held for a photo: hand on the hip, disco, hero, archer, teapot, victory, fly, ta-da, robot, crane. `model` goes through six of them. The ones on one leg balance |
 | Look around | `motion/around.py` `look_around` | Turns his whole body to the left, to the right and back, and joins what he saw into one wide picture |
@@ -182,6 +183,13 @@ and 63 (right) of 64 random worlds, the other gestures in 58 to 64. What fails i
 pushing at its limit for longer than a quarter of a second, not his balance: both soles stand on the floor, the joints
 are a degree or two off, and stiff servos then push against each other.
 
+**With people:** `high_five`, `shake_hands` and `fist_bump` hold the right hand out for about two seconds. `peekaboo`
+hides his face behind both hands and opens them; `facepalm`, `stretch` and `air_guitar` are what they are called. In 128
+other random worlds each holds in 121 or 122 and falls in one, where he cannot even stand. Somebody will touch that hand,
+so it was hit in the simulator (a push of 80 ms, 24 worlds). His fist and the hand he offers take 0.4 newton seconds.
+The hand held up for `high_five` takes 0.3 from the front, a friendly tap: that high up a push tips him sooner, so he
+waits with his weight 6 mm further forward. A real slap throws him on his back.
+
 ## Poses
 
 Each pose is held for about two seconds, long enough for a photo. The arms are free, and the torso moves sideways and
@@ -199,11 +207,19 @@ him drop at 0.7 m/s. The gate knows this kind of move (`"limits": {"objective": 
 may not drop faster than 0.4 m/s. tonyd plays it without the tilt guard and does not take it for a fall. The next move
 first gets him up, so `lie_down lie_down_front stand` tries both get-ups without a fall.
 
+`push_ups` is of the same kind: down over his hands as for `kneel`, legs back into a plank, three push-ups, and gently
+onto his front. His hands stay where they are while the elbows go out to the sides (shoulder roll 20 to 62 degrees, elbow
+-8 to -60), and his shoulders come down by 3 cm. Deeper works too, but then the elbows are at their limit; like this
+elbow and shoulder reach 0.9 of it for moments. It takes 13 seconds and holds in 128 of 128 worlds. He needs 45 cm of
+floor ahead of his weight, 13 behind and 29 to each side, and stands 13 cm further forward when he is up again (96 of
+96). Asked for more of them he gets up and starts over.
+
 ## Kneeling and sitting
 
 `kneel`: he bows until both hands are on the floor, lets his knees down, sits back and straightens up. There both hands
 are free and nothing has to hold him, so this is where he can talk for long without warming his knees: he stays up with
-the motors off, and every gesture of the arms works with the legs off (42 gestures in 32 random worlds each, no fall).
+the motors off, and every gesture of the arms works with the legs off (47 gestures in at least 32 random worlds each, no
+fall).
 A shove of 6 N from the side or 10 N from the front does not throw him over.
 
 `sit_down`: he sits back like on the way to lying and stops there, legs stretched out. Sitting he needs both hands on

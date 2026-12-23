@@ -330,8 +330,9 @@ class Body:
             if action != "get_up" and [action] != self.book.recovery(self._lying_state(0)):
                 raise ValueError("this get-up does not fit how he is on the floor")
             return self.recover(say)
-        moves, now, ends = self.book.resolve(action, count), self.posture(), self.book.ends(action)
-        if now == ends != "standing":
+        now, ends = self.posture(), self.book.ends(action)
+        moves = self.book.resolve(action, count if ends == "standing" else 1)  # once he is down he is down
+        if now == ends != "standing" and self.book.is_way_down(action):
             say(ALREADY[ends])
             return now != "kneeling" or self._perform("stand", 1, say, aside=True)  # there his arms come down
         to_floor, recovered = ends == "lying", False

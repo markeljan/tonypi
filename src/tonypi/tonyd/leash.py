@@ -42,8 +42,10 @@ class Step(NamedTuple):
         return abs(self.turn_deg) > 5
 
 
-# The older skills of the learning tools, which nobody has measured.
-OLDER = {"walk_forward": Step(STEP_M), "walk_backward": Step(-STEP_M), "step_left": Step(0, 0.03), "step_right": Step(0, -0.03),
+# What `verified` does not say: push-ups, where his feet slide back into the plank (with the get-up he then stands 13 cm
+# ahead), and the older skills of the learning tools, which nobody has measured.
+OLDER = {"push_ups": Step(-0.14, seconds=13),
+         "walk_forward": Step(STEP_M), "walk_backward": Step(-STEP_M), "step_left": Step(0, 0.03), "step_right": Step(0, -0.03),
          "turn_left": Step(turn_deg=15), "turn_right": Step(turn_deg=-15)}
 
 

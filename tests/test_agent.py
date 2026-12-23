@@ -92,6 +92,7 @@ def _body(lying, asleep=False):
     b.studio.load_motion = lambda name: Motion(name, [Frame(20, {1: 510})])
     b.book = SimpleNamespace(resolve=lambda name, count=1: [Motion(name, [Frame(20, {1: 510})])] * count,
                              ends=lambda name: "lying" if name == "lie_down" else "standing",
+                             is_way_down=lambda name: name == "lie_down",
                              near_the_floor=lambda name: name == "lie_down", degrees=lambda raw: b.senses.joints)
     return b
 

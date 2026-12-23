@@ -1,0 +1,221 @@
+{
+ "name": "push_ups",
+ "description": "three push-ups, and then he stays down on his front",
+ "keyframes": [
+  {
+   "ms": 1200,
+   "pose": {
+    "left_shoulder_pitch": -60,
+    "left_shoulder_roll": 20,
+    "left_elbow": -10,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -45.9,
+    "left_knee": 140.9,
+    "left_ankle_pitch": -97,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 1100,
+   "hold_ms": 100,
+   "pose": {
+    "left_shoulder_pitch": -73,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8.0,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -81.4,
+    "left_knee": 132,
+    "left_ankle_pitch": -104.6,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": -66,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8.0,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -80,
+    "left_knee": 144,
+    "left_ankle_pitch": -28,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 600,
+   "pose": {
+    "left_shoulder_pitch": -66,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -81,
+    "left_knee": 146,
+    "left_ankle_pitch": 0,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 950,
+   "hold_ms": 250,
+   "pose": {
+    "left_shoulder_pitch": -80,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8,
+    "left_hip_roll": 0,
+    "left_hip_pitch": 1.4,
+    "left_knee": 0,
+    "left_ankle_pitch": 3,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 700,
+   "pose": {
+    "left_shoulder_pitch": -82,
+    "left_shoulder_roll": 62,
+    "left_elbow": -60,
+    "left_hip_roll": 0,
+    "left_hip_pitch": 1.4,
+    "left_knee": 0,
+    "left_ankle_pitch": 3,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 600,
+   "hold_ms": 120,
+   "pose": {
+    "left_shoulder_pitch": -80,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8,
+    "left_hip_roll": 0,
+    "left_hip_pitch": 1.4,
+    "left_knee": 0,
+    "left_ankle_pitch": 3,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 700,
+   "pose": {
+    "left_shoulder_pitch": -82,
+    "left_shoulder_roll": 62,
+    "left_elbow": -60,
+    "left_hip_roll": 0,
+    "left_hip_pitch": 1.4,
+    "left_knee": 0,
+    "left_ankle_pitch": 3,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 600,
+   "hold_ms": 120,
+   "pose": {
+    "left_shoulder_pitch": -80,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8,
+    "left_hip_roll": 0,
+    "left_hip_pitch": 1.4,
+    "left_knee": 0,
+    "left_ankle_pitch": 3,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 700,
+   "pose": {
+    "left_shoulder_pitch": -82,
+    "left_shoulder_roll": 62,
+    "left_elbow": -60,
+    "left_hip_roll": 0,
+    "left_hip_pitch": 1.4,
+    "left_knee": 0,
+    "left_ankle_pitch": 3,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 600,
+   "hold_ms": 120,
+   "pose": {
+    "left_shoulder_pitch": -80,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8,
+    "left_hip_roll": 0,
+    "left_hip_pitch": 1.4,
+    "left_knee": 0,
+    "left_ankle_pitch": 3,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 1000,
+   "pose": {
+    "left_shoulder_pitch": -80,
+    "left_shoulder_roll": 80,
+    "left_elbow": -84,
+    "left_hip_roll": 0,
+    "left_hip_pitch": 1.4,
+    "left_knee": 0,
+    "left_ankle_pitch": 3,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 800,
+   "pose": {
+    "left_shoulder_pitch": -82,
+    "left_shoulder_roll": 92,
+    "left_elbow": -45,
+    "left_hip_roll": 0,
+    "left_hip_pitch": 1.4,
+    "left_knee": 0,
+    "left_ankle_pitch": 3,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 700,
+   "pose": {
+    "left_shoulder_pitch": -60,
+    "left_shoulder_roll": 92,
+    "left_elbow": -20,
+    "left_hip_roll": 0,
+    "left_hip_pitch": 2,
+    "left_knee": 0,
+    "left_ankle_pitch": 3,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": 6,
+    "left_shoulder_roll": 14,
+    "left_elbow": -20,
+    "left_hip_roll": 0,
+    "left_hip_pitch": 2.8,
+    "left_knee": 0,
+    "left_ankle_pitch": 3,
+    "left_ankle_roll": 0
+   }
+  }
+ ],
+ "symmetric": true,
+ "limits": {
+  "objective": "lie_down"
+ },
+ "tags": [
+  "legs",
+  "fun"
+ ],
+ "verified": {
+  "digest": "12db6ba4cb631d5d375a",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 93.6,
+  "t": "2026-12-23"
+ }
+}

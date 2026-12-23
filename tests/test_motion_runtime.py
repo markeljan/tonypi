@@ -38,8 +38,10 @@ def everyday(tmp_path):
     robot._sleep = lambda s: not robot.cancelled.is_set()
     names = {"walk_forward": ["start", "step", "end"]}
     motion = lambda n: Motion(n, [Frame(20, {1: 500})])  # noqa: E731
-    robot.book = SimpleNamespace(resolve=lambda name, count=1: [motion(n) for n in names.get(name, [name])],
-                                 ends=lambda name: {"lie_down": "lying", "kneel": "kneeling"}.get(name, "standing"),
+    ends = {"lie_down": "lying", "push_ups": "lying", "kneel": "kneeling"}
+    robot.book = SimpleNamespace(resolve=lambda name, count=1: [motion(n) for n in names.get(name, [name] * count)],
+                                 ends=lambda name: ends.get(name, "standing"),
+                                 is_way_down=lambda name: name in ("lie_down", "kneel"),
                                  is_aside=lambda name: name == "wave", degrees=lambda raw: robot.senses.joints,
                                  step=lambda name: Step(0.05) if name == "walk_forward" else None,
                                  recovery=lambda state: ["get_up_front" if state.up[2] > 0 else "get_up_back"]
@@ -142,6 +144,23 @@ def test_lying_down_has_no_tilt_guard_and_is_done_once(everyday):
     assert robot.perform("lie_down", 1, said.append) and calls == [(["lie_down"], None)] and not said
     assert robot.perform("lie_down", 1, said.append) and len(calls) == 1 and "already" in said[0]
     assert robot.report.recoveries == 0
+
+
+def test_push_ups_end_on_the_floor_and_he_gets_up_to_do_them_again(everyday):
+    robot, calls = everyday
+    robot.book.recovery = recovery
+
+    def moved(name):
+        if name == "push_ups":
+            robot.senses.lie(0.97)
+        elif name.startswith("get_up"):
+            robot.senses.tilt = 0
+        return True
+
+    scripted(robot, calls, moved)
+    assert robot.perform("push_ups", 3, quiet) and calls == [(["push_ups"], None)]  # not from the floor again
+    assert robot.posture() == "lying" and robot.report.recoveries == 0
+    assert robot.perform("push_ups", 1, quiet) and [names for names, _ in calls[1:]] == [["get_up_front"], ["push_ups"]]
 
 
 def test_cancel_during_segment_never_recovers(everyday):
