@@ -64,6 +64,25 @@ def test_he_only_goes_where_the_camera_sees_a_way(camera):
         try_moves.may_go("step_left")
 
 
+def test_cut_off_by_the_edge_he_may_only_step_back_into_the_picture(camera):
+    """On 2026-12-23 he stood with his back to the camera and too near to it: it did not see his feet."""
+    camera["where"] = {"may_walk": False, "why_not": "not all of him is in the picture", "may_go": [],
+                       "pose": "standing", "place": "unclear", "cables": "unclear", "somebody": "nobody",
+                       "into_view": ["forward"], "room": {"forward": "plenty"}, "free_cm": {"forward": 90}}
+    assert try_moves.may_go("walk_forward", 2)
+    for name, count in ("walk_forward", 3), ("step_left", 1), ("turn_left", 1), ("kneel", 1):
+        with pytest.raises(ValueError, match="not all of him is in the picture"):
+            try_moves.may_go(name, count)
+    cut_off = dict(camera["where"])
+    for what, why in (("somebody", "within his reach"), ("cables", "tight"), ("place", "off"), ("pose", "held")):
+        camera["where"] = cut_off | {what: why, "why_not": why}
+        with pytest.raises(ValueError, match=f"not now: {why}"):
+            try_moves.may_go("walk_forward")
+    camera["where"] = cut_off | {"free_cm": {"forward": 6}}
+    with pytest.raises(ValueError, match="forward 6 of"):
+        try_moves.may_go("walk_forward")
+
+
 def test_down_to_the_floor_only_where_there_is_enough_of_it(camera):
     """On that picture a box stood 22 cm to his right: his arm would have hit it as he lay down."""
     free, room = {"forward": 50, "back": 45, "left": 55, "right": 22}, {"right": "little"}

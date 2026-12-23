@@ -13,7 +13,8 @@ cannot get up, or as soon as someone says stop. It works on the simulated body t
 
 --watch: the desk camera is open all the time and says after each move how it looked. Before a move that takes him
 somewhere it has to say that he may go that way and so far, before one that takes him to the floor that there is enough
-of it on every side, and the round ends when he is no longer well inside his place.
+of it on every side, and the round ends when he is no longer well inside his place. When the edge of its picture cuts
+him off, the one thing he may do is a step or two that bring him back into it.
 
 Results in ~/.local/share/tonypi/trials/<time>/: moves.jsonl, one line per move, with what the simulator beside him had
 expected (`compared`, while tonypi-lab runs) and how far it took him, as he reckons it (`went_cm`), as he sees it on the
@@ -46,6 +47,7 @@ WAY = {"walk_forward": "forward", "walk_backward": "back", "step_left": "left", 
 FLOOR = {"lie_down": (16, 35, 30), "lie_down_front": (61, 11, 36), "push_ups": (45, 17, 31), "kneel": (37, 15, 17),
          "sit_down": (17, 43, 32)}  # cm ahead, behind and to each side until he stands again (docs/MOVES.md)
 SPARE_CM = 5  # of floor beyond where his steps take him
+INTO_VIEW = 2  # steps at once back into the picture, then another look (docs/HOME.md)
 KEEP = ("id", "state", "error", "seconds", "max_tilt_deg", "end_tilt_deg", "lying_after", "yaw_deg", "hottest_after",
         "battery_mv", "t_start", "t_end", "went_cm")
 STANDS = ("place", "may_go", "free_cm", "room", "box", "seen")  # what is kept of a look from the desk
@@ -112,13 +114,21 @@ def may_go(name: str, count: int = 1) -> dict | None:
     if not name.startswith(GOES) and name not in FLOOR:
         return None
     at = desk.where()
-    if not at["may_walk"]:
-        raise ValueError(f"not now: {at['why_not']}")
-    if name.startswith(GOES) and (way := WAY.get(name, "turn")) not in at["may_go"]:  # a chair, a cable at his foot
-        raise ValueError(f"no steps that way now: he may go {' and '.join(at['may_go']) or 'nowhere'}")
+    if not _into_view(at, name, count):
+        if not at["may_walk"]:
+            raise ValueError(f"not now: {at['why_not']}")
+        if name.startswith(GOES) and WAY.get(name, "turn") not in at["may_go"]:  # a chair, a cable at his foot
+            raise ValueError(f"no steps that way now: he may go {' and '.join(at['may_go']) or 'nowhere'}")
     if short := [f"{side} {why}" for side, cm in needs(name, count).items() if (why := _short(at, side, cm))]:
         raise ValueError(f"not enough floor around him: {', '.join(short)}")
     return at
+
+
+def _into_view(at: dict, name: str, count: int) -> bool:
+    """A step or two back into the picture, and nothing is wrong but that its edge cuts him off."""
+    return (WAY.get(name) in at.get("into_view", ()) and count <= INTO_VIEW and at["pose"] == "standing"
+            and at["place"] in ("on", "unclear") and at["cables"] in ("free", "unclear")
+            and at["somebody"] != "within his reach")
 
 
 def _short(at: dict, side: str, cm: int) -> str | None:
