@@ -120,9 +120,12 @@ so `lie_down lie_down_front stand` tries both get-ups without a fall.
 ## Getting up
 
 `recovery.py` looks at which side is down and picks the move. `get_up_front` is Hiwonder's own, which never failed on
-Tony; `get_up_back` is theirs, tuned. In 128 simulated falls he was on his feet after the first try in 97 %. In the other
-3 % he lies on his side, and neither move turns him over: that is still to be made. The first step waits until every joint
-can be there, so he also gets up when he fell with his arms in the air. Both moves end in `stand`.
+Tony; `get_up_back` is theirs, tuned. In 1152 simulated falls (96 random worlds with each of 12 seeds) he always came back
+to his feet: 1101 times with the first try, 41 times with the second, and 10 times he had caught himself. The 40 falls onto
+his side need nothing special, either move also turns him over. What had kept him on his back in 1 % of the falls was the
+push with both arms (the fifth keyframe): servos at three quarters of their strength need 0.8 s for it, not 0.5. The first
+step waits until every joint can be there, so he also gets up when he fell with his arms in the air. Both moves end in
+`stand`.
 
 A joint that hangs somewhere (the right arm did, in the one get-up that failed on the real Tony) is let go for a moment and
 told again (`tonyd/motor.py`).

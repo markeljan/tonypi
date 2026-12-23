@@ -59,7 +59,7 @@
    }
   },
   {
-   "ms": 514,
+   "ms": 820,
    "ease": "linear",
    "pose": {
     "left_ankle_roll": 0,
@@ -139,7 +139,7 @@
  ],
  "author": "movement thread, from Hiwonder's MIT licensed TonyPi action groups",
  "verified": {
-  "digest": "23a55972be1af2fcf813",
+  "digest": "5d05344482777c86ffd7",
   "worlds": 64,
   "passed": 61,
   "up_after_tries": [
