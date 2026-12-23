@@ -274,7 +274,7 @@ def test_he_learns_from_a_few_steps_where_his_weight_sits(world, ahead, tmp_path
         twin.learn()
     twin.close()
     said = [heard.get(1.0).data] if abs(ahead) > 10 else []
-    assert [n["what"] for n in said] == ["ahead"] * len(said) and all("further in front than I thought" in n["says"] for n in said)
+    assert [n["what"] for n in said] == ["ahead"] * len(said) and all("further in front than I thought" in n["text"] for n in said)
     now = lab.belief.summary()["ahead"]
     assert before["give_or_take"] > 6 and abs(now["believes"] - ahead) < 5 and now["give_or_take"] < 5
 

@@ -140,7 +140,7 @@ def test_belief_moves_towards_the_world_he_is_in(tmp_path):
     for _ in range(12):
         idx, worlds = belief.suspects(48)
         belief.learn(idx, np.array([(w.friction - true) / 0.1 for w in worlds]))
-    assert [(n["what"], n["says"]) for n in belief.news()] == [("friction", "The floor here is more slippery than I thought.")]
+    assert [(n["what"], n["text"]) for n in belief.news()] == [("friction", "The floor here is more slippery than I thought.")]
     assert not belief.news() and not Belief(tmp_path / "worlds.json").news()  # he has said so
     now = Belief(tmp_path / "worlds.json").summary()  # and he remembers it
     assert now["moves_seen"] == 12 and abs(now["friction"]["believes"] - true) < 0.1

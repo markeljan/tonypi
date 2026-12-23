@@ -6,7 +6,7 @@ does, in a few dozen of the worlds Tony may be in, and publishes
     foreseen  {"job", "move", "p_fall", "in_s", "turn_deg", "tilt_deg"}     when a fall is not unlikely
     compared  {"job", "move", "expected": {...}, "real": {...}, "surprise", "late_ms"}     a second after the job, or
                                                                                            when another one begins
-    learned   {"what", "says", "believes", "give_or_take", "before", "unit"}     when that changed what he knows of himself
+    learned   {"what", "text", "believes", "give_or_take", "before", "unit"}     when that changed what he knows of himself
 
 Then the worlds that went like the real one become more likely (worlds.Belief): where he leaned and turned the same way
 and his joints gave way as much, moment by moment. So every move he makes teaches him how stiffly his servos hold, how

@@ -144,7 +144,7 @@ class Belief:
             off = now["believes"] - before
             if abs(off) > max(FIELDS[what][1], 1.5 * now["give_or_take"]):
                 self.told[what] = now["believes"]
-                out.append({"what": what, "says": (more if off > 0 else less).format(round(abs(off))), "believes": now["believes"],
+                out.append({"what": what, "text": (more if off > 0 else less).format(round(abs(off))), "believes": now["believes"],
                             "give_or_take": now["give_or_take"], "before": round(before, 2), "unit": unit})
         if out:
             self.save()
