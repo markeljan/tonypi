@@ -269,3 +269,9 @@ class Subscription:
 def subscribe(*prefixes: str, on_event: Callable[[Event], None] | None = None, maxlen: int = 2000) -> Subscription:
     """Events whose topic is, or starts with, one of `prefixes` (none = all of them)."""
     return Subscription(tuple(prefixes), on_event, maxlen)
+
+
+if __name__ == "__main__":  # from a shell: python -m tonypi.core.bus warn "a sentence he can say" kind
+    import sys
+
+    publish(sys.argv[1], dict(zip(("text", "kind"), sys.argv[2:])), src="shell")

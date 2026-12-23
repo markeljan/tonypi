@@ -74,6 +74,7 @@ dpkg -s watchdog >/dev/null 2>&1 || apt-get -y install watchdog || log "  apt: c
 install -d /usr/local/lib/tonypi /etc/systemd/system.conf.d
 install -m 0755 "$REPO/provision/files/tonypi-health-check" /usr/local/lib/tonypi/health-check
 install -m 0755 "$REPO/provision/files/tonypi-bootcheck" /usr/local/lib/tonypi/bootcheck
+install -m 0755 "$REPO/provision/files/tonypi-net-check" /usr/local/lib/tonypi/net-check
 install -m 0644 "$REPO/provision/files/watchdog.conf" /etc/watchdog.conf
 install -m 0644 "$REPO/provision/files/tonypi-watchdog.conf" /etc/systemd/system.conf.d/tonypi-watchdog.conf
 systemctl daemon-reexec   # systemd lets go of /dev/watchdog (RuntimeWatchdogSec=off) so the daemon can own it
@@ -183,7 +184,8 @@ for b in tony tonypi-chat; do ln -sf "$REPO/.venv/bin/$b" /usr/local/bin/$b; don
 amixer -c 0 -q cset name='Mic Capture Volume' 496 && alsactl store || log "  could not set mic gain"
 log "homebridge and tonypi-home (the desk camera and the home's devices)"
 "$REPO/provision/homebridge.sh" || log "  not finished (network?); re-run: sudo $REPO/provision/homebridge.sh"
-for u in tonypi-tonyd.service tonypi-mcp.service tonypi-bootcheck.service tonypi-lab.service tonypi-dream.service; do
+for u in tonypi-tonyd.service tonypi-mcp.service tonypi-bootcheck.service tonypi-lab.service tonypi-dream.service \
+         tonypi-net.service; do
   [[ -f /etc/systemd/system/$u ]] && systemctl enable --now "$u" || true
 done
 # local models (owner, 2026-12-09): off by default, so llama-server (~3 GB) runs only when they are allowed

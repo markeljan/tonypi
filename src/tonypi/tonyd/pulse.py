@@ -39,6 +39,7 @@ class Pulse:
         self.rested: deque[tuple[float, float]] = deque()  # (when, volts) of the minutes at rest
         self.per_hour: float | None = None  # volts; + = he is being charged
         self.warned = -1e9
+        self.sent: dict[str, str] = {}  # what each network port had sent a minute ago
         self._over = threading.Event()
 
     def start(self) -> None:
@@ -74,8 +75,10 @@ class Pulse:
                       "Can you look at my charger?")
 
     def _write(self, volts: float | None, servo_c: int | None, rested: bool) -> None:
+        before, self.sent = self.sent, ports()
+        network = "+".join(p + " stuck" * (before.get(p) == n) for p, n in sorted(self.sent.items())) or "none"
         row = (time.strftime("%Y-%m-%dT%H:%M:%S%z"), volts and f"{volts:.3f}", self.per_hour and f"{self.per_hour:.2f}",
-               servo_c, *computer(), int(rested))
+               servo_c, *computer(), network, int(rested))
         if self.path.exists() and self.path.stat().st_size > KEEP_BYTES:
             os.replace(self.path, self.path.with_suffix(".old.csv"))
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -94,16 +97,23 @@ def trend(points: Sequence[tuple[float, float]]) -> float | None:
     return 3600 * statistics.linear_regression(*zip(*points)).slope
 
 
-def computer() -> tuple[float | None, float, int | None, str]:
-    """Degrees C, load, free memory in MB, and the network connections that are up."""
-    def read(path: Path | str) -> str:
-        try:
-            return Path(path).read_text().strip()
-        except OSError:
-            return ""
+def read(path: Path | str) -> str:
+    try:
+        return Path(path).read_text().strip()
+    except OSError:
+        return ""
 
+
+def ports() -> dict[str, str]:
+    """The network ports that are up, with the packets each has sent. One that sent none for a whole minute is stuck: a
+    Raspberry Pi 5's does that now and then (provision/files/tonypi-net-check)."""
+    return {p.name: read(p / "statistics/tx_packets") for p in Path("/sys/class/net").glob("*")
+            if p.name != "lo" and read(p / "operstate") == "up"}
+
+
+def computer() -> tuple[float | None, float, int | None]:
+    """Degrees C, load, free memory in MB."""
     heat = read("/sys/class/thermal/thermal_zone0/temp")
     memory = dict(line.split(":") for line in read("/proc/meminfo").splitlines() if ":" in line)
     free = int(memory["MemAvailable"].split()[0]) // 1024 if "MemAvailable" in memory else None
-    up = sorted(p.name for p in Path("/sys/class/net").glob("*") if p.name != "lo" and read(p / "operstate") == "up")
-    return round(int(heat) / 1000, 1) if heat else None, round(os.getloadavg()[0], 2), free, "+".join(up) or "none"
+    return round(int(heat) / 1000, 1) if heat else None, round(os.getloadavg()[0], 2), free

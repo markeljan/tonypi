@@ -32,13 +32,7 @@ echo "previous boot ended in a failure: $reason (log: $log)"
 for _ in $(seq 60); do  # until his voice listens, about 20 s after the start
   if [[ -S $VOICE_SOCK ]]; then
     sleep 5
-    cd "$REPO" && runuser -u pi -- .venv/bin/python - "$text" <<'PY' && echo "told him: $text"
-import sys
-
-from tonypi.core import bus
-
-bus.publish("warn", {"text": sys.argv[1], "kind": "restart"}, src="bootcheck")
-PY
+    cd "$REPO" && runuser -u pi -- .venv/bin/python -m tonypi.core.bus warn "$text" restart && echo "told him: $text"
     exit 0
   fi
   sleep 3
