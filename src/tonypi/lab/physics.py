@@ -30,6 +30,8 @@ SAME = math.radians(0.12)  # half a servo count
 MARGIN_DIRS = np.stack([np.cos(a := np.arange(64) * 2 * math.pi / 64), np.sin(a)])  # support margin, 64 directions
 TOUCH_N = 3.0  # body parts that press on each other less than this only touch (an arm hanging against the hip: 1..2 N)
 FORCE_FULL = 0.98  # a servo at this share of its torque limit counts as saturated
+ASKS, OFF = math.radians(0.5), math.radians(4)  # a servo told to go so far has work to do; standing he is less off
+AT_ONCE_S = 0.06  # a servo's force needs so long to build up
 LYING = {"face_down": (0, 1, 0), "on_back": (0, -1, 0), "on_side": (1, 0, 0)}  # which way is up, torso frame
 SPRINGY = 0.55  # MuJoCo's impedance of a soft floor: low, so that it is a spring, and constant, or it lets go when raised
 SPRING = 800.0  # mm/s^2: with this stiffness times 1 / Variant.soft he sinks in by Variant.soft (tests/test_physics.py)
@@ -463,12 +465,26 @@ class Trace:
         z, k = self["com"][..., 2], max(1, round(over_s / self.p.dt))
         return np.maximum((z[:, :-k] - z[:, k:]).max(1) / (k * self.p.dt), 0.0) if z.shape[1] > k else np.zeros(len(z))
 
+    def _braced(self, full: np.ndarray) -> np.ndarray:
+        """Servos at their limit from the beginning, before the move has asked them for anything [run, step, 16]. His
+        soles stick to the floor where he happened to stand, a degree or two off, and his hips press them against each
+        other as he takes up the stand. That is how he stands, not what the move does."""
+        step = np.arange(full.shape[1])[:, None]
+        yet = np.empty_like(full)
+        for i, q in enumerate(self.programs):
+            asks = np.abs(q.goals - q.goals[0]) > ASKS
+            asks[0] = np.abs(q.goals[0] - self.joints[i, 0]) > OFF
+            begins = np.where(asks.any(0), np.r_[0, q.ends][asks.argmax(0)], len(step))
+            yet[i] = step < begins
+        return np.logical_and.accumulate(yet & (full | (step * self.p.dt < AT_ONCE_S)), 1)
+
     def measures(self) -> dict[str, np.ndarray]:
         """What the gate judges (gate.checks), for every run at once."""
         p, dt = self.p, self.p.dt
         tilt, feet = self.tilt, self.feet()
         limit = p.torque_limit * np.array([w.strength for w in self.worlds])[:, None, None]
-        full = (np.abs(self["force"]) >= FORCE_FULL * limit).any(-1)
+        full = np.abs(self["force"]) >= FORCE_FULL * limit
+        full = (full & ~self._braced(full)).any(-1)
         count = np.cumsum(full, 1)
         in_a_row = count - np.maximum.accumulate(np.where(full, 0, count), 1)
         other = self["floor_any"][..., 0] - self["l_foot"][..., 0] - self["r_foot"][..., 0]

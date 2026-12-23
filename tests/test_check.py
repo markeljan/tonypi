@@ -48,6 +48,18 @@ def test_a_good_move_is_marked_with_what_it_is_and_a_bad_one_is_not(world, tmp_p
 
 
 @needs_model
+def test_a_move_is_not_to_blame_for_how_he_stood_before_it(world, tmp_path):
+    """His soles stick to the carpet a degree or two off, and as he takes up the stand his hips press them against each
+    other, at their limit for up to a second. An arm that moves meanwhile has nothing to do with that."""
+    write(tmp_path / "stand.json", {}, return_to_start=False)
+    arm = write(tmp_path / "arm.json", {"left_shoulder_pitch": -60})
+    apart = write(tmp_path / "apart.json", {"left_hip_roll": -12, "right_hip_roll": 12})  # this one works against the floor
+    got = check(world, [arm, apart], n=64)
+    assert "servo torque headroom" not in got["arm"]["why_not"] and got["arm"]["passed"] >= 60
+    assert got["apart"]["why_not"]["servo torque headroom"] > 20
+
+
+@needs_model
 def test_the_way_up_from_his_knees_is_checked_from_where_he_gets_down(world, tmp_path):
     for name in ("kneel", "get_up_kneeling"):
         move = json.loads((REPO_DATA_DIR / "moves" / f"{name}.json").read_text())
