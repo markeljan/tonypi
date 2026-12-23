@@ -19,6 +19,7 @@ from tonypi.home.film import best  # noqa: E402
 from tonypi.home.film import film as make_film  # noqa: E402
 from tonypi.home.homebridge import Homebridge, HomebridgeError  # noqa: E402
 from tonypi.home.sync import Lag  # noqa: E402
+from tonypi.mind.loop import describe  # noqa: E402
 
 LAMP = service("Desk lamp", "Lightbulb", {"On": ("bool", 0), "Brightness": ("int", 40, {"minValue": 0,
                                                                                        "maxValue": 100})})
@@ -197,7 +198,9 @@ def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
     photo = cv2.imread(found["photo"])
     x0, y0, x1, y1 = found["box"]
     assert abs(photo.shape[1] - (x1 - x0) * 0.64) < 2 and x1 - x0 < 1000 > y1 - y0  # near him, in the camera's own size
-    assert [d["job"] for t, d in home.events if t == "eval.desk"] == [7]
+    score, = (d for t, d in home.events if t == "eval.desk")
+    assert score["job"] == 7
+    assert describe("eval.desk", score).startswith("wave, seen from the desk: it worked, 90 of 100. ")  # his memory
     assert {"auto", "a test"} & {w["why"] for w in home.desk.status()["watching"]} == set()  # released again
     assert any(w["who"] == "auto" for w in home.desk.status()["watching"])  # and Tony's moving keeps it open
 
