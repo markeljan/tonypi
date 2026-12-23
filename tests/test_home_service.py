@@ -322,16 +322,18 @@ def test_a_dead_service_says_so(monkeypatch):
 
 
 def test_the_scan_joins_what_one_device_says(monkeypatch):
+    zone = scan._described("_googlezone._tcp.local.", "77a0b1._googlezone._tcp.local.", "10.0.0.7", {})
     cast = scan._described("_googlecast._tcp.local.", "abc._googlecast._tcp.local.", "10.0.0.7",
                            {"fn": "Kitchen", "md": "Nest Mini"})
     hap = scan._described("_hap._tcp.local.", "Bulb 1._hap._tcp.local.", "10.0.0.20", {"md": "LB1", "sf": "1"})
     upnp = scan.Found("10.0.0.7", "", "Google", "", ["ssdp MediaRenderer"])
-    monkeypatch.setattr(scan, "_mdns", lambda s: [hap, cast])
+    monkeypatch.setattr(scan, "_mdns", lambda s: [hap, zone, cast])
     monkeypatch.setattr(scan, "_ssdp", lambda s: [upnp])
     monkeypatch.setattr(scan, "_own_addresses", lambda: {"10.0.0.1"})
     kitchen, bulb = scan.scan(1)
     assert (kitchen.name, kitchen.maker, kitchen.model) == ("Kitchen", "Google", "Nest Mini")
-    assert kitchen.speaks == ["googlecast", "ssdp MediaRenderer"] and bulb.speaks == ["hap (HomeKit, not paired yet)"]
+    assert kitchen.speaks == ["googlezone", "googlecast", "ssdp MediaRenderer"]
+    assert bulb.name == "Bulb 1" and bulb.speaks == ["hap (HomeKit, not paired yet)"]
 
 
 def test_a_device_page_is_read_only_from_the_device_itself(monkeypatch):
