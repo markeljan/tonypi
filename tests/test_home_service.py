@@ -245,6 +245,7 @@ def test_the_score_comes_from_the_minds_models(monkeypatch):
     monkeypatch.setitem(sys.modules, "tonypi.mind", ModuleType("tonypi.mind"))
     monkeypatch.setitem(sys.modules, "tonypi.mind.models", models)
     assert judge.ask_model("prompt", [b"jpeg"], moves.VERDICT) == {"asked": ("prompt", [b"jpeg"], True, "judge")}
+    assert judge.ask_soon("prompt", [b"jpeg"], moves.VERDICT)["asked"][-1] == "ask"  # he waits for this one
     models.ask = lambda *a, **kw: (_ for _ in ()).throw(models.NoModel("every route is down"))
     with pytest.raises(judge.NoVerdict, match="every route is down"):
         judge.ask_model("prompt", [b"jpeg"], moves.VERDICT)
@@ -261,7 +262,7 @@ SEEN = {"visible": True, "whole": True, "box": [400, 500, 600, 800], "pose": "st
 def test_where_he_is_and_whether_he_may_walk(home):
     settings.CONFIG.write_text(json.dumps({**settings.load(), "place": "the blue rug"}))
     asked = []
-    home.scorer.ask = lambda prompt, images, schema: asked.append((prompt, len(images), schema)) or SEEN
+    home.ask = lambda prompt, images, schema: asked.append((prompt, len(images), schema)) or SEEN
     here = desk.where()
     assert home.scorer.him == SEEN["box"]
     assert here["may_walk"] and here["why_not"] == "" and here["seen"] == SEEN["seen"] and here["taken"] > 1e9
@@ -296,7 +297,7 @@ def test_where_he_is_and_whether_he_may_walk(home):
 
     def nobody(*_):
         raise judge.NoVerdict("every route is down")
-    home.scorer.ask = nobody
+    home.ask = nobody
     with pytest.raises(desk.HomeError, match="every route is down") as e:
         desk.where()
     assert e.value.code == "no_model"
@@ -325,7 +326,7 @@ def test_the_last_look_is_remembered_until_he_goes_somewhere(home):
         return found
 
     asked = []
-    home.scorer.ask = lambda prompt, images, schema: (asked.append(1), SEEN)[1]
+    home.ask = lambda prompt, images, schema: (asked.append(1), SEEN)[1]
     home.scorer.add = lambda move: None
     assert known() is None and home.desk.session is None  # it does not even open the camera for that
     happens("heard", text="The weather is nice.", to_me=False)
@@ -390,7 +391,7 @@ def test_the_agents_tools(home):
 
     text, picture = call("see_myself")
     assert "estimated" in text.text and picture.type == "image"
-    home.scorer.ask = lambda *asked: {**SEEN, "place": "edge"}
+    home.ask = lambda *asked: {**SEEN, "place": "edge"}
     assert '"why_not": "he is at the edge of his place"' in call("see_myself", where=True)[0].text
     assert [c.type for c in call("home_camera", show="video", seconds=1)] == ["text", "image"]
     assert "Desk lamp" in call("home_devices", name="lamp")[0].text

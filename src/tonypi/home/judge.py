@@ -62,18 +62,23 @@ class NoVerdict(RuntimeError):
     pass
 
 
-def ask_model(prompt: str, images: list[bytes], schema: dict) -> dict:
+def ask_model(prompt: str, images: list[bytes], schema: dict, job: str = "judge") -> dict:
     try:
         from tonypi.mind.models import NoModel, ask
     except ImportError as e:
         raise NoVerdict("no vision model is wired yet (tonypi.mind.models)") from e
     try:
-        return ask(prompt, images=images, schema=schema, job="judge")
+        return ask(prompt, images=images, schema=schema, job=job)
     except NoModel as e:
         raise NoVerdict(str(e)) from e
 
 
-def where(picture: bytes, place: str, ask: Callable[[str, list[bytes], dict], dict] = ask_model) -> dict:
+def ask_soon(prompt: str, images: list[bytes], schema: dict) -> dict:
+    """With less thinking: about the floor that was as right (tools/where_eval.py), and he waits for the answer."""
+    return ask_model(prompt, images, schema, job="ask")
+
+
+def where(picture: bytes, place: str, ask: Callable[[str, list[bytes], dict], dict] = ask_soon) -> dict:
     """WHERE, and for his next step: `may_walk` with `why_not`, and in his own directions `free_cm` (how far the free floor
     goes on, None = unclear), `room` (the same in a word, or a cable), `may_go` (the ways he may take a step, and "turn" if
     he may turn on the spot) and `into_view` (the free ways that bring him back into the picture when its edge cuts him
