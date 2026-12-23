@@ -374,6 +374,7 @@ def test_the_album_shows_what_is_kept_and_nothing_else(monkeypatch, tmp_path):
     from tonypi.home.album import app
 
     monkeypatch.setattr(settings, "DATA", tmp_path)
+    monkeypatch.setenv("TONYPI_USER_DIR", str(tmp_path / "user"))
     page = TestClient(Starlette(routes=[Mount("/desk", app())]))
     assert "Tony from the desk" in page.get("/desk").text and page.get("/desk/moves").json() == []
     folder = tmp_path / "moves"
@@ -387,11 +388,21 @@ def test_the_album_shows_what_is_kept_and_nothing_else(monkeypatch, tmp_path):
             "photo": str(base.with_suffix(".photo.jpg"))}))
     (folder / "20261222-230002-job2.json").write_text("{ half a file")
     (tmp_path / "secret.jpg").write_bytes(b"no")
-    wave, bow = page.get("/desk/moves").json()
+    taken = tmp_path / "user/pictures/20261222-230100"  # by the voice, because somebody asked him to
+    taken.parent.mkdir(parents=True)
+    taken.with_suffix(".jpg").write_bytes(b"you")
+    taken.with_suffix(".json").write_text(json.dumps({"t": 9.0, "eye": "head", "seen": "You are laughing."}))
+    picture, wave, bow = page.get("/desk/moves").json()
+    assert picture == {"t_start": 9.0, "eye": "head", "seen": "You are laughing.",
+                       "photo": "pictures/20261222-230100.jpg"}
+    assert page.get(f"/desk/{picture['photo']}").content == b"you"
+    taken.with_suffix(".mp4").write_bytes(b"moving")
+    assert page.get(f"/desk/{page.get('/desk/moves').json()[0]['clip']}").content == b"moving"
     assert wave["move"] == "wave" and wave["clip"] == "20261222-230001-job1.mp4" and "sheet" not in wave
     assert str(tmp_path) not in json.dumps([wave, bow])
     assert page.get(f"/desk/{bow['photo']}").content == b"photo"
     part = page.get(f"/desk/{bow['clip']}", headers={"Range": "bytes=2-4"})  # a phone plays nothing without this
     assert (part.status_code, part.content) == (206, b"234")
-    for name in ("20261222-230001-job1.json", "..%2Fsecret.jpg", "%2e%2e/secret.jpg", "nothing.jpg"):
+    for name in ("20261222-230001-job1.json", "..%2Fsecret.jpg", "%2e%2e/secret.jpg", "nothing.jpg",
+                 "pictures/20261222-230100.json", "pictures/..%2F..%2Fsecret.jpg"):
         assert page.get(f"/desk/{name}").status_code == 404
