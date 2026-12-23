@@ -35,7 +35,7 @@ def test_everyday_has_only_the_curated_lab_home_and_memory_tools_and_learning_is
 def test_on_the_robot_the_learning_tools_have_a_server_that_runs_only_when_asked():
     units = Path(server.__file__).parents[2] / 'provision/systemd'
     everyday, learning = ((units / f'tonypi-mcp{x}.service').read_text() for x in ('', '-learning'))
-    assert 'TONYPI_MCP_PROFILE' not in everyday and 'TONYPI_MCP_PORT=8765' in everyday
+    assert 'UnsetEnvironment=TONYPI_MCP_PROFILE' in everyday and 'TONYPI_MCP_PORT=8765' in everyday  # gemini.env had it
     assert 'TONYPI_MCP_PROFILE=learning' in learning and 'TONYPI_MCP_HOST=127.0.0.1 TONYPI_MCP_PORT=8768' in learning
     assert '\n[Install]' not in learning  # it cannot be enabled at boot
 

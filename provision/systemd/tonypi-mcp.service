@@ -15,6 +15,8 @@ Environment=TONYPI_MCP_HOST=127.0.0.1 TONYPI_MCP_PORT=8765
 EnvironmentFile=-/etc/tonypi/gemini.env
 # API keys (gitignored, chmod 600; see .env.example)
 EnvironmentFile=-/home/pi/tonypi/.env
+# whatever those files say: no learning tools here
+UnsetEnvironment=TONYPI_MCP_PROFILE TONYPI_MCP_ALLOW_LOCAL_HTTP
 ExecStart=/home/pi/tonypi/.venv/bin/tonypi-mcp
 Restart=on-failure
 # robot MCP: keep it over dev jobs and the LLM

@@ -230,7 +230,7 @@ def compile_move(move: dict, cal: Calibration, start_deg: dict[int, float]) -> d
             need = abs(v - prev[s]) / (ms / 1000) * (1.6 if ease == "smooth" else 1.0)  # cosine peak = pi/2 x mean
             if need > 0.9 * speed and abs(v - prev[s]) > 2:
                 errors.append(f"step {i}: {JOINTS[s].name} must move {abs(v - prev[s]):.0f} deg in {ms} ms "
-                              f"({need:.0f} deg/s) but the servo manages ~{speed:.0f} deg/s; give it more time")
+                              f"({need:.0f} deg/s at its fastest), too close to the {speed:.0f} deg/s of the servo; give it more time")
         steps = eased(prev, pose, ms, ease)
         frames_deg.extend((t, p, j == len(steps) - 1) for j, (t, p) in enumerate(steps))
         prev = pose

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import socket
 import subprocess
@@ -18,8 +19,8 @@ from tonypi.core.feed import BodyFeed, Eye
 from tonypi.core.paths import run_dir
 from tonypi.tonyd.client import TonydClient
 
-
 SOLES_OFF_MM = 5
+TOOLS = "http://127.0.0.1:8765/mcp"
 
 
 class Wrong(Exception):
@@ -73,8 +74,22 @@ def lab() -> str:
 
 
 def tools() -> str:
-    with socket.create_connection(("127.0.0.1", 8765), 2):
-        return "http://127.0.0.1:8765/mcp is open"
+    """What his everyday brain can do: everything the tool server offers, and nothing of the learning tools."""
+    from mcp import Client
+
+    async def names() -> set[str]:
+        async with asyncio.timeout(10), Client(TOOLS) as c:
+            return {t.name for t in (await c.list_tools()).tools}
+
+    try:
+        with socket.create_connection(("127.0.0.1", 8765), 2):  # says plainly that nobody is there
+            found = asyncio.run(names())
+    except ExceptionGroup as e:
+        raise Wrong(str(e.exceptions[0])) from e
+    if "move" not in found or "set_torque" in found:
+        raise Wrong("his everyday brain has " + ("the learning tools (joints, torque, calibration): TONYPI_MCP_PROFILE is set "
+                                                 "for tonypi-mcp" if "set_torque" in found else "no way to move"))
+    return f"{len(found)} for his everyday brain, at {TOOLS}"
 
 
 def voice() -> str:
