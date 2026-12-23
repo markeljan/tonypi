@@ -1,9 +1,10 @@
 """How well does the judge of the desk camera see where Tony may walk (docs/HOME.md)? It looks at drawn rooms, of which
 every distance is known.
 
-    uv run python tools/where_eval.py                   # 24 rooms, about a minute; needs the simulator (docs/MOTION_LAB.md)
+    uv run python tools/where_eval.py                   # 24 rooms, some minutes; needs the simulator (docs/MOTION_LAB.md)
+    uv run python tools/where_eval.py --first 24        # 24 others, to see that a change was not made for the first ones
     uv run python tools/where_eval.py --out FOLDER      # keeps the pictures and answers.jsonl there
-    uv run python tools/where_eval.py --rooms 0         # only draws them
+    uv run python tools/where_eval.py --draw --out FOLDER    # only draws them
 
 Each room is a carpet with a few things on it and Tony standing among them, turned any way, his two cables behind him, as
 the camera on the desk would see it. Free floor is measured as the judge is asked to: from his feet, in a lane as wide as
@@ -158,16 +159,18 @@ class Room:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--rooms", type=int, default=24)
+    p.add_argument("--first", type=int, default=0)
+    p.add_argument("--draw", action="store_true")
     p.add_argument("--out", type=Path)
     args = p.parse_args()
     ensure_gl()
-    rooms = [Room(n) for n in range(args.rooms or 24)]
+    rooms = [Room(args.first + n) for n in range(args.rooms)]
     drawn = [room.draw() for room in rooms]
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
-        for n, (jpeg, *_) in enumerate(drawn):
+        for n, (jpeg, *_) in enumerate(drawn, args.first):
             (args.out / f"{n:02}.jpg").write_bytes(jpeg)
-    if not args.rooms:
+    if args.draw:
         return 0
 
     def ask(jpeg: bytes) -> dict:
@@ -177,10 +180,10 @@ def main() -> int:
         except judge.NoVerdict as e:
             return {"error": str(e)}
 
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(2) as pool:  # more do not run at once (mind/models.py)
         answers = list(pool.map(ask, [d[0] for d in drawn]))
     rows, told = [], []
-    for n, (room, (_, free, close), got) in enumerate(zip(rooms, drawn, answers)):
+    for n, (room, (_, free, close), got) in enumerate(zip(rooms, drawn, answers), args.first):
         if "error" in got:
             print(f"{n:2}  {got['error'][:150]}")
             continue
