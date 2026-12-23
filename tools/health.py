@@ -120,8 +120,8 @@ def services() -> str:
 
 def files() -> str:
     """What he keeps. If the power went while he wrote, a file can be damaged, and he goes on without it."""
-    damaged, n = [], 0
-    for n, path in enumerate(user_dir().rglob("*.json"), 1):
+    damaged, n = [], 0  # simulation/ has the model of his body, and JSON files that nobody reads any more
+    for n, path in enumerate((p for p in user_dir().rglob("*.json") if user_dir() / "simulation" not in p.parents), 1):
         try:
             json.loads(path.read_text())
         except ValueError:
