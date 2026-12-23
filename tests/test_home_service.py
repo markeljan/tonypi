@@ -11,7 +11,7 @@ pytest.importorskip("av")
 pytest.importorskip("pylibsrtp")
 pytest.importorskip("cv2")
 
-from home_fakes import HomeKitCamera, Page, camera_service, film, service  # noqa: E402
+from home_fakes import BLINK_SETTINGS, HomeKitCamera, Page, camera_service, film, service  # noqa: E402
 
 from tonypi.home import desk, homebridge, moves, scan, settings  # noqa: E402
 from tonypi.home import service as home_service  # noqa: E402
@@ -126,7 +126,7 @@ def home(monkeypatch, tmp_path):
     server = ThreadingHTTPServer(("127.0.0.1", 0), type("H", (home_service.Handler,), {"home": home}))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(desk, "EYE_URL", f"http://127.0.0.1:{server.server_port}")
-    home.camera, home.events = camera, []
+    home.camera, home.page, home.events = camera, page, []
     monkeypatch.setattr(home, "publish", lambda topic, data: home.events.append((topic, data)))
     home.scorer.publish = home.publish
     yield home
@@ -154,6 +154,15 @@ def test_the_service_shows_the_desk(home):
     with pytest.raises(desk.HomeError) as e:
         desk.get("close")  # only get_ and post_ methods can be asked for
     assert e.value.code == "not_found"
+
+
+def test_a_blink_camera_without_a_sign_in_says_so(home):
+    home.page.answers[BLINK_SETTINGS] = [{"platform": "BlinkSecurity"}]
+    with pytest.raises(desk.HomeError, match="Blink is not signed in") as e:
+        desk.get("picture", wait=2)
+    assert e.value.code == "no_picture"
+    state = desk.get("status").json()["homebridge"]
+    assert not state["ok"] and "tonypi-home blink" in state["problem"] and state["cameras"][0]["name"] == "Desk"
 
 
 def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):

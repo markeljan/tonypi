@@ -20,7 +20,8 @@ lights, plugs, sensors ... <--> Homebridge (their plugins) <-----------> -> home
    `tonypi-home`. The service runs from the checkout whose script was run last, so a branch can be tried in its own.
 2. The owner signs in to Blink, once: `ssh -t pi@tonypi.local tonypi-home blink`. It asks for the email, the password
    and the code that Blink sends, lets the owner pick the camera that looks at Tony, and tries it. Nobody else types
-   these, and no agent ever asks for them.
+   these, and no agent ever asks for them. A sign-in that is stopped or fails leaves everything as it was, and a new
+   window ends one that is still open elsewhere.
 3. Optional: `ssh -t pi@tonypi.local tonypi-home page` gives the owner a login for Homebridge's page,
    http://tonypi.local:8581, where the home can also be added to Apple's Home app.
 
@@ -97,16 +98,21 @@ the sessions with their length, pictures and losses.
 
 | It says | Do |
 |---|---|
-| Homebridge has no camera yet | The Blink sign-in is missing or has run out: `tonypi-home blink` |
+| Blink is not signed in | The owner signs in: `ssh -t pi@tonypi.local tonypi-home blink` |
+| Homebridge has no camera yet | Blink refused the sign-in or has no camera: `tonypi-home log` says which |
 | an old still picture instead of live video | The cloud gave no live view it can play: offline, battery empty, in use in the app, or the unsupported relay |
 | today's ... minutes are used up | It starts again tomorrow; `daily_minutes` changes it |
 | no sound arrived | Audio Streaming is off in the Blink app |
 
 ## Checked so far
 
+On Tony with the real camera, a Blink Mini (`owl`) on USB power (2026-12-22): first picture after 15.6 s, then 71 s of
+1920x1080 at 23 pictures/s with 0 packets lost, 193 kbit/s, sound at 24 kHz.
+
 With Homebridge 2.6 and a stand-in camera that is 3.2 s late and hangs up after 35 s (2026-12-22): first picture after
 7.5 s, 0 of 2,000 packets lost, reopened by itself with a gap of 11 s, a clip in 0.2 s, the delay measured as 3.45 s,
-device changes within 0.3 s. The real plugin loads and waits for the sign-in. Not checked yet: a real Blink camera.
+device changes within 0.3 s.
 
-Tests: `uv run pytest -q tests/test_home_media.py tests/test_home_eye.py tests/test_home_service.py` (no network, no
-robot, no Homebridge).
+Not checked yet with the real camera: its delay, the gap when Blink ends a view after 5 minutes, the score of a real move.
+
+Tests: `uv run pytest -q tests/test_home_*.py` (no network, no robot, no Homebridge).
