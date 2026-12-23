@@ -126,11 +126,22 @@ def test_sound_that_never_arrived_is_silence_and_the_rest_keeps_its_time():
 def test_a_sheet_zooms_in_on_what_moves():
     decoder = media.VideoDecoder()
     images = [media.bgr(f) for t, _, data in film(3, ((1.0, 2.0),)) for f in decoder.decode(data, round(t * 90_000))]
-    x0, y0, x1, y1 = media.where_it_moves(images)
+    arm = media.where_it_moves(images)
+    x0, y0, x1, y1 = media.framed(arm, images[0], 0.35)
     assert x0 < 200 and x1 > 320 and y0 < 200 and y1 > 216  # the arm is in it ...
     assert (x1 - x0) * (y1 - y0) < 640 * 360 / 4 and (x1 - x0) / (y1 - y0) == pytest.approx(16 / 9, abs=0.05)
     assert media.where_it_moves(images[:9]) == (0, 0, 640, 360)  # ... and without movement the whole picture is
     assert media.sheet([("a", images[0])] * 5, 160, 3).shape == (180, 480, 3)
+    for i, image in enumerate(images):
+        image[250:350, 560 + i % 8 * 5:640] = 255  # somebody at the edge of the picture moves too
+    assert media.where_it_moves(images)[2] > 550
+    him = (arm[0] - 20, arm[1] - 60, arm[2], arm[3] + 90)
+    near = media.where_it_moves(images, him)
+    assert near[2] < 500 and all(near[i] <= him[i] for i in (0, 1)) and all(near[i] >= him[i] for i in (2, 3))
+    assert media.where_it_moves(images[:1], him) == him  # he stands still
+    high = media.framed(near, images[0], 0.12, same_shape=False, least=0.1)
+    assert (high[2] - high[0]) / (near[2] - near[0]) == pytest.approx(1.24, abs=0.02)  # no wider than it has to be
+    assert (high[3] - high[1]) / (near[3] - near[1]) == pytest.approx(1.24, abs=0.02)
 
 
 def movement(moves, lag, until, rng=np.random.default_rng(3)):

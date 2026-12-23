@@ -12,9 +12,11 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
+
 from . import media, settings
 from .eye import LiveEye, NoPicture
-from .judge import PLACE, WHOLE, NoVerdict, ask_model
+from .judge import BOX, PLACE, WHOLE, NoVerdict, ask_model
 
 log = logging.getLogger("tonypi.home.moves")
 
@@ -22,10 +24,11 @@ BEFORE_S, AFTER_S = 0.5, 1.0  # shown around a move: how he stood, and whether h
 UNSURE_S = 12.0  # wait this long for the picture while its delay is not measured yet
 LATE_S = 5.0  # and this long when it is: with a weak Wi-Fi the picture stops for seconds and then catches up
 PICTURES = 12
+TILE = 170_000  # pixels of each on the sheet: twelve make two megapixels, whatever shape he is cut out in
 KEEP = 300
 VERDICT = {
     "type": "object", "additionalProperties": False,
-    "required": ["visible", "did_it", "score", "fell", "seen", "fix", "whole", "place"],
+    "required": ["visible", "did_it", "score", "fell", "seen", "fix", "whole", "place", "him"],
     "properties": {
         "visible": {"type": "boolean", "description": "Tony is in the pictures well enough to judge the move"},
         "did_it": {"type": "string", "enum": ["yes", "partly", "no", "unclear"]},
@@ -33,10 +36,10 @@ VERDICT = {
         "fell": {"type": "boolean"},
         "seen": {"type": "string", "description": "what the pictures show, in one or two plain sentences"},
         "fix": {"type": "string", "description": "the one change that would help most, or an empty string"},
-        "whole": WHOLE, "place": PLACE}}
+        "whole": WHOLE, "place": PLACE, "him": BOX}}
 PROMPT = """The first picture shows {n} moments in reading order, taken by a camera on the desk, of Tony, a 37 cm tall \
 humanoid robot. Each is labelled with the seconds since his move began (minus = before it). The second picture is the \
-whole view after it; "whole" and "place" are about that one. His place is {place}.
+whole view after it; "whole", "place" and "him" are about that one. His place is {place}.
 
 He was asked to do: {move}{about}
 It took {seconds:.1f} s. His own sensors say: {felt}.{holes}
@@ -64,6 +67,7 @@ class Scorer:
                  ask: Callable[[str, list[bytes], dict], dict] = ask_model,
                  about: Callable[[str], str] = lambda move: "") -> None:
         self.eye, self.publish, self.folder, self.ask, self.about = eye, publish, folder, ask, about
+        self.him: list[int] = []  # where he was seen last, in thousandths of the picture
         self._queue: queue.Queue[dict] = queue.Queue(20)
         threading.Thread(target=self._run, name="home-moves", daemon=True).start()
 
@@ -88,6 +92,10 @@ class Scorer:
             except Exception:
                 log.exception("scoring job %s", move.get("job"))
 
+    def saw(self, box: list[int]) -> None:
+        """Where he is now; the next move is cut out around it. Anything but a box: nobody knows."""
+        self.him = box if len(box) == 4 and box[0] < box[2] and box[1] < box[3] else []
+
     def score(self, move: dict) -> dict:
         t0, t1, lag = float(move["t_start"]), float(move["t_end"]), self.eye.lag.lag
         if lag.source == "measured":
@@ -98,24 +106,36 @@ class Scorer:
         shots = self.eye.frames(t0 - BEFORE_S, t1 + AFTER_S, PICTURES, width=1920)
         holes = self.eye.holes(t0, t1 + AFTER_S)
         missed = sum(min(b, t1) - a for a, b in holes if a < t1)
-        (h, w), (x0, y0, x1, y1) = shots[0][1].shape[:2], media.where_it_moves([image for _, image in shots])
-        near = [(f"{t - t0:+.1f} s", image[y0:y1, x0:x1]) for t, image in shots]
-        sheet = media.jpeg(media.sheet(near, 480, 4))
-        photo = media.jpeg(near[media.height_of([image for _, image in near])][1], 90)
+        sheet, photo, box = self._cut([(f"{t - t0:+.1f} s", image) for t, image in shots])
         found = {"job": move.get("job"), "move": move.get("move"), "t_start": t0, "t_end": t1,
-                 "result": move.get("result"), "lag": lag, "missed_s": round(missed, 1),
-                 "box": [round(1000 * x) for x in (x0 / w, y0 / h, x1 / w, y1 / h)]}  # what sheet and photo show
+                 "result": move.get("result"), "lag": lag, "missed_s": round(missed, 1), "box": box}
         try:
             if missed > (t1 - t0) / 2:
                 raise NoVerdict(f"the camera sent no picture for {missed:.1f} of the {t1 - t0:.1f} s")
             if lag["source"] != "measured":  # these pictures may show another moment, and a wrong "no" teaches badly
                 raise NoVerdict("no movement in the picture matches his body's: he may be out of view, or barely moved")
             found |= self.ask(self._prompt(move, len(shots), holes), [sheet, media.jpeg(shots[-1][1])], VERDICT)
+            self.saw(found["him"])
         except NoVerdict as e:
             found |= {"visible": None, "did_it": "unclear", "score": None, "no_verdict": str(e)}
         self._keep(found, sheet, photo)
         self.publish("eval.desk", found | {"text": _sentence(found)})
         return found
+
+    def _cut(self, shots: list[tuple[str, np.ndarray]]) -> tuple[bytes, bytes, list[int]]:
+        """The sheet for the judge and the photo of the move's height, both cut out around him, and the part of the
+        picture that the photo shows, in thousandths."""
+        images = [image for _, image in shots]
+        h, w = images[0].shape[:2]
+        him = tuple(v * side // 1000 for v, side in zip(self.him, (w, h, w, h), strict=False)) or None
+        moving, margin = media.where_it_moves(images, him), 0.12 if him else 0.35  # unknown: maybe just his arm moves
+        x0, y0, x1, y1 = media.framed(moving, images[0], margin, same_shape=False)
+        near = [(label, image[y0:y1, x0:x1]) for label, image in shots]
+        sheet = media.sheet(near, round((TILE * (x1 - x0) / (y1 - y0)) ** 0.5), 4)
+        height = images[media.height_of([image for _, image in near])]
+        x0, y0, x1, y1 = media.framed(moving, height, margin)
+        return (media.jpeg(sheet), media.jpeg(height[y0:y1, x0:x1], 90),
+                [round(1000 * v / side) for v, side in zip((x0, y0, x1, y1), (w, h, w, h), strict=True)])
 
     def _prompt(self, move: dict, n: int, holes: list[tuple[float, float]]) -> str:
         name = str(move.get("move") or "a move")

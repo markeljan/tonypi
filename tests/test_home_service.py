@@ -173,7 +173,7 @@ def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
     asked = []
     home.scorer.ask = lambda prompt, images, schema: asked.append((prompt, images)) or {
         "visible": True, "did_it": "yes", "score": 90, "fell": False, "seen": "he waves", "fix": "", "whole": True,
-        "place": "on"}
+        "place": "on", "him": [250, 300, 400, 900]}
     move = {"job": 7, "move": "wave", "count": 2, "result": "done", "max_tilt_deg": 4.0, "turn_deg": -1.0,
             "recoveries": 0}
     assert not home.scorer.add({**move, "t_start": 1.0, "t_end": 2.0})  # nobody watches
@@ -198,6 +198,7 @@ def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
     photo = cv2.imread(found["photo"])
     x0, y0, x1, y1 = found["box"]
     assert abs(photo.shape[1] - (x1 - x0) * 0.64) < 2 and x1 - x0 < 1000 > y1 - y0  # near him, in the camera's own size
+    assert home.scorer.him == found["him"]  # the next move is cut out around him
     score, = (d for t, d in home.events if t == "eval.desk")
     assert score["job"] == 7
     assert describe("eval.desk", score).startswith("wave, seen from the desk: it worked, 90 of 100. ")  # his memory
@@ -222,7 +223,7 @@ def test_a_move_that_fell_into_a_hole_is_not_judged_and_a_small_hole_is_told(hom
     home.camera.pictures = [p for p in home.camera.pictures if not 1.65 < p[0] < 2.25 and not 6.2 < p[0] < 7.4]
     asked = []
     home.scorer.ask = lambda prompt, images, schema: asked.append(prompt) or {
-        "visible": True, "did_it": "yes", "score": 80, "fell": False, "seen": "he waves", "fix": ""}
+        "visible": True, "did_it": "yes", "score": 80, "fell": False, "seen": "he waves", "fix": "", "him": []}
     with desk.watching("a test"):
         began = home.desk.session.offset
         for job, t0 in (1, 1.0), (2, 6.0):
@@ -260,6 +261,7 @@ def test_where_he_is_and_whether_he_may_walk(home):
     asked = []
     home.scorer.ask = lambda prompt, images, schema: asked.append((prompt, len(images), schema)) or SEEN
     here = desk.where()
+    assert home.scorer.him == SEEN["box"]
     assert here["may_walk"] and here["why_not"] == "" and here["seen"] == SEEN["seen"] and here["taken"] > 1e9
     assert here["room"] == {"forward": "little", "right": "none", "back": "plenty", "left": "plenty"}
     assert here["may_go"] == ["forward", "back", "left"]

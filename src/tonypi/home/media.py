@@ -14,6 +14,7 @@ CLOCK = Fraction(1, 90_000)
 # frame. FFmpeg's decoder has no 16 kHz tables for it, but 16 and 24 kHz share theirs, so both are opened as 24 kHz
 # and the samples keep the stream's real rate (78 dB from Fraunhofer's own decoder, 2026-12-22).
 AAC_ELD_MONO = bytes.fromhex("f8ec2000")
+Box = tuple[int, int, int, int]  # left, top, right, bottom
 SOUND_HOLE_S = 0.1  # sound that comes this much later than expected is no jitter: some of it never arrived
 
 
@@ -73,9 +74,9 @@ def sheet(frames: list[tuple[str, np.ndarray]], tile_width: int = 480, columns: 
     return np.vstack([np.hstack(tiles[i:i + columns]) for i in range(0, len(tiles), columns)])
 
 
-def where_it_moves(images: list[np.ndarray], margin: float = 0.35, least: float = 0.3) -> tuple[int, int, int, int]:
-    """The part of the picture where something moves over these images (x0, y0, x1, y1), with a margin, so that a small
-    robot fills the tiles of a contact sheet. The whole picture when nothing does."""
+def where_it_moves(images: list[np.ndarray], him: Box | None = None) -> Box:
+    """The part of the picture where something moves over these images, the whole picture when nothing does. him = where
+    Tony was seen last: then it is all of him with the movement that hangs together with him, whoever else moves."""
     import cv2
 
     h, w = images[0].shape[:2]
@@ -85,15 +86,30 @@ def where_it_moves(images: list[np.ndarray], margin: float = 0.35, least: float 
     changed = np.max([np.abs(a - b) for a, b in zip(small[1:], small, strict=False)] or [np.zeros_like(small[0])],
                      axis=0) > 14
     changed = cv2.morphologyEx(changed.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    if him:
+        x0, y0, x1, y1 = (v // k for v in him)
+        reach = (x1 - x0) // 2  # an arm to the side, the next step
+        _, part = cv2.connectedComponents(cv2.dilate(changed, np.ones((5, 5), np.uint8)))
+        his = np.isin(part, part[max(0, y0 - reach):y1 + reach, max(0, x0 - reach):x1 + reach]) & (changed > 0)
+        changed = his if his.sum() >= 12 else changed
     ys, xs = np.nonzero(changed)
     if len(xs) < 12:
-        return 0, 0, w, h
+        return him or (0, 0, w, h)
     (x0, x1), (y0, y1) = np.percentile(xs, (1, 99)) * k, np.percentile(ys, (1, 99)) * k
-    size = max((x1 - x0) / w, (y1 - y0) / h) * (1 + 2 * margin)  # the same share of both sides keeps the shape
-    size = min(1.0, max(least, size))
-    left = min(max(0.0, (x0 + x1) / 2 - size * w / 2), w - size * w)
-    top = min(max(0.0, (y0 + y1) / 2 - size * h / 2), h - size * h)
-    return round(left), round(top), round(left + size * w), round(top + size * h)
+    if him:
+        x0, y0, x1, y1 = min(x0, him[0]), min(y0, him[1]), max(x1, him[2]), max(y1, him[3])
+    return round(x0), round(y0), round(x1), round(y1)
+
+
+def framed(box: Box, image: np.ndarray, margin: float, same_shape: bool = True, least: float = 0.3) -> Box:
+    """The box with a margin around it, in the shape of the image or only as wide and as high as it has to be."""
+    (h, w), (x0, y0, x1, y1) = image.shape[:2], box
+    wide, high = (x1 - x0) / w * (1 + 2 * margin), (y1 - y0) / h * (1 + 2 * margin)
+    if same_shape:
+        wide = high = max(wide, high)
+    wide, high = (w * min(1.0, max(least, wide)), h * min(1.0, max(least, high)))
+    left, top = min(max(0.0, (x0 + x1 - wide) / 2), w - wide), min(max(0.0, (y0 + y1 - high) / 2), h - high)
+    return round(left), round(top), round(left + wide), round(top + high)
 
 
 def height_of(images: list[np.ndarray]) -> int:

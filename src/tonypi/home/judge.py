@@ -13,15 +13,15 @@ WHOLE = {"type": "boolean",
 PLACE = {"type": "string", "enum": ["on", "edge", "off", "unclear"],
          "description": "his feet (or his body, if he lies) and his place: well on it, within a foot's length of its "
                         "edge or of anything he could hit there, off it, or not to be seen"}
+BOX = {"type": "array", "items": {"type": "integer"},
+       "description": "[left, top, right, bottom] of him, in thousandths of that picture's size, or []"}
 SPACE = {"type": "string", "enum": ["none", "little", "plenty", "unclear"]}
 WHERE = {
     "type": "object", "additionalProperties": False,
     "required": ["visible", "whole", "box", "pose", "faces", "place", "space", "cables", "cable_at", "somebody", "seen"],
     "properties": {
         "visible": {"type": "boolean", "description": "Tony is in the picture"},
-        "whole": WHOLE,
-        "box": {"type": "array", "items": {"type": "integer"},
-                "description": "[left, top, right, bottom] of him, in thousandths of the picture's size, or []"},
+        "whole": WHOLE, "box": BOX,
         "pose": {"type": "string", "enum": ["standing", "sitting", "lying", "held", "unclear"],
                  "description": "standing: upright on his feet, with straight or with bent knees"},
         "faces": {"type": "string", "enum": ["camera", "away", "left", "right", "unclear"],
@@ -35,7 +35,8 @@ WHERE = {
                    "description": "the cables that go to him: with slack, tight, or he stands on one"},
         "cable_at": {"type": "array", "items": {"type": "string", "enum": ["left", "right", "near", "far"]},
                      "description": "the sides of him, as the picture shows them, where a cable lies on the floor so "
-                                    "near his feet that one or two steps that way could land on it; [] if none"},
+                                    "near his feet that one or two steps that way could land on it. One that touches a "
+                                    "foot or disappears behind it closes the side behind that foot too. [] if none"},
         "somebody": {"type": "string", "enum": ["nobody", "in the picture", "within his reach"],
                      "description": "a person or an animal, also when only a part of them can be seen"},
         "seen": {"type": "string", "description": "what matters for his next step, in one plain sentence"}}}

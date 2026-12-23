@@ -166,7 +166,9 @@ class Home:
         eye = self._looking("desk", max(LOOK_S, wait))
         taken = eye.frame(wait).t
         (t, image), = eye.frames(taken - 0.2, taken, 1, width=1920)
-        return {"taken": round(t, 2), **judge.where(media.jpeg(image), settings.place(), self.scorer.ask)}
+        found = judge.where(media.jpeg(image), settings.place(), self.scorer.ask)
+        self.scorer.saw(found["box"])
+        return {"taken": round(t, 2), **found}
 
     def get_still(self, camera: str = "") -> tuple:
         hb = self.homebridge()
