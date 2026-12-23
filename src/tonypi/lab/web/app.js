@@ -1,94 +1,34 @@
 // Tony Motion Lab dashboard. Vanilla JS + three.js; the server (server.py) owns every decision about the body.
 import * as THREE from "three";
-import { OrbitControls } from "./vendor/OrbitControls.js";  // three.js r170 (MIT), vendored for offline LANs
+import { $, api, esc, listen, stage, watch } from "./viewer.js";
 
-const $ = (id) => document.getElementById(id);
-const api = async (path, body, method) => {
-  const r = await fetch(path, body === undefined && !method ? {} : {
-    method: method || "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
-  const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
-  if (!r.ok || data.error) throw new Error(data.error || `HTTP ${r.status}`);
-  return data;
-};
 const toast = (msg, kind = "") => logEvent({ event: kind || "info", text: msg });
-// Names and descriptions of moves come from models: never into the page as HTML.
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 let JOINTS = [];
 
 // ---------------------------------------------------------------------------------------------------- 3D viewer
-const canvas = $("scene");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(window.devicePixelRatio);
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0f1216);
-const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 20);
-camera.up.set(0, 0, 1);
-camera.position.set(0.7, -0.9, 0.45);
-const controls = new OrbitControls(camera, canvas);
-controls.target.set(0, 0, 0.18);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.4));
-const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(1, -1, 2); scene.add(sun);
-const grid = new THREE.GridHelper(2, 40, 0x334050, 0x1d242d); grid.rotation.x = Math.PI / 2; scene.add(grid);
-const simMeshes = [], ghostMeshes = [];
-let geomCount = 0;
-
-function decode(b64, Type) { const bin = atob(b64); const buf = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i); return new Type(buf.buffer); }
-
-async function loadMeshes() {
-  const payload = await api("/api/meshes");
-  const geos = {};
-  for (const [id, m] of Object.entries(payload.meshes)) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(decode(m.v, Float32Array), 3));
-    g.setIndex(new THREE.BufferAttribute(new Uint32Array(decode(m.f, Int32Array)), 1));
-    g.computeVertexNormals(); geos[id] = g;
-  }
-  for (const geom of payload.geoms) {
-    const c = new THREE.Color(geom.rgba[0], geom.rgba[1], geom.rgba[2]);
-    const a = new THREE.Mesh(geos[geom.mesh], new THREE.MeshStandardMaterial({ color: c, metalness: 0.2, roughness: 0.6 }));
-    const b = new THREE.Mesh(geos[geom.mesh], new THREE.MeshStandardMaterial({ color: 0x4aa3ff, transparent: true, opacity: 0.35, depthWrite: false }));
-    b.visible = false; scene.add(a); scene.add(b); simMeshes.push(a); ghostMeshes.push(b);
-  }
-  geomCount = payload.geoms.length;
+const view = stage($("scene"), {
+  simulated: (color) => new THREE.MeshStandardMaterial({ color, metalness: 0.2, roughness: 0.6 }),
+  real: () => new THREE.MeshStandardMaterial({ color: 0x4aa3ff, transparent: true, opacity: 0.35, depthWrite: false }) });
+{
+  const { scene } = view, grid = new THREE.GridHelper(2, 40, 0x334050, 0x1d242d), sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  scene.background = new THREE.Color(0x0f1216);
+  sun.position.set(1, -1, 2); grid.rotation.x = Math.PI / 2;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.4), sun, grid);
 }
-
-function applyPoses(meshes, poses, visible = true) {
-  for (let i = 0; i < meshes.length; i++) {
-    const o = i * 7, m = meshes[i];
-    m.position.set(poses[o], poses[o + 1], poses[o + 2]);
-    m.quaternion.set(poses[o + 4], poses[o + 5], poses[o + 6], poses[o + 3]);
-    m.visible = visible;
-  }
-}
-
-function resize() { const w = canvas.clientWidth, h = canvas.clientHeight;
-  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
-window.addEventListener("resize", resize);
-(function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, camera); })();
 
 let lastFrame = null;
 function onFrame(f) {
   lastFrame = f;
-  applyPoses(simMeshes, f.poses);
-  if (f.ghost && $("showGhost").checked) applyPoses(ghostMeshes, f.ghost); else ghostMeshes.forEach((m) => (m.visible = false));
-  if ($("follow").checked && simMeshes.length) {
-    const p = simMeshes[0].position; controls.target.lerp(new THREE.Vector3(p.x, p.y, 0.18), 0.05);
-  }
+  view.show(f, { ghost: $("showGhost").checked, follow: $("follow").checked });
   $("simstatus").textContent = `sim ${f.t.toFixed(1)} s · ${f.status} · tilt ${f.tilt_deg}°`;
 }
 
 // ---------------------------------------------------------------------------------------------------- live socket
-let robotState = null;
-function connect() {
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-  ws.onmessage = (m) => { const e = JSON.parse(m.data);
-    if (e.event === "frame") return onFrame(e);
-    if (e.event === "robot") { robotState = e.state || null; return renderPills(e); }
-    handleEvent(e); };
-  ws.onclose = () => { $("simstatus").textContent = "disconnected, retrying…"; setTimeout(connect, 1500); };
-  setInterval(() => ws.readyState === 1 && ws.send("ping"), 15000);
-}
+const connect = () => listen((e) => {
+  if (e.event === "frame") return onFrame(e);
+  if (e.event === "robot") return renderPills(e);
+  handleEvent(e);
+}, () => { $("simstatus").textContent = "disconnected, retrying…"; });
 
 function renderPills(e) {
   const p = [], st = e.state;
@@ -150,8 +90,9 @@ $("arm").onchange = (ev) => api("/api/arm", { armed: ev.target.checked }).catch(
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") $("stop").click(); });
 document.querySelectorAll("[data-reset]").forEach((b) => b.onclick = () =>
   api("/api/sim/reset", { start: b.dataset.reset }).catch((e) => toast(e.message, "error")));
-$("camToggle").onclick = () => { const w = $("camwrap"); w.classList.toggle("on");
-  $("cam").src = w.classList.contains("on") ? "/camera.mjpg" : ""; };
+let stopCam = null;
+$("camToggle").onclick = () => { const on = $("camwrap").classList.toggle("on");
+  if (on) stopCam = watch($("cam"), "head"); else stopCam(); };
 
 // ---------------------------------------------------------------------------------------------------- chat
 let pending = [];
@@ -410,8 +351,7 @@ $("sayBtn").onclick = () => api("/api/say", { text: $("sayText").value }).catch(
 // ---------------------------------------------------------------------------------------------------- boot
 async function buildSlidersFromServer() { JOINTS = await api("/api/joints"); buildSliders(); }
 (async function boot() {
-  resize();
-  await loadMeshes().catch((e) => toast(`meshes: ${e.message}`, "error"));
+  await view.load().catch((e) => toast(`meshes: ${e.message}`, "error"));
   await buildSlidersFromServer();
   connect();
   refreshMoves(); refreshReports(); refreshCal(); refreshDreams();

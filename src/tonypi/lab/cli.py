@@ -1,6 +1,7 @@
 """tonypi-lab: the Motion Lab from the shell.
 
     tonypi-lab serve [--host 127.0.0.1] [--port 8770] [--no-robot]   dashboard (+ Claude chat)
+    tonypi-lab link                                                  the address of the live page, for this home network
     tonypi-lab joints                                                joints, directions, calibrated limits
     tonypi-lab sim FILE.json|NAME [--start home|auto|POSE]           simulate + gate report (no body)
     tonypi-lab run FILE.json|NAME                                    simulate from the measured pose; run if it passes
@@ -16,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import sys
 from pathlib import Path
 
@@ -52,6 +54,7 @@ def main(argv=None) -> None:
     s.add_argument("--port", type=int, default=8770)
     s.add_argument("--model", default=None, help="claude-opus-5-6 (default) or claude-fable-5-2")
     s.add_argument("--effort", default="medium")
+    sub.add_parser("link", help="the address of the live page, with its key, and a code for a phone to scan")
     sub.add_parser("joints")
     for name in ("sim", "run"):
         p = sub.add_parser(name)
@@ -101,6 +104,16 @@ def main(argv=None) -> None:
         dreamer = Dreamer(user_dir() / "lab", args.threads)
         dreamer.about = args.about
         dreamer.run(args.seconds)
+        return
+    if args.cmd == "link":
+        import segno
+
+        from .calibration import LAB_DIR
+        from .server import lab_token
+
+        url = f"http://{socket.gethostname()}.local:8770/live?token={lab_token(LAB_DIR)}"
+        print(url)
+        segno.make(url, error="m").terminal(compact=True)
         return
     if args.cmd == "serve":
         from .agent import MODEL, LabAgent

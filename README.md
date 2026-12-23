@@ -67,8 +67,11 @@ Both listen on loopback only, and the learning server refuses any other address.
 
 ```sh
 uv sync --extra lab --extra simulation && uv run tonypi-sim install
-uv run tonypi-lab serve            # http://127.0.0.1:8770; on the Pi: tonypi-lab.service, LAN + token
+uv run tonypi-lab serve            # http://127.0.0.1:8770; on the Pi: tonypi-lab.service, for the home network
+uv run tonypi-lab link             # on the Pi: the address of the live page, with its key, and a code for your phone
 ```
+
+`/live` shows what he imagines beside what he does, his cameras, and every move to try, on a phone or a computer.
 
 Calibrate every servo against MuJoCo, chat with Claude by text, image or voice, design moves in joint space,
 simulate them, run them on Tony only after the simulation gate passes, refine them numerically and save them.

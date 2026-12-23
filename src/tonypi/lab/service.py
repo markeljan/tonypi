@@ -156,7 +156,7 @@ class Lab:
     def resolve_move(self, move=None, name: str | None = None) -> dict:
         if (move is None) == (name is None):
             raise LabError("give a move (JSON) or the name of a saved move")
-        return validate(move) if move is not None else self.library.get(name)["move"]
+        return validate(move if move is not None else self.library.get(name)["move"])
 
     def simulate(self, move=None, name: str | None = None, start="auto", show: bool = True,
                  render: bool = False) -> dict:
@@ -290,6 +290,28 @@ class Lab:
 
         threading.Thread(target=play, name="lab-run", daemon=True).start()
         return {"simulation": sim, "executed": True}
+
+    def can(self) -> list[dict]:
+        """Every move he can be asked for by name: name, description, tags, whether the simulator can show it (`shows`;
+        he steers his walks while he walks) and what speaks against it now (`why`)."""
+        rows = {r["name"]: {"name": r["name"], "description": r["description"], "tags": r["tags"], "shows": True,
+                            "own": r["author"] != "basic", "why": None} for r in self.library.list()}
+        if self.robot.available:
+            for m in self.robot.moves():
+                if m["name"].startswith(("walk_", "turn_", "step_")) and m["name"] not in rows:
+                    rows[m["name"]] = {"name": m["name"], "description": m["description"], "tags": ["walk"], "shows": False,
+                                       "own": False}
+                if m["name"] in rows:
+                    rows[m["name"]]["why"] = None if m["ok"] else m.get("why", "")
+        return list(rows.values())
+
+    def do(self, name: str, count: int = 1) -> dict:
+        """What a person picked by name, on the body, and how it went (`job`). tonyd plays its own library, with every
+        reflex; a move he made up goes through the simulator and the gate first."""
+        if any(r["name"] == name for r in self.library.own()):
+            got = self.run_move(name)
+            return got["body"] if got["executed"] else {"job": None, "why": got["simulation"]["verdict"]}
+        return {"job": self.robot.act(name, count)}
 
     def pose_body(self, pose: dict, ms: int = 1000, hold_ms: int = 1500) -> dict:
         move = {"name": "lab_pose", "description": "direct pose from the dashboard",

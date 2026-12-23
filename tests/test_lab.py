@@ -7,6 +7,7 @@ import math
 import os
 import time
 
+import numpy as np
 import pytest
 
 from tonypi.lab import gate
@@ -298,8 +299,6 @@ def world():
 
 @needs_model
 def test_model_matches_joint_table(world):
-    import numpy as np
-
     m, mj = world.model, world.mj
     for sid, j in JOINTS.items():
         jid = mj.mj_name2id(m, mj.mjtObj.mjOBJ_JOINT, j.sim)
@@ -394,9 +393,30 @@ def test_start_pose_overlap_is_a_baseline_not_a_failure(world):
 
 
 @needs_model
-def test_live_sim_and_mesh_payload(world):
+def test_two_who_watch_do_not_crash_the_lab(world):
+    """Two threads in the same MjData ended the process, and with it the gate of every brain."""
+    from concurrent.futures import ThreadPoolExecutor
+
     from tonypi.lab.sim import LiveSim
 
+    live = LiveSim(world, lambda: {"pose": HOME, "up": None, "heading": 0.0, "head": None})
+    live.viewers = 4
+    try:
+        end = time.monotonic() + 1.5
+        with ThreadPoolExecutor(4) as pool:
+            counts = list(pool.map(lambda _: sum(bool(live.frame()["ghost"]) for _ in iter(lambda: time.monotonic() < end, False)),
+                                   range(4)))
+        assert min(counts) > 10
+    finally:
+        live.running = False
+
+
+@needs_model
+def test_live_sim_and_mesh_payload(world, monkeypatch):
+    from tonypi.lab import sim
+    from tonypi.lab.sim import LiveSim
+
+    monkeypatch.setattr(sim, "FRAME_S", 0)
     live = LiveSim(world)
     live.viewers = 1
     try:
@@ -587,10 +607,48 @@ def test_dashboard_api(tmp_path, world):
         with c.websocket_connect("/ws") as ws:
             assert json.loads(ws.receive_text())["event"] in ("frame", "sim", "library")
         locked = TestClient(create_app(lab, agent, token="secret"))
-        assert locked.get("/api/status").status_code == 401
+        assert locked.get("/api/status").status_code == 401 and "needs Tony's key" in locked.get("/live").text
         assert locked.get("/api/joints?token=secret").status_code == 200
+        assert "<svg" in locked.get("/api/phone.svg").text
     finally:
         lab.live.running = False
+
+
+@needs_model
+def test_the_live_page_shows_and_does_every_move_by_name(tmp_path, world):
+    from starlette.testclient import TestClient
+
+    from tonypi.core import bus
+    from tonypi.core.feed import EyeWriter
+    from tonypi.lab.server import create_app
+    from tonypi.lab.service import Lab
+
+    robot, asked = FakeRobot({s: Calibration().to_pulse(s, 0.0) for s in JOINTS}), []
+    robot.moves = lambda: [{"name": "wave_right", "ok": False, "why": "too warm", "description": "", "source": "basic moves"},
+                           {"name": "walk_forward", "ok": True, "description": "walk", "source": "basic moves"},
+                           {"name": "nod", "ok": True, "description": "", "source": "head"}]
+    robot.act = lambda name, count: asked.append(name) or {"state": "done"}
+    lab = Lab(world, robot, Calibration(), root=tmp_path, live=False)
+    c = TestClient(create_app(lab, agent=None))
+    assert c.get("/live").status_code == 200
+    lab.library.save(validate(ARM_UP))
+    can = {m["name"]: m for m in c.get("/api/can").json()["moves"]}
+    assert can["wave_right"]["shows"] and can["wave_right"]["why"] == "too warm" and "nod" not in can
+    assert not can["walk_forward"]["shows"] and can["walk_forward"]["tags"] == ["walk"] and can["salute_low"]["own"]
+    for name, m in can.items():
+        if m["shows"]:  # every one of them compiles: a page that offers it must be able to show it
+            assert not compile_move(lab.resolve_move(name=name), lab.cal, lab.start_pose("stand")[0])["errors"], name
+    assert c.post("/api/do", json={"move": "bow"}).json() == {"job": {"state": "done"}} and asked == ["bow"]
+    assert c.post("/api/do", json={"move": "salute_low"}).json()["job"] and robot.played and asked == ["bow"]
+    assert c.get("/eye/head.jpg").status_code == 404
+    writer, told = EyeWriter("head", 64, 48), bus.subscribe("home.watch")
+    writer.write(np.zeros((48, 64, 3), np.uint8))
+    first = c.get("/eye/head.jpg")
+    assert first.content[:2] == b"\xff\xd8" and c.get("/eye/passwd.jpg").status_code == 404
+    writer.write(np.ones((48, 64, 3), np.uint8))
+    assert int(c.get(f"/eye/head.jpg?after={first.headers['x-seq']}").headers["x-seq"]) > int(first.headers["x-seq"])
+    writer.close()
+    assert c.post("/api/desk", json={}).json()["seconds"] == told.get(2).data["seconds"]
 
 
 @needs_model

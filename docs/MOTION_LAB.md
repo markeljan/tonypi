@@ -15,9 +15,15 @@ Code: `src/tonypi/lab/`. CLI: `tonypi-lab`. Services: `tonypi-lab.service` (the 
 uv sync --extra lab --extra simulation          # mujoco, starlette/uvicorn, Claude
 uv run tonypi-sim install                       # pinned PAB47/TonyPi MuJoCo model (once)
 uv run tonypi-lab serve                         # http://127.0.0.1:8770 (simulator only if tonyd is absent)
-sudo systemctl enable --now tonypi-lab          # on the Pi: LAN at http://tonypi.local:8770/?token=...
-cat ~/.local/share/tonypi/lab/token             # the LAN token (also printed in `journalctl -u tonypi-lab`)
+sudo systemctl enable --now tonypi-lab          # on the Pi, for the home network
+uv run tonypi-lab link                          # there: the address of the live page with its key, and a code to scan
 ```
+
+**Tony live** (`/live`, made for a phone as much as for a computer) is for looking in on him: what he imagines and what he
+does, side by side on two mats; what he sees; the desk camera, on a button, because its maker allows only so much a day;
+and every move by name. A tap shows the move in the simulator, "Do it for real" asks the body for it. **The dashboard**
+(`/`) is the workshop: chat, editor, learning, calibration, console. Both need the key: the link carries it once, then the
+browser remembers it. "On your phone" shows the code to scan. The key is in `~/.local/share/tonypi/lab/token`.
 
 On a Mac without the robot: `uv run tonypi-lab --no-robot serve`.
 

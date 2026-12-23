@@ -191,8 +191,8 @@ voice.sock. Auth: Hermes stays installed only as the ChatGPT token refresher (`t
 `codex login/logout` in a tonypi CODEX_HOME.
 
 ## Motion Lab (2026-12-10): sim-first self-made moves + dashboard
-`src/tonypi/lab/`, `tonypi-lab`, `tonypi-lab.service` (:8770 on the LAN, token in `~/.local/share/tonypi/lab/token`),
-docs/MOTION_LAB.md. Per-joint calibration (servo counts <-> MuJoCo degrees: zero capture, hand-recorded ranges,
+`src/tonypi/lab/`, `tonypi-lab`, `tonypi-lab.service` (:8770 on the LAN; `tonypi-lab link` prints the address with its
+key; `/live` is the page to look in on him from a phone, `/` the workshop), docs/MOTION_LAB.md. Per-joint calibration (servo counts <-> MuJoCo degrees: zero capture, hand-recorded ranges,
 direction checks, speed, IMU-tilt fit in MuJoCo), a move format in simulator degrees, a MuJoCo gate, a guarded
 executor over tonyd `play`, a library of saved moves, a Claude chat agent (Opus 5.6 default, on the owner's Claude plan
 when Claude Code is signed in on the robot, else the API key) and a dashboard (3D sim stream with the measured robot as a

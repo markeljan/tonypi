@@ -1,16 +1,18 @@
-"""The lab dashboard: one web page to watch the MuJoCo world, compare it with Tony's measured pose, chat with Claude
-(text, images, voice), author/simulate/run/save moves, learn new ones and calibrate the servos.
+"""The lab's two web pages. /live is for looking in on Tony from a phone or a computer: what he imagines beside what he
+does, his cameras, and every move to try. The dashboard at / is the workshop: chat with Claude (text, images, voice),
+author/simulate/run/save moves, learn new ones and calibrate the servos.
 
     uv run --extra lab tonypi-lab serve                 # on the Pi, http://127.0.0.1:8770
     uv run --extra lab tonypi-lab serve --host 0.0.0.0  # LAN; requires the token printed at start
 
-Every body action goes through Lab (simulate -> gate -> tonyd). The "arm body" switch only lets runs through the
-gate; it never skips it. STOP is always enabled.
+Every body action goes through Lab (simulate -> gate -> tonyd). The dashboard's "arm body" switch only lets runs through
+the gate; it never skips it. The live page asks by name, as a brain does. STOP is always enabled.
 """
 
 from __future__ import annotations
 
 import asyncio
+import io
 import itertools
 import json
 import secrets
@@ -22,10 +24,13 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from tonypi.core import bus
+from tonypi.core.feed import Eye
 
 from . import lab_sock
 from .agent import MODELS
@@ -35,6 +40,12 @@ from .moves import standing
 WEB = Path(__file__).parent / "web"
 CONSOLE_OPS = {"ping", "state", "skills", "catalog", "job", "joints", "tether", "motions", "calibration",
                "servo_calibration"}  # read-only tonyd ops for the console; motion goes through the gate
+DESK_S = 240  # the live page opens the desk camera for this long at a time: its maker allows only so much a day
+NO_KEY = """<!doctype html><meta name=viewport content="width=device-width"><title>Tony</title>
+<body style="font:18px/1.5 system-ui;max-width:32em;margin:15vh auto;padding:0 1.5em">
+<h1 style="font-size:1.4em">This page needs Tony's key</h1>
+<p>Open it with the link that carries the key. On a computer that already shows Tony, press &ldquo;On your phone&rdquo; and
+scan the code.</p><p>On the robot, <code>tonypi-lab link</code> prints the link.</p>"""
 
 
 class Hub:
@@ -84,6 +95,17 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
     async def index(request):
         return FileResponse(WEB / "index.html")
 
+    async def live(request):
+        return FileResponse(WEB / "live.html")
+
+    async def api_phone(request):
+        """This server's live page as a code to scan, with the key."""
+        import segno
+
+        url, out = f"{request.url.scheme}://{request.url.netloc}/live" + (f"?token={token}" if token else ""), io.BytesIO()
+        segno.make(url, error="m").save(out, kind="svg", scale=6, border=2)
+        return Response(out.getvalue(), media_type="image/svg+xml", headers={"cache-control": "no-store"})
+
     async def api_meshes(request):
         if meshes["payload"] is None:
             meshes["payload"] = await asyncio.to_thread(lab.world.mesh_payload)
@@ -103,6 +125,13 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
             b = await body(request)
             return await call(lab.save_move, b["move"], note=b.get("note", "dashboard"))
         return await call(lambda: {"moves": lab.library.list(), "poses": lab.library.poses()})
+
+    async def api_can(request):
+        return await call(lambda: {"moves": lab.can()})
+
+    async def api_do(request):
+        b = await body(request)
+        return await call(lab.do, str(b.get("move", "")), int(b.get("count", 1)))
 
     async def api_dreams(request):
         """What he dreams. POST {about, seconds}: dream about this now. POST {show}: his dreams in the picture or not."""
@@ -243,19 +272,18 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         args = {k: v for k, v in (b.get("args") or {}).items() if k not in ("trim", "limits")}
         return await call(lambda: lab.robot.client.call(op, **args))
 
-    async def camera(request):
-        async def frames():
-            while True:
-                try:
-                    shot = await asyncio.to_thread(lab.robot.snapshot)
-                    data = Path(shot["path"]).read_bytes()
-                    yield b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n"
-                except Exception:
-                    await asyncio.sleep(2)
-                await asyncio.sleep(0.25)
-        if not lab.robot.available:
-            return Response("no robot", status_code=404)
-        return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame")
+    async def eye(request):
+        """One picture of a camera, the first newer than `after`: who asks again when it has arrived is never behind."""
+        name, after = request.path_params["name"], int(request.query_params.get("after", 0))
+        frame = await asyncio.to_thread(lambda: Eye(name).next(after, timeout=4) if name in ("head", "desk") else None)
+        if frame is None or frame.age() > 10:
+            return JSONResponse({"error": "no picture right now"}, status_code=404)
+        jpeg = await asyncio.to_thread(frame.jpeg, 70, 640)
+        return Response(jpeg, media_type="image/jpeg", headers={"x-seq": str(frame.seq), "cache-control": "no-store"})
+
+    async def api_desk(request):
+        bus.publish("home.watch", {"seconds": DESK_S, "why": "somebody looks in on Tony"}, src="lab")
+        return ok({"seconds": DESK_S})
 
     # ---- chat & learning ----------------------------------------------------------------------------------------------
 
@@ -395,7 +423,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
                 given = request.query_params.get("token") or request.cookies.get("lab_token") \
                     or request.headers.get("x-lab-token")
                 if not given or not secrets.compare_digest(given, token):
-                    return Response("lab token required (?token=...)", status_code=401)
+                    return HTMLResponse(NO_KEY, status_code=401)
                 response = await call_next(request)
                 if request.query_params.get("token"):
                     response.set_cookie("lab_token", token, httponly=True, samesite="strict")
@@ -403,7 +431,8 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
             return await call_next(request)
 
     routes = [
-        Route("/", index), Route("/api/meshes", api_meshes), Route("/api/status", api_status),
+        Route("/", index), Route("/live", live), Route("/api/phone.svg", api_phone), Route("/api/can", api_can),
+        Route("/api/do", api_do, methods=["POST"]), Route("/api/meshes", api_meshes), Route("/api/status", api_status),
         Route("/api/joints", api_joints), Route("/api/moves", api_moves, methods=["GET", "POST"]),
         Route("/api/dreams", api_dreams, methods=["GET", "POST"]),
         Route("/api/moves/{name}", api_move, methods=["GET", "DELETE"]),
@@ -419,7 +448,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         Route("/api/skill", api_skill, methods=["POST"]), Route("/api/skills", api_skills),
         Route("/api/relax", api_relax, methods=["POST"]), Route("/api/say", api_say, methods=["POST"]),
         Route("/api/head", api_head, methods=["POST"]), Route("/api/console", api_console, methods=["POST"]),
-        Route("/camera.mjpg", camera),
+        Route("/eye/{name}.jpg", eye), Route("/api/desk", api_desk, methods=["POST"]),
         Route("/api/chat", api_chat, methods=["POST"]), Route("/api/chat/reset", api_chat_reset, methods=["POST"]),
         Route("/api/settings", api_settings, methods=["POST"]),
         Route("/api/learn", api_learn, methods=["POST"]), Route("/api/learn/cancel", api_learn_cancel, methods=["POST"]),

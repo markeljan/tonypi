@@ -26,6 +26,7 @@ from .physics import SIDS, Physics, Program, Trace, Variant
 
 SAMPLE_HZ = 30
 FREE_S = 12.0  # so long after a person used the picture, dreams may have it
+FRAME_S = 0.025  # dashboards ask 30 times a second
 OVERLAP_GROWTH_M = 0.004  # a start-pose overlap may press this much deeper before it counts as a collision
 BODIES = ("torso", "head_tilt", "l_gripper", "r_gripper", "l_ankle_roll", "r_ankle_roll")
 DIGITS = {"deg": 2, "dps": 1, "mm": 1, "s": 3, "m": 4}
@@ -307,6 +308,7 @@ class LiveSim:
         self.d = world.mj.MjData(world.model)
         self.ghost = world.mj.MjData(world.model)
         self.lock = threading.Lock()
+        self._drawing, self._drawn = threading.Lock(), (0.0, {})  # when, the last frame
         self.status = "idle"
         self.viewers = 0  # dashboards watching; with none, nothing is computed
         self.running = True
@@ -350,6 +352,14 @@ class LiveSim:
             return {s: round(float(v), 2) for s, v in zip(SIDS, np.degrees(self.d.qpos[self.world.physics.qadr]))}
 
     def frame(self) -> dict:
+        """The picture now, computed once however many watch, and by one thread at a time: two in the same MjData crash
+        the process."""
+        with self._drawing:
+            if time.monotonic() - self._drawn[0] > FRAME_S:
+                self._drawn = time.monotonic(), self._draw()
+            return self._drawn[1]
+
+    def _draw(self) -> dict:
         w, d, real = self.world, self.d, self.body()
         head = (real or {}).get("head")
         with self.lock:
