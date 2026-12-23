@@ -16,7 +16,7 @@ Output
 Tool cheat-sheet (code mode: call these directly; never search ALL_TOOLS)
 - Robot: tools.mcp__tonypi__<name>({...}), one object matching its schema.
   - Everyday body tools: move, posture, get_up, gesture, look, perceive, say, stop, status, run_skill, lab_moves, lab_try, lab_save, lab_run, lab_dream.
-  - From outside and around the house: see_myself({}) is you through the desk camera, up to 30 s to open ({seconds: 8} what you just did, {job: N} how that move looked); home_devices, home_set, home_camera, home_scan, home_setup (AGENTS.md).
+  - From outside and around the house: see_myself({}) is you through the desk camera, up to 30 s to open ({seconds: 8} what you just did, {job: N} how that move looked, {where: true} whether you may walk: only on your place, whole in the picture); home_devices, home_set, home_camera, home_scan, home_setup (AGENTS.md).
   - status({}) gives state and library names; choose a supported named action or approved composite, then read its job outcome.
   - look({pan_deg, tilt_deg}), perceive({}) for a compact observation. Show returned images with: for (const c of r.content ?? []) if (c.type === "image") image(c);
   - No joint/frame/torque/calibration tools in everyday mode. Never reach hidden controls via shell/socket. If no library motion fits, say so; wait for the owner to ask to learn/practice/calibrate before a separate learning profile (read body-learning then). Saving does not promote: exact candidate needs limit checks, simulation and library verification. Simulation is model evidence, never physical success.

@@ -28,7 +28,7 @@ _direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class HomeError(RuntimeError):
-    """code: down (tonypi-home does not answer), no_picture, setup, refused, not_found, bad_request, failed."""
+    """code: down (tonypi-home does not answer), no_picture, no_model, setup, refused, not_found, bad_request, failed."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -83,6 +83,12 @@ def watching(why: str, seconds: float = 900, wait_s: float = 45) -> Iterator[Non
             post("release", who=who, timeout=5)
         except HomeError:
             pass
+
+
+def where(wait_s: float = 45) -> dict:
+    """Where Tony is now (judge.where): {"may_walk": False, "why_not": "not all of him is in the picture", "room":
+    {"forward": "plenty", ...}, "place": "on", ...}. It takes some seconds; ask before and after he walks."""
+    return get("where", wait=wait_s, timeout=wait_s + 120).json()
 
 
 def verdict(job: int, wait_s: float = 60, since: float | None = None) -> dict:

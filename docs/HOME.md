@@ -48,11 +48,11 @@ For sound, Audio Streaming must be on in the Blink app (the camera's settings, P
 
 | From | How |
 |---|---|
-| The agent | `see_myself()` now, `see_myself(seconds=8)` the last seconds as one sheet of pictures, `see_myself(job=12)` how that move looked |
-| Python, any process | `from tonypi.home import desk`: `with desk.watching("why"): ...`, `desk.get("picture").data`, `desk.verdict(job)` |
+| The agent | `see_myself()` now, `see_myself(seconds=8)` the last seconds as one sheet of pictures, `see_myself(job=12)` how that move looked, `see_myself(where=True)` whether he may walk |
+| Python, any process | `from tonypi.home import desk`: `with desk.watching("why"): ...`, `desk.get("picture").data`, `desk.verdict(job)`, `desk.where()` |
 | Python, every picture | `Eye("desk").latest(None)` (`tonypi.core.feed`); `frame.t` is when it was taken, with the delay taken off |
 | A browser, a dashboard | `http://127.0.0.1:8771/stream` (MJPEG), `/picture`, `/clip?last=8`, `/sheet?last=8`, `/sound?last=5` |
-| A terminal | `tonypi-home status`, `tonypi-home picture > now.jpg`, `tonypi-home check` |
+| A terminal | `tonypi-home status`, `tonypi-home picture > now.jpg`, `tonypi-home where`, `tonypi-home check` |
 
 A look opens the camera (some seconds, at most half a minute) and it stays open for 30 s; `watching` keeps it open for
 the length of its block. While Tony moves it opens by itself (`auto_watch`). The last 4 minutes stay in memory, still
@@ -75,6 +75,23 @@ the pictures might show another moment; `no_verdict` then says so. `missed_s` sa
 judge is told when, and with more than half of it missing there is no verdict. Sound that never arrived is silence in
 clips, so everything after it stays in time.
 
+The judge also gets the whole view after the move and says whether all of him is in it (`whole`) and where his feet are
+(`place`: on his place, at its edge, off it).
+
+## Where he may walk
+
+He may walk only where the camera sees him: on his place, `place` in the settings ("the carpet"). `desk.where()` (or
+`tonypi-home where`) takes one picture and lets the same judge say where he is, for his next step:
+
+```json
+{"may_walk": false, "why_not": "not all of him is in the picture", "place": "on", "pose": "standing", "faces": "camera",
+ "room": {"forward": "little", "right": "none", "back": "plenty", "left": "plenty"}, "cables": "free",
+ "somebody": false, "box": [120, 770, 340, 1000], "seen": "..."}
+```
+
+`room` is the free floor in his own directions. A look takes some seconds, so it belongs before and after walking, never
+into it.
+
 ## Devices
 
 Tools: `home_devices`, `home_set`, `home_camera`, `home_scan`, `home_setup`. To add a device: `home_scan` (what is on the
@@ -91,7 +108,7 @@ Limits that do not depend on a prompt:
 
 ## Settings: `~/.config/tonypi/home.json` (chmod 600)
 
-`desk_camera` (its name), `daily_minutes`, `auto_watch` (true), `allow` (devices the agent may switch although they are
+`desk_camera` (its name), `daily_minutes`, `auto_watch` (true), `place` (where Tony may walk), `allow` (devices the agent may switch although they are
 guarded), and `homebridge` (Tony's login, written by the setup). Changes count at once.
 
 ## When there is no picture

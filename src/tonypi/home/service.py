@@ -29,7 +29,7 @@ from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import hap, media, settings
+from . import hap, judge, media, settings
 from .eye import EyeConfig, Frame, LiveEye, NoPicture
 from .homebridge import Homebridge, HomebridgeError
 from .moves import Scorer
@@ -160,6 +160,13 @@ class Home:
         eye = self._looking(camera, max(LOOK_S, wait))
         f = eye.frame(wait)
         return "image/jpeg", media.jpeg(f.image), _headers(f, eye)
+
+    def get_where(self, wait: float = 45.0) -> dict:
+        """Where Tony is, for his next step (judge.where). It takes some seconds, so ask while he stands still."""
+        eye = self._looking("desk", max(LOOK_S, wait))
+        taken = eye.frame(wait).t
+        (t, image), = eye.frames(taken - 0.2, taken, 1, width=1920)
+        return {"taken": round(t, 2), **judge.where(media.jpeg(image), settings.place(), self.scorer.ask)}
 
     def get_still(self, camera: str = "") -> tuple:
         hb = self.homebridge()
@@ -320,8 +327,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(given, dict):
                 raise ValueError("the request body is not a JSON object")
             out = fn(**_fitted(fn, given))
-        except NoPicture as e:
-            return self._send(503, {"error": str(e), "code": "no_picture"})
+        except (NoPicture, judge.NoVerdict) as e:
+            return self._send(503, {"error": str(e), "code": "no_picture" if isinstance(e, NoPicture) else "no_model"})
         except HomebridgeError as e:
             return self._send(409 if e.code in ("setup", "refused", "not_found") else 502,
                               {"error": str(e), "code": e.code})

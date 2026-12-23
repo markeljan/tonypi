@@ -7,7 +7,8 @@
 - `eye.py` one shared live view per camera: watches, sessions, the last minutes, clips, the daily limit.
 - `hap.py` opens a stream as a HomeKit controller, `rtp.py` receives it (SRTP, H.264, AAC-ELD, Opus), `media.py`
   decodes.
-- `sync.py` measures how far the picture runs behind. `moves.py` cuts out and scores finished moves.
+- `sync.py` measures how far the picture runs behind. `moves.py` cuts out and scores finished moves; `judge.py` asks the
+  vision model, also where he is and whether he may walk.
 - `homebridge.py` Homebridge's REST API and live page; `scan.py` what is on the network.
 - `tools.py` the agent's tools (`register(mcp)`); `desk.py` the client for other processes; `cli.py` the terminal.
 - `owner.py` setup, and the sign-ins only the owner types.
