@@ -31,6 +31,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from tonypi.core import bus
 from tonypi.core.feed import Eye
+from tonypi.home.album import app as album
 
 from . import lab_sock
 from .agent import MODELS
@@ -454,7 +455,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         Route("/api/learn", api_learn, methods=["POST"]), Route("/api/learn/cancel", api_learn_cancel, methods=["POST"]),
         Route("/api/calibration", api_calibration),
         Route("/api/calibration/{action}", api_cal_action, methods=["POST"]),
-        WebSocketRoute("/ws", ws), Mount("/static", StaticFiles(directory=WEB), name="static"),
+        WebSocketRoute("/ws", ws), Mount("/desk", album()), Mount("/static", StaticFiles(directory=WEB), name="static"),
     ]
     return Starlette(routes=routes, middleware=[Middleware(Auth)] if token else [])
 

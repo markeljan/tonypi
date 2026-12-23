@@ -609,7 +609,8 @@ def test_dashboard_api(tmp_path, world):
         locked = TestClient(create_app(lab, agent, token="secret"))
         assert locked.get("/api/status").status_code == 401 and "needs Tony's key" in locked.get("/live").text
         assert locked.get("/api/joints?token=secret").status_code == 200
-        assert "<svg" in locked.get("/api/phone.svg").text
+        assert "<svg" in locked.get("/api/phone.svg").text and locked.get("/desk/").status_code == 200
+        assert TestClient(app).get("/desk/").status_code == 200 and TestClient(locked.app).get("/desk/").status_code == 401
     finally:
         lab.live.running = False
 
