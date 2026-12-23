@@ -25,6 +25,7 @@ class Found:
     maker: str = ""
     model: str = ""
     speaks: list[str] = field(default_factory=list)
+    label = ""  # what an announcement is called, often only a number: its name if it says no other. Only for scan()
 
 
 def scan(seconds: float = 6.0) -> list[Found]:
@@ -34,7 +35,10 @@ def scan(seconds: float = 6.0) -> list[Found]:
     for f in said:
         d = devices.setdefault(f.address, Found(f.address))
         d.name, d.maker, d.model = d.name or f.name, d.maker or f.maker, d.model or f.model
+        d.label = d.label or f.label
         d.speaks += [s for s in f.speaks if s not in d.speaks]
+    for d in devices.values():
+        d.name = d.name or d.label
     for a in here & devices.keys():
         devices[a].name = "this robot"
     return sorted(devices.values(), key=lambda d: tuple(int(x) for x in d.address.split(".")))
@@ -86,8 +90,9 @@ def _described(kind: str, name: str, address: str, says: dict[str, str | None]) 
         short += " (HomeKit, not paired yet)" if _bit(says.get("sf")) else " (HomeKit, paired)"
     elif short == "matterc":
         short = "matter (waiting to be set up)"
-    label = name.removesuffix("." + kind).split("@")[-1]
-    return Found(address, first(NAME) or label, first(MAKER), first(MODEL), [short])
+    found = Found(address, first(NAME), first(MAKER), first(MODEL), [short])
+    found.label = name.removesuffix("." + kind).split("@")[-1]
+    return found
 
 
 def _bit(value: str | None) -> bool:
