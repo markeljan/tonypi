@@ -23,8 +23,9 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from tonypi.core import paths
+from tonypi.motion.around import bearing
 
-HFOV_DEG = 60.0
+HFOV_DEG = 91.0  # his head camera, from edge to edge
 ROBOT_LOCK = str(paths.robot_lock())
 
 # The everyday motor vocabulary -> tonyd skill names (mirrors mcp_server.move/posture/gesture).
@@ -346,7 +347,7 @@ class TonydBody:
 
 def lab_color_vision(colors_path: Path | None = None, min_area: int = 400):
     """Colour-blob detector over data/lab_colors.yaml (needs the ``vision`` extra). Bearing from the blob's image
-    column and the ~60 deg HFOV; distance is a rough apparent-size guess (confidence reflects that)."""
+    column (motion/around.py knows the lens); distance is a rough apparent-size guess (confidence reflects that)."""
     import cv2  # noqa: PLC0415 - optional extra
     import numpy as np
     import yaml
@@ -371,9 +372,8 @@ def lab_color_vision(colors_path: Path | None = None, min_area: int = 400):
                 if area < min_area:
                     continue
                 cx = cents[i][0]
-                bearing = pan_deg + (0.5 - cx / w) * HFOV_DEG
                 dist = max(0.1, 0.25 * math.sqrt((w * h) / area) / 4)
-                out.append(Observation("vision", name, round(bearing, 1), round(dist, 2), confidence=0.5))
+                out.append(Observation("vision", name, round(pan_deg + bearing(cx / w), 1), round(dist, 2), confidence=0.5))
         return out
 
     return detect
@@ -430,7 +430,7 @@ def claude_vision(model: str = "claude-opus-5-6", effort: str = "low", client=No
             x = max(0.0, min(1.0, float(o["x_center"])))
             dist = o.get("distance_m")
             out.append(Observation("vision", str(o["label"]).strip().lower().replace(" ", "_"),
-                                   round(pan_deg + (0.5 - x) * HFOV_DEG, 1),
+                                   round(pan_deg + bearing(x), 1),
                                    round(float(dist), 2) if dist else 1.5,
                                    confidence=max(0.1, min(1.0, float(o.get("confidence", 0.5)))
                                                   * (1.0 if dist else 0.5))))

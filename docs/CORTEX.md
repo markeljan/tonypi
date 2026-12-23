@@ -62,7 +62,7 @@ uv run tonypi-cortex run "go to the red ball" --allow-motion       # moves with 
 On the robot, logs go to `~/.local/share/tonypi/cortex/` (`stream.jsonl`, `episodes.jsonl`, `cerebellum.json`).
 Perception runs on Claude Opus 5.6 over wifi (owner's direction: flagship cloud models, nothing local). Each look
 sends the head-camera snapshot and gets back labelled objects with their image column and an estimated distance.
-Bearing comes from the column and the ~60° HFOV. A look is reused for 4 s unless the head or body moved, so a cycle
+Bearing comes from the column and the lens (91° from edge to edge). A look is reused for 4 s unless the head or body moved, so a cycle
 does not cost a call. `--vision colors` uses LAB colour blobs from `data/lab_colors.yaml` instead (plain OpenCV, no
 model).
 

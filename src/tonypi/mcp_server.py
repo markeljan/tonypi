@@ -173,23 +173,32 @@ def status() -> dict:
 
 
 def _in_rows(moves: list[dict]) -> dict:
-    """What he dreamed up differs in one number, so crouch_2cm to crouch_5cm are one row: a few dozen moves in few words."""
-    made, dreamed = [], {}
+    """What he dreamed up differs in one number: crouch_2cm to crouch_5cm are one row, crouch_2/3/4/5cm. So a few dozen
+    moves take few words."""
+    made, kinds = [], {}
     for m in moves:
-        if m["author"] != "dream" or not (n := re.fullmatch(r"(\w+_)(\d+)(cm|deg)", m["name"])):
+        n = re.fullmatch(r"(\w+_)(\d+)(cm|deg)", m["name"]) if m["author"] == "dream" else None
+        if n:
+            kinds.setdefault((n[1], n[3]), {})[int(n[2])] = m
+        else:
             made.append(m)
-            continue
-        row = dreamed.setdefault(f"{n[1]}N{n[3]}", {"does": re.sub(rf"\b{n[2]}\b", "N", m["description"]), "N": []})
-        for what in ("N", *(f"{how} on the body" for how, times in m["trials"].items() if times)):
-            row[what] = sorted([*row.get(what, []), int(n[2])])
-    return {"moves": made, "dreamed": dreamed}
+    rows = {}
+    for (kind, unit), dreamed in kinds.items():
+        numbers = sorted(dreamed)
+        one = dreamed[numbers[0]]
+        row = {"does": re.sub(rf"\b{numbers[0]}\b", "so many", one["description"])}
+        for how in one["trials"]:
+            if names := [dreamed[n]["name"] for n in numbers if dreamed[n]["trials"][how]]:
+                row[f"{how} on the body"] = names
+        rows[f"{kind}{'/'.join(map(str, numbers))}{unit}"] = row
+    return {"moves": made, "dreamed": rows}
 
 
 @_tool()
 def lab_moves() -> dict:
-    """Motion Lab: the moves you made up (with body trials), the ones you dreamed up in rows (crouch_Ncm with N 2, 3, 4:
-    lab_run crouch_3cm), the 16 joints with directions and calibrated limits in degrees, and how you stand. Read this
-    before designing a move."""
+    """Motion Lab: the moves you made up (with body trials), the ones you dreamed up in rows (crouch_2/3/4cm stands for
+    crouch_2cm, crouch_3cm and crouch_4cm), the 16 joints with directions and calibrated limits in degrees, and how you
+    stand. Read this before designing a move."""
     with _robot():
         got = lab.call("moves")
         return got | _in_rows(got["moves"]) | {"format": "see lab_try"}
