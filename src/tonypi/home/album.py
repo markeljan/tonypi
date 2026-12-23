@@ -6,7 +6,7 @@ folder (<name>.jpg, for a video its first picture and <name>.mp4, and <name>.jso
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -20,8 +20,7 @@ from tonypi.core.paths import user_dir
 from . import settings
 
 PAGE = Path(__file__).with_name("album.html")
-FILES = ("photo", "sheet", "clip")
-TOLD = ("move", "t_start", "t_end", "did_it", "score", "seen", "fix", "no_verdict", "box")
+TOLD = ("move", "t_start", "t_end", "did_it", "score", "seen", "fix", "no_verdict")
 
 
 def app() -> Starlette:
@@ -32,20 +31,17 @@ def app() -> Starlette:
 
     def moves(request: Request) -> Response:
         """His moves and what he took, the newest first; files by their address on this page."""
-        out = [{k: m.get(k) for k in TOLD} | {k: Path(m[k]).name for k in FILES if k in m} for _, m in _read(films)]
-        for name, p in _read(pictures):
-            clip = {"clip": f"pictures/{name}.mp4"} if (pictures / f"{name}.mp4").is_file() else {}
-            out.append({"t_start": p["t"], "eye": p["eye"], "seen": p.get("seen"), "photo": f"pictures/{name}.jpg"} | clip)
+        out = [{k: m.get(k) for k in TOLD} | {k: Path(m[k]).name for k in settings.FILES if k in m}
+               for m in settings.scored(films)]
+        for f in pictures.glob("*.json"):
+            if p := kept(f):
+                clip = {"clip": f"pictures/{f.stem}.mp4"} if f.with_suffix(".mp4").is_file() else {}
+                out.append({"t_start": p["t"], "eye": p["eye"], "seen": p.get("seen"),
+                            "photo": f"pictures/{f.stem}.jpg"} | clip)
         return JSONResponse(sorted(out, key=lambda m: -m["t_start"]))
 
     return Starlette(routes=[Route("/", page), Route("/moves", moves), Route("/pictures/{name}", _files(pictures)),
                              Route("/{name}", _files(films))])
-
-
-def _read(folder: Path) -> Iterator[tuple[str, dict]]:
-    for f in sorted(folder.glob("*.json"), reverse=True):
-        if found := kept(f):
-            yield f.stem, found
 
 
 def _files(folder: Path) -> Callable[[Request], Response]:

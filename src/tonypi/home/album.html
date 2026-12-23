@@ -28,8 +28,8 @@ button:disabled { opacity: .5; cursor: default; }
 .cards { display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
 article { background: var(--paper); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
 .shot { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: 0; background: #000;
-        aspect-ratio: 16 / 9; overflow: hidden; }
-.shot > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform-origin: 0 0; }
+        aspect-ratio: 1; overflow: hidden; }
+.shot > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .shot:disabled { opacity: 1; } .shot.whole { aspect-ratio: auto; }
 .shot.whole img { position: static; display: block; height: auto; }
 .shot .play { inset: auto auto 12px 12px; width: 44px; height: 44px; border-radius: 50%; background: rgb(0 0 0 / .6);
@@ -43,7 +43,7 @@ article { background: var(--paper); border: 1px solid var(--line); border-radius
 dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0; padding: 0;
          background: #000; color: #fff; }
 dialog[open] { display: flex; flex-direction: column; justify-content: center; }
-dialog .shot { width: min(100vw, calc((100dvh - 130px) * 16 / 9)); margin: 0 auto; flex: none; }
+dialog .shot { width: 100vw; height: calc(100dvh - 130px); aspect-ratio: auto; flex: none; }
 dialog .line { align-items: center; padding: 14px 16px; }
 dialog button { background: #222; border-color: #444; color: #fff; }
 dialog .did { --yes: #6cbdbd; --partly: #e3b261; --no: #f0806a; }
@@ -67,7 +67,7 @@ dialog .did { --yes: #6cbdbd; --partly: #e3b261; --no: #f0806a; }
   <div class="about">
     <div class="line"><h3></h3><span class="did"></span></div>
     <p class="dim when"></p><p class="seen"></p><p class="dim fix"></p>
-    <div class="tools"><button class="room" aria-pressed="false">Whole room</button><a class="sheet" target="_blank">12 moments</a><a class="photo" download>Save picture</a><a class="clip" download>Save clip</a></div>
+    <div class="tools"><a class="sheet" target="_blank">12 moments</a><a class="photo" download>Save picture</a><a class="clip" download>Save clip</a></div>
   </div></article></template>
 
 <script type="module">
@@ -82,20 +82,14 @@ const time = t => new Date(t * 1000).toLocaleTimeString([], {hour: "numeric", mi
 // a night belongs to the day it began
 const day = m => new Date((m.t_start - 5 * 3600) * 1000).toLocaleDateString([], {weekday: "long", month: "long", day: "numeric"})
 
-// A clip is the camera's whole picture, and he is small in it: show the part where he moved, as his photo does.
-function zoom(video, m, room = false) {
-  const [x0, y0, x1] = room || !m.box ? [0, 0, 1000] : m.box
-  video.style.transform = `scale(${1000 / (x1 - x0)}) translate(${-x0 / 10}%, ${-y0 / 10}%)`
-}
-
 function verdict(el, m) {
   el.textContent = DID[m.did_it] ? `${DID[m.did_it]} (${m.score} of 100)` : "Not judged"
   el.className = `did ${m.did_it}`
 }
 
 function card(m) {
-  const c = $("#card").content.cloneNode(true), shot = $(".shot", c), room = $(".room", c)
-  $("img", c).src = m.photo ?? m.sheet
+  const c = $("#card").content.cloneNode(true), shot = $(".shot", c)
+  $("img", c).src = m.photo ?? ""
   $("h3", c).textContent = name(m)
   if (m.eye) {
     shot.classList.add("whole")
@@ -108,7 +102,7 @@ function card(m) {
   }
   $(".fix", c).textContent = m.fix ? `Next time: ${m.fix}` : ""
   for (const what of ["sheet", "photo", "clip"]) m[what] ? $(`.${what}`, c).href = m[what] : $(`.${what}`, c).remove()
-  if (!m.clip || m.eye) room.remove()
+  if (!m.photo) { shot.remove(); return c }  // nothing is kept of a move without a score
   if (!m.clip) { $(".play", c).remove(); shot.disabled = true; return c }
   shot.setAttribute("aria-label", `Play ${name(m)}`)
   const stop = () => { $("video", shot)?.remove(); shot.classList.remove("on") }
@@ -116,14 +110,9 @@ function card(m) {
     const now = $("video", shot)
     if (now) return now.paused ? now.play() : now.pause()
     const v = Object.assign(document.createElement("video"), {src: m.clip, playsInline: true, onended: stop, onerror: stop})
-    zoom(v, m, room.ariaPressed === "true")
     shot.append(v)
     shot.classList.add("on")
     v.play()
-  }
-  room.onclick = () => {
-    room.ariaPressed = room.ariaPressed !== "true"
-    $("video", shot) ? zoom($("video", shot), m, room.ariaPressed === "true") : shot.click()
   }
   return c
 }
@@ -162,7 +151,6 @@ function play(n) {
   if (n < 0 || n >= list.length) return show.close()
   const m = list[at = n]
   film.src = m.clip
-  zoom(film, m)
   $("h3", show).textContent = name(m)
   verdict($(".did", show), m)
   film.play()

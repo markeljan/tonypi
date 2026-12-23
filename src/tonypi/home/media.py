@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import wave
+from collections.abc import Sequence
 from fractions import Fraction
 
 import av
@@ -101,12 +102,10 @@ def where_it_moves(images: list[np.ndarray], him: Box | None = None) -> Box:
     return round(x0), round(y0), round(x1), round(y1)
 
 
-def framed(box: Box, image: np.ndarray, margin: float, same_shape: bool = True, least: float = 0.3) -> Box:
-    """The box with a margin around it, in the shape of the image or only as wide and as high as it has to be."""
+def framed(box: Box, image: np.ndarray, margin: float, least: float) -> Box:
+    """The box with a margin around it, at least this share of the image wide and high."""
     (h, w), (x0, y0, x1, y1) = image.shape[:2], box
     wide, high = (x1 - x0) / w * (1 + 2 * margin), (y1 - y0) / h * (1 + 2 * margin)
-    if same_shape:
-        wide = high = max(wide, high)
     wide, high = (w * min(1.0, max(least, wide)), h * min(1.0, max(least, high)))
     left, top = min(max(0.0, (x0 + x1 - wide) / 2), w - wide), min(max(0.0, (y0 + y1 - high) / 2), h - high)
     return round(left), round(top), round(left + wide), round(top + high)
@@ -187,4 +186,26 @@ def mp4(pictures: list[tuple[int, bool, bytes]], size: tuple[int, int], sound: t
             packets += [(float(q.pts * q.time_base), q) for q in audio.encode(None)]
         for _, p in sorted(packets, key=lambda x: x[0]):
             out.mux(p)
+    return buf.getvalue()
+
+
+def cut_out(clip: bytes, part: Sequence[int], high: int = 720) -> bytes:
+    """Only this part of an MP4 (left, top, right, bottom in thousandths of its picture), without its sound."""
+    import cv2
+
+    buf = io.BytesIO()
+    with av.open(io.BytesIO(clip)) as whole, av.open(buf, "w", format="mp4") as out:
+        source = whole.streams.video[0]
+        x0, y0, x1, y1 = (v * side // 1000 for v, side in zip(part, (source.width, source.height) * 2, strict=True))
+        scale = min(1.0, high / (y1 - y0))
+        size = tuple(max(2, round(side * scale / 2) * 2) for side in (x1 - x0, y1 - y0))
+        video = out.add_stream("libx264", rate=round(float(source.average_rate or 15)), width=size[0], height=size[1],
+                               pix_fmt="yuv420p", options={"preset": "veryfast", "crf": "23"})
+        video.codec_context.time_base = CLOCK  # its pictures come at uneven times
+        for f in whole.decode(source):
+            image = cv2.resize(f.to_ndarray(format="bgr24")[y0:y1, x0:x1], size, interpolation=cv2.INTER_AREA)
+            cut = av.VideoFrame.from_ndarray(image, "bgr24")
+            cut.pts, cut.time_base = f.pts, f.time_base
+            out.mux(video.encode(cut))
+        out.mux(video.encode())
     return buf.getvalue()

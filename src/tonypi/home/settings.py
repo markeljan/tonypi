@@ -13,11 +13,15 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterator
 from pathlib import Path
+
+from tonypi.core.files import kept
 
 CONFIG = Path(os.environ.get("TONYPI_HOME_CONFIG", Path.home() / ".config/tonypi/home.json"))
 DATA = Path(os.environ.get("TONYPI_HOME_DATA", Path.home() / ".local/share/tonypi/home"))
 EYE_URL = os.environ.get("TONYPI_DESK_EYE", "http://127.0.0.1:8771")
+FILES = ("photo", "sheet", "clip")  # what is kept of a scored move, next to the words
 
 
 def load() -> dict:
@@ -31,3 +35,11 @@ def load() -> dict:
 
 def place() -> str:
     return load().get("place") or "the carpet"
+
+
+def scored(folder: Path, job: int = 0) -> Iterator[dict]:
+    """The moves that moves.py has kept there, the newest first, or only those with this job id. One without "people" is
+    from before 2026-12-23, and its pictures show the whole room: only its words are handed out."""
+    for f in sorted(folder.glob(f"*-job{job}.json" if job else "*.json"), reverse=True):
+        if move := kept(f):
+            yield move if "people" in move else {k: v for k, v in move.items() if k not in FILES}

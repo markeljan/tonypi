@@ -47,7 +47,8 @@ AUTO_S = 90.0  # and so does Tony moving
 STILL_S = 0.3  # after a move ended, the pictures show him at rest
 AHEAD_S = 0.7  # standing still for so long, he will not go on at once
 TALK_S, SOON_S = 180.0, 600.0  # a word after so much quiet begins a conversation; so long after one he may be sent somewhere
-OLD_S, SHARE = 900.0, 0.6  # a look that old is taken again then, unless so much of the day's minutes is used up
+OLD_S = 900.0  # a look that old is taken again then
+SHARE = 0.6  # of the day's minutes: with so much used up the camera opens only for who asks
 WALKS = ("walk_", "step_", "turn_")  # where he is after these can be reckoned, if his body says how far he went ...
 DOWN = ("lie_down", "sit_down", "kneel")  # ... after these not, and he does not walk before he is up again ...
 UP = ("get_up", "push_ups")  # ... after these not ...
@@ -152,12 +153,12 @@ class Home:
             self._began = time.time()
         elif ev.topic in HANDS:
             self._lost = time.time()
+            self.scorer.saw([], self._lost)
         elif ev.topic == "heard":
             now, before = time.time(), self._talked
             if ev.data.get("to_me", True):
                 self._talked = now
-                today = self.desk.status()["today"]
-                if now - before > TALK_S and self._looks_ahead() and today["minutes"] < SHARE * today["limit"]:
+                if now - before > TALK_S and self._looks_ahead():
                     self._look_now.set()
         elif ev.topic == "moved" or ev.data.get("mode") == "active":
             if self._may_watch():
@@ -166,14 +167,19 @@ class Home:
                 self._moved(ev.data)
                 self.scorer.add(ev.data)
 
+    def _may_watch(self) -> bool:
+        """Whether to open the desk camera though nobody asked for it. The rest of the day's minutes is for who asks."""
+        config, today = settings.load(), self.desk.status()["today"]
+        return bool(config.get("auto_watch", True) and config.get("homebridge")) and (
+            today["minutes"] < SHARE * today["limit"])
+
     @staticmethod
-    def _may_watch() -> bool:
-        config = settings.load()
-        return bool(config.get("auto_watch", True) and config.get("homebridge"))
+    def _on_cables() -> bool:
+        """Only then does he need somebody who sees him before he walks (core.client, tonyd/leash.py)."""
+        return kept(user_dir() / "tether.json", {}).get("on", True)
 
     def _looks_ahead(self) -> bool:
-        """Only on his cables does he need somebody who sees him before he walks (core.client, tonyd/leash.py)."""
-        return self._may_watch() and kept(user_dir() / "tether.json", {}).get("on", True)
+        return self._may_watch() and self._on_cables()
 
     def _moved(self, move: dict) -> None:
         self._began, self._rests = 0.0, float(move.get("t_end") or time.time())
@@ -267,7 +273,7 @@ class Home:
                 f = eye.frame(end - time.time(), f.seq)
             (t, image), = eye.frames(f.t - 0.2, f.t, 1, width=1920)
             look = judge.where(media.jpeg(image), settings.place(), self.ask)
-            self.scorer.saw(look["box"])
+            self.scorer.saw(look["box"], t)
             self._where = {"taken": round(t, 2), **look}
             self._miss_him(look)
             if not (found := self._known(0.0)):
@@ -280,7 +286,7 @@ class Home:
         """The camera was knocked round, or he was put down elsewhere. He may not walk then, and somebody with hands has to
         help, so he says it; not more than once an hour."""
         missed = "me" if not look["visible"] else "all of me" if look["pose"] == "standing" and not look["whole"] else ""
-        if missed and time.time() - self._missed > MISSED_S and self._looks_ahead():
+        if missed and time.time() - self._missed > MISSED_S and self._on_cables():
             self._missed = time.time()
             self.publish("warn", {"kind": "desk camera", "text": f"My camera on the desk doesn't show {missed} any more, so "
                                   "I'd rather not walk around. Can you turn it so that I'm in the picture, feet and all?"})

@@ -174,7 +174,7 @@ def test_a_finished_move_is_scored_with_its_pictures(home):
     asked = []
     home.scorer.ask = lambda prompt, images, schema: asked.append((prompt, images)) or {
         "visible": True, "did_it": "yes", "score": 90, "fell": False, "seen": "he waves", "fix": "", "whole": True,
-        "place": "on", "him": [250, 300, 400, 900]}
+        "place": "on", "him": [250, 300, 400, 900], "people": "somebody"}
     move = {"job": 7, "move": "wave", "count": 2, "result": "done", "max_tilt_deg": 4.0, "turn_deg": -1.0,
             "recoveries": 0}
     assert not home.scorer.add({**move, "t_start": 1.0, "t_end": 2.0})  # nobody watches
@@ -188,18 +188,23 @@ def test_a_finished_move_is_scored_with_its_pictures(home):
     prompt, (sheet, after) = asked[0]
     assert "His place is the carpet" in prompt and after[:2] == b"\xff\xd8" and found["place"] == "on"
     assert "wave, 2 times (raises one arm)" in prompt and "at most 4 degrees" in prompt and "-1 degrees" in prompt
-    assert sheet[:2] == b"\xff\xd8" and desk.get("sheet", job=7).data == sheet
-    assert desk.get("clip", job=7).data[4:8] == b"ftyp"
+    assert "never about people" in prompt and sheet[:2] == desk.get("sheet", job=7).data[:2] == b"\xff\xd8"
+    photo, h, w = cv2.imread(found["photo"]), 360, 640  # only he with his arm is kept of the room, and no sound
+    assert 0.15 * w < photo.shape[1] < 0.35 * w and 0.6 * h < photo.shape[0] < 0.75 * h and "box" not in found
+    with av.open(found["clip"]) as clip:
+        assert [(s.type, abs(s.width / s.height - photo.shape[1] / photo.shape[0]) < 0.03) for s in clip.streams] == [
+            ("video", True)]
+        assert 2.4 < len(list(clip.decode(video=0))) / 10 < 4.5
     kept = best(settings.DATA / "moves")
     assert [m["job"] for m in kept] == [7]
     seconds = make_film(kept, str(settings.DATA / "film.mp4"))
     with av.open(str(settings.DATA / "film.mp4")) as f:
-        assert [s.type for s in f.streams] == ["video", "audio"] and 5 < seconds < 8  # title, move, a little around
-        assert all(abs(float(s.duration * s.time_base) - seconds) < 0.1 for s in f.streams)
-    photo = cv2.imread(found["photo"])
-    x0, y0, x1, y1 = found["box"]
-    assert abs(photo.shape[1] - (x1 - x0) * 0.64) < 2 and x1 - x0 < 1000 > y1 - y0  # near him, in the camera's own size
+        assert [s.type for s in f.streams] == ["video"] and 5 < seconds < 8  # title, move, a little around
+        assert abs(float(f.streams[0].duration * f.streams[0].time_base) - seconds) < 0.1
     assert home.scorer.him == found["him"]  # the next move is cut out around him
+    home._on_event(SimpleNamespace(topic="felt.lifted", src="tonyd", data={}))
+    home.scorer.saw([1, 2, 3, 4], 5.0)  # an answer that comes late, about a picture from before that
+    assert home.scorer.him == []  # after somebody carried him nobody knows where he is
     score, = (d for t, d in home.events if t == "eval.desk")
     assert score["job"] == 7
     assert describe("eval.desk", score).startswith("wave, seen from the desk: it worked, 90 of 100. ")  # his memory
@@ -208,7 +213,8 @@ def test_a_finished_move_is_scored_with_its_pictures(home):
 
 
 def test_what_the_pictures_do_not_show_is_kept_but_has_no_score(home):
-    says = {"visible": True, "did_it": "no", "score": 4, "fell": True, "seen": "He falls.", "fix": "", "him": []}
+    says = {"visible": True, "did_it": "no", "score": 4, "fell": True, "seen": "He falls.", "fix": "",
+            "him": [250, 300, 400, 900], "people": "nobody"}
     answers = {"sway": says, "kick": {**says, "visible": False, "score": 0, "seen": "Only a strip of him."},
                "bow": {**says, "did_it": "unclear", "seen": "Somebody stands before him."}}
     home.scorer.ask = lambda prompt, images, schema: next(a for name, a in answers.items() if f"to do: {name}" in prompt)
@@ -219,15 +225,46 @@ def test_what_the_pictures_do_not_show_is_kept_but_has_no_score(home):
         sway, kick, bow = (desk.verdict(job, 15, since=began) for job in range(1, 4))
     assert (sway["did_it"], sway["score"], "no_verdict" in sway) == ("no", 4, False)  # the first one in this view
     assert (kick["score"], kick["did_it"], kick["visible"], bow["score"]) == (None, "unclear", False, None)
-    assert kick["no_verdict"].endswith("Only a strip of him.") and desk.get("sheet", job=2).data[:2] == b"\xff\xd8"
+    assert kick["no_verdict"].endswith("Only a strip of him.")
     assert [d["text"] != "" for t, d in home.events if t == "eval.desk"] == [True, False, False]
+    kept = {f.name.split("-job")[1] for f in (settings.DATA / "moves").iterdir()}  # only the words of the other two
+    assert kept == {"1.json", "1.jpg", "1.photo.jpg", "1.mp4", "2.json", "3.json"} and best(settings.DATA / "moves") == []
+
+
+def test_people_are_not_kept_unless_somebody_asks_for_a_film(home):
+    says = {"visible": True, "did_it": "yes", "score": 80, "fell": False, "seen": "He waves.", "fix": "",
+            "him": [250, 300, 400, 900]}
+    who = {"wave": "undressed", "bow": "a face", "kick": "undressed", "sway": "nobody"}
+    home.scorer.ask = lambda prompt, images, schema: says | {
+        "people": next(p for name, p in who.items() if f"to do: {name}" in prompt)}
+    clip, with_sound = home.scorer.eye.clip, []
+    home.scorer.eye.clip = lambda t0, t1, sound: with_sound.append(sound) or clip(t0, t1, sound)
+    with desk.watching("a test"):
+        began = home.desk.session.offset
+
+        def moved(job, name):
+            home.scorer.add({"job": job, "move": name, "t_start": began + 1.0, "t_end": began + 2.0})
+            return desk.verdict(job, 15, since=began)
+
+        wave, bow = moved(1, "wave"), moved(2, "bow")
+        desk.post("watch", seconds=60, why="a film")  # as the voice does when somebody asks for a video of him
+        kick, sway = moved(3, "kick"), moved(4, "sway")
+    for undressed in wave, kick:
+        assert undressed["score"] == 80 and not {"sheet", "photo", "clip"} & set(undressed)
+    with av.open(bow["clip"]) as his, av.open(sway["clip"]) as whole:
+        assert his.streams[0].width < 300 and whole.streams[0].width == 640
+    assert with_sound == [False, True] and "box" not in bow and 100 < sway["box"][0] < 250 < 400 < sway["box"][2] < 600
+    assert [m["job"] for m in best(settings.DATA / "moves")] == [4]  # a film is for others too: nobody's face
+    assert 5 < make_film(best(settings.DATA / "moves"), str(settings.DATA / "film.mp4")) < 7
+    assert len(list((settings.DATA / "moves").glob("*-job1.*"))) == 1
 
 
 def test_a_move_that_fell_into_a_hole_is_not_judged_and_a_small_hole_is_told(home):
     home.camera.pictures = [p for p in home.camera.pictures if not 1.65 < p[0] < 2.25 and not 6.2 < p[0] < 7.4]
     asked = []
     home.scorer.ask = lambda prompt, images, schema: asked.append(prompt) or {
-        "visible": True, "did_it": "yes", "score": 80, "fell": False, "seen": "he waves", "fix": "", "him": []}
+        "visible": True, "did_it": "yes", "score": 80, "fell": False, "seen": "he waves", "fix": "", "him": [],
+        "people": "nobody"}
     with desk.watching("a test"):
         began = home.desk.session.offset
         for job, t0 in (1, 1.0), (2, 6.0):
@@ -490,14 +527,17 @@ def test_the_album_shows_what_is_kept_and_nothing_else(monkeypatch, tmp_path):
         base.with_suffix(".mp4").write_bytes(b"0123456789")
         base.with_suffix(".json").write_text(json.dumps({
             "job": n, "move": name, "t_start": 5.0, "score": 80, "clip": str(base.with_suffix(".mp4")),
-            "photo": str(base.with_suffix(".photo.jpg"))}))
+            "photo": str(base.with_suffix(".photo.jpg")), "people": "nobody"}))
+    (folder / "20261221-230000-job9.json").write_text(json.dumps({  # from when the whole room was kept
+        "job": 9, "move": "kick", "t_start": 4.0, "score": 80, "clip": "old.mp4", "photo": "old.photo.jpg"}))
     (folder / "20261222-230002-job2.json").write_text("{ half a file")
     (tmp_path / "secret.jpg").write_bytes(b"no")
     taken = tmp_path / "user/pictures/20261222-230100"  # by the voice, because somebody asked him to
     taken.parent.mkdir(parents=True)
     taken.with_suffix(".jpg").write_bytes(b"you")
     taken.with_suffix(".json").write_text(json.dumps({"t": 9.0, "eye": "head", "seen": "You are laughing."}))
-    picture, wave, bow = page.get("/desk/moves").json()
+    picture, wave, bow, old = page.get("/desk/moves").json()
+    assert old["move"] == "kick" and not {"clip", "photo", "sheet"} & set(old)
     assert picture == {"t_start": 9.0, "eye": "head", "seen": "You are laughing.",
                        "photo": "pictures/20261222-230100.jpg"}
     assert page.get(f"/desk/{picture['photo']}").content == b"you"

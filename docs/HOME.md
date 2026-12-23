@@ -55,8 +55,8 @@ For sound, Audio Streaming must be on in the Blink app (the camera's settings, P
 | A terminal | `tonypi-home status`, `tonypi-home picture > now.jpg`, `tonypi-home where`, `tonypi-home check`, `tonypi-home film > night.mp4` (his best moves as one film) |
 
 A look opens the camera (some seconds, at most half a minute) and it stays open for 30 s; `watching` keeps it open for
-the length of its block. While Tony moves it opens by itself (`auto_watch`). The last 4 minutes stay in memory, still
-encoded, so a move can be cut out afterwards, with sound.
+the length of its block. While Tony moves it opens by itself (`auto_watch`), until 60 % of the day's minutes are used up:
+the rest is for who asks. The last 4 minutes stay in memory, still encoded, so a move can be cut out afterwards.
 
 ## Judging moves
 
@@ -69,8 +69,16 @@ among the pictures and videos that he took when somebody asked him to (`~/.local
 
 ```json
 {"job": 12, "move": "wave", "visible": true, "did_it": "yes", "score": 88, "fell": false, "seen": "...", "fix": "...",
- "missed_s": 0.0, "sheet": "...jpg", "clip": "...mp4"}
+ "people": "nobody", "missed_s": 0.0, "sheet": "...jpg", "photo": "...jpg", "clip": "...mp4"}
 ```
+
+People live in that room, and nobody asks them before he moves. So only his part of the picture is kept (where he was
+before and after the move, and what moved within his reach), without sound. Of a move without a score, and of one with
+somebody undressed anywhere in the view, only the words are kept, and the judge writes about him alone: `people` says
+nobody, somebody, a face or undressed. A video of him that somebody asked for (`watch` with why = "a film") keeps the whole
+view with its sound, and `box` says where he is in it. `tonypi-home film` puts the best moves into one silent film, none
+that shows a face. Moves from before 2026-12-23 have no `people`; their pictures show the whole room, so only their words
+are handed out.
 
 There is no score (`null`) when he is not in the picture, when what matters is not to be seen, or when more than half of
 the move never arrived; `no_verdict` says why. `missed_s` says how much did not arrive, and the judge is told when. Sound
@@ -178,5 +186,7 @@ of picture and 2.6 s of sound never arrived. The stream's own clock stays true t
 The first real scores (2026-12-22 and 23): 77 to 90 for six poses and gestures that his body finished without a fall, 5
 each for two turns whose clips show him falling. Two of the first six moves were lost in holes of the picture. Four that
 were outside it got 0 then; now they have no score. `where` found his feet cut off when they were.
+
+With the view open the service takes about a tenth of one of the Pi's four cores (2026-12-23).
 
 Tests: `uv run pytest -q tests/test_home_*.py` (no network, no robot, no Homebridge).

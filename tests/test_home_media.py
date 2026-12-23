@@ -97,6 +97,13 @@ def test_a_clip_keeps_pictures_and_sound_together():
     with av.open(io.BytesIO(data)) as clip:
         assert len(list(clip.decode(video=0))) == 30
         assert float(clip.streams.audio[0].duration * clip.streams.audio[0].time_base) == pytest.approx(2.5, abs=0.15)
+    with av.open(io.BytesIO(media.cut_out(data, [250, 500, 501, 751], high=60))) as part:  # his part, and no sound
+        assert [s.type for s in part.streams] == ["video"]
+        images = [(f.time, f.to_ndarray(format="bgr24")) for f in part.decode(video=0)]
+    with av.open(io.BytesIO(data)) as clip:
+        whole = [(f.time, f.to_ndarray(format="bgr24")) for f in clip.decode(video=0)]
+    assert [t for t, _ in images] == pytest.approx([t for t, _ in whole], abs=0.001)
+    assert images[0][1].shape == (60, 106, 3) and abs(images[9][1].mean() - whole[9][1][180:270, 160:320].mean()) < 6
     assert media.loudness(beep) == pytest.approx(-14.2, abs=0.5) and media.loudness(np.zeros(5, np.int16)) < -100
     assert media.wav(beep, 16_000)[:4] == b"RIFF"
 
@@ -126,9 +133,9 @@ def test_a_sheet_zooms_in_on_what_moves():
     decoder = media.VideoDecoder()
     images = [media.bgr(f) for t, _, data in film(3, ((1.0, 2.0),)) for f in decoder.decode(data, round(t * 90_000))]
     arm = media.where_it_moves(images)
-    x0, y0, x1, y1 = media.framed(arm, images[0], 0.35)
+    x0, y0, x1, y1 = media.framed(arm, images[0], 0.35, least=0.3)
     assert x0 < 200 and x1 > 320 and y0 < 200 and y1 > 216  # the arm is in it ...
-    assert (x1 - x0) * (y1 - y0) < 640 * 360 / 4 and (x1 - x0) / (y1 - y0) == pytest.approx(16 / 9, abs=0.05)
+    assert (x1 - x0) * (y1 - y0) < 640 * 360 / 4 and y1 - y0 == 108  # ... and at least so much of the picture
     assert media.where_it_moves(images[:9]) == (0, 0, 640, 360)  # ... and without movement the whole picture is
     assert media.sheet([("a", images[0])] * 5, 160, 3).shape == (180, 480, 3)
     for i, image in enumerate(images):
@@ -138,6 +145,6 @@ def test_a_sheet_zooms_in_on_what_moves():
     near = media.where_it_moves(images, him)
     assert near[2] < 500 and all(near[i] <= him[i] for i in (0, 1)) and all(near[i] >= him[i] for i in (2, 3))
     assert media.where_it_moves(images[:1], him) == him  # he stands still
-    high = media.framed(near, images[0], 0.12, same_shape=False, least=0.1)
+    high = media.framed(near, images[0], 0.12, least=0.1)
     assert (high[2] - high[0]) / (near[2] - near[0]) == pytest.approx(1.24, abs=0.02)  # no wider than it has to be
     assert (high[3] - high[1]) / (near[3] - near[1]) == pytest.approx(1.24, abs=0.02)

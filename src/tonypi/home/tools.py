@@ -50,7 +50,8 @@ def register(mcp) -> tuple[str, ...]:
             found = ask(desk.get, "moves", job=job, n=1).json()
             if not found:
                 raise ToolError(f"job {job} was not seen from the desk (nobody was watching, or it is not scored yet)")
-            return [json.dumps(found[0]), Image(data=ask(desk.get, "sheet", job=job).data, format="jpeg")]
+            sheet = [Image(data=ask(desk.get, "sheet", job=job).data, format="jpeg")] if "sheet" in found[0] else []
+            return [json.dumps(found[0]), *sheet]
         if seconds:
             a = ask(desk.get, "sheet", last=seconds, n=9)
             return [f"The desk camera's last {seconds:g} s in reading order; each picture says its second.",
