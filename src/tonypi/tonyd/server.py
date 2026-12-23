@@ -29,6 +29,7 @@ import json
 import logging
 import os
 import queue
+import signal
 import socket
 import struct
 import subprocess
@@ -38,10 +39,9 @@ import time
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from tonypi.brain import JOBS_LOG
 from tonypi.core import bus
 from tonypi.core.feed import UNKNOWN, BodyFeedWriter, BodyState, flags
-from tonypi.core.paths import run_dir
+from tonypi.core.paths import run_dir, user_dir
 from tonypi.motion import neck
 from tonypi.motion.catalog import is_promoted
 from tonypi.simulation.catalog import digest
@@ -66,6 +66,7 @@ WATCH_S = 20
 IDLE_HOT_C = 80
 WARN_EVERY_S = 300
 KEEP_JOBS = 200  # finished job records answered by the `job` op
+JOBS_LOG = Path(os.environ.get("TONYPI_JOBS_LOG") or user_dir() / "jobs.jsonl")
 TRACE_DIR = JOBS_LOG.parent / "traces"
 TRACE_HZ, KEEP_TRACES = 50, 300
 RESTING_S = 300  # nothing happened this long: "resting", the time to dream and tidy up
@@ -167,17 +168,31 @@ class Tonyd:
             camera.head_state = self.head.state
 
     def start(self) -> Tonyd:
-        for name in ("_worker", "_housekeeping", "_postman"):
-            threading.Thread(target=getattr(self, name), name=name.strip("_"), daemon=True).start()
+        self.threads = [threading.Thread(target=fn, name=fn.__name__.strip("_"), daemon=True)
+                        for fn in (self._worker, self._housekeeping, self._postman)]
+        for t in self.threads:
+            t.start()
         self._ears = bus.subscribe("heard", on_event=lambda ev: self._alive())
         return self
 
     def close(self) -> None:
+        """What he is doing ends here, and he goes limp: from now on nobody watches how warm his servos get."""
+        if not self.running:
+            return
         self.running = False
-        self.head.close()
-        self._ears.close()
+        with self.command_lock:
+            self.generation += 1
+            self.body.stop()
+            self._drop_queued()
         self.queue.put(None)
-        self.outbox.put(None)
+        self._ears.close()
+        self.head.close()
+        worker, housekeeping, postman = self.threads
+        worker.join(2)
+        housekeeping.join(2)
+        self.body.relax()
+        self.outbox.put(None)  # after the last event
+        postman.join(2)
         self.body.close()  # no samples after this
         self.feed.close()
 
@@ -346,7 +361,6 @@ class Tonyd:
         cal = body.studio.calibration()
         job.params = {**(job.params or {}), "start_tilt_deg": s.tilt, "start_lying": body.lying(), "calibration_digest": digest(
             {k: {str(i): v for i, v in cal.get(k, {}).items()} for k in ("trim", "limits")})}
-        heading, rot = s.heading, list(s.rot)
         self.emit("job", **job.public())
         log.info("skill %s x%d (job %d)", job.skill, job.count, job.id)
         done = threading.Event()
@@ -366,9 +380,11 @@ class Tonyd:
                 ok = body.run(job.skill, job.count, job.said.append, job.guard_tilt_deg)
         finally:
             if job.everyday:
-                job.params |= {"recoveries": body.report.recoveries, "completed_segments": body.report.segments}
+                job.params |= {"recoveries": body.report.recoveries, "got_up_first": body.report.got_up_first,
+                               "completed_segments": body.report.segments}
             job.max_tilt_deg = None if s.peak is None else round(s.peak, 1)
             job.max_tilt_raw_deg = None if s.peak_raw is None else round(s.peak_raw, 1)
+            heading, rot = body.zero
             job.yaw_deg = round(s.heading - heading, 1)
             job.rot_deg = [round(a - b, 1) for a, b in zip(s.rot, rot)]
             done.set()
@@ -409,7 +425,8 @@ class Tonyd:
             bus.publish("moved", {"move": job.move, "job": job.id, "result": job.state, "error": job.error,
                                   "t_start": job.t_start, "t_end": job.t_end, "max_tilt_deg": job.max_tilt_deg,
                                   "turn_deg": job.yaw_deg, "lying": job.lying_after, "label": job.label,
-                                  "recoveries": (job.params or {}).get("recoveries", 0)}, src="tonyd")
+                                  "recoveries": (job.params or {}).get("recoveries", 0),
+                                  "got_up_first": (job.params or {}).get("got_up_first", False)}, src="tonyd")
         try:
             JOBS_LOG.parent.mkdir(parents=True, exist_ok=True)
             with open(JOBS_LOG, "a") as f:
@@ -457,7 +474,7 @@ class Tonyd:
             if (g := s.up) is not None:  # upright: gravity along -X; pitch toward +Z (his back), roll sideways
                 row["pitch"] = round(math.degrees(math.atan2(g[2], -g[0])), 1)
                 row["roll"] = round(math.degrees(math.atan2(g[1], -g[0])), 1)
-                row["gyro"] = [round(v + b, 1) for v, b in zip(s.gyro, s.bias)]
+                row["gyro"] = [round(v, 1) for v in s.gyro_raw]
             rows.append(row)
         try:
             TRACE_DIR.mkdir(parents=True, exist_ok=True)
@@ -878,7 +895,8 @@ def simulated_board(start: str, puppet: bool) -> str:
     """Start the simulated controller board (its own process: physics must not share our interpreter) and return its
     device. It ends when we do."""
     args = [sys.executable, "-m", "tonypi.hal.emulator", "--start", start] + (["--puppet"] if puppet else [])
-    proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                            start_new_session=True)  # Ctrl-C is for us; we still have to switch the servos off
     line = proc.stdout.readline()
     if not line:
         raise SystemExit("the simulated board did not start")
@@ -891,14 +909,15 @@ def main() -> None:
     ap.add_argument("--no-camera", action="store_true")
     ap.add_argument("--device", default="/dev/ttyAMA0")
     ap.add_argument("--sim", action="store_true", help="a simulated Tony instead of the robot; set TONYPI_RUN_DIR to a "
-                    "private folder here and in whatever talks to it (default /tmp/tonypi-sim)")
+                    "folder of his own, here and in whatever talks to him")
     ap.add_argument("--start", default="standing", help="with --sim: standing, on_back, face_down, on_side")
     ap.add_argument("--puppet", action="store_true", help="with --sim: no physics, joints just go where they are told")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     device = args.device
     if args.sim:
-        os.environ.setdefault("TONYPI_RUN_DIR", "/tmp/tonypi-sim")
+        if not os.environ.get("TONYPI_RUN_DIR"):
+            ap.error("a simulated Tony needs a folder of his own: TONYPI_RUN_DIR=/tmp/tonypi-sim")
         device = simulated_board(args.start, args.puppet)
         log.info("simulated Tony; talk to him with TONYPI_RUN_DIR=%s", os.environ["TONYPI_RUN_DIR"])
     sys.setswitchinterval(0.0005)  # the balance thread gets its turn 10 times sooner than by default
@@ -908,6 +927,8 @@ def main() -> None:
         camera.start()
     gc.collect()
     gc.freeze()  # what is loaded now stays; later collections have little left to look at
+    for s in (signal.SIGTERM, signal.SIGINT):  # systemctl stop, Ctrl-C
+        signal.signal(s, lambda *_: sys.exit())
     try:
         d.serve()
     finally:

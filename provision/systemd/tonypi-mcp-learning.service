@@ -1,0 +1,18 @@
+[Unit]
+Description=TonyPi MCP server with the learning tools too: joints, torque, calibration, trials (127.0.0.1:8768/mcp)
+After=tonypi-tonyd.service
+Wants=tonypi-tonyd.service
+
+# For learning sessions and RoboHarness, opened when the owner asks (docs/MOTION_LAYER.md):
+# sudo systemctl start tonypi-mcp-learning. No [Install] section: it never starts by itself.
+[Service]
+User=pi
+Environment=PYTHONUNBUFFERED=1
+# Loopback only, the server refuses anything else: MCP over HTTP has no login of its own.
+Environment=TONYPI_MCP_HOST=127.0.0.1 TONYPI_MCP_PORT=8768
+Environment=TONYPI_MCP_PROFILE=learning TONYPI_MCP_ALLOW_LOCAL_HTTP=1
+EnvironmentFile=-/etc/tonypi/gemini.env
+EnvironmentFile=-/home/pi/tonypi/.env
+ExecStart=/home/pi/tonypi/.venv/bin/tonypi-mcp
+Restart=on-failure
+RestartSec=5

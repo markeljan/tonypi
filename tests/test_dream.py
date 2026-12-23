@@ -1,6 +1,7 @@
 """What the simulator does by itself: dream up moves, run ahead of real ones and learn from them, answer the brains."""
 
 from pathlib import Path
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -52,7 +53,7 @@ def lab(tony, world, tmp_path):
     lab = Lab(world, RobotLink(), root=tmp_path / "lab", live=False)
     stand = {i: lab.cal.to_pulse(i, deg) for i, deg in standing().items()}
     tony.puppet.pos.update(stand)
-    until(lambda: tony.body.senses.positions() == stand)
+    until(lambda: lab.feed.latest().joints == tuple(stand[i] for i in range(1, 17)))  # whoever reads the feed knows it, too
     return lab
 
 
@@ -71,6 +72,26 @@ def test_the_twin_warns_of_a_fall_and_is_surprised_when_there_is_none(lab, tony)
     twin.close()
 
 
+def test_lying_down_is_no_fall_and_the_twin_begins_before_the_first_frame(lab, tony):
+    from tonypi.lab.twin import Twin
+
+    twin, began = Twin(lab), time.monotonic()
+    held = tony.c.joints()["pos"]
+    down = held | {"2": held["2"] + 140, "10": held["10"] - 140}  # both ankles: he topples
+    tony.puppet.pos.update({2: down["2"], 10: down["10"]})  # by the time the twin looks, his servos have gone ahead
+    until(lambda: tony.body.senses.positions()[10] == down["10"])
+    twin.ahead({"job": 901, "move": "lie_down", "to_floor": True, "frames": [[2000, down], [1500, down]]}, began)
+    ankles = twin.jobs[901]["parts"][0][2][:, 0, [1, 9]]
+    assert abs(ankles - [standing()[2], standing()[10]]).max() < 3
+    with bus.subscribe("foreseen", "compared") as heard:
+        bus.publish("moved", {"job": 901, "move": "lie_down", "result": "done", "max_tilt_deg": 90.0, "turn_deg": 0.0,
+                              "recoveries": 0, "lying": True})
+        ev = heard.get(10)
+    assert ev.topic == "compared" and ev.data["expected"]["p_fall"] == 0 and not ev.data["real"]["fell"]
+    assert ev.data["expected"]["tilt_deg"] > 45
+    twin.close()
+
+
 def test_he_learns_how_stiffly_his_servos_hold(world):
     """The same moves in a hidden world; all he gets to know is what the body feed says."""
     from tonypi.core.feed import BODY_DTYPE
@@ -84,7 +105,7 @@ def test_he_learns_how_stiffly_his_servos_hold(world):
     model, q = p.variant(hidden), np.radians([stand[s] for s in SIDS])
     start, belief = p.settle(q, [hidden], [model], seconds=0.5), Belief(seed=3)
     twin = Twin(SimpleNamespace(
-        world=world, cal=cal, belief=belief, robot=SimpleNamespace(tonyd_calibration=dict), body=lambda: {"held": stand, "up": None},
+        world=world, cal=cal, belief=belief, robot=SimpleNamespace(tonyd_calibration=dict),
         feed=SimpleNamespace(window=lambda s: rows[0], latest=lambda max_age: None)))
     before = belief.summary()["stiffness"]
     for job, name in enumerate(["bow", "crouch"] * 3):
@@ -93,6 +114,7 @@ def test_he_learns_how_stiffly_his_servos_hold(world):
         rows[:] = [np.zeros(felt.state.shape[1], BODY_DTYPE)]
         rows[0]["mono"], rows[0]["up"], rows[0]["tilt"] = np.arange(len(rows[0])) * p.dt, felt.up[0], felt.tilt[0]
         rows[0]["joints"] = [[round(cal.to_pulse(s, a)) for s, a in zip(SIDS, now)] for now in np.degrees(felt.joints[0])]
+        rows[0]["goals"] = [round(cal.to_pulse(s, stand[s])) for s in SIDS]
         twin.ahead({"job": job, "move": name, "frames": [[f["ms"], f["pos"]] for f in c["raw_frames"]]}, 0.0)
         twin.after({"job": job, "move": name, "result": "done", "max_tilt_deg": float(felt.tilt.max()), "turn_deg": 0.0})
     twin.close()

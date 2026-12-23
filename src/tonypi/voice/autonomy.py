@@ -29,6 +29,7 @@ import os
 import time
 
 from tonypi.brain import store
+from tonypi.core import paths
 
 log = logging.getLogger("tonypi.voice.autonomy")
 
@@ -49,7 +50,7 @@ GOAL_SESSIONS_PER_DAY = 4  # one goal can't eat the whole day; others (or nothin
 BODY_PAUSE_AFTER_STOP_S = 1800
 OBJECTIVE_MAX = 3900  # Codex goal objectives are limited to 4000 characters
 # Claude Code and tests hold it for robot work; the learning runner holds it during a batch (and writes "lab ..." in it).
-ROBOT_LOCK = os.environ.get("TONYPI_ROBOT_LOCK", "/run/lock/tonypi-robot.lock")
+ROBOT_LOCK = str(paths.robot_lock())
 SELF_REVIEW = dict(
     title="Self-review: improve my own code", kind="self-review", priority=5, needs_body=False,
     why="When the body can't be used, I still get better: fix errors, answer faster, make learning faster.",

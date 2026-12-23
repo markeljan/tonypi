@@ -153,7 +153,7 @@ def test_tilt_recovers_once_then_retries_only_interrupted_segment(everyday):
     scripted(robot, calls, fall_at(robot, "step"))
     assert robot.perform("walk_forward", 1, quiet)
     assert [names for names, _ in calls] == [["start"], ["step"], ["get_up_front"], ["step"], ["end"]]
-    assert robot.report.recoveries == 1 and robot.report.segments == 3
+    assert robot.report.recoveries == 1 and robot.report.segments == 3 and not robot.report.got_up_first
 
 
 def test_repeated_tilt_exhausts_single_recovery_budget(everyday):
@@ -166,9 +166,11 @@ def test_repeated_tilt_exhausts_single_recovery_budget(everyday):
 def test_a_start_from_the_floor_uses_up_the_recovery(everyday):
     robot, calls = everyday
     robot.senses.lie(-0.97)
+    robot.senses.peak = 97.0
     scripted(robot, calls, fall_at(robot, "step"))
     assert not robot.perform("walk_forward", 1, quiet)
     assert [names[0] for names, _ in calls] == ["get_up_back", "start", "step"]
+    assert robot.report.got_up_first and robot.report.recoveries == 0 and robot.senses.peak is None
 
 
 @pytest.mark.parametrize("z,name", [(0.97, "get_up_front"), (-0.97, "get_up_back")])
@@ -203,7 +205,7 @@ def test_each_try_is_chosen_from_how_he_lies_then(everyday):
     scripted(robot, calls, play)
     assert robot.perform("get_up", 1, quiet)
     assert [names[0] for names, _ in calls] == ["get_up_front", "get_up_back"]
-    assert [t for t, _ in told] == ["fell", "recovered"] and told[1][1]["tries"] == 2 and robot.report.recoveries == 1
+    assert [t for t, _ in told] == ["fell", "recovered"] and told[1][1]["tries"] == 2 and robot.report.recoveries == 0
 
 
 def test_he_does_not_struggle_in_somebodys_arms(everyday, monkeypatch):
@@ -532,7 +534,7 @@ def test_peak_tilt_covers_all_segments(library):
     until(lambda: tony.body.senses.tilt > 10)
     tony.puppet.tip(0, 0.05)
     until(lambda: not tony.c.state()["busy"])
-    assert tony.c.job()["state"] == "done" and 10 < tony.c.job()["max_tilt_deg"] < 20
+    assert tony.c.job()["state"] == "done" and 10 <= tony.c.job()["max_tilt_deg"] < 20  # rounded: 10.04 is 10.0
 
 
 def knock_over(tony, monkeypatch, hit=2.5, seconds=0.4):
@@ -542,8 +544,10 @@ def knock_over(tony, monkeypatch, hit=2.5, seconds=0.4):
     tony.puppet.tip(88, seconds)
 
 
-def test_he_gets_up_after_a_fall_nobody_asked_about(library, monkeypatch):
+@pytest.mark.parametrize("zero", [2.8, 9.0])
+def test_he_gets_up_after_a_fall_nobody_asked_about(library, monkeypatch, zero):
     tony = library
+    tony.board.gyro_zero[1] = zero  # 9: warmed up, his pitch gyro says 15.6 degrees/s while he lies still
     knock_over(tony, monkeypatch)
     until(lambda: tony.c.state()["busy"], 5)
     assert tony.d.current.label == "reflex" and tony.d.current.skill == "get_up" and tony.body.senses.still_for() >= 1

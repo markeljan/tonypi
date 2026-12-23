@@ -7,12 +7,13 @@ subtracts the trim on the way out and refuses anything tonyd's own soft limits w
 from __future__ import annotations
 
 import fcntl
-import os
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
-ROBOT_LOCK = os.environ.get("TONYPI_ROBOT_LOCK", "/run/lock/tonypi-robot.lock")
+from tonypi.core import paths
+
+ROBOT_LOCK = str(paths.robot_lock())
 
 
 class RobotError(RuntimeError):

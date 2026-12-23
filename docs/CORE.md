@@ -65,7 +65,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 |---|---|---|
 | `felt.lifted`, `felt.tilted`, `felt.turned`, `felt.limb_moved`, `felt.set_down` | tonyd | `text` (a sentence), `deg`, `parts` |
 | `moving` | tonyd | A part of a move begins: `job`, `move`, its `frames` ([ms, servo positions]) or `gait` and `count`, `to_floor` (he is going to lie down, that is no fall) |
-| `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `lying`, `recoveries`, `label` |
+| `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `lying`, `recoveries` (falls on the way that he got up from), `got_up_first` (he was lying when it began; lean and turn count from his feet on), `label` |
 | `falling` | tonyd | He gave a move up because he falls: `tilt`, `ahead` (where the tilt is heading), `move` |
 | `fell`, `recovered` | tonyd | `tilt`, `up`; `tries`, `moves` |
 | `stopped` | tonyd | `latched` |
@@ -95,6 +95,8 @@ No brain is needed for these and none can switch them off:
   he says why (`warn`). `TONYPI_SELF_RIGHT=0` turns it off.
 - **Limits**: hot servos, an empty battery, a silent IMU, changed servo settings, the charger's cable.
 - **Torque off** 1.5 s after the last job. Every move of the library begins and ends in the stand, which stays up limp.
+  Also when the daemon is told to end (`systemctl stop`): a move in progress is cancelled and he goes limp, because from
+  then on nobody watches his servos.
 
 ## Imagination (the lab)
 
@@ -123,4 +125,6 @@ TONYPI_RUN_DIR=/tmp/tonypi-sim uv run tonypi-lab dream
 ```
 
 This is the real daemon on a simulated board with a body in MuJoCo: he sways, falls, gets up, gets warm. `--puppet`
-leaves out the physics. Everything lives in `TONYPI_RUN_DIR`, so it never meets the real robot (`/run/tonypi`).
+leaves out the physics. Everything of his lives in `TONYPI_RUN_DIR`, also what the real one keeps in
+`~/.local/share/tonypi` (`user/`: job log, self-made moves, what he learned about his body), so the two never meet. To
+give him the real one's moves and calibration, copy them there, or point `TONYPI_USER_DIR` at a copy.

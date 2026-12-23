@@ -14,7 +14,6 @@ Objectives (all measured in the simulator, metres/degrees):
 from __future__ import annotations
 
 import copy
-import math
 import threading
 
 import numpy as np

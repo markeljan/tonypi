@@ -7,7 +7,8 @@
 
 What it copies from the hardware: 1 Mbaud frames, one half-duplex servo bus behind the board (2-3 ms per read, 0.9 ms
 per servo in a move), servos that go from where they are to the target at constant speed in the given time, STOP, torque
-off, an IMU sample every 9.8 ms and a battery report every 100 ms.
+off, an IMU sample every 9.8 ms (gyro with zero points that are off, and its pitch axis in steps) and a battery report
+every 100 ms.
 
 Events it listens to (core.bus), so a test or a brain can do to the simulated Tony what a person does to the real one:
     sim.push   {"n": 8, "deg": 90, "ms": 150}        a shove at the chest; deg 0 = from behind, 90 = to his left
@@ -32,7 +33,7 @@ import time
 import tty
 
 from . import proto
-from .proto import BusCmd, Func, PwmCmd
+from .proto import GYRO_STEP, BusCmd, Func, PwmCmd
 
 log = logging.getLogger(__name__)
 
@@ -196,6 +197,7 @@ class Emulator:
         self.body, self.battery_mv = body, battery_mv
         self.eeprom = {i: {"offset": 0, "limits": [0, 1000], **(eeprom or {}).get(i, {})} for i in IDS}
         self.mute: set[int] = set()  # servos that do not answer
+        self.gyro_zero = [-1.05, 2.8, -0.37]  # what it says at rest, degrees/s; Tony's drift by several as he warms up
         self.head = {1: 1500, 2: 1500}
         self.log: collections.deque[tuple[float, str, object]] = collections.deque(maxlen=20_000)
         self._fd, self._slave = pty.openpty()
@@ -253,7 +255,7 @@ class Emulator:
                 self._write(Func.BUS_SERVO, self._replies.pop(0)[1])
             if now >= next_imu:
                 next_imu = max(next_imu + IMU_S, now - IMU_S)
-                self._write(Func.IMU, struct.pack("<6f", *(x for v in self.body.imu(now) for x in v)))
+                self._write(Func.IMU, struct.pack("<6f", *self._imu(now)))
             if now >= next_battery:
                 next_battery = now + BATTERY_S
                 self._write(Func.SYS, struct.pack("<BH", 4, self.battery_mv))
@@ -265,6 +267,11 @@ class Emulator:
 
                     next_truth = now + 0.5
                     bus.publish("sim.truth", self.body.truth(), src="emulator")
+
+    def _imu(self, now: float) -> list[float]:
+        accel, gyro = self.body.imu(now)
+        read = [g + zero for g, zero in zip(gyro, self.gyro_zero)]
+        return [*accel, *(step * round(g / step) if step else g for g, step in zip(read, GYRO_STEP))]
 
     def _do(self, ev) -> None:
         try:

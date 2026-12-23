@@ -54,7 +54,12 @@ class LabClient:
     """The Motion Lab: what would happen if? Its simulator runs in one process (tonypi-lab.service) for everybody."""
 
     def __init__(self, path: str | None = None) -> None:
-        self.path = str(path or run_dir() / "lab.sock")
+        self._path = path
+
+    @property
+    def path(self) -> str:
+        """Looked up at each call: the run dir may not be there yet when this client is made."""
+        return str(self._path or run_dir() / "lab.sock")
 
     def call(self, op: str, timeout: float = 60.0, **params) -> dict:
         """BodyError with the lab's reason when it refuses."""

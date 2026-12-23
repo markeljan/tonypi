@@ -22,8 +22,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from tonypi.core import paths
+
 HFOV_DEG = 60.0
-ROBOT_LOCK = os.environ.get("TONYPI_ROBOT_LOCK", "/run/lock/tonypi-robot.lock")
+ROBOT_LOCK = str(paths.robot_lock())
 
 # The everyday motor vocabulary -> tonyd skill names (mirrors mcp_server.move/posture/gesture).
 MOVE_SKILLS = {"forward": "walk_forward", "backward": "walk_backward", "turn_left": "turn_left",

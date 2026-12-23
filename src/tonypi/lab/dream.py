@@ -19,7 +19,6 @@ else wants. It thinks while tonyd says that he is idle, less often the longer no
 
 from __future__ import annotations
 
-import collections
 import json
 import logging
 import math

@@ -140,10 +140,11 @@
     <div class="tab" id="tab-cal">
       <div id="calSummary" class="hint"></div>
       <ol class="steps">
-        <li><b>Zero pose.</b> Hold Tony in the home pose the simulator shows (legs straight, feet flat, arms hanging),
+        <li><b>Zero pose.</b> Usually there is nothing to do: the servos' own offsets line the joints up, and the nominal
+          zeros fit. Otherwise hold Tony in the home pose the simulator shows (legs straight, feet flat, arms hanging),
           then capture. Torque goes off so you can position him.
           <div class="row small"><button id="calShowHome">show home in sim</button><button id="calTorqueOff">torque off</button>
-          <button id="calZero" class="primary">capture zero (all joints)</button></div></li>
+          <button id="calZero">capture zero (all joints)</button><button id="calNominal">nominal zeros</button></div></li>
         <li><b>Ranges.</b> Torque off on a limb; move each joint gently through its full comfortable range by hand.
           <div class="row small"><select id="calGroup"><option value="7,8,6">left arm</option><option value="15,16,14">right arm</option>
             <option value="1,2,3,4,5">left leg</option><option value="9,10,11,12,13">right leg</option></select>

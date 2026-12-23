@@ -86,6 +86,7 @@ class Board:
     def close(self) -> None:
         self._running = False
         self._thread.join(timeout=1)
+        self._port.flush()  # what was written last still goes out
         self._port.close()
 
     def __enter__(self) -> "Board":

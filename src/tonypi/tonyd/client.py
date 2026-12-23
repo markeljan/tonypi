@@ -23,7 +23,7 @@ class TonydError(RuntimeError):
 
 class TonydClient:
     def __init__(self, path: str | None = None, on_event: Callable[[dict], None] | None = None) -> None:
-        self.path = path or sock_path()
+        self._path = path
         self.on_event = on_event
         self._sock: socket.socket | None = None
         self._lock = threading.Lock()  # connect + send
@@ -31,6 +31,11 @@ class TonydClient:
         self._rids = itertools.count(1)
         if on_event:  # keep a connection (and the subscription) up from the start
             threading.Thread(target=self._keepalive, name="tonyd-client", daemon=True).start()
+
+    @property
+    def path(self) -> str:
+        """Looked up at each connection: the run dir may not be there yet when this client is made."""
+        return self._path or sock_path()
 
     def _connect(self) -> socket.socket:
         if self._sock is not None:
