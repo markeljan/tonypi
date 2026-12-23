@@ -144,7 +144,7 @@ class Talk:
         self.body = BodyClient()
         self.hands = Hands(self.body, lambda: self.audio.voice_until - time.monotonic())
         self.over = asyncio.Event()  # it ended, whoever ended it
-        self.calls = 0  # tool calls being answered
+        self.calls = 0  # tools at work: so long the conversation is not closed for quiet
         self.jobs: set[int] = set()  # moves this conversation started
         self.row: tuple[int | None, str, list[str]] = (None, "", [])  # the move he is doing: job, name, what comes after it
         self.dreaming = ""  # the kind of move he was asked for and has not found yet
@@ -304,12 +304,12 @@ class Talk:
             if args.get("eye") == "desk":
                 return {"ok": False, "why": "the desk camera films you when you move: that is `act` with `film`"}
             seconds = max(VIDEO_S[0], min(VIDEO_S[1], int(film)))
-            self.loop.call_soon_threadsafe(self.go, self._film(seconds, question))
+            self.later(self._film(seconds, question))
             return {"ok": True, "filming": f"the next {seconds} seconds", "finished": False, "the_video_will_be": PAGE}
         if name == "see" and args.get("eye") == "around":
             self.hub.wait_unlatched()
             self.row = (None, AROUND, [])
-            self.loop.call_soon_threadsafe(self.go, self._look_around(question, keep))
+            self.later(self._look_around(question, keep))
             return {"ok": True, "doing": AROUND, "finished": False, **({"the_picture_will_be": PAGE} if keep else {})}
         got = self.body.call_tool(name, {k: v for k, v in args.items() if v not in (None, "")})
         if name == "daydream" and got["ok"]:
@@ -326,6 +326,21 @@ class Talk:
             return {"ok": True, "you_see": seen, **({"the_picture_is": PAGE} if keep else {})}
         return got
 
+    def later(self, work: Coroutine) -> None:
+        """What takes longer than the answer to a tool call."""
+        async def whole() -> None:
+            self.calls += 1
+            try:
+                await work
+            finally:
+                self.calls -= 1
+        self.loop.call_soon_threadsafe(self.go, whole())
+
+    async def news(self, text: str) -> None:
+        """What has become of it, but not in the middle of a sentence."""
+        await self.hub.pause()
+        await self.tell(f"<senses>{text}</senses>")
+
     def _act(self, move: str, count: int | None, then: list[str], after: bool = False, film: bool = False) -> dict:
         """The first move begins now, after the one that he is doing, or when the camera is open that is to film it; the
         others when the one before them is over."""
@@ -339,7 +354,7 @@ class Talk:
             return {"ok": True, "doing": doing, "finished": False, "then": row + then}
         if film:
             self.row = (None, CAMERA, then)
-            self.loop.call_soon_threadsafe(self.go, self._open_camera())
+            self.later(self._open_camera())
             return {"ok": True, "doing": CAMERA, "finished": False, "then": then, "the_film_will_be": PAGE}
         self.row = (None, "", [])
         got = self.body.call_tool("act", {"move": move, **({"count": count} if count else {})})
@@ -361,7 +376,7 @@ class Talk:
         name, _, count = then[0].partition(" ")
         got = await asyncio.to_thread(self._act, name, int(count) if count.isdigit() else None, then[1:])
         if not got["ok"]:
-            await self.tell(f"<senses>{name.replace('_', ' ')}: did not begin. {got['why']}</senses>")
+            await self.news(f"{name.replace('_', ' ')}: did not begin. {got['why']}")
 
     async def _open_camera(self) -> None:
         """The desk camera takes some seconds to open. Whatever he does then, the home service cuts out as a clip."""
@@ -373,7 +388,7 @@ class Talk:
             await asyncio.to_thread(wait)
         except desk.HomeError as e:
             self.moved(None, CAMERA, "failed")
-            await self.tell(f"<senses>The desk camera does not open, so you have not begun: {e}</senses>")
+            await self.news(f"The desk camera does not open, so you have not begun: {e}")
         else:
             self.moved(None, CAMERA, "done")
 
@@ -396,14 +411,13 @@ class Talk:
 
         self.audio.open_listeners.append(listen)
         try:
-            seen = await asyncio.to_thread(film)
+            news = f"Your video is finished. It is {PAGE}. On it: {await asyncio.to_thread(film)}"
         except Exception as e:
             log.exception("a video")
-            await self.tell(f"<senses>There is no video: {e}</senses>")
-        else:
-            await self.tell(f"<senses>Your video is finished. It is {PAGE}. On it: {seen}</senses>")
+            news = f"There is no video: {e}"
         finally:
             self.audio.open_listeners.remove(listen)
+        await self.news(news)
 
     async def _look_around(self, question: str, keep: bool) -> None:
         """He turns left, right and back, and somebody with eyes tells him what is on the wide picture."""
@@ -430,7 +444,7 @@ class Talk:
         if stopped:
             return
         text = f"You have looked around. {await asyncio.to_thread(look, got)}" if got else "You could not look around."
-        await self.tell(f"<senses>{text}{f' What kept you from seeing more: {why}' if why else ''}</senses>")
+        await self.news(text + (f" What kept you from seeing more: {why}" if why else ""))
 
     def look_at(self, jpeg: bytes, question: str, eye: str, age_s: float) -> str:
         """Another model looks for him: this one has no eyes."""

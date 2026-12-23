@@ -539,7 +539,8 @@ def test_he_looks_around_and_goes_on_talking(house, monkeypatch):
     asked, why = [], [None, "you are too hot", "turn_left was cancelled"]
 
     def around(self):
-        time.sleep(0.6)
+        self.act("stand", wait=True)
+        time.sleep(1)
         if (w := why.pop(0)) == "you are too hot":
             raise BodyError(w)
         return {"jpeg": b"wide", "shows": "the room from 85 degrees to the left to 85 to the right", "why": w}
@@ -564,9 +565,20 @@ def test_he_looks_around_and_goes_on_talking(house, monkeypatch):
             turns = asyncio.Event()
             await h.somebody_says("Teddy, look around, where is the door? And then bow.", look_around)
             await turns.wait()
-            assert not asked
-            await h.somebody_says("Can you hear me?", seconds=0.3)  # he listens on
-            await soon(lambda: told("You have looked around. The door is about 30 degrees to your left."))
+            assert not asked and h.hub.live.busy()  # the conversation stays open, however long nobody talks
+            talk, during = h.hub.live.talk, []
+            tell = talk.tell
+
+            async def telling(text, answer=True):
+                during.append((text, h.hub.audio.talking))
+                await tell(text, answer)
+            monkeypatch.setattr(talk, "tell", telling)
+            await soon(lambda: not h.hub.body_now().busy)
+            await h.somebody_says("Can you hear me?", seconds=0.3,  # he listens on, and answers
+                                  then=lambda e: e.speaks("Yes. I can hear you quite well while I turn.", 2))
+            await soon(lambda: told("You have looked around. The door is about 30 degrees to your left."), 5)
+            assert during == [("<senses>You have looked around. The door is about 30 degrees to your left.</senses>", False)]
+            assert not told("stand") and not h.hub.live.busy()  # not of each turn, and not into his own sentence
             (prompt, images), = asked
             assert "85 to the right" in prompt and "Where is the door?" in prompt and images == [b"wide"]
             await soon(lambda: h.hub.body_now().move == "bow")
