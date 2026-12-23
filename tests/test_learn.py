@@ -673,7 +673,8 @@ def test_mcp_say_prefers_the_voice_socket_then_the_agent():
 
     got = []
 
-    def serve(path):
+    def serve(path, answer=b'{"ok": true}\n'):
+        path.unlink(missing_ok=True)
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         srv.bind(str(path))
         srv.listen(1)
@@ -682,7 +683,7 @@ def test_mcp_say_prefers_the_voice_socket_then_the_agent():
             conn, _ = srv.accept()
             with conn:
                 got.append((path.name, json.loads(conn.makefile("r").readline())))
-                conn.sendall(b'{"ok": true}\n')
+                conn.sendall(answer)
             srv.close()
 
         threading.Thread(target=run, daemon=True).start()
@@ -695,6 +696,16 @@ def test_mcp_say_prefers_the_voice_socket_then_the_agent():
     assert got == [("agent.sock", {"op": "say", "text": "hi"}), ("voice.sock", {"op": "say", "text": "yo"})]
     with pytest.raises(Exception, match="no speech service"):
         mcp_server.say("nobody")
+    del got[:]
+    serve(run_dir() / "agent.sock")
+    for answer, error in ((b'{"ok": false, "error": "nothing was said: the loudspeaker is gone"}\n', "the loudspeaker is gone"),
+                          (b"", "nothing was said")):
+        serve(run_dir() / "voice.sock", answer)
+        with pytest.raises(Exception, match=error):
+            mcp_server.say("hm")
+    serve(run_dir() / "voice.sock", b'{"ok": true, "spoken": false}\n')
+    assert mcp_server.say("later") == {"saying": "later", "when": "as soon as nobody is talking"}
+    assert {name for name, _ in got} == {"voice.sock"}  # and nobody else said it instead
 
 
 def test_mcp_learning_http_guard_enforces_loopback_and_opt_in(monkeypatch):
