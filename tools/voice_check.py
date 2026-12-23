@@ -46,6 +46,8 @@ PAUSE_S = 1.5  # this long without a word and he has finished
 class StopWatch:
     """The loudspeaker: knows when he started and how long he talks."""
 
+    starts = 0  # it never opens a sound card, so there is no room to learn
+
     def __init__(self) -> None:
         self.first = self.until = 0.0
 
