@@ -36,6 +36,7 @@ import math
 import re
 from pathlib import Path
 
+from tonypi.core.files import kept
 from tonypi.motion import balance
 from tonypi.motion.recovery import posture
 
@@ -143,8 +144,9 @@ def move_digest(move: dict) -> str:
 
 
 def read_file(path: Path) -> dict:
-    row = json.loads(Path(path).read_text())
-    if any(k in row for k in ("move", "sequence", "gait")):
+    """What a move file says; nothing when it is missing or damaged."""
+    row = kept(Path(path), {})
+    if not row or any(k in row for k in ("move", "sequence", "gait")):
         return row
     return {"move": row, **{k: row[k] for k in ("verified", "description") if k in row}}
 

@@ -16,7 +16,7 @@ import time
 
 from tonypi.core.client import LabClient
 from tonypi.core.feed import BodyFeed, Eye
-from tonypi.core.paths import run_dir
+from tonypi.core.paths import run_dir, user_dir
 from tonypi.tonyd.client import TonydClient
 
 SOLES_OFF_MM = 5
@@ -118,7 +118,20 @@ def services() -> str:
     return f"all {len(units)} run"
 
 
-PARTS = (services, body, camera, lab, tools, voice)
+def files() -> str:
+    """What he keeps. If the power went while he wrote, a file can be damaged, and he goes on without it."""
+    damaged, n = [], 0
+    for n, path in enumerate(user_dir().rglob("*.json"), 1):
+        try:
+            json.loads(path.read_text())
+        except ValueError:
+            damaged.append(str(path.relative_to(user_dir())))
+    if damaged:
+        raise Wrong(f"damaged, he goes on without: {', '.join(damaged)}")
+    return f"all {n} can be read"
+
+
+PARTS = (services, body, camera, lab, tools, voice, files)
 
 
 def main() -> None:

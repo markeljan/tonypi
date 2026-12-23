@@ -82,7 +82,7 @@ class MoveBook:
         """The file of a move (lab/moves.py says what it can hold)."""
         if name.replace("_", "").isalnum():
             for folder in self.own:
-                if (path := folder / f"{name}.json").exists():
+                if read_move(path := folder / f"{name}.json"):
                     return path
         return None
 
@@ -306,7 +306,7 @@ class MoveBook:
     def list(self) -> list[dict]:
         """Every move with whether he can do it, and if not, why."""
         out = []
-        for name in sorted({path.stem for folder in self.own for path in folder.glob("*.json")}):
+        for name in sorted({path.stem for folder in self.own for path in folder.glob("*.json") if read_move(path)}):
             row = self._row(name)
             entry = {"name": name, "description": row.get("description") or row.get("move", {}).get("description", ""),
                      "source": "basic moves", "digest": (row.get("verified") or {}).get("digest"),

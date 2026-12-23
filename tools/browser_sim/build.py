@@ -308,7 +308,7 @@ def in_python(physics: Physics, name: str, path: Path) -> dict:
     """The same move from the same start in the same world, as the lab plays it. path: its file, if it is no original."""
     model = physics.variant(TYPICAL)
     begin = settled(physics, model, BEGINS.get(name.removeprefix("original/")))
-    row = lab_moves.read_file(path) if path.exists() else {}
+    row = lab_moves.read_file(path)
     played, steered, trace = [], None, None
     if "gait" in row:
         steered = gait.MOVES[row["gait"]](2)

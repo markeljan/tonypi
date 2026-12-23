@@ -17,13 +17,13 @@ from __future__ import annotations
 import bisect
 import collections
 import itertools
-import json
 import logging
 import math
 import threading
 import time
 from pathlib import Path
 
+from tonypi.core.files import keep, kept
 from tonypi.hal.proto import ACC_Z0, GYRO_STEP, BusCmd
 
 log = logging.getLogger(__name__)
@@ -60,7 +60,7 @@ class Senses:
         self.t: float | None = None  # monotonic time of the last IMU sample
         self.acc = (0.0, 0.0, 0.0)  # g, zero point removed
         self.acc_z0 = ACC_Z0
-        self.flat: dict[str, float] = {}  # what z read when he last lay still, "on_back" and "face_down"
+        self.flat: dict[str, float] = kept(file, {}) if file else {}  # what z read when he last lay "on_back", "face_down"
         self.gyro = (0.0, 0.0, 0.0)  # deg/s, zero point removed, 0 at rest
         self.gyro_raw = (0.0, 0.0, 0.0)  # as the board sends it
         self.ahead = 0.0  # where the lean is going, degrees
@@ -87,13 +87,7 @@ class Senses:
         self._misses = dict.fromkeys(IDS, 0)
         self._silent: dict[int, float] = {}  # servos that do not answer -> when to ask again
         self._running = False
-        try:
-            self.flat = {side: float(z) for side, z in json.loads(file.read_text()).items()} if file else {}
-            self._zero_z()
-        except FileNotFoundError:
-            pass  # he has not measured it yet
-        except (OSError, ValueError, TypeError, AttributeError) as e:
-            log.warning("%s is not readable: %r", file, e)
+        self._zero_z()
         self._kept = dict(self.flat)
         self._reader = threading.Thread(target=self._read_loop, name="servo-reader", daemon=True)
         board.imu_listeners.append(self.on_imu)
@@ -153,9 +147,7 @@ class Senses:
         self._kept = flat
         log.info("accelerometer: lying still z reads %s; its zero point is %.3f g", flat, self.acc_z0)
         try:
-            tmp = self.file.with_suffix(".tmp")
-            tmp.write_text(json.dumps(flat) + "\n")
-            tmp.replace(self.file)
+            keep(self.file, flat)
         except OSError as e:
             log.warning("cannot save it: %s", e)
 

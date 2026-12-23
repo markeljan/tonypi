@@ -15,6 +15,7 @@ import asyncio
 import io
 import itertools
 import json
+import re
 import secrets
 import socket
 import threading
@@ -31,6 +32,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from tonypi.core import bus
 from tonypi.core.feed import Eye
+from tonypi.core.files import keep
 from tonypi.home.album import app as album
 from tonypi.motion.gait import MOVES as WALKS
 
@@ -479,10 +481,8 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
 
 def lab_token(root: Path) -> str:
     p = root / "token"
-    if not p.exists():
-        root.mkdir(parents=True, exist_ok=True)
-        p.write_text(secrets.token_urlsafe(18))
-        p.chmod(0o600)
+    if not (p.exists() and re.fullmatch(r"[\w-]{16,}", p.read_text().strip())):  # with an empty one it would let everybody in
+        keep(p, secrets.token_urlsafe(18), mode=0o600)
     return p.read_text().strip()
 
 

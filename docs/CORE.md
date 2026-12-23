@@ -141,6 +141,10 @@ No brain is needed for these and none can switch them off:
   rest, hottest servo, the computer's heat, load and free memory, which networks are up and whether one is stuck), written
   through to the card: when he falls silent, the last rows say what came before. If he is plugged in and the battery goes
   down all the same, he says so (`warn`, kind `charger`), at the earliest after 25 minutes.
+- **Switched off at any moment**: nobody has to shut him down first. A file he keeps is written beside the old one and then
+  takes its place, a new one is on the card before it gets its name (`keep` in `core/files.py`; use it for whatever has to
+  last). One that is damaged all the same counts as missing (`kept`): he starts without it, and the log and
+  `tools/health.py` name it. `tools/update.sh` ends when everything is on the card.
 - **Network port**: a Raspberry Pi 5's can stop sending from one moment to the next, with the link up and nothing in the
   log, and it stays like that ([7339](https://github.com/raspberrypi/linux/issues/7339),
   [7661](https://github.com/raspberrypi/linux/issues/7661)). `tonypi-net.service` (`provision/files/tonypi-net-check`,

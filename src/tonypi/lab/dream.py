@@ -35,6 +35,7 @@ import numpy as np
 
 from tonypi.core import bus
 from tonypi.core.feed import BodyFeed
+from tonypi.core.files import keep
 from tonypi.motion.library import REPO_DATA_DIR
 
 from . import gate
@@ -445,9 +446,7 @@ class Dreamer:
         self._write()
 
     def _write(self) -> None:
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.mind.to_json() | {"taken": self.taken}))
-        tmp.replace(self.path)
+        keep(self.path, json.dumps(self.mind.to_json() | {"taken": self.taken}))
 
     def _ask(self, ev) -> None:
         self._asked.put(ev.data)

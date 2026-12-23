@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
+from tonypi.core.files import keep
 from tonypi.motion.recovery import TRIES, recovery
 
 from . import gate
@@ -61,6 +62,8 @@ def parts(path: Path) -> list[dict]:
     row, out = read_file(path), []
     if "move" in row:
         return [row["move"]]
+    if not row:
+        raise MoveError(f"there is no move in {path}")
     for name in row["sequence"]:
         out += parts(path.with_name(name.lstrip("*") + ".json")) * (STEPS if name.startswith("*") else 1)
     return out
@@ -229,5 +232,5 @@ def check(world: World, paths: list[Path], cal: Calibration | None = None, n: in
             if (got := out[p.stem])["ok"]:
                 row = json.loads(p.read_text())
                 row["verified"] = {k: v for k, v in got.items() if k not in ("ok", "why_not")} | {"t": time.strftime("%Y-%m-%d")}
-                p.write_text(json.dumps(row, indent=1) + "\n")
+                keep(p, row)
     return out

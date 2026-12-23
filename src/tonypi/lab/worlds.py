@@ -10,6 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
+from tonypi.core.files import keep
+
 from .physics import SIDS, Variant
 
 # What stays the same from move to move: (typical, spread) before he learned anything from his own moves. How stiffly
@@ -106,11 +108,8 @@ class Belief:
 
     def save(self) -> None:
         if self.path is not None:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"fields": list(FIELDS), "seen": self.seen, "rows": self.rows.round(4).tolist(),
-                                       "weights": self.weights.round(7).tolist()}))
-            tmp.replace(self.path)
+            keep(self.path, json.dumps({"fields": list(FIELDS), "seen": self.seen, "rows": self.rows.round(4).tolist(),
+                                        "weights": self.weights.round(7).tolist()}))
             self._read = self.path.stat().st_mtime_ns
 
     def summary(self) -> dict:

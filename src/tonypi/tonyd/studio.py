@@ -22,6 +22,7 @@ import re
 import threading
 from pathlib import Path
 
+from tonypi.core.files import keep, kept
 from tonypi.core.paths import user_dir
 from tonypi.motion.library import DATA_DIR, ORIGINAL_DIR, Frame, Motion
 
@@ -75,39 +76,40 @@ class Studio:
 
     # ---- motions ------------------------------------------------------------------------------------------------
 
-    def _motion_path(self, name: str) -> Path:
+    def _motion(self, name: str) -> tuple[Path, dict]:
         for d in (self.motions_dir, *self.defaults):
-            if (p := d / f"{name}.json").exists():
-                return p
+            if raw := kept(p := d / f"{name}.json"):
+                return p, raw
         raise StudioError(f"no motion {name!r} (docs/FACTORY_MOTIONS.md says how to import the owner's recordings)")
+
+    def _source(self, path: Path) -> str:
+        return "user" if path.parent == self.motions_dir else "default"
 
     def _is_default(self, name: str) -> bool:
         return any((d / f"{name}.json").exists() for d in self.defaults)
 
     def load_motion(self, name: str) -> Motion:
-        raw = json.loads(self._motion_path(name).read_text())
+        _, raw = self._motion(name)
         return Motion(name, [Frame(f["ms"], {int(k): v for k, v in f["pos"].items()}) for f in raw["frames"]])
 
     def list_motions(self) -> list[dict]:
-        user = {p.stem for p in self.motions_dir.glob("*.json")}
         out = []
-        for name in sorted(user | {p.stem for d in self.defaults for p in d.glob("*.json")}):
-            m = self.load_motion(name)
-            out.append({"name": name, "source": "user" if name in user else "default",
-                        "frames": len(m.frames), "ms": m.duration_ms})
+        for name in sorted({p.stem for d in (self.motions_dir, *self.defaults) for p in d.glob("*.json") if kept(p)}):
+            p, raw = self._motion(name)
+            out.append({"name": name, "source": self._source(p), "frames": len(raw["frames"]),
+                        "ms": sum(f["ms"] for f in raw["frames"])})
         return out
 
     def get_motion(self, name: str) -> dict:
-        p = self._motion_path(_name(name, "motion"))
-        raw = json.loads(p.read_text())
-        return {"name": name, "source": "user" if p.parent == self.motions_dir else "default",
+        p, raw = self._motion(_name(name, "motion"))
+        return {"name": name, "source": self._source(p),
                 "description": raw.get("description", ""), "frames": raw["frames"]}
 
     def save_motion(self, name: str, frames, description: str = "") -> dict:
         _name(name, "motion")
         parsed = parse_frames(frames)
         data = {"name": name, "description": str(description)[:500], "frames": frames_json(parsed)}
-        self._write(self.motions_dir / f"{name}.json", data)
+        keep(self.motions_dir / f"{name}.json", data)
         return {"saved": name, "frames": len(parsed), "ms": sum(f.ms for f in parsed),
                 "overrides_default": self._is_default(name)}
 
@@ -122,19 +124,18 @@ class Studio:
 
     def skills(self) -> dict[str, dict]:
         """name -> {motions, description}"""
-        p = self.user_dir / "skills.json"
-        return json.loads(p.read_text()) if p.exists() else {}
+        return kept(self.user_dir / "skills.json", {})
 
     def save_skill(self, name: str, motions: list[str], description: str = "") -> dict:
         _name(name, "skill")
         if not isinstance(motions, list) or not motions:
             raise StudioError("motions: a list of motion names; '*name' repeats with count")
         for m in motions:
-            self._motion_path(_name(str(m).lstrip("*"), "motion"))
+            self._motion(_name(str(m).lstrip("*"), "motion"))
         with self._lock:
             skills = self.skills()
             skills[name] = {"motions": [str(m) for m in motions], "description": str(description)[:300]}
-            self._write(self.user_dir / "skills.json", skills)
+            keep(self.user_dir / "skills.json", skills)
         return {"saved": name}
 
     def delete_skill(self, name: str) -> dict:
@@ -142,14 +143,13 @@ class Studio:
             skills = self.skills()
             if skills.pop(name, None) is None:
                 raise StudioError(f"no user skill {name!r}")
-            self._write(self.user_dir / "skills.json", skills)
+            keep(self.user_dir / "skills.json", skills)
         return {"deleted": name}
 
     # ---- calibration --------------------------------------------------------------------------------------------
 
     def calibration(self) -> dict:
-        p = self.user_dir / "calibration.json"
-        raw = json.loads(p.read_text()) if p.exists() else {}
+        raw = kept(self.user_dir / "calibration.json", {})
         return {"trim": {int(k): int(v) for k, v in raw.get("trim", {}).items()},
                 "limits": {int(k): [int(v[0]), int(v[1])] for k, v in raw.get("limits", {}).items()}}
 
@@ -179,7 +179,7 @@ class Studio:
                 if not 0 <= lo < hi <= 1000:
                     raise StudioError(f"limits for {sid}: need 0 <= lo < hi <= 1000")
                 cal["limits"][sid] = [lo, hi]
-            self._write(self.user_dir / "calibration.json",
+            keep(self.user_dir / "calibration.json",
                         {"trim": {str(k): v for k, v in sorted(cal["trim"].items())},
                          "limits": {str(k): v for k, v in sorted(cal["limits"].items())}})
         return cal
@@ -192,12 +192,3 @@ class Studio:
             lo, hi = cal["limits"].get(sid, (0, 1000))
             out[sid] = max(lo, min(hi, max(0, min(1000, p))))
         return out
-
-    # ---- io -----------------------------------------------------------------------------------------------------
-
-    @staticmethod
-    def _write(path: Path, data) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1) + "\n")
-        tmp.replace(path)

@@ -23,7 +23,6 @@ and `eye`, so its stop latch and its head lock stay in charge.
 
 from __future__ import annotations
 
-import json
 import math
 import time
 from dataclasses import asdict, dataclass, field
@@ -31,6 +30,8 @@ from pathlib import Path
 from typing import Callable
 
 import numpy as np
+
+from tonypi.core.files import keep, kept
 
 CHANNEL = {"tilt": 1, "pan": 2}  # PWM outputs of the controller board
 CENTRE_US = {"tilt": 1500, "pan": 1466}
@@ -249,9 +250,7 @@ class Neck:
         self.last_move = self.far_since = None
         self.reference: np.ndarray | None = None
         self.off = {} if pan else {"pan": "switched off"}
-        self.locked: dict[str, str] = {}
-        if state_file and state_file.exists():
-            self.locked = json.loads(state_file.read_text()).get("locked", {})
+        self.locked: dict[str, str] = kept(state_file, {}).get("locked", {}) if state_file else {}
 
     def state(self) -> dict:
         angles = lambda d: {k: round(v, 1) for k, v in d.items()}  # noqa: E731
@@ -272,10 +271,7 @@ class Neck:
 
     def _save(self) -> None:
         if self.state_file:
-            self.state_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.state_file.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"locked": self.locked, "t": time.strftime("%Y-%m-%dT%H:%M:%S")}))
-            tmp.replace(self.state_file)
+            keep(self.state_file, {"locked": self.locked, "t": time.strftime("%Y-%m-%dT%H:%M:%S")})
 
     # ---- looking ----------------------------------------------------------------------------------------------------
 

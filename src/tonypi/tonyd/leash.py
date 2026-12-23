@@ -10,12 +10,13 @@ home is always free.
 
 from __future__ import annotations
 
-import json
 import logging
 import math
 from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
+
+from tonypi.core.files import keep, kept
 
 log = logging.getLogger("tonypi.tonyd")
 DEFAULT = {"on": True, "max_steps": 10}
@@ -78,8 +79,8 @@ class Leash:
     def __init__(self, settings: Path, reckoning: Path) -> None:
         """reckoning: in the run dir, so that it outlives this process but not a restart of the computer."""
         self.settings, self.reckoning = settings, reckoning
-        self.set = DEFAULT | _read(settings)
-        at = _read(reckoning)
+        self.set = DEFAULT | kept(settings, {})
+        at = kept(reckoning, {})
         self.x, self.y, self.turned, self.walked = (at.get(k, 0.0) for k in ("x", "y", "turned", "walked"))
         self.laid = 0  # how often he began anew
         self.heading: float | None = None  # what his gyro said when `turned` was last counted
@@ -95,8 +96,7 @@ class Leash:
     def change(self, on: bool | None = None, max_steps: int | None = None) -> None:
         self.set |= {k: v for k, v in (("on", None if on is None else bool(on)), (
             "max_steps", None if max_steps is None else max(1, min(100, int(max_steps))))) if v is not None}
-        self.settings.parent.mkdir(parents=True, exist_ok=True)
-        self.settings.write_text(json.dumps(self.set) + "\n")
+        keep(self.settings, self.set)
         self.reset()
 
     def reset(self) -> None:
@@ -162,17 +162,10 @@ class Leash:
 
     def _keep(self) -> None:
         try:
-            self.reckoning.write_text(json.dumps({"x": self.x, "y": self.y, "turned": self.turned, "walked": self.walked}))
+            keep(self.reckoning, {"x": self.x, "y": self.y, "turned": self.turned, "walked": self.walked})
         except OSError as e:
             log.warning("leash: %s", e)
 
     def public(self) -> dict:
         return {**self.set, "walked": round(self.walked), "away_cm": round(100 * math.hypot(self.x, self.y)),
                 "ahead_cm": round(100 * self.x), "left_cm": round(100 * self.y), "turned_deg": round(self.turned)}
-
-
-def _read(path: Path) -> dict:
-    try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
-        return {}

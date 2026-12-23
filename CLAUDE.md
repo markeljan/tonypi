@@ -301,4 +301,5 @@ part of him and only looks.
 ## Dev
 - `uv sync` then `uv run pytest`. Python package lives in `src/tonypi`.
 - `uv run python tools/bench.py` — read-only hardware check (`sudo systemctl stop tonypi-tonyd` first).
+- He is switched off without warning: whatever has to last is written with `keep` and read with `kept` (`core/files.py`).
 - Use absolute paths in shell commands.

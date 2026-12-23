@@ -27,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
+from tonypi.core.files import keep, kept
 from tonypi.core.paths import user_dir
 from tonypi.motion.body_model import range_deg
 
@@ -83,12 +84,15 @@ class Calibration:
             mtime = self.path.stat().st_mtime
             if mtime == self._mtime:
                 return False
-            new = Calibration(json.loads(self.path.read_text()))
+            self._mtime = mtime
+            if (raw := kept(self.path)) is None:
+                return False
+            new = Calibration(raw)
             for sid, zero in DEFAULT_ZERO.items():
                 row = new.data["joints"].setdefault(str(sid), default_joint(sid))
                 if not row["zero_measured"] and row["zero"] != zero:
                     new.set_joint(sid, zero=zero, zero_measured=False)
-            self.data, self._mtime = new.data, mtime
+            self.data = new.data
         return True
 
     def save(self, note: str) -> dict:
@@ -98,10 +102,7 @@ class Calibration:
             self.data["source"] = "measured on Tony" if any(
                 j["zero_measured"] for j in self.data["joints"].values()) else self.data.get("source")
             if self.path:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = self.path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(self.data, indent=1))
-                tmp.replace(self.path)
+                keep(self.path, self.data)
                 self._mtime = self.path.stat().st_mtime
             return self.summary()
 

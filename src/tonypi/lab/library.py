@@ -11,12 +11,14 @@ The basic moves (data/moves/) can be read and simulated here too, but not change
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import threading
 import time
 import uuid
 from pathlib import Path
 
+from tonypi.core.files import keep, kept
 from tonypi.motion.library import REPO_DATA_DIR
 
 from .moves import NAME_RE, MoveError, read_file, standing, validate
@@ -33,18 +35,12 @@ class Library:
             d.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
 
-    @staticmethod
-    def _write(path: Path, data) -> None:
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(json.dumps(data, indent=1))
-        tmp.replace(path)
-
     # ---- moves ------------------------------------------------------------------------------------------------------
 
     def _path(self, name: str) -> Path | None:
         if NAME_RE.match(name):
             for folder in (self.moves_dir, self.basic):
-                if (p := folder / f"{name}.json").exists():
+                if read_file(p := folder / f"{name}.json"):
                     return p
         return None
 
@@ -53,7 +49,7 @@ class Library:
 
     def own(self) -> list[dict]:
         """The moves he or a brain made up."""
-        return [self._row(json.loads(p.read_text())) for p in sorted(self.moves_dir.glob("*.json"))]
+        return [self._row(row) for p in sorted(self.moves_dir.glob("*.json")) if (row := kept(p))]
 
     def list(self) -> list[dict]:
         """Those, and the basic ones (walks are not moves: they are steered while they run)."""
@@ -83,7 +79,7 @@ class Library:
         if (self.basic / p.name).exists():
             raise MoveError(f"{m['name']} is a basic move; choose another name")
         with self._lock:
-            old = json.loads(p.read_text()) if p.exists() else None
+            old = kept(p)
             if old and not overwrite:
                 raise MoveError(f"a move named {m['name']} exists; pass overwrite or choose another name")
             now = time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -91,7 +87,7 @@ class Library:
                    "trials": {"ok": 0, "failed": 0} if not old or old["move"] != m else old.get("trials"),
                    "last_sim": old.get("last_sim") if old and old["move"] == m else None,
                    "history": ((old or {}).get("history", []) + [{"t": now, "note": note[:200]}])[-50:]}
-            self._write(p, row)
+            keep(p, row)
         return {"saved": m["name"], "overwrote": bool(old)}
 
     def delete(self, name: str) -> dict:
@@ -105,14 +101,11 @@ class Library:
 
     def note_sim(self, name: str, report: dict) -> None:
         p = self.moves_dir / f"{name}.json"
-        if not p.exists():
-            return
         with self._lock:
-            row = json.loads(p.read_text())
-            if row["move"] == report["compiled"]["move"]:
+            if (row := kept(p)) and row["move"] == report["compiled"]["move"]:
                 row["last_sim"] = {"report": report["id"], "passed": report["verdict"]["passed"], "t": report["t"],
                                    "calibration": report["compiled"]["calibration"]}
-                self._write(p, row)
+                keep(p, row)
 
     def note_trial(self, move: dict, trial: dict) -> None:
         """How it went on the body. It counts for the saved move if that is exactly this one, and if nothing else ended it."""
@@ -120,16 +113,19 @@ class Library:
             with open(self.root / "trials.jsonl", "a") as f:
                 f.write(json.dumps(trial) + "\n")
             p = self.moves_dir / f"{move['name']}.json"
-            if p.exists() and not trial["broken_off"] and (row := json.loads(p.read_text()))["move"] == move:
+            if not trial["broken_off"] and (row := kept(p)) and row["move"] == move:
                 t = row.setdefault("trials", {"ok": 0, "failed": 0})
                 t["ok" if trial["ok"] else "failed"] += 1
-                self._write(p, row)
+                keep(p, row)
 
     def trials(self, name: str | None = None, limit: int = 20) -> list[dict]:
         p = self.root / "trials.jsonl"
         if not p.exists():
             return []
-        rows = [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
+        rows = []
+        for line in p.read_text(errors="replace").splitlines():
+            with contextlib.suppress(ValueError):  # half a line: he was switched off
+                rows.append(json.loads(line))
         if name:
             rows = [r for r in rows if r.get("move") == name]
         return rows[-limit:]
@@ -146,17 +142,15 @@ class Library:
             path.write_bytes(base64.b64decode(img))
             paths.append(path.name)
         report["images"] = paths
-        self._write(self.reports_dir / f"{rid}.json", report)
+        (self.reports_dir / f"{rid}.json").write_text(json.dumps(report, indent=1))  # his body does not wait for the disk
         self._prune()
         return report
 
     def report(self, rid: str) -> dict:
         if not rid.isalnum():
             raise MoveError("bad report id")
-        p = self.reports_dir / f"{rid}.json"
-        if not p.exists():
+        if (report := kept(self.reports_dir / f"{rid}.json")) is None:
             raise MoveError(f"no simulation report {rid}")
-        report = json.loads(p.read_text())
         c = report["compiled"]  # JSON turned the servo-id keys into strings
         c["start_raw"] = {int(k): v for k, v in c["start_raw"].items()}
         c["start_deg"] = {int(k): v for k, v in c["start_deg"].items()}
@@ -169,7 +163,8 @@ class Library:
     def recent_reports(self, limit: int = 30) -> list[dict]:
         rows = []
         for p in sorted(self.reports_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]:
-            r = json.loads(p.read_text())
+            if (r := kept(p)) is None:
+                continue
             rows.append({"id": r["id"], "t": r["t"], "move": r["compiled"]["move"]["name"],
                          "passed": r["verdict"]["passed"], "summary": r["verdict"]["summary"],
                          "executed": bool(r.get("trial"))})
@@ -178,11 +173,11 @@ class Library:
     def attach_trial(self, rid: str, trial: dict) -> None:
         r = self.report(rid)
         r["trial"] = trial
-        self._write(self.reports_dir / f"{rid}.json", r)
+        keep(self.reports_dir / f"{rid}.json", r)
 
-    def _prune(self, keep: int = 500) -> None:
+    def _prune(self, newest: int = 500) -> None:
         files = sorted(self.reports_dir.glob("*.json"), key=lambda p: p.stat().st_mtime)
-        for p in files[:-keep]:
+        for p in files[:-newest]:
             for img in self.reports_dir.glob(f"{p.stem}-*.jpg"):
                 img.unlink(missing_ok=True)
             p.unlink(missing_ok=True)
@@ -190,8 +185,7 @@ class Library:
     # ---- named poses ------------------------------------------------------------------------------------------------
 
     def poses(self) -> dict:
-        p = self.root / "poses.json"
-        data = json.loads(p.read_text()) if p.exists() else {}
+        data = kept(self.root / "poses.json", {})
         return {"home": {str(s): 0.0 for s in range(1, 17)}, "stand": {str(s): v for s, v in standing().items()}} | data
 
     def save_pose(self, name: str, pose_deg: dict) -> dict:
@@ -199,7 +193,7 @@ class Library:
             raise MoveError("pose name: lowercase letters/digits/_ (home and stand are built in)")
         p = self.root / "poses.json"
         with self._lock:
-            data = json.loads(p.read_text()) if p.exists() else {}
+            data = kept(p, {})
             data[name] = {str(k): round(float(v), 2) for k, v in pose_deg.items()}
-            self._write(p, data)
+            keep(p, data)
         return {"saved_pose": name}

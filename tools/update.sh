@@ -73,6 +73,7 @@ PY
     fi
   done
   sudo systemctl enable -q "${parts[@]}"
+  sync # he may be switched off at any moment, and the new files are only in memory until now
   if ! git diff --quiet "$before" HEAD -- provision ":!provision/systemd" ":!$files/codex-live.config.toml" \
       ":!$files/tonypi-bootcheck" ":!$files/tonypi-net-check"; then
     echo "provision/ has more news than this script installs: git diff $before HEAD -- provision"
@@ -97,6 +98,7 @@ PY
     .venv/bin/python tools/health.py --wait 90 || well=1
     .venv/bin/tony models || true # which model does which job, and what each one lacks
   fi
+  sync # what Python compiled when he started
   return $well
 }
 
