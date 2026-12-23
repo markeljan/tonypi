@@ -661,6 +661,18 @@ def test_lying_he_is_still_although_his_coarse_gyro_flickers():
     assert s.still_for() > 1
 
 
+def test_a_trembling_floor_does_not_keep_him_from_lying_still():
+    s = senses()
+    on_his_board(s, 1.5, lambda t: min(0.0, 180 * (1 - t)))  # onto his back
+    for i in range(150):  # ten little kicks a second
+        z, x = (-0.8, -8.4) if i % 10 == 0 else (-1.0, -1.05)
+        s.on_imu(NS(t=s.t + 0.01, accel=(0.0, 0.0, z), gyro=(x, 0.0, -0.37)))
+    assert s.still_for() > 1
+    for _ in range(20):  # somebody turns him
+        s.on_imu(NS(t=s.t + 0.01, accel=(0.0, 0.0, -1.0), gyro=(11.0, 0.0, -0.37)))
+    assert s.still_for() < 0.05
+
+
 def test_one_broken_frame_does_not_make_a_fine_gyro():
     s = senses()
     on_his_board(s, 1.0, zero=9.0)
