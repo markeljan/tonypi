@@ -40,8 +40,8 @@ def register(mcp) -> tuple[str, ...]:
     def see_myself(seconds: Annotated[float, Field(ge=0, le=30)] = 0, job: int = 0) -> list:
         """See yourself from outside, through the camera on the desk. seconds=0: one live picture. seconds=1..30: what
         you did in that time, as one sheet of pictures in reading order. job=N: how that finished move looked, with its
-        score. The picture runs some seconds behind and takes up to half a minute to open. Use it to check a pose, to
-        see where you are in the room, or to judge a move; never to steer a running one."""
+        score. It takes up to half a minute to open, and the picture stops for a second or two at times. Use it to check a
+        pose, to see where you are in the room, or to judge a move; never to steer a running one."""
         if job:
             found = ask(desk.get, "moves", job=job, n=1).json()
             if not found:

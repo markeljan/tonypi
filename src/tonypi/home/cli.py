@@ -62,6 +62,8 @@ def check(seconds: float = 20) -> None:
         s = eye["session"] or {}
         print(f"{s.get('pictures')} pictures of {s.get('size')} in {s.get('live_s', 0):.0f} s, {s.get('kbps')} kbit/s, "
               f"{s.get('lost')} packets lost, today {eye['today']['minutes']} of {eye['today']['limit']:.0f} minutes")
+        if s.get("missed_s"):
+            print(f"in between nothing came for {s['missed_s']:.1f} s: most often the camera's Wi-Fi is weak")
         try:
             print(f"sound: average {desk.get('sound', last=5).headers['x-loudness-dbfs']} dBFS")
         except desk.HomeError as e:

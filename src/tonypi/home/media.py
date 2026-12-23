@@ -14,6 +14,7 @@ CLOCK = Fraction(1, 90_000)
 # frame. FFmpeg's decoder has no 16 kHz tables for it, but 16 and 24 kHz share theirs, so both are opened as 24 kHz
 # and the samples keep the stream's real rate (78 dB from Fraunhofer's own decoder, 2026-12-22).
 AAC_ELD_MONO = bytes.fromhex("f8ec2000")
+SOUND_HOLE_S = 0.1  # sound that comes this much later than expected is no jitter: some of it never arrived
 
 
 class VideoDecoder:
@@ -95,21 +96,28 @@ def where_it_moves(images: list[np.ndarray], margin: float = 0.35, least: float 
     return round(left), round(top), round(left + size * w), round(top + size * h)
 
 
-def pcm(frames: list[bytes], codec: str, rate: int) -> tuple[np.ndarray, int]:
-    """Sound frames to 16-bit mono samples and their rate."""
+def pcm(frames: list[tuple[float, bytes]], codec: str, rate: int, t0: float | None = None) -> tuple[np.ndarray, int]:
+    """Sound frames [(time, data)] to 16-bit mono samples from t0 (or the first frame) on, and their rate. Where some
+    never arrived there is silence, so that the rest keeps its time."""
     if codec == "aac-eld":
         decoder = av.CodecContext.create("aac", "r")
         decoder.extradata, decoder.sample_rate, decoder.layout = AAC_ELD_MONO, 24_000, "mono"
     else:
         decoder, rate = av.CodecContext.create("opus", "r"), 48_000
-    to_mono, out = av.AudioResampler(format="s16", layout="mono"), []
-    for data in frames:
+    to_mono, out, n = av.AudioResampler(format="s16", layout="mono"), [], 0
+    t0 = frames[0][0] if frames and t0 is None else t0
+    for t, data in frames:
+        parts = []
+        if (missing := round((t - t0) * rate) - n) > SOUND_HOLE_S * rate:
+            parts.append(np.zeros(missing, np.int16))
         try:
             for f in decoder.decode(av.Packet(data)):
                 f.pts = None
-                out += [r.to_ndarray()[0] for r in to_mono.resample(f)]
+                parts += [r.to_ndarray()[0] for r in to_mono.resample(f)]
         except av.error.FFmpegError:
-            continue  # a damaged frame is 20 ms of silence at most
+            pass  # a damaged frame: 20 ms
+        n += sum(map(len, parts))
+        out += parts
     return (np.concatenate(out) if out else np.zeros(0, np.int16)), rate
 
 

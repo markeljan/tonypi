@@ -3,8 +3,8 @@
 Homebridge runs on the Pi and knows the home's devices, the Blink camera on the desk among them. `tonypi-home`
 (`src/tonypi/home/`, `tonypi-home.service`) opens that camera while Tony moves or somebody looks, shares the picture
 with every other process, scores each move from outside, and gives the agent tools to find, set up, read and switch
-devices. It only watches: nothing here can move Tony, and its picture is seconds old, so it never belongs in a control
-loop.
+devices. It only watches: nothing here can move Tony, and its picture comes through a cloud and stops for seconds at
+times, so it never belongs in a control loop.
 
 ```
 Blink camera -> Blink's cloud -> Homebridge (Blink plugin) -> tonypi-home -> Eye("desk")       live picture, shared memory
@@ -30,9 +30,10 @@ For sound, Audio Streaming must be on in the Blink app (the camera's settings, P
 
 ## What Blink allows
 
-- There is no local stream: everything goes through Blink's cloud and arrives about 3 to 6 s late.
+- There is no local stream: everything goes through Blink's cloud. It arrives 0.2 to 0.4 s late, but where the camera's
+  Wi-Fi is weak it often stops for a second or two and then catches up, and a few seconds at a time never arrive.
 - A live view ends after 5 minutes ([Blink](https://support.blinkforhome.com/en_US/extended-live-view)); it is opened
-  again by itself, with a gap of about 10 s.
+  again by itself, with a gap of about 7 s.
 - One viewer at a time. While the owner watches in the Blink app, Tony may get no picture, and the other way round.
 - On batteries live view is precious: Blink's "two years" include 98 minutes of it in all
   ([product page](https://manuals.plus/asin/B086DL32R3)). The daily limit is therefore 10 minutes for a camera on
@@ -70,7 +71,9 @@ published as `eval.desk` and kept with its sheet and MP4 in `~/.local/share/tony
 
 The delay is not guessed: Tony knows when his body moved, so the shift that lines up the movement in the picture with
 that of the body is the delay (`sync.py`). Every move measures it again. Until it is measured nothing is judged, because
-the pictures might show another moment; `no_verdict` then says so. A verdict arrives about 7 s after the move.
+the pictures might show another moment; `no_verdict` then says so. `missed_s` says how much of the move never arrived: the
+judge is told when, and with more than half of it missing there is no verdict. Sound that never arrived is silence in
+clips, so everything after it stays in time.
 
 ## Devices
 
@@ -113,6 +116,10 @@ With Homebridge 2.6 and a stand-in camera that is 3.2 s late and hangs up after 
 7.5 s, 0 of 2,000 packets lost, reopened by itself with a gap of 11 s, a clip in 0.2 s, the delay measured as 3.45 s,
 device changes within 0.3 s.
 
-Not checked yet with the real camera: its delay, the gap when Blink ends a view after 5 minutes, the score of a real move.
+Its sound is 0.2 to 0.4 s late (compared twice with Tony's own microphone). A view ended after 301 s, and the next one
+showed its first picture 7 s later. In 50 s the picture came late 17 times by 0.4 to 2 s and caught up again; once 3.5 s
+of picture and 2.6 s of sound never arrived. The stream's own clock stays true through all of that.
+
+Not checked yet with the real camera: the score of a real move.
 
 Tests: `uv run pytest -q tests/test_home_*.py` (no network, no robot, no Homebridge).

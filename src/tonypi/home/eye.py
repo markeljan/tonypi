@@ -1,15 +1,16 @@
 """A camera's live view, shared by everyone who wants to look: above all the desk camera that shows Tony from outside.
 
-Blink has no local stream. Every live view goes through its cloud, ends after about five minutes, runs seconds behind,
-and a camera takes one viewer at a time. So there is one session, opened only while somebody holds a watch, shared by
-everyone, opened again when it ends, and closed soon after the last watch runs out. The last minutes stay in memory,
-still encoded, so any move can be cut out afterwards.
+Blink has no local stream. Every live view goes through its cloud, ends after about five minutes, has holes when the
+camera's Wi-Fi is weak, and a camera takes one viewer at a time. So there is one session, opened only while somebody
+holds a watch, shared by everyone, opened again when it ends, and closed soon after the last watch runs out. The last
+minutes stay in memory, still encoded, so any move can be cut out afterwards.
 
 This is evidence for scoring, never input for a control loop.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import threading
@@ -26,6 +27,8 @@ from .rtp import AccessUnit
 from .sync import LagEstimator
 
 log = logging.getLogger("tonypi.home.eye")
+
+HOLE_S = 0.5  # pictures taken further apart than this: the rest never arrived
 
 
 class NoPicture(RuntimeError):
@@ -80,6 +83,7 @@ class Session:
     started: float
     first_picture_s: float | None = None
     live_s: float = 0.0  # seconds of moving pictures
+    missed_s: float = 0.0  # seconds of which no picture ever arrived: a weak Wi-Fi, most often
     seconds: float = 0.0
     size: tuple[int, int] = (0, 0)
     pictures: int = 0
@@ -196,6 +200,14 @@ class LiveEye:
                     raise NoPicture(self.problem or f"no live picture (the {self.name} camera is {self._state})")
                 self._cond.wait(min(left, 0.5))
 
+    def seen_until(self, t: float, wait_s: float) -> bool:
+        """Wait until the picture has come as far as t. It stops for a second or two at times and then catches up."""
+        def come() -> bool:
+            s, newest = self.session, self._ring[-1] if self._ring else None
+            return bool(s and newest and newest.session == s.n and s.at(newest.ts) - self.lag.lag.seconds >= t)
+        with self._cond:
+            return self._cond.wait_for(come, max(0.0, wait_s))
+
     def last(self, seconds: float) -> tuple[float, float]:
         """The newest `seconds` that have arrived, as the time span they show."""
         with self._cond:
@@ -247,7 +259,7 @@ class LiveEye:
         s, part = self._part(t0, t1)
         lag, first, last = self.lag.lag.seconds, s.at(part[0].ts), s.at(part[-1].ts)
         heard = self._heard(first - 0.2, last + 0.2, s) if sound else []
-        samples = media.pcm([x[3] for x in heard], heard[0][2], s.sound_rate) if heard else None
+        samples = media.pcm([(x[1], x[3]) for x in heard], heard[0][2], s.sound_rate) if heard else None
         data = media.mp4([(p.ts, p.key, p.data) for p in part], s.size, samples, heard[0][1] - first if heard else 0)
         note = "" if first - lag <= t0 + 0.1 else f"starts {first - lag - t0:.1f} s late"
         return Clip(data, first - lag, last - lag, note)
@@ -263,6 +275,13 @@ class LiveEye:
             out += [(s.at(f.pts) - lag, media.bgr(f, width)) for f in decoder.decode(p.data, p.ts) if f.pts in picks]
         return out
 
+    def holes(self, t0: float, t1: float) -> list[tuple[float, float]]:
+        """When between t0 and t1 no picture came."""
+        s, part = self._part(t0, t1)
+        lag = self.lag.lag.seconds
+        times = [t0, *(t for p in part if t0 < (t := s.at(p.ts) - lag) < t1), t1]
+        return [(a, b) for a, b in itertools.pairwise(times) if b - a > HOLE_S]
+
     def _heard(self, a0: float, a1: float, s: Session | None = None) -> list[tuple[Session, float, str, bytes]]:
         """The sound frames that arrived from a0 to a1, all of one session (the last, if none is given)."""
         with self._cond:
@@ -270,13 +289,13 @@ class LiveEye:
         return [x for x in found if x[0] is found[-1][0] and x[2] == found[-1][2]]
 
     def sound(self, t0: float, t1: float) -> tuple[np.ndarray, int]:
-        """What the camera heard from t0 to t1: 16-bit mono samples and their rate."""
+        """What the camera heard from t0 to t1: 16-bit mono samples and their rate, silent where nothing arrived."""
         lag = self.lag.lag.seconds
         heard = self._heard(t0 + lag, t1 + lag)
         if not heard:
             raise NoPicture("no sound arrived in that time (sound must be on for this camera in the Blink app and in "
                             "the plugin's settings)")
-        return media.pcm([x[3] for x in heard], heard[0][2], heard[0][0].sound_rate)
+        return media.pcm([(x[1], x[3]) for x in heard], heard[0][2], heard[0][0].sound_rate, t0 + lag)
 
     def moved(self, t0: float, t1: float) -> dict:
         """Tony's body moved from t0 to t1 (epoch seconds): use it to measure how far the picture runs behind."""
@@ -386,8 +405,8 @@ class LiveEye:
             self._today["seconds"] += s.seconds if s.pictures else 0.0
             self._cond.notify_all()
         self._save_today()
-        log.info("%s camera session %d: %.0f s, %d pictures %dx%d, %d kbit/s, %d packets lost, ended: %s", self.name,
-                 s.n, s.seconds, s.pictures, *s.size, s.kbps, s.lost, s.ended)
+        log.info("%s camera session %d: %.0f s, %d pictures %dx%d, %d kbit/s, %d packets lost, %.0f s without a picture, "
+                 "ended: %s", self.name, s.n, s.seconds, s.pictures, *s.size, s.kbps, s.lost, s.missed_s, s.ended)
 
     def _watch_stream(self, s: Session, stream) -> str:
         """Decode and hand out pictures until the session is over; the reason it ended."""
@@ -456,6 +475,8 @@ class LiveEye:
     def _remember(self, s: Session, au: AccessUnit) -> None:
         with self._cond:
             s.offset = au.offset
+            if s.pictures > 1 and (gap := (au.ts - self._ring[-1].ts) / 90_000) > HOLE_S:  # the first one may be old
+                s.missed_s = round(s.missed_s + gap, 2)
             self._ring.append(Picture(s.n, au.ts, au.key and not au.after_loss, au.data))
             self._ring_size += len(au.data)
             while self._ring_size > self.cfg.ring_bytes or self._too_old(self._ring[0], s, au.ts):
