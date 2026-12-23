@@ -5,6 +5,7 @@ import base64
 import json
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -16,8 +17,11 @@ from google.genai import types
 
 from tonypi.core import bus
 from tonypi.core.client import BodyClient
+from tonypi.core.feed import EyeWriter
+from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import standing
+from tonypi.mind import pictures
 from tonypi.mind.memory import memory
 from tonypi.mind.models import Route
 from tonypi.voice import eleven
@@ -406,8 +410,11 @@ def test_several_moves_come_one_after_the_other_and_a_stop_ends_them_all(house):
 
             async def three(e):
                 assert "no such move: fly" in (await e.calls("act", move="shrug", then=["bow", "fly"]))["result"]["why"]
-                got = (await e.calls("act", move="shrug", then=["turn_left 1", "bow"]))["result"]
-                assert got["doing"] == "shrug" and got["then"] == ["turn_left 1", "bow"] and not got["finished"]
+                got = (await e.calls("act", move="shrug", then=["turn_left 1"]))["result"]
+                assert got["doing"] == "shrug" and got["then"] == ["turn_left 1"] and not got["finished"]
+                assert "no such move: fly" in (await e.calls("act", move="fly", after=True))["result"]["why"]
+                got = (await e.calls("act", move="bow", after=True))["result"]  # "... and then bow"
+                assert got["doing"] == "shrug" and got["then"] == ["turn_left 1", "bow"]
             await h.somebody_says("Teddy, shrug, then turn left and bow.", three)
             await soon(lambda: felt("shrug: done"), 8)
             job = await soon(lambda: (s := h.hub.body_now()).busy and s.move == "turn_left" and s)
@@ -416,6 +423,69 @@ def test_several_moves_come_one_after_the_other_and_a_stop_ends_them_all(house):
             await soon(lambda: felt("turn left: cancelled"))
             await asyncio.sleep(0.5)
             assert not h.hub.body_now().busy and not felt("bow")
+
+            async def bow(e):  # after nothing: at once
+                assert (await e.calls("act", move="bow", after=True))["result"]["doing"] == "bow"
+            await h.somebody_says("Teddy, bow.", bow)
+            await soon(lambda: h.hub.body_now().move == "bow")
+    asyncio.run(run())
+
+
+def test_a_film_begins_when_the_desk_camera_is_open(house, monkeypatch):
+    async def run():
+        async with house() as h:
+            asked, opened = [], threading.Event()
+            monkeypatch.setattr(desk, "post", lambda what, **_: asked.append(what))
+            monkeypatch.setattr(desk, "get", lambda what, **_: opened.wait(5))
+
+            async def film(e):
+                got = (await e.calls("act", move="bow", film=True))["result"]
+                assert got["doing"] == "opening the desk camera" and got["then"] == ["bow"] and not got["finished"]
+            await h.somebody_says("Teddy, make a video of you bowing.", film)
+            await soon(lambda: asked == ["watch"])
+            await asyncio.sleep(0.3)
+            assert not h.hub.body_now().busy
+            opened.set()
+            await soon(lambda: h.hub.body_now().move == "bow")
+
+            opened.clear()  # and when he is told to stop before that, he does not begin
+            await h.somebody_says("Teddy, another one.", film)
+            await soon(lambda: len(asked) == 2)
+            await h.somebody_says("Stop.", seconds=0.6, then=lambda e: e.calls("stop"))
+            opened.set()
+            await asyncio.sleep(0.5)
+            assert not h.hub.body_now().busy
+
+            def dark(*_, **__):
+                raise desk.HomeError("no_picture", "nobody knows why")
+            monkeypatch.setattr(desk, "get", dark)
+            await h.somebody_says("Teddy, a video of you bowing.", film)
+            await soon(lambda: any("The desk camera does not open" in m.get("text", "") for m in h.eleven.got))
+            assert not h.hub.body_now().busy
+    asyncio.run(run())
+
+
+def test_he_takes_a_picture_and_can_forget_it(house, monkeypatch):
+    monkeypatch.setattr("tonypi.voice.talk.models.ask", lambda *_, **__: "Somebody with a red hat at a desk.")
+
+    async def run():
+        async with house() as h:
+            EyeWriter("head", 640, 480).write(np.full((480, 640, 3), 99, np.uint8))
+
+            async def shoot(e):
+                assert (await e.calls("see", question="Who is there?"))["result"] == {
+                    "ok": True, "you_see": "Somebody with a red hat at a desk."}
+                assert not pictures.folder().exists()
+                got = (await e.calls("see", question="Who is there?", keep=True))["result"]
+                assert got["you_see"].startswith("Somebody") and "Pictures" in got["the_picture_is"]
+                about, = pictures.folder().glob("*.json")
+                assert json.loads(about.read_text()).items() >= {
+                    "eye": "head", "seen": "Somebody with a red hat at a desk."}.items()
+                assert about.with_suffix(".jpg").read_bytes()[:2] == b"\xff\xd8"
+                assert "red hat" in (await e.calls("recall", query="the picture you took"))["result"]["result"]
+                assert "1 of them with a picture" in (await e.calls("forget", what="red hat"))["result"]["result"]
+                assert not list(pictures.folder().iterdir())
+            await h.somebody_says("Teddy, take a picture of me.", shoot)
     asyncio.run(run())
 
 
