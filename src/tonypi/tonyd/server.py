@@ -361,7 +361,6 @@ class Tonyd:
         cal = body.studio.calibration()
         job.params = {**(job.params or {}), "start_tilt_deg": s.tilt, "start_lying": body.lying(), "calibration_digest": digest(
             {k: {str(i): v for i, v in cal.get(k, {}).items()} for k in ("trim", "limits")})}
-        heading, rot = s.heading, list(s.rot)
         self.emit("job", **job.public())
         log.info("skill %s x%d (job %d)", job.skill, job.count, job.id)
         done = threading.Event()
@@ -381,9 +380,11 @@ class Tonyd:
                 ok = body.run(job.skill, job.count, job.said.append, job.guard_tilt_deg)
         finally:
             if job.everyday:
-                job.params |= {"recoveries": body.report.recoveries, "completed_segments": body.report.segments}
+                job.params |= {"recoveries": body.report.recoveries, "got_up_first": body.report.got_up_first,
+                               "completed_segments": body.report.segments}
             job.max_tilt_deg = None if s.peak is None else round(s.peak, 1)
             job.max_tilt_raw_deg = None if s.peak_raw is None else round(s.peak_raw, 1)
+            heading, rot = body.zero
             job.yaw_deg = round(s.heading - heading, 1)
             job.rot_deg = [round(a - b, 1) for a, b in zip(s.rot, rot)]
             done.set()
@@ -424,7 +425,8 @@ class Tonyd:
             bus.publish("moved", {"move": job.move, "job": job.id, "result": job.state, "error": job.error,
                                   "t_start": job.t_start, "t_end": job.t_end, "max_tilt_deg": job.max_tilt_deg,
                                   "turn_deg": job.yaw_deg, "lying": job.lying_after, "label": job.label,
-                                  "recoveries": (job.params or {}).get("recoveries", 0)}, src="tonyd")
+                                  "recoveries": (job.params or {}).get("recoveries", 0),
+                                  "got_up_first": (job.params or {}).get("got_up_first", False)}, src="tonyd")
         try:
             JOBS_LOG.parent.mkdir(parents=True, exist_ok=True)
             with open(JOBS_LOG, "a") as f:

@@ -153,7 +153,7 @@ def test_tilt_recovers_once_then_retries_only_interrupted_segment(everyday):
     scripted(robot, calls, fall_at(robot, "step"))
     assert robot.perform("walk_forward", 1, quiet)
     assert [names for names, _ in calls] == [["start"], ["step"], ["get_up_front"], ["step"], ["end"]]
-    assert robot.report.recoveries == 1 and robot.report.segments == 3
+    assert robot.report.recoveries == 1 and robot.report.segments == 3 and not robot.report.got_up_first
 
 
 def test_repeated_tilt_exhausts_single_recovery_budget(everyday):
@@ -166,9 +166,11 @@ def test_repeated_tilt_exhausts_single_recovery_budget(everyday):
 def test_a_start_from_the_floor_uses_up_the_recovery(everyday):
     robot, calls = everyday
     robot.senses.lie(-0.97)
+    robot.senses.peak = 97.0
     scripted(robot, calls, fall_at(robot, "step"))
     assert not robot.perform("walk_forward", 1, quiet)
     assert [names[0] for names, _ in calls] == ["get_up_back", "start", "step"]
+    assert robot.report.got_up_first and robot.report.recoveries == 0 and robot.senses.peak is None
 
 
 @pytest.mark.parametrize("z,name", [(0.97, "get_up_front"), (-0.97, "get_up_back")])
@@ -203,7 +205,7 @@ def test_each_try_is_chosen_from_how_he_lies_then(everyday):
     scripted(robot, calls, play)
     assert robot.perform("get_up", 1, quiet)
     assert [names[0] for names, _ in calls] == ["get_up_front", "get_up_back"]
-    assert [t for t, _ in told] == ["fell", "recovered"] and told[1][1]["tries"] == 2 and robot.report.recoveries == 1
+    assert [t for t, _ in told] == ["fell", "recovered"] and told[1][1]["tries"] == 2 and robot.report.recoveries == 0
 
 
 def test_he_does_not_struggle_in_somebodys_arms(everyday, monkeypatch):

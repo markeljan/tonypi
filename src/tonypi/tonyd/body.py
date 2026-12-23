@@ -80,7 +80,8 @@ class Guard:
 class Report:
     """What an everyday job went through."""
 
-    recoveries: int = 0
+    got_up_first: bool = False  # he was lying when it began
+    recoveries: int = 0  # falls on the way that he got up from
     segments: int = 0  # finished ones
 
 
@@ -189,7 +190,12 @@ class Body:
         self.cancelled.clear()
         self.motor.ready()
         self.abort_reason = None
+        self.count_from_here()
+
+    def count_from_here(self) -> None:
+        """How far he leans and turns in this job starts at zero now."""
         self.senses.reset_peaks()
+        self.zero = self.senses.heading, list(self.senses.rot)
 
     def cancel(self) -> None:
         """End the job, a newer one takes over: the servos finish the frame they are in or follow the new move."""
@@ -310,7 +316,8 @@ class Body:
         if self.lying() or propped:
             if not self.recover(say):
                 return False
-            recovered = True
+            recovered = self.report.got_up_first = True
+            self.count_from_here()
         elif s.tilt is None or s.tilt > UPRIGHT_DEG:
             raise ValueError("library motion requires an upright standing start (tilt <=20 degrees)")
         self.asleep = False
@@ -325,6 +332,7 @@ class Body:
                 if not self.recover(say):
                     return False
                 recovered = True
+                self.report.recoveries += 1
                 if not ok:
                     self.ready()
                     ok = self._motions([move], say, guard)
@@ -335,7 +343,6 @@ class Body:
 
     def recover(self, say: Say) -> bool:
         """From the floor to standing with verified get-ups, each chosen from how he lies now. True when he stands."""
-        self.report.recoveries += 1
         for attempt in range(TRIES):  # all within the one recovery a job may use
             if not self._wait_still():
                 return False
