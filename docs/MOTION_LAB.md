@@ -91,14 +91,14 @@ end lying, 70–110°, and may not drop faster than 0.4 m/s).
 
 ## Calibration (`calibration.py`, dashboard Calibrate tab)
 
-`pulse = zero + sign · rad(deg) · 1000/240°`. Defaults are PAB47's ZERO/SIGN (another TonyPi). Steps:
+`pulse = zero + sign · rad(deg) · 1000/240°`. The default zeros were measured on pictures of Tony (docs/MOVES.md), the
+signs are PAB47's (another TonyPi) and fit him. Steps:
 
-1. **Zero**: usually nothing to do. The servos' own EEPROM offsets line the joints up, so the nominal zeros fit: on
-   2026-12-22 the real Tony stood with both soles flat within 2 mm. (A set captured by hand on 2026-12-09 had the left knee
-   24° off, and every move in degrees would have been bent by that.) `tools/health.py` says how flat they are whenever he
-   stands; above 5 mm a zero is wrong. To measure anyway: hold Tony in the home pose the simulator shows (torque goes off)
-   and capture all 16 counts; zeros more than 8° from the nominal ones are refused unless you insist. "nominal zeros" is the
-   way back.
+1. **Zero**: usually nothing to do. The servos' own EEPROM offsets line the joints up, so the nominal zeros fit within two
+   degrees. (A set captured by hand on 2026-12-09 was off by up to 13° at the knees and 12° at the hips, and every move in
+   degrees would have been bent by that.) `tools/health.py` says how flat both soles are whenever he stands; above 5 mm a
+   zero is wrong. To measure anyway: hold Tony in the home pose the simulator shows (torque goes off) and capture all 16
+   counts; zeros more than 8° from the nominal ones are refused unless you insist. "nominal zeros" is the way back.
 2. **Ranges**: torque off on one limb, move each joint through its comfortable range by hand; min/max (−3° margin)
    become the joint's allowed range.
 3. **Directions**: with the body armed, each check turns one joint +15° in the simulator and on Tony; answer same /
@@ -145,10 +145,11 @@ everyday `execute`, say, read-only tonyd ops), **Log**.
 
 ## Limits of the model
 
-The MuJoCo model is PAB47's TonyPi Pro (masses, friction, servo gains estimated, not fit to Tony). A pass is a
-model prediction, not proof; the lab records the sim-to-real gap of every body run, and `belief.json` moves toward the
-worlds that predicted his real moves best (`twin.py`). How stiffly his servos hold is the biggest unknown: the first guess
-covers 0.8 to 3.4 times the model's 12 N·m/rad. `tools/measure_body.py` measures it in a minute, and a few everyday moves
-narrow it down too (Dreams tab, or `LabClient().call("world")`); the two should agree.
-Simulated servos lag more than real LX servos on fast moves (the "simulated lag" warning). Head and gripper
+The MuJoCo model is PAB47's TonyPi Pro with the corrections of `motion/body_model.py`, which come from pictures and
+recordings of Tony. Friction and the servos' torque are still estimates. A pass is a model prediction, not proof; the lab
+records the sim-to-real gap of every body run, and `belief.json` moves toward the worlds that predicted his real moves best
+(`twin.py`). How stiffly his servos hold came out of four recorded get-ups: 2.7 times the model's 12 N·m/rad, give or take
+0.5. `tools/measure_body.py` measures it in a minute, and a few everyday moves narrow it down too (Dreams tab, or
+`LabClient().call("world")`); the three should agree.
+Simulated servos may lag more than real LX servos on fast moves (the "simulated lag" warning). Head and gripper
 channels are not part of moves yet.

@@ -6,22 +6,22 @@
    "ease": "smooth",
    "ms": 1300,
    "pose": {
-    "left_hip_roll": -0.4,
-    "left_hip_pitch": -84.4,
-    "left_knee": 138.9,
-    "left_ankle_pitch": -54.5,
-    "left_ankle_roll": 0.4,
-    "right_hip_roll": 0.4,
-    "right_hip_pitch": -84.4,
-    "right_knee": 138.9,
-    "right_ankle_pitch": -54.5,
-    "right_ankle_roll": -0.4,
-    "left_shoulder_pitch": -75,
-    "left_shoulder_roll": 10,
-    "left_elbow": 0,
-    "right_shoulder_pitch": -75,
-    "right_shoulder_roll": -10,
-    "right_elbow": 0
+    "left_shoulder_pitch": -75.0,
+    "left_shoulder_roll": 10.0,
+    "left_elbow": 0.0,
+    "right_shoulder_pitch": -75.0,
+    "right_shoulder_roll": -10.0,
+    "right_elbow": 0.0,
+    "left_hip_roll": -0.8,
+    "left_hip_pitch": -67.0,
+    "left_knee": 140.6,
+    "left_ankle_pitch": -73.6,
+    "left_ankle_roll": 0.8,
+    "right_hip_roll": -0.0,
+    "right_hip_pitch": -67.0,
+    "right_knee": 140.6,
+    "right_ankle_pitch": -73.6,
+    "right_ankle_roll": 0.0
    },
    "hold_ms": 300
   },
@@ -29,22 +29,22 @@
    "ease": "smooth",
    "ms": 1300,
    "pose": {
-    "left_shoulder_pitch": 14,
-    "right_shoulder_pitch": 14,
-    "left_shoulder_roll": 17,
-    "right_shoulder_roll": -17,
-    "left_elbow": -18,
-    "right_elbow": 18,
-    "left_hip_roll": -0.3,
-    "left_hip_pitch": -29.8,
-    "left_knee": 63.7,
-    "left_ankle_pitch": -33.9,
-    "left_ankle_roll": 0.3,
-    "right_hip_roll": 0.3,
-    "right_hip_pitch": -29.8,
-    "right_knee": 63.7,
-    "right_ankle_pitch": -33.9,
-    "right_ankle_roll": -0.3
+    "left_shoulder_pitch": 4.0,
+    "left_shoulder_roll": 10.0,
+    "left_elbow": -8.0,
+    "right_shoulder_pitch": 4.0,
+    "right_shoulder_roll": -10.0,
+    "right_elbow": 8.0,
+    "left_hip_roll": -0.2,
+    "left_hip_pitch": -13.4,
+    "left_knee": 45.8,
+    "left_ankle_pitch": -32.4,
+    "left_ankle_roll": 0.2,
+    "right_hip_roll": 0.2,
+    "right_hip_pitch": -13.4,
+    "right_knee": 45.8,
+    "right_ankle_pitch": -32.4,
+    "right_ankle_roll": -0.2
    }
   }
  ],
@@ -52,10 +52,10 @@
   "legs"
  ],
  "verified": {
-  "digest": "8dc57f41a97bb8b7d7c3",
+  "digest": "ba5b183f6bcd7455c395",
   "worlds": 64,
   "passed": 64,
-  "tilt_deg": 11.1,
-  "t": "2026-12-22"
+  "tilt_deg": 10.9,
+  "t": "2026-12-23"
  }
 }

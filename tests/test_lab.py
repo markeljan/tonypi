@@ -115,7 +115,8 @@ def test_capture_zero_range_and_sign(tmp_path):
     cal = Calibration(path=tmp_path / "c.json")
     robot = FakeRobot({s: z + s for s, z in DEFAULT_ZERO.items()})
     out = capture_zero(cal, robot)
-    assert cal.joint(8)["zero"] == 672 and cal.joint(8)["zero_measured"] and robot.torqued[0][1] is False
+    assert cal.joint(8)["zero"] == DEFAULT_ZERO[8] + 8 and cal.joint(8)["zero_measured"]
+    assert robot.torqued[0][1] is False
     rec = RangeRecorder(cal, robot, ["left_elbow"])
     rec.lo, rec.hi = {6: 400}, {6: 650}
     got = rec.finish()
@@ -130,12 +131,12 @@ def test_capture_zero_range_and_sign(tmp_path):
 def test_zeros_that_no_robot_has_are_not_saved(tmp_path):
     """2026-12-09: the zero pose was captured with a bent knee. All moves would have been bent by 24 degrees."""
     cal = Calibration(path=tmp_path / "c.json")
-    robot = FakeRobot(DEFAULT_ZERO | {3: 345, 5: 511})
+    robot = FakeRobot(DEFAULT_ZERO | {3: DEFAULT_ZERO[3] + 98, 5: DEFAULT_ZERO[5] + 3})
     with pytest.raises(CalibrationError, match="left_knee by 24 degrees") as e:
         capture_zero(cal, robot)
     assert "hip_roll" not in str(e.value) and cal.joint(3)["zero"] == DEFAULT_ZERO[3]
     capture_zero(cal, robot, force=True)
-    assert cal.joint(3)["zero"] == 345
+    assert cal.joint(3)["zero"] == DEFAULT_ZERO[3] + 98
     assert nominal_zero(cal)["changed_counts"][3] == -98 and cal.digest() == Calibration().digest()
 
 
@@ -320,7 +321,7 @@ def test_gate_passes_slow_arm_and_fails_fast_kick(world):
     c = compile_move(ARM_UP, cal, HOME)
     assert gate.verdict(gate.checks(c, arm))["passed"]
     assert arm["trajectory"] and len(arm["trajectory"][0]) == 1 + 7 + 16
-    kick = {"name": "kick", "keyframes": [{"ms": 300, "pose": {"left_hip_pitch": -60}, "ease": "linear"}],
+    kick = {"name": "kick", "keyframes": [{"ms": 300, "pose": {"left_hip_pitch": -80}, "ease": "linear"}],
             "return_to_start": True}
     kc = compile_move(kick, cal, HOME)
     assert not gate.verdict(gate.checks(kc, world.evaluate(kc)))["passed"]

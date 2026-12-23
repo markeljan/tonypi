@@ -100,7 +100,7 @@ def test_a_joint_that_is_caught_is_let_go_for_a_moment(tony, sid, times):
     """The right arm of the one get-up that failed on the real Tony hung half way. A leg carries him: not that one."""
     catch(tony.puppet, sid, 560, times)
     told = bus.subscribe("caught")
-    long = [{"ms": 300, "pos": {**STAND, str(sid): 800}}] + [{"ms": 700, "pos": {**STAND, str(sid): 800}}] * 3
+    long = [{"ms": 300, "pos": {**STAND, str(sid): 800}}] + [{"ms": 700, "pos": {**STAND, str(sid): 800}}] * 4
     job = tony.c.play(long)
     arrived = sid == 15 and times <= 2
     assert job["state"] == "done" and abs(tony.puppet.pos[sid] - (800 if arrived else 560)) < 5

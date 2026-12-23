@@ -23,12 +23,14 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, fields, replace
 
+from .body_model import SOLE
+
 FRAME_S = 0.05
 
 # Leg geometry in mm, from the pinned model (measured on the CAD): hip roll axis -> hip pitch -> knee -> ankle pitch ->
-# ankle roll axis -> sole. The sole's centre is further out and a little behind the ankle.
+# ankle roll axis -> sole. The sole's centre is further out than the ankle and a little ahead of it.
 HIP_OUT, HIP_LINK, THIGH, SHANK, FOOT_LINK = 32.8, 46.5, 59.1, 58.06, 46.5
-SOLE_OUT, SOLE_BACK, SOLE_DOWN = 16.3, 6.0, 13.5
+SOLE_OUT, SOLE_BACK, SOLE_DOWN = (SOLE["out"] - SOLE["in"]) / 2, (SOLE["back"] - SOLE["front"]) / 2, 13.5
 
 
 def leg(side: int, forward: float, out: float, height: float) -> dict[str, float]:
@@ -66,6 +68,7 @@ class Gait:
     hip_out: float = 0.0  # hip roll added on the standing side, against sagging
     ankle_out: float = 0.0  # the same at the ankle
     arms: float = 8.0  # arm swing
+    arms_out: float = 7.0  # degrees the arms are held further away from the hips than in the stand
     turn_wide: float = 0.0  # feet this much further apart at full turning speed
     side_wide: float = 0.0  # ... and at full side speed
     roll_p: float = 0.0  # body shift (mm) per degree of roll away from upright
@@ -106,14 +109,15 @@ WALK = Gait(period=0.9, height=197.0, out=48.0, ahead=3.0, lean=5.9, lean_speed=
             level_rate=0.5)
 # ... and turning on the spot: slower steps with more time on both feet, because that is when he turns.
 SPIN = Gait(period=1.19, height=190.0, out=48.0, ahead=-3.0, lean=7.0, lean_speed=-2.5, sway=19.0, sway_lead=-0.035,
-            dwell=1.62, lift=16.0, swing=0.25, hip_out=2.8, ankle_out=-2.8, arms=12.0, turn_wide=5.0, roll_p=0.38,
+            dwell=1.62, lift=16.0, swing=0.32, hip_out=2.8, ankle_out=-2.8, arms=12.0, turn_wide=5.0, roll_p=0.38,
             roll_d=0.03, pitch_p=0.18, pitch_d=0.04, ankle_share=0.56, max_turn=15.0, slip=0.83, back_slip=0.87,
             side_slip=0.55, turn_slip=0.34, creep=11.2, side_wide=10.0, level=2.0, level_share=1.0)
-# Both feet flat, the centre of mass over the middle of the soles (it is 25 mm behind it in the OEM stand).
-STAND = Gait(height=206.0, ahead=-9.0, out=50.0, lean=0.0)
+# Both feet flat, the centre of mass over the middle of the soles (it is 9 mm behind it in Hiwonder's stand). The knees
+# and the arms are where Hiwonder has them: Tony has stood like that for hours with his motors off.
+STAND = Gait(height=213.0, ahead=-13.0, out=50.0, lean=0.0)
 
-STAND_ARMS = {"left_shoulder_pitch": 14.0, "right_shoulder_pitch": 14.0, "left_shoulder_roll": 17.0,
-              "right_shoulder_roll": -17.0, "left_elbow": -18.0, "right_elbow": 18.0}
+STAND_ARMS = {"left_shoulder_pitch": 4.0, "right_shoulder_pitch": 4.0, "left_shoulder_roll": 10.0,
+              "right_shoulder_roll": -10.0, "left_elbow": -8.0, "right_elbow": 8.0}
 HEADING_GAIN = 1.2  # degrees/s of turning per degree off course
 HEADING_OK = 7.0  # end a turn on the spot this close: the last step still turns him
 LEVEL_MAX = 7.0  # degrees
@@ -288,6 +292,8 @@ class Walk:
             pose |= {f"{name}_{j}": v for j, v in joints.items()}
         pose["left_shoulder_pitch"] += arm
         pose["right_shoulder_pitch"] -= arm
+        pose["left_shoulder_roll"] += k * g.arms_out
+        pose["right_shoulder_roll"] -= k * g.arms_out
         return pose
 
 

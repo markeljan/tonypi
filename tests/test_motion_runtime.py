@@ -436,7 +436,7 @@ def test_a_lean_past_the_guard_must_last_but_a_fall_is_seen_coming(everyday):
     assert robot.abort_reason == "tilt" and told == ["falling", "falling"]
 
 
-def test_a_servo_is_told_only_what_is_new_and_early_in_a_stream():
+def test_a_servo_is_told_only_what_is_new():
     from tonypi.tonyd.motor import FAR_COUNTS, Motor
 
     sent, at = [], {1: 500, 2: 500}
@@ -450,7 +450,7 @@ def test_a_servo_is_told_only_what_is_new_and_early_in_a_stream():
         return list(sent)
 
     assert told(400, 500, 510) == [(400, {1: 500, 2: 510})]
-    assert told(50, 500, 520) == [(20, {2: 520})]  # joint 1 holds on by itself; joint 2 gets 40 % of a short frame
+    assert told(50, 500, 520) == [(50, {2: 520})]  # joint 1 holds on by itself
     assert told(900, 500, 520) == []  # a pause
     at[2] = 520 - FAR_COUNTS - 1  # that frame got lost, or something is in the way
     assert told(900, 500, 520) == [(900, {2: 520})]

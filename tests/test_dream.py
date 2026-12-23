@@ -101,7 +101,7 @@ def test_he_learns_how_stiffly_his_servos_hold(world):
     from tonypi.lab.twin import Twin
     from tonypi.lab.worlds import Belief
 
-    p, cal, stand, rows, hidden = world.physics, Calibration(), standing(), [], Variant(stiffness=2.8)
+    p, cal, stand, rows, hidden = world.physics, Calibration(), standing(), [], Variant(stiffness=1.8)
     model, q = p.variant(hidden), np.radians([stand[s] for s in SIDS])
     start, belief = p.settle(q, [hidden], [model], seconds=0.5), Belief(seed=3)
     twin = Twin(SimpleNamespace(
@@ -119,7 +119,7 @@ def test_he_learns_how_stiffly_his_servos_hold(world):
         twin.after({"job": job, "move": name, "result": "done", "max_tilt_deg": float(felt.tilt.max()), "turn_deg": 0.0})
     twin.close()
     now = belief.summary()["stiffness"]
-    assert before["believes"] < 2 and abs(now["believes"] - 2.8) < 0.5 and now["give_or_take"] < before["give_or_take"]
+    assert before["believes"] > 2.4 and abs(now["believes"] - 1.8) < 0.4 and now["give_or_take"] < before["give_or_take"]
 
 
 def _answers(client: LabClient) -> bool:
