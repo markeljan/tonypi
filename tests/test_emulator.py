@@ -38,6 +38,18 @@ def test_a_servo_takes_its_time_and_stop_freezes_it(wired):
     assert b.bus_read(8, BusCmd.READ_TORQUE) == 0
 
 
+def test_a_servo_carries_on_until_its_next_command_has_come_through():
+    puppet = Puppet()
+    t, moving = puppet._t, puppet.servos
+    moving.tell(t, 16, 600, 100, on=True)
+    puppet.advance(t + 0.05)
+    moving.tell(t + 0.064, 16, 620, 100)  # the last of 16 servos hears a frame 14 ms after the first
+    puppet.advance(t + 0.06)
+    assert puppet.pos[16] == pytest.approx(560)
+    puppet.advance(t + 0.114)  # half the way to 620 from where it was by then, 564
+    assert puppet.pos[16] == pytest.approx(592)
+
+
 def test_reads_take_as_long_as_on_the_servo_bus_and_a_dead_servo_stays_silent(wired):
     e, b = wired
     t = time.monotonic()

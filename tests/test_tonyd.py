@@ -76,6 +76,7 @@ def test_a_command_and_a_stop_reach_the_servos_at_once(tony):
     tony.c.stop()
     until(lambda: sum(kind == "stop" for at, kind, _ in list(tony.board.log)) == 16)
     assert max(at for at, kind, _ in tony.board.log if kind == "stop") - t < 0.05  # 9 ms: the servo bus needs 8
+    until(lambda: not tony.puppet.servos.coming)
     where = tony.puppet.pos[8]
     time.sleep(0.2)
     assert 500 < where < 900 and tony.puppet.pos[8] == where  # it stands still halfway, it does not finish the frame
@@ -456,7 +457,7 @@ def test_user_skills_reach_the_servos_with_the_trim(tony):
     c.call("skill_save", name="tiny_walk_in_place", motions=["*tiny_step"])
     c.call("calibration", trim={"4": 10})
     assert c.run("tiny_walk_in_place", 3)["state"] == "done"
-    assert [m[:2] for m in tony.moves()] == [(4, 610)] * 3
+    assert [m[:2] for m in tony.moves()] == [(4, 610)]  # told once, it goes there and holds on
     until(lambda: abs(BodyFeed().latest().joints[3] - tony.puppet.pos[4] + 10) <= 1)  # what is read is in motion space
 
 

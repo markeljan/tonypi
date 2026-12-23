@@ -1,7 +1,7 @@
 """A stand-in for Tony's controller board: its real serial protocol on a pseudo-terminal, with servos that take time.
 
     tonyd --sim                               the body daemon on a simulated Tony (MuJoCo, real time)
-    python -m tonypi.hal.emulator [--start standing|on_back|face_down] [--puppet]
+    python -m tonypi.hal.emulator [--start standing|on_back|face_down] [--world friction=0.6 lean=2] [--puppet]
                                               prints the device to open, runs until stdin closes
     with Emulator(Puppet()) as e: Board(e.device)     in tests: same protocol and timing, no physics
 
@@ -46,9 +46,11 @@ IDS = range(1, 17)
 
 
 class Servos:
-    """The 16 bus servos' own controllers, in counts."""
+    """The 16 bus servos' own controllers, in counts. Until a command has come through on their bus, a servo carries on
+    with the one before."""
 
     def __init__(self, pos: dict[int, float]) -> None:
+        self.coming: collections.deque = collections.deque()  # (when, servo, goal or None, ms, torque or None)
         self.begin = dict(pos)
         self.goal = dict(pos)
         self.t0 = dict.fromkeys(pos, 0.0)
@@ -60,12 +62,18 @@ class Servos:
         f = 1.0 if dur <= 0 else min(1.0, max(0.0, (t - self.t0[sid]) / dur))
         return self.begin[sid] + (self.goal[sid] - self.begin[sid]) * f
 
-    def move(self, sid: int, at: float, goal: int, ms: int, now_at: float) -> None:
-        self.begin[sid], self.goal[sid], self.t0[sid], self.dur[sid], self.on[sid] = now_at, goal, at, ms / 1000, True
+    def tell(self, at: float, sid: int, goal: int | None = None, ms: int = 0, on: bool | None = None) -> None:
+        """What servo sid hears at that time. Without a goal it stays where it is then."""
+        self.coming.append((at, sid, goal, ms, on))
 
-    def hold(self, sid: int, at: float, now_at: float) -> None:
-        self.begin[sid] = self.goal[sid] = now_at
-        self.t0[sid], self.dur[sid] = at, 0.0
+    def hear(self, t: float, pos: dict[int, float]) -> None:
+        """Take in what has arrived by now. A timed move starts from where the joint is at that moment."""
+        while self.coming and self.coming[0][0] <= t:
+            at, sid, goal, ms, on = self.coming.popleft()
+            self.begin[sid], self.goal[sid] = pos[sid], pos[sid] if goal is None else goal
+            self.t0[sid], self.dur[sid] = at, ms / 1000
+            if on is not None:
+                self.on[sid] = on
 
 
 class Puppet:
@@ -82,11 +90,13 @@ class Puppet:
         self._hit_until = 0.0
 
     def advance(self, t: float) -> None:
-        dt, self._t = max(0.0, t - self._t), t
-        for i in IDS:
-            if self.servos.on[i]:
-                step = self.servos.setpoint(i, t) - self.pos[i]
-                self.pos[i] += max(-MAX_SPEED * dt, min(MAX_SPEED * dt, step))
+        for at in [c[0] for c in self.servos.coming if c[0] < t] + [t]:
+            dt, self._t = max(0.0, at - self._t), max(at, self._t)
+            for i in IDS:
+                if self.servos.on[i]:
+                    step = self.servos.setpoint(i, self._t) - self.pos[i]
+                    self.pos[i] += max(-MAX_SPEED * dt, min(MAX_SPEED * dt, step))
+            self.servos.hear(self._t, self.pos)
 
     def tip(self, deg: float, seconds: float = 0.6) -> None:
         """Go over to `deg` like a falling stick, slow at first (0 = back on his feet)."""
@@ -110,27 +120,32 @@ class Puppet:
 
 
 class Physical:
-    """Tony in MuJoCo, stepped in real time by the emulator's clock. `cal` is this robot's true calibration."""
+    """Tony in MuJoCo, stepped in real time by the emulator's clock. `cal` is this robot's true calibration, `world` what
+    else is not as he expects it: his floor and his servos, by the names in lab/worlds.FIELDS."""
 
     STARTS = ("standing", "on_back", "face_down", "on_side")
 
-    def __init__(self, start: str = "standing", cal=None) -> None:
+    def __init__(self, start: str = "standing", cal=None, world: dict[str, float] | None = None) -> None:
         import numpy as np
 
         from tonypi.lab.calibration import Calibration
-        from tonypi.lab.physics import LYING, SIDS, Physics, Variant
+        from tonypi.lab.physics import LYING, SIDS, Physics
         from tonypi.lab.sim import model_path
-        from tonypi.lab.worlds import FIELDS
+        from tonypi.lab.worlds import FIELDS, variant
 
+        if unknown := set(world or {}) - set(FIELDS):
+            raise ValueError(f"a world has {', '.join(FIELDS)}, not {', '.join(sorted(unknown))}")
+        true = variant(({k: typical for k, (typical, _) in FIELDS.items()} | (world or {})).values())
         self.np, self.sids, self.lying = np, SIDS, LYING
         self.cal = cal or Calibration()
         self.p = Physics(model_path(), threads=1)
-        self.model = self._powered = self.p.variant(Variant(stiffness=FIELDS["stiffness"][0]))
+        self.model = self._powered = self.p.variant(true)
         self._off: list[int] = []
         self.d = self.p.mj.MjData(self.model)
         self.sign = np.array([self.cal.joint(s)["sign"] for s in SIDS], float)
-        self.zero = np.array([self.cal.joint(s)["zero"] for s in SIDS], float)
         self.per_rad = np.array([self.cal.joint(s)["counts_per_rad"] for s in SIDS], float)
+        self.zero = np.array([self.cal.joint(s)["zero"] for s in SIDS], float)
+        self.zero -= self.sign * self.per_rad * np.radians(true.offsets)
         self.temps = dict.fromkeys(IDS, 32.0)
         self._t = time.monotonic()
         self._push: tuple[float, list[float]] | None = None
@@ -140,8 +155,10 @@ class Physical:
     def place(self, start: str) -> None:
         """Put him down in his home pose: servos that were on keep holding it, limp ones stay limp."""
         self.p.place(self.d, self.np.zeros(16), self.lying.get(start), self.model)
-        for i, c in self.pos.items():
-            self.servos.hold(i, self._t, c)
+        self.servos.coming.clear()
+        for i in IDS:
+            self.servos.tell(self._t, i)
+        self.servos.hear(self._t, self.pos)
 
     def push(self, n: float = 8.0, deg: float = 0.0, ms: float = 150) -> None:
         a = math.radians(deg)
@@ -157,6 +174,8 @@ class Physical:
             self._t = t - dt
         while self._t + dt <= t:
             self._t += dt
+            if self.servos.coming and self.servos.coming[0][0] <= self._t:
+                self.servos.hear(self._t, self.pos)
             if (off := [k for k, s in enumerate(self.sids) if not self.servos.on[s]]) != self._off:
                 self._off, self.model = off, self.p.limp(self._powered, off)
             goals = self.np.array([self.servos.setpoint(s, self._t) for s in self.sids])
@@ -309,25 +328,22 @@ class Emulator:
         t, cmd, servos = max(arrived, self._bus_free), p[0], self.body.servos
         if cmd == BusCmd.MOVE:
             ms, n = p[1] | p[2] << 8, p[3]
-            pos = self.body.pos
             for k in range(n):
                 sid, goal = struct.unpack_from("<BH", p, 4 + 3 * k)
                 if sid in servos.goal:
-                    servos.move(sid, t + (k + 1) * MOVE_S, goal, ms, pos[sid])
+                    servos.tell(t + (k + 1) * MOVE_S, sid, goal, ms, on=True)
                     self.log.append((t + (k + 1) * MOVE_S, "move", (sid, goal, ms)))
             self._bus_free = t + n * MOVE_S
         elif cmd == BusCmd.STOP:
-            pos = self.body.pos
             for k, sid in enumerate(p[2:2 + p[1]]):
                 if sid in servos.goal:
-                    servos.hold(sid, t + (k + 1) * SHORT_S, pos[sid])
+                    servos.tell(t + (k + 1) * SHORT_S, sid)
                     self.log.append((t + (k + 1) * SHORT_S, "stop", sid))
             self._bus_free = t + p[1] * SHORT_S
         elif cmd in (BusCmd.UNLOAD, BusCmd.LOAD):
             sid = p[1]
             if sid in servos.goal:
-                servos.hold(sid, t + SHORT_S, self.body.pos[sid])
-                servos.on[sid] = cmd == BusCmd.LOAD
+                servos.tell(t + SHORT_S, sid, on=cmd == BusCmd.LOAD)
                 self.log.append((t + SHORT_S, "torque", (sid, cmd == BusCmd.LOAD)))
             self._bus_free = t + SHORT_S
         elif cmd in proto.BUS_READ_FORMATS:
@@ -361,11 +377,14 @@ def tonys_eeprom() -> dict[int, dict]:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--start", default="standing", choices=Physical.STARTS)
+    ap.add_argument("--world", nargs="*", default=[], metavar="NAME=NUMBER", help="what is not as he expects it "
+                    "(lab/worlds.py)")
     ap.add_argument("--puppet", action="store_true", help="no physics (no MuJoCo needed)")
     ap.add_argument("--battery-mv", type=int, default=11_800)
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO)
-    body = Puppet() if args.puppet else Physical(args.start)
+    world = {k: float(v) for k, _, v in (pair.partition("=") for pair in args.world)}
+    body = Puppet() if args.puppet else Physical(args.start, world=world)
     with Emulator(body, args.battery_mv, tonys_eeprom(), events=True) as e:
         print(json.dumps({"device": e.device}), flush=True)
         sys.stdin.read()  # whoever started this one closes it
