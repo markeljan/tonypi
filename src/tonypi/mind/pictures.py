@@ -6,7 +6,7 @@ from __future__ import annotations
 import io
 import json
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from fractions import Fraction
 from pathlib import Path
 
@@ -81,12 +81,12 @@ def keep(jpeg: bytes, eye: str, seen: str, mp4: bytes = b"") -> Path:
     return path
 
 
-def forget(texts: list[str]) -> int:
-    """Delete the pictures of which `texts` (memories just deleted) tell. Returns how many."""
+def forget(gone: Iterable[tuple[str, float, float]]) -> int:
+    """Delete the pictures of which these memories tell, just deleted: (text, first time, last time). Returns how many."""
     n = 0
     for about in folder().glob("*.json"):
-        seen = json.loads(about.read_text())["seen"]
-        if seen and any(seen in t for t in texts):
+        was = json.loads(about.read_text())
+        if any(was["seen"] in text and round(first) <= was["t"] <= round(last) for text, first, last in gone):
             for f in folder().glob(f"{about.stem}.*"):
                 f.unlink()
             n += 1

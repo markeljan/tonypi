@@ -255,12 +255,12 @@ class Memory:
     def event(self, kind: str, text: str, data: dict | None = None, weight: float | None = None,
               t: float | None = None, src: str = "", noted: bool = False) -> int | None:
         """Log one thing that happened. The same thing again (a repeated line, a view that has not changed) only counts
-        up on the entry that is already there. Returns the entry's id."""
+        up on the entry that is already there; every picture has its own. Returns the entry's id."""
         text = clean(text, 4000)
         if not text:
             return None
         t = time.time() if t is None else t
-        within = 20 if kind in TALK else 1800 if kind == "seen" else 600
+        within = 20 if kind in TALK else {"seen": 1800, "picture": 0}.get(kind, 600)
         with self.writing() as db:
             last = db.execute("SELECT id, text, t_last FROM events WHERE kind = ? AND src = ? ORDER BY id DESC LIMIT 1",
                               (kind, src)).fetchone()
@@ -540,10 +540,12 @@ class Memory:
 
     # ---- forgetting -------------------------------------------------------------------------------------------------
 
-    def forget(self, what: str = "", ids: Iterable[str] = (), limit: int = 60, now: float | None = None) -> dict:
+    def forget(self, what: str = "", ids: Iterable[str] = (), limit: int = 60, shots: int = 60,
+               now: float | None = None) -> dict:
         """Delete memories for good: these ids ("n12", "e345") or everything that contains all the words of `what`.
-        Notes take the events they rest on and their older versions with them. Asked to delete more than `limit`, it
-        deletes nothing and says how many there are."""
+        Notes take the events they rest on and their older versions with them. Asked to delete more than `limit`, or more
+        than `shots` pictures, it deletes nothing and says how many there are, and which pictures. Else "gone" has the
+        events it deleted: (text, first time, last time)."""
         notes, events = {int(i[1:]) for i in ids if i[:1] == "n"}, {int(i[1:]) for i in ids if i[:1] == "e"}
         span, rest = when.window(what, now) if what else (None, "")
         want = self._heard_right(terms(rest)) if rest else []
@@ -571,18 +573,19 @@ class Memory:
                 if r["id"] not in seen and rests and rests <= events:
                     seen.add(r["id"])
                     texts.append(r["text"])
-            if len(seen) + len(events) > limit:
-                return {"notes": 0, "events": 0, "found": len(seen) + len(events), "texts": texts[:5]}
+            pictures = [_event(r) for i in sorted(events) for r in db.execute(
+                "SELECT * FROM events WHERE id = ? AND kind = 'picture'", (i,))]
+            if len(seen) + len(events) > limit or len(pictures) > shots:
+                return {"notes": 0, "events": 0, "found": len(seen) + len(events), "texts": texts[:5], "pictures": pictures}
             db.executemany("DELETE FROM notes WHERE id = ?", [(i,) for i in seen])
-            gone = [db.execute("SELECT text FROM events WHERE id = ?", (i,)).fetchone() for i in events]
+            gone = [tuple(r) for i in events for r in db.execute("SELECT text, t, t_last FROM events WHERE id = ?", (i,))]
             db.executemany("DELETE FROM events WHERE id = ?", [(i,) for i in events])
             self.put("forgot", str(time.time()))  # whoever is reading or tidying just now has to begin again
-        texts += [r[0] for r in gone if r]
+        texts += [r[0] for r in gone]
         if seen or events:
             self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             self._backup.unlink(missing_ok=True)  # it still knows; tonight writes a new one
-        return {"notes": len(seen), "events": len([r for r in gone if r]), "found": len(seen) + len(gone),
-                "texts": texts}
+        return {"notes": len(seen), "events": len(gone), "found": len(seen) + len(gone), "texts": texts, "gone": gone}
 
     def _about(self, event_id: int, want: list[str]) -> bool:
         r = self.db.execute("SELECT text FROM events WHERE id = ?", (event_id,)).fetchone()

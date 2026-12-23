@@ -53,6 +53,7 @@ class FakeHub:
         self.audio, self.voice = Audio(), "off"
         self.engine = SimpleNamespace(social=Social(), on_tony_spoke=lambda text: None)
         self.last_wake_t = self.last_heard_t = NEVER
+        self.last_stop_latched = True
         self.switch_brain, self.on_transcript, self.on_live_delegation = (lambda text: None,) * 3
         self.body_now = lambda: None
         self.woke, self.when_up = [], []

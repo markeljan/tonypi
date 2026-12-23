@@ -550,9 +550,11 @@ class LiveBrain(Codex):
             if self.talk.row[1] == AROUND:
                 return  # one turn of many: he tells about all of it when he is back
             self.talk.moved(ev.data.get("job"), str(ev.data.get("move")), str(ev.data.get("result")))
+        if ev.topic == "practising" and ev.data.get("state") == "over":
+            self.talk.practises_until = NEVER
         if text := describe(ev.topic, ev.data):
-            news = ev.topic in ("recovered", "dreamed") or (ev.data.get("job") in self.talk.jobs
-                                                            and ev.data.get("result") == "failed")
+            news = ev.topic in ("recovered", "dreamed", "practising") or (ev.data.get("job") in self.talk.jobs
+                                                                          and ev.data.get("result") == "failed")
             asyncio.create_task(self.tell_voice(f"<senses>{text}</senses>", answer=news))
 
     # ---- thread L ------------------------------------------------------------------------------------------
@@ -725,9 +727,12 @@ class LiveBrain(Codex):
         latched); autonomy keeps the body still for a while (Autonomy.on_stop)."""
         if self.autonomy is not None:
             asyncio.create_task(self.autonomy.on_stop())
+        told = self.hub.last_stop_latched  # else his body was only startled, or somebody has him in their hands
         if self.talk:
-            await self.tell_voice("<senses>You were told to stop. Your body is still, and stays still until your human "
-                                  "asks for a move.</senses>", answer=False)
+            await self.tell_voice("<senses>" + (
+                "You were told to stop. Your body is still, and stays still until your human asks for a move." if told else
+                "Your body broke off what it did: a sudden loud sound startled it, or somebody has you in their hands. "
+                "Nobody told you to stop.") + "</senses>", answer=False)
         if self.l_turn:
             try:
                 await self._rpc("turn/interrupt", {"threadId": self.tid, "turnId": self.l_turn}, timeout=5)
@@ -737,14 +742,16 @@ class LiveBrain(Codex):
             if w["status"] == "running" and (w["uses_body"] or not body_only):
                 await self._cancel(task_id)
         if self.up:
-            await self._inject(self.tid, f"User said stop at {time.strftime('%H:%M:%S')}: the voice service stopped "
-                               "tonyd (stop latch on) and interrupted running body work. Don't move until asked.")
+            await self._inject(self.tid, f"{'User said stop' if told else 'A sudden sound or hands on him'} at "
+                               f"{time.strftime('%H:%M:%S')}: the voice service stopped tonyd ("
+                               f"{'stop latch on' if told else 'no latch'}) and interrupted running body work. Don't move "
+                               "until asked.")
 
     def busy(self) -> bool:
         """The voice stays awake while L works, a background task runs (its result is spoken) or a spoken request
         may still be bridged. An autonomy session doesn't count: that is Tony's own work."""
         return (self.l_turn is not None or bool(self._frags) or self.restart_after_turn is not None
-                or bool(self.talk and self.talk.calls)
+                or bool(self.talk and (self.talk.calls or time.monotonic() < self.talk.practises_until))
                 or any(w["status"] == "running" for w in self.workers.values()))
 
     def last_activity(self) -> float:

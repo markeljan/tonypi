@@ -5,7 +5,7 @@ together, which model does what, how the memory works, and what all of it was me
 
 ```
 microphone ─> companion engine ─ wakes ─> THE QUICK HALF: a live voice (ElevenLabs, voice/eleven.py)
-camera ────>  (docs/COMPANION.md)          hears, talks and acts by itself, ten tools
+camera ────>  (docs/COMPANION.md)          hears, talks and acts by itself, 11 tools
 body ──────>   stops the body itself         │ think                         ▲ the answer, spoken
                                              ▼                               │
                                            THE DEEP HALF: Codex or Claude (voice/live.py, docs/BRAIN.md)
@@ -43,13 +43,14 @@ giving it the voice.
 
 **The quick half** is one live conversation with a model that hears the room and speaks in his voice. It moves the
 body by itself (`act`, `stop`, `look`), sees (`see`), feels (`feel`), remembers (`recall`, `remember`, `forget`) and
-lets the lab try out moves (`daydream`). It answers in less than a second and never waits for the deep half.
+lets the lab try out moves (`daydream`), which his body then practises when he is asked to (`practise`; the conversation
+stays open until it is over). It answers in less than a second and never waits for the deep half.
 
 Asked for a picture, he takes it (`see` with `keep`), of what is in front of him or of himself from the desk. It goes to
-the dashboard's page "Pictures and clips" and what is on it into his memory; asked to forget it, he deletes both
-(`mind/pictures.py`). A video of somebody else he takes through his own eyes, with the sound but without his own voice,
-and goes on talking meanwhile (`see` with `film`). For a video of a move of his own (`act` with `film`) he opens the desk
-camera before he begins.
+the dashboard's page "Pictures and clips" and what is on it into his memory; asked to forget it, he deletes both, and
+when several fit he asks which one (`mind/pictures.py`). A video of somebody else he takes through his own eyes, with the
+sound but without his own voice, and goes on talking meanwhile, his arms still (`see` with `film`). For a video of a move
+of his own (`act` with `film`) he opens the desk camera before he begins.
 
 Asked to look around or to find something, he turns left, right and back, because his neck cannot (`see` with the eye
 `around`, `motion/around.py`, about 25 s). He goes on talking meanwhile, and says where things are once a model with eyes
