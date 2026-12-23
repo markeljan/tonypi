@@ -12,6 +12,7 @@ still has to confirm.
 | `get_up_front`, `get_up_back` | `data/moves/`, chosen by `motion/recovery.py` | Hiwonder's moves; the second one tuned in thousands of simulated falls |
 | `walk_forward`, `walk_backward`, `step_left`, `step_right`, `step_in_place`, `turn_left`, `turn_right` | `data/moves/`, steered by `motion/gait.py` `Walk` | A formula that watches the IMU 20 times a second |
 | 44 gestures | `data/moves/` | Designed for this body: arms, waving (`wave` is `wave_right`), pointing, bowing, squatting, punches, kicks, a dance |
+| 10 poses and `model` | `data/moves/pose_*.json`, `model.json` | Held for a photo: hand on the hip, disco, hero, archer, teapot, victory, fly, ta-da, robot, crane. `model` goes through six of them |
 | Look around | `motion/neck.py` `Neck` | Small steps, each checked with the camera |
 | Hiwonder's 116 originals | `data/original/`, results in `data/original_moves.json` | Recorded by the manufacturer |
 
@@ -98,6 +99,14 @@ forward, and puts it down again. Meanwhile he leans up to 28 degrees, which the 
 58 (right) of 64 random worlds, the other gestures in 58 to 64. What fails in the rest is nearly always one servo pushing
 at its limit for longer than a quarter of a second, not his balance: both soles stand on the floor, the joints are a
 degree or two off, and stiff servos then push against each other.
+
+## Poses
+
+Each pose is held for about two seconds, long enough for a photo. The arms are free, and the torso moves sideways and
+forward until the weight is where it should be: over the middle of both soles, or over the left one when the right heel
+comes up. Then the weight shifts first and the heel follows; done at the same time he fell over backwards in 4 of 192
+simulated worlds. `pose_crane` stands on the left foot for almost two seconds, right knee up, and is the hardest one: try it
+last on the real body. All of them hold in 60 to 64 of 64 random worlds and he falls in none.
 
 ## Lying down
 

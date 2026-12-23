@@ -1,0 +1,59 @@
+{
+ "name": "pose_tada",
+ "description": "ta-da: both arms open to present something, knees bent",
+ "keyframes": [
+  {
+   "ms": 1000,
+   "pose": {
+    "left_hip_roll": -0.4,
+    "left_hip_pitch": -30.3,
+    "left_knee": 80.1,
+    "left_ankle_pitch": -49.8,
+    "left_ankle_roll": 0.4,
+    "right_hip_roll": -0.0,
+    "right_hip_pitch": -30.3,
+    "right_knee": 80.1,
+    "right_ankle_pitch": -49.8,
+    "right_ankle_roll": 0.0,
+    "left_shoulder_pitch": -35.0,
+    "right_shoulder_pitch": -60.0,
+    "left_shoulder_roll": 62.0,
+    "right_shoulder_roll": -78.0,
+    "left_elbow": 20.0,
+    "right_elbow": 0.0
+   },
+   "hold_ms": 2000
+  },
+  {
+   "ms": 1000,
+   "pose": {
+    "left_hip_roll": -0.2010369978346066,
+    "left_hip_pitch": -13.350636200983454,
+    "left_knee": 45.79349432459941,
+    "left_ankle_pitch": -32.442858123615956,
+    "left_ankle_roll": 0.2010369978346066,
+    "right_hip_roll": 0.2010369978346066,
+    "right_hip_pitch": -13.350636200983454,
+    "right_knee": 45.79349432459941,
+    "right_ankle_pitch": -32.442858123615956,
+    "right_ankle_roll": -0.2010369978346066,
+    "left_shoulder_pitch": 4.0,
+    "right_shoulder_pitch": 4.0,
+    "left_shoulder_roll": 10.0,
+    "right_shoulder_roll": -10.0,
+    "left_elbow": -8.0,
+    "right_elbow": 8.0
+   }
+  }
+ ],
+ "tags": [
+  "pose"
+ ],
+ "verified": {
+  "digest": "3a8304e86e505c081bd6",
+  "worlds": 64,
+  "passed": 60,
+  "tilt_deg": 10.9,
+  "t": "2026-12-23"
+ }
+}

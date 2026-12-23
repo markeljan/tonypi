@@ -1,0 +1,59 @@
+{
+ "name": "pose_teapot",
+ "description": "I'm a little teapot: left hand on the hip, the right arm is the spout, leaning over to pour",
+ "keyframes": [
+  {
+   "ms": 1000,
+   "pose": {
+    "left_hip_roll": 1.4,
+    "left_hip_pitch": -8.6,
+    "left_knee": 35.4,
+    "left_ankle_pitch": -26.8,
+    "left_ankle_roll": 6.6,
+    "right_hip_roll": 1.6,
+    "right_hip_pitch": -19.0,
+    "right_knee": 58.1,
+    "right_ankle_pitch": -39.1,
+    "right_ankle_roll": 6.4,
+    "left_shoulder_pitch": 10.0,
+    "right_shoulder_pitch": 0.0,
+    "left_shoulder_roll": 48.0,
+    "right_shoulder_roll": -78.0,
+    "left_elbow": -75.0,
+    "right_elbow": -55.0
+   },
+   "hold_ms": 2000
+  },
+  {
+   "ms": 1000,
+   "pose": {
+    "left_hip_roll": -0.2010369978346066,
+    "left_hip_pitch": -13.350636200983454,
+    "left_knee": 45.79349432459941,
+    "left_ankle_pitch": -32.442858123615956,
+    "left_ankle_roll": 0.2010369978346066,
+    "right_hip_roll": 0.2010369978346066,
+    "right_hip_pitch": -13.350636200983454,
+    "right_knee": 45.79349432459941,
+    "right_ankle_pitch": -32.442858123615956,
+    "right_ankle_roll": -0.2010369978346066,
+    "left_shoulder_pitch": 4.0,
+    "right_shoulder_pitch": 4.0,
+    "left_shoulder_roll": 10.0,
+    "right_shoulder_roll": -10.0,
+    "left_elbow": -8.0,
+    "right_elbow": 8.0
+   }
+  }
+ ],
+ "tags": [
+  "pose"
+ ],
+ "verified": {
+  "digest": "b5e42bf308998a277152",
+  "worlds": 64,
+  "passed": 62,
+  "tilt_deg": 12.9,
+  "t": "2026-12-23"
+ }
+}
