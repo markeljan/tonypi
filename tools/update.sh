@@ -12,7 +12,7 @@ running() { systemctl is-active -q "$1"; }
 
 main() {
   cd "${TONYPI_REPO:-/home/pi/tonypi}"
-  local want=${1:-main} before unit to voice= well=0 mind=provision/files/codex-live.config.toml
+  local want=${1:-main} before unit to voice= parts=() well=0 mind=provision/files/codex-live.config.toml
   before=$(git rev-parse --short HEAD)
 
   if grep -qs tonypi-voice /proc/self/cgroup; then # his own brain runs this, and it would end with the voice below
@@ -56,7 +56,15 @@ PY
     fi
   done
   sudo systemctl daemon-reload
-  sudo systemctl enable -q tonypi-tonyd tonypi-lab tonypi-dream tonypi-mcp
+  for unit in tonypi-tonyd tonypi-lab tonypi-dream tonypi-mcp; do
+    if [[ -f provision/systemd/$unit.service ]]; then
+      parts+=("$unit")
+    elif running "$unit"; then # on the way back to a version that is older than this part of him
+      sudo systemctl disable -q --now "$unit"
+      echo "off: $unit, which this version does not have"
+    fi
+  done
+  sudo systemctl enable -q "${parts[@]}"
   if ! git diff --quiet "$before" HEAD -- provision ":!provision/systemd" ":!$mind"; then
     echo "provision/ has more news than this script installs: git diff $before HEAD -- provision"
   fi
@@ -71,7 +79,7 @@ PY
     echo "new: $to (the old one: $to~)"
   fi
   sudo systemctl restart tonypi-tonyd
-  sudo systemctl restart tonypi-lab tonypi-dream tonypi-mcp
+  sudo systemctl restart "${parts[@]:1}"
   if running tonypi-home; then sudo systemctl restart tonypi-home; fi
   if [[ $voice ]]; then sudo systemctl start tonypi-voice; fi
 

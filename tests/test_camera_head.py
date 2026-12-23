@@ -24,14 +24,15 @@ class FakeCamera(Camera):
 
     def __init__(self, board, fps=30):
         super().__init__(fps=fps)
-        self.board = board
+        self.board, self.held_up = board, 0.0  # held_up: seconds that the next frame comes late
 
     def _open(self):
         cam, seen = self, {}
 
         class Capture:
             def read(self):
-                time.sleep(1 / cam.fps)
+                late, cam.held_up = cam.held_up, 0.0
+                time.sleep(1 / cam.fps + late)
                 at = tuple((cam.board.head.get(ch, CENTRE_US[a]) - CENTRE_US[a]) / US_PER_DEG for a, ch in (("pan", 2), ("tilt", 1)))
                 if at not in seen:
                     seen[at] = cv2.cvtColor(view(*at), cv2.COLOR_GRAY2BGR)
@@ -296,6 +297,22 @@ def test_a_picture_is_taken_only_after_the_head_settled(watching):
     got = c.scan([12, -12])
     for v, t in zip(got["views"], settled):
         assert v["capture_started_monotonic_s"] >= t and not v["head_moving"]
+
+
+def test_a_scan_waits_for_a_frame_that_is_late(watching):
+    """A busy computer delivers its pictures late; that is no reason to give up a scan."""
+    d, through = watching.d, watching.d.head.through
+
+    def held_up(stops, shoot, asked_at):
+        def late(k):
+            d.camera.held_up = 0.5
+            shoot(k)
+
+        through(stops, late, asked_at)
+
+    d.head.through = held_up
+    got = watching.c.scan([10, -10])
+    assert len(got["views"]) == 2 and not any(v["head_moving"] for v in got["views"])
 
 
 def test_a_stop_ends_a_head_movement_between_its_small_steps(watching):

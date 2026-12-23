@@ -135,11 +135,11 @@ class Camera:
             cap.release()
 
     def newest(self, max_age: float = 1.0) -> SimpleNamespace | None:
-        """The newest frame (.bgr, .mono = when it was captured), or None when there is none that young."""
+        """The newest frame (.bgr, .mono = when it was captured, .meta), or None when there is none that young."""
         with self._lock:
             if self._frame is None or time.monotonic() - self._t > max_age:
                 return None
-            return SimpleNamespace(bgr=self._frame, mono=self._t)
+            return SimpleNamespace(bgr=self._frame, mono=self._t, meta=self._metadata)
 
     def jpeg(self, quality: int = 85, max_age: float = 2.0,
              newer_than: float | None = None) -> tuple[bytes, dict] | None:

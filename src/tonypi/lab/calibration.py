@@ -5,8 +5,9 @@
 `zero` is the raw servo count when the joint is at the simulator's home pose (legs straight, arms hanging), `sign`
 says whether more counts turn the joint in the model's positive direction. The defaults are the literal ZERO/SIGN
 tables of PAB47/TonyPi (MIT, measured on another TonyPi); `capture_zero`, the range recorder, the sign check and the
-simulation fit replace them with Tony's own numbers. Every saved change appends to `history` and changes `digest`,
-which invalidates every simulation report made with the old calibration.
+simulation fit replace them with Tony's own numbers. A zero that was never measured on Tony follows the defaults, so
+better ones reach him with an update. Every saved change appends to `history` and changes `digest`, which invalidates
+every simulation report made with the old calibration.
 
 Raw counts are what the servo is commanded *after* tonyd's trim; frames sent to tonyd are raw minus trim
 (tonyd adds the trim back), so the lab owns the full mapping and tonyd's own soft limits stay a second fence.
@@ -53,33 +54,34 @@ def default_joint(sid: int) -> dict:
 
 class Calibration:
     def __init__(self, data: dict | None = None, path: Path | None = None) -> None:
-        self.path = path
+        self.path, self._mtime = path, None
         self.data = data or {"version": 1, "source": "default (PAB47 ZERO/SIGN, not measured on Tony)",
                              "joints": {str(s): default_joint(s) for s in JOINTS}, "history": []}
-        for sid in JOINTS:
-            self.data["joints"].setdefault(str(sid), default_joint(sid))
         self._lock = threading.RLock()
 
     # ---- persistence -------------------------------------------------------------------------------------------
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Calibration":
-        path = path or LAB_DIR / "calibration.json"
-        data = json.loads(path.read_text()) if path.exists() else None
-        cal = cls(data, path)
-        cal._mtime = path.stat().st_mtime if path.exists() else None
+        cal = cls(None, path or LAB_DIR / "calibration.json")
+        cal.refresh()
         return cal
 
     def refresh(self) -> bool:
-        """Reload if another process (the dashboard, the MCP server) saved a newer calibration."""
+        """Read the file again if somebody saved it since. The version that wrote it may have had other defaults, and a
+        zero that nobody measured on Tony is the one of the version that runs now."""
         if not self.path or not self.path.exists():
             return False
-        mtime = self.path.stat().st_mtime
-        if mtime == getattr(self, "_mtime", None):
-            return False
         with self._lock:
-            self.data = json.loads(self.path.read_text())
-            self._mtime = mtime
+            mtime = self.path.stat().st_mtime
+            if mtime == self._mtime:
+                return False
+            new = Calibration(json.loads(self.path.read_text()))
+            for sid, zero in DEFAULT_ZERO.items():
+                row = new.data["joints"].setdefault(str(sid), default_joint(sid))
+                if not row["zero_measured"] and row["zero"] != zero:
+                    new.set_joint(sid, zero=zero, zero_measured=False)
+            self.data, self._mtime = new.data, mtime
         return True
 
     def save(self, note: str) -> dict:
@@ -169,8 +171,12 @@ class Calibration:
         if "zero" in fields and not 0 <= int(fields["zero"]) <= 1000:
             raise CalibrationError("zero must be a raw count 0..1000")
         with self._lock:
-            self.joint(sid).update(fields)
-        return self.joint(sid)
+            row, turned = self.joint(sid), {"zero", "sign", "counts_per_rad"} & set(fields)
+            ends = [self.to_pulse(sid, row[k]) for k in ("min_deg", "max_deg")] if row["range_measured"] else []
+            row.update({"zero_measured": True} | fields if "zero" in fields else fields)
+            if turned and ends and not {"min_deg", "max_deg"} & set(fields):  # the range stays where the servo was moved
+                row["min_deg"], row["max_deg"] = sorted(round(self.to_deg(sid, p), 1) for p in ends)
+        return row
 
 
 # ---- procedures ---------------------------------------------------------------------------------------------------
@@ -205,7 +211,7 @@ def capture_zero(cal: Calibration, robot, ids=None, force: bool = False) -> dict
         raise CalibrationError(f"This is not the home pose, so nothing was saved. Too far from where a TonyPi has its "
                                f"zeros: {', '.join(odd)}.")
     for sid, pulse in got.items():
-        cal.set_joint(sid, zero=pulse, zero_measured=True)
+        cal.set_joint(sid, zero=pulse)
     return {"zero": got, "changed_counts": {sid: got[sid] - before[sid] for sid in ids}}
 
 

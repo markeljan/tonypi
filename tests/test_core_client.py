@@ -92,6 +92,13 @@ def test_looking_takes_the_newest_frame_from_memory(client):
     assert client.picture("desk", max_side=32)[:2] == b"\xff\xd8"
 
 
+def test_a_picture_of_a_camera_that_had_to_be_opened_has_its_real_age(client, monkeypatch):
+    from tonypi.home import desk
+
+    monkeypatch.setattr(desk, "get", lambda what, **query: desk.Answer(b"\xff\xd8", {"x-age-s": "4.2"}))
+    assert client.call_tool("see", {"eye": "desk"}) == {"ok": True, "eye": "desk", "age_s": 4.2, "jpeg": b"\xff\xd8"}
+
+
 def test_the_body_in_words(client, tony):
     text = client.context()
     assert "standing" in text and "11.5 V (good)" in text and "35 C" in text

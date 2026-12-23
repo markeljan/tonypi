@@ -4,6 +4,7 @@ MuJoCo tests run when the pinned PAB47 model is installed (tonypi-sim install) o
 
 import json
 import math
+import os
 import time
 
 import pytest
@@ -135,6 +136,30 @@ def test_zeros_that_no_robot_has_are_not_saved(tmp_path):
     capture_zero(cal, robot, force=True)
     assert cal.joint(3)["zero"] == 345
     assert nominal_zero(cal)["changed_counts"][3] == -98 and cal.digest() == Calibration().digest()
+
+
+def test_better_zeros_reach_him_with_an_update(tmp_path):
+    """2026-12-22: the nominal zeros were wrong, and Tony had them stored. Only what was measured on him may stay."""
+    was = Calibration(path=tmp_path / "c.json")
+    for sid, row in was.data["joints"].items():
+        row["zero"] = DEFAULT_ZERO[int(sid)] + 60  # what the older version called nominal
+    for sid in (3, 6):
+        was.set_joint(sid, min_deg=-10.0, max_deg=40.0, range_measured=True)
+    ends = [was.to_pulse(3, deg) for deg in (-10, 40)]
+    was.set_joint(4, zero=500)  # by hand, or fitted to his measured lean
+    capture_zero(was, FakeRobot({6: DEFAULT_ZERO[6] + 5}), [6])
+    was.save("written by an older version")
+
+    now = Calibration.load(was.path)
+    assert {s: now.joint(s)["zero"] for s in JOINTS} == DEFAULT_ZERO | {4: 500, 6: DEFAULT_ZERO[6] + 5}
+    assert [now.to_pulse(3, deg) for deg in now.limits_deg(3)] == pytest.approx(ends, abs=1)  # the same way to turn it
+    assert now.digest() != was.digest() and json.loads(was.path.read_text()) == was.data
+
+    was.set_joint(5, zero=505)
+    was.save("another process")
+    os.utime(was.path, (1, 1))
+    assert now.refresh() and now.joint(5)["zero"] == 505 and now.joint(3)["zero"] == DEFAULT_ZERO[3]
+    assert not now.refresh()
 
 
 @needs_model

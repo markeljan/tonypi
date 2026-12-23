@@ -257,6 +257,7 @@ class BodyClient:
         from tonypi.home import desk  # nobody was watching: open the camera, which takes up to half a minute
 
         try:
-            return {"eye": eye, "age_s": 0.0, "jpeg": desk.get("picture", wait=30).data}
+            got = desk.get("picture", wait=30)
         except desk.HomeError as e:
             raise ValueError(str(e)) from e
+        return {"eye": eye, "age_s": float(got.headers["x-age-s"]), "jpeg": got.data}
