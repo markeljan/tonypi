@@ -3,7 +3,7 @@
  "description": "fly like a superhero: leaning forward with the left arm stretched out ahead",
  "keyframes": [
   {
-   "ms": 1000,
+   "ms": 1300,
    "pose": {
     "left_hip_roll": -0.3,
     "left_hip_pitch": -67.5,
@@ -25,7 +25,7 @@
    "hold_ms": 2000
   },
   {
-   "ms": 1000,
+   "ms": 1300,
    "pose": {
     "left_hip_roll": -0.2010369978346066,
     "left_hip_pitch": -13.350636200983454,
@@ -53,10 +53,10 @@
   "max_tilt_deg": 40
  },
  "verified": {
-  "digest": "beffb4b01845ab785363",
+  "digest": "17c1d87a14ac99e553c1",
   "worlds": 64,
   "passed": 62,
-  "tilt_deg": 32.5,
+  "tilt_deg": 31.8,
   "t": "2026-12-23"
  }
 }

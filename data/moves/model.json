@@ -62,7 +62,7 @@
    }
   },
   {
-   "ms": 1000,
+   "ms": 1020,
    "pose": {
     "left_hip_roll": 8.3,
     "left_hip_pitch": -5.5,
@@ -120,7 +120,7 @@
    }
   },
   {
-   "ms": 800,
+   "ms": 880,
    "pose": {
     "left_hip_roll": -0.5,
     "left_hip_pitch": -8.5,
@@ -174,7 +174,7 @@
    }
   },
   {
-   "ms": 900,
+   "ms": 1120,
    "pose": {
     "left_hip_roll": -0.5,
     "left_hip_pitch": -9.2,
@@ -196,7 +196,7 @@
    "hold_ms": 1500
   },
   {
-   "ms": 1000,
+   "ms": 1200,
    "pose": {
     "left_hip_roll": 2.0,
     "left_hip_pitch": -29.4,
@@ -265,7 +265,7 @@
   "pose"
  ],
  "verified": {
-  "digest": "212d8a097acf144c062c",
+  "digest": "5da4457d5627dabee243",
   "worlds": 64,
   "passed": 63,
   "tilt_deg": 12.6,

@@ -8,7 +8,7 @@ import pytest
 from test_lab import needs_model
 
 from tonypi.lab.calibration import Calibration
-from tonypi.lab.check import check, from_recording, get_ups, parts
+from tonypi.lab.check import ITS_WAY, _its_way, check, from_recording, get_ups, parts
 from tonypi.lab.moves import file_digest, standing
 from tonypi.lab.physics import SIDS
 from tonypi.lab.worlds import FIELDS, Belief, sample
@@ -92,6 +92,15 @@ def test_on_a_carpet_he_gets_up_because_his_ankles_balance(world, tmp_path, monk
              for paths in ([REPO_DATA_DIR / "moves" / p.name for p in plain], plain)]
     assert len(soft) == 24 and tries[0][0] >= 21 and tries[0][1] == 24
     assert tries[1][0] <= tries[0][0] - 5, tries
+
+
+def test_a_turn_the_wrong_way_does_not_count():
+    went = lambda forward, left, yaw: {"forward_m": forward, "left_m": left, "yaw_deg": yaw}  # noqa: E731
+    turns = [went(0.02, 0.01, 38.0)] * 5 + [went(0.01, 0.0, 6.0), went(0.0, 0.03, -20.0), went(*[float("nan")] * 3)]
+    assert list(_its_way(turns) >= ITS_WAY) == [True] * 5 + [False] * 3
+    back = [went(-0.09, 0.0, 2.0), went(-0.05, 0.01, -9.0), went(-0.01, 0.0, 3.0)]
+    assert list(_its_way(back) >= ITS_WAY) == [True, True, False]
+    assert list(_its_way([went(0.01, 0.0, 1.0), went(-0.01, 0.0, -2.0)])) == [1, 1]  # he steps on the spot
 
 
 def test_belief_moves_towards_the_world_he_is_in(tmp_path):

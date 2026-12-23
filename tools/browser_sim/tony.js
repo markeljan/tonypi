@@ -161,8 +161,8 @@ export class Walk {
     this.ending = this.done = this.arrived = false;
     this.tries = this.g.TURN_TRIES; this.rest = 0;
     this.roll = this.pitch = this.droll = this.dpitch = 0;
-    this.offLevel = 0;
-    this.settling = this.g.SETTLE_S; this.still = 0; this.lean = 0;
+    this.offLevel = this.offSide = 0;  // degrees the ankles have to make up for, mm the body
+    this.settling = this.g.SETTLE_S; this.still = this.lean = this.leanSide = 0;
     this.turned = this.last = null;
   }
 
@@ -188,7 +188,8 @@ export class Walk {
     if (this.settling > 0 && !this.settled(dt)) return this.pose();
     this.time += dt;
     const g = this.gait;
-    this.offLevel = clip(this.offLevel + g.level_rate * dt * (this.pitch - g.upright), this.g.LEVEL_MAX);
+    this.offLevel = clip(this.offLevel + g.level_rate * dt * (this.pitch - g.level_at), this.g.LEVEL_MAX);
+    this.offSide += dt / this.g.SIDE_S * (this.over(this.roll) - this.offSide);
     if (this.rest > 0) { this.rest -= dt; return this.pose(); }
     this.course();
     const period = this.gait.period;
@@ -208,14 +209,18 @@ export class Walk {
   settled(dt) {
     const g = this.g;
     this.settling -= dt;
-    if (Math.abs(this.dpitch) + Math.abs(this.droll) < g.STILL_DPS) { this.still += dt; this.lean += this.pitch * dt; }
-    else this.still = this.lean = 0;
+    if (Math.abs(this.dpitch) + Math.abs(this.droll) < g.STILL_DPS) {
+      this.still += dt; this.lean += this.pitch * dt; this.leanSide += this.roll * dt;
+    } else this.still = this.lean = this.leanSide = 0;
     if (this.still < g.STILL_S - 1e-6 && this.settling > 0) return false;
-    const lean = this.still ? this.lean / this.still : this.pitch;
+    const [lean, side] = this.still ? [this.lean / this.still, this.leanSide / this.still] : [this.pitch, this.roll];
     this.offLevel = clip(this.gait.level_share * (lean - this.gait.level), g.LEVEL_MAX);
+    this.offSide = this.over(side);
     this.settling = 0;
     return true;
   }
+
+  over(roll) { return clip(this.gait.side_level * roll, this.g.SIDE_MAX); }
 
   get off() { return (this.heading || 0) - (this.turned || 0); }
 
@@ -238,7 +243,7 @@ export class Walk {
   pose() {
     const { STAND, STAND_ARMS } = this.g, k = this.size, p = this.phase % 1, g = this.gait, s = mix(STAND, g, k);
     const wave = clip(g.dwell * Math.sin(2 * Math.PI * (p + g.sway_lead)), 1);  // + = over the left foot
-    const body = k * (g.sway * wave - clip(g.roll_p * this.roll + g.roll_d * this.droll, 15));
+    const body = k * (g.sway * wave - this.offSide - clip(g.roll_p * this.roll + g.roll_d * this.droll, 15));
     const fix = k * clip(g.pitch_p * (this.pitch - g.upright) + g.pitch_d * this.dpitch, 12);
     const lean = s.lean + k * g.lean_speed * this.now[0] / 100;
     const stand = 1 - g.swing, both = Math.max(0.02, 0.5 - g.swing), travel = stand * g.period;
@@ -262,7 +267,7 @@ export class Walk {
       pose[`${name}_hip_roll`] = j.hip_roll - side * k * g.hip_out * press;
       pose[`${name}_hip_pitch`] = j.hip_pitch + fix - lean;
       pose[`${name}_knee`] = j.knee;
-      pose[`${name}_ankle_pitch`] = j.ankle_pitch + fix * g.ankle_share + k * this.offLevel;
+      pose[`${name}_ankle_pitch`] = j.ankle_pitch + clip(fix * g.ankle_share + k * this.offLevel, this.g.ANKLE_MAX);
       pose[`${name}_ankle_roll`] = j.ankle_roll + side * k * g.ankle_out * press;
     }
     pose.left_shoulder_pitch += arm; pose.right_shoulder_pitch -= arm;

@@ -3,7 +3,7 @@
  "description": "raise the left arm straight up, hold, lower",
  "keyframes": [
   {
-   "ms": 1200,
+   "ms": 1300,
    "pose": {
     "left_shoulder_pitch": -158.0,
     "left_shoulder_roll": 8.0,
@@ -22,7 +22,7 @@
    "hold_ms": 700
   },
   {
-   "ms": 1200,
+   "ms": 1300,
    "pose": {
     "left_shoulder_pitch": 4.0,
     "left_shoulder_roll": 10.0,
@@ -47,7 +47,7 @@
   "arms"
  ],
  "verified": {
-  "digest": "3616f822303cbc1a5e23",
+  "digest": "131710751a1185c87952",
   "worlds": 64,
   "passed": 58,
   "tilt_deg": 11.3,

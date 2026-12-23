@@ -33,6 +33,7 @@ WORLDS = 64
 EVERYDAY, STANDS_UP = 0.9, 0.95  # shares that have to work out
 START_NOISE_DEG = 0.7  # he never stands exactly the same way (0.65 in the legs after his first round on the carpet)
 GAIT_TILT_DEG = 25
+ITS_WAY = 0.25  # a walk that goes less than this share of its usual way got nowhere, or the wrong way
 STEPS = 3  # how often the "*" part of a sequence is repeated
 
 
@@ -107,8 +108,20 @@ def walked(world: World, name: str, cal: Calibration, worlds: list[Variant], see
 
 def steered(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0, count: int = STEPS) -> dict:
     trace, rows, verdicts = walked(world, read_file(path)["gait"], cal, sample(n, seed), seed, count)
+    for v, share in zip(verdicts, _its_way(rows)):
+        if share < ITS_WAY:
+            v["passed"] = False
+            v["blocked_by"].append("goes the way it should")
     steps = float(np.median([q.ends[-1] for q in trace.programs]))
     return _result(path, rows, verdicts, travels=count) | {"seconds": round(steps * world.physics.dt, 1)}
+
+
+def _its_way(rows: list[dict]) -> np.ndarray:
+    """How far a walk went in every world, as a share of what it does in the middle one. Below 0: the other way."""
+    went = np.nan_to_num([[r["forward_m"] / 0.05, r["left_m"] / 0.05, r["yaw_deg"] / 15] for r in rows])
+    usual = np.median(went, 0)
+    main = int(np.argmax(np.abs(usual)))
+    return went[:, main] / usual[main] if abs(usual[main]) > 0.5 else np.ones(len(rows))  # or he steps on the spot
 
 
 def _result(path: Path, rows: list[dict], verdicts: list[dict], travels: int = 0) -> dict:

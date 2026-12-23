@@ -4,7 +4,7 @@
  "keyframes": [
   {
    "ease": "smooth",
-   "ms": 600,
+   "ms": 680,
    "pose": {
     "left_shoulder_pitch": 0.0,
     "left_shoulder_roll": 95.0,
@@ -124,7 +124,7 @@
   "fun"
  ],
  "verified": {
-  "digest": "534de07114a1c8e1729a",
+  "digest": "944ace1ba7ac74c27e9d",
   "worlds": 64,
   "passed": 62,
   "tilt_deg": 11.3,

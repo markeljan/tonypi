@@ -3,7 +3,7 @@
  "description": "point straight ahead with the right arm",
  "keyframes": [
   {
-   "ms": 700,
+   "ms": 780,
    "pose": {
     "right_shoulder_pitch": -92.0,
     "right_shoulder_roll": -2.0,
@@ -48,7 +48,7 @@
   "point"
  ],
  "verified": {
-  "digest": "cebeb5e34def21e2fc26",
+  "digest": "d965f88b9ea561ac9226",
   "worlds": 64,
   "passed": 58,
   "tilt_deg": 11.3,

@@ -3,7 +3,7 @@
  "description": "a slow salute with the right hand at the brow",
  "keyframes": [
   {
-   "ms": 850,
+   "ms": 880,
    "pose": {
     "right_shoulder_pitch": -105.0,
     "right_shoulder_roll": -52.0,
@@ -21,7 +21,7 @@
    }
   },
   {
-   "ms": 600,
+   "ms": 680,
    "pose": {
     "right_shoulder_pitch": -143.0,
     "right_shoulder_roll": -53.0,
@@ -30,7 +30,7 @@
    "hold_ms": 900
   },
   {
-   "ms": 600,
+   "ms": 680,
    "pose": {
     "right_shoulder_pitch": -105.0,
     "right_shoulder_roll": -52.0,
@@ -64,7 +64,7 @@
   "greet"
  ],
  "verified": {
-  "digest": "5692bd24e6cf4a80a705",
+  "digest": "cf1ebc0315ce0b80ef0d",
   "worlds": 64,
   "passed": 58,
   "tilt_deg": 11.3,

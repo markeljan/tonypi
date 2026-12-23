@@ -133,7 +133,7 @@
   },
   {
    "ease": "smooth",
-   "ms": 700,
+   "ms": 720,
    "pose": {
     "left_shoulder_pitch": 14.0,
     "left_shoulder_roll": 36.0,
@@ -172,7 +172,7 @@
   "fun"
  ],
  "verified": {
-  "digest": "0382cc202cfd01b5a478",
+  "digest": "4d3db5d35e24da8ac8a9",
   "worlds": 64,
   "passed": 61,
   "tilt_deg": 11.3,

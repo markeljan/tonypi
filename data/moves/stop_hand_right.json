@@ -3,7 +3,7 @@
  "description": "hold the right hand up in front, meaning wait",
  "keyframes": [
   {
-   "ms": 850,
+   "ms": 920,
    "pose": {
     "right_shoulder_pitch": -110.0,
     "right_shoulder_roll": -4.0,
@@ -22,7 +22,7 @@
    "hold_ms": 1200
   },
   {
-   "ms": 900,
+   "ms": 920,
    "pose": {
     "left_shoulder_pitch": 4.0,
     "left_shoulder_roll": 10.0,
@@ -47,7 +47,7 @@
   "arms"
  ],
  "verified": {
-  "digest": "ef81ea49c5212b157be8",
+  "digest": "a4cc978f92eade03f112",
   "worlds": 64,
   "passed": 58,
   "tilt_deg": 11.3,

@@ -3,7 +3,7 @@
  "description": "lift both forearms with the hands turned up and drop them, meaning who knows",
  "keyframes": [
   {
-   "ms": 700,
+   "ms": 880,
    "pose": {
     "left_shoulder_pitch": -15.0,
     "left_shoulder_roll": 18.0,
@@ -17,7 +17,7 @@
    "hold_ms": 550
   },
   {
-   "ms": 760,
+   "ms": 880,
    "pose": {
     "left_shoulder_pitch": 4.0,
     "left_shoulder_roll": 10.0,
@@ -36,9 +36,9 @@
  ],
  "symmetric": true,
  "verified": {
-  "digest": "228a995bee0aacca2fac",
+  "digest": "80a95aff53fcaa0d5af3",
   "worlds": 64,
-  "passed": 58,
+  "passed": 59,
   "tilt_deg": 11.3,
   "t": "2026-12-23"
  }

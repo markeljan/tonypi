@@ -246,7 +246,7 @@
   },
   {
    "ease": "smooth",
-   "ms": 600,
+   "ms": 760,
    "pose": {
     "left_shoulder_pitch": -80.0,
     "left_shoulder_roll": 32.0,
@@ -404,7 +404,7 @@
   },
   {
    "ease": "smooth",
-   "ms": 1000,
+   "ms": 1200,
    "pose": {
     "left_shoulder_pitch": 0.0,
     "left_shoulder_roll": 88.0,
@@ -454,7 +454,7 @@
   "fun"
  ],
  "verified": {
-  "digest": "f655977bba26298029d0",
+  "digest": "0ae616445d52cac9743b",
   "worlds": 64,
   "passed": 64,
   "tilt_deg": 12.7,

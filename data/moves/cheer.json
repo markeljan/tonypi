@@ -3,7 +3,7 @@
  "description": "throw both arms up twice",
  "keyframes": [
   {
-   "ms": 1100,
+   "ms": 1280,
    "pose": {
     "left_shoulder_pitch": -155.0,
     "left_shoulder_roll": 25.0,
@@ -39,7 +39,7 @@
    "hold_ms": 400
   },
   {
-   "ms": 1200,
+   "ms": 1280,
    "pose": {
     "left_shoulder_pitch": 4.0,
     "left_shoulder_roll": 10.0,
@@ -58,9 +58,9 @@
  ],
  "symmetric": true,
  "verified": {
-  "digest": "fb7418e12173651e783a",
+  "digest": "6094d1df4c91697ebf1b",
   "worlds": 64,
-  "passed": 60,
+  "passed": 62,
   "tilt_deg": 11.3,
   "t": "2026-12-23"
  }

@@ -3,7 +3,7 @@
  "description": "raise both arms straight up, hold, lower",
  "keyframes": [
   {
-   "ms": 1200,
+   "ms": 1300,
    "pose": {
     "left_shoulder_pitch": -158.0,
     "left_shoulder_roll": 8.0,
@@ -17,7 +17,7 @@
    "hold_ms": 700
   },
   {
-   "ms": 1200,
+   "ms": 1300,
    "pose": {
     "left_shoulder_pitch": 4.0,
     "left_shoulder_roll": 10.0,
@@ -35,7 +35,7 @@
  ],
  "symmetric": true,
  "verified": {
-  "digest": "f269274ddc24af2d0360",
+  "digest": "805fae3bb4e54f85018a",
   "worlds": 64,
   "passed": 62,
   "tilt_deg": 11.3,

@@ -258,7 +258,8 @@ def originals() -> list[dict]:
 def walking() -> dict:
     """The numbers of motion/gait.py, for the page's copy of `Walk`."""
     keep = ("HIP_OUT", "HIP_LINK", "THIGH", "SHANK", "FOOT_LINK", "SOLE_OUT", "SOLE_BACK", "SOLE_DOWN", "HEADING_GAIN",
-            "HEADING_OK", "LEVEL_MAX", "STILL_DPS", "STILL_S", "SETTLE_S", "TURN_TRIES", "FRAME_S")
+            "HEADING_OK", "LEVEL_MAX", "SIDE_MAX", "SIDE_S", "ANKLE_MAX", "STILL_DPS", "STILL_S", "SETTLE_S", "TURN_TRIES",
+            "FRAME_S")
     return {k: getattr(gait, k) for k in keep} | {k: dataclasses.asdict(getattr(gait, k)) for k in ("WALK", "SPIN", "STAND")} | {
         "STAND_ARMS": gait.STAND_ARMS}
 

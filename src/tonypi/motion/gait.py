@@ -80,7 +80,9 @@ class Gait:
     upright: float = 0.0  # pitch the correction aims for, + = forward
     level: float = 0.0  # pitch he should stand at before the first step; the ankles take off what he is away from it
     level_share: float = 0.0  # ... this share of it (a sloping floor, joint zeros that are off, soft servos)
-    level_rate: float = 0.0  # and this share per second of what is left while he walks
+    level_rate: float = 0.0  # and this share per second of what he is away from `level_at` while he walks
+    level_at: float = 0.5  # pitch he has on average in this gait
+    side_level: float = 0.0  # mm the body moves over for every degree he leans to one side all the time
     max_forward: float = 90.0  # mm/s
     max_side: float = 40.0
     max_turn: float = 18.0  # degrees/s
@@ -106,16 +108,19 @@ class Gait:
 # really has (docs/MOVES.md). There the ankles do the balancing, and most of it against how fast he tips (pitch_d). More
 # than this held him even better, but not if his servos answered 25 ms later than we think.
 # Forward, back, sideways and curves ...
-WALK = Gait(period=0.9, height=197.0, out=48.0, ahead=-2.0, lean=5.9, lean_speed=8.0, sway=20.0, sway_lead=-0.05,
+WALK = Gait(period=0.9, height=197.0, out=48.0, ahead=-2.0, lean=5.9, lean_speed=8.0, sway=22.0, sway_lead=-0.05,
             dwell=1.49, lift=12.0, swing=0.37, hip_out=2.6, ankle_out=-1.5, arms=12.0, turn_wide=3.0, roll_p=0.2,
             roll_d=0.03, pitch_p=0.08, pitch_d=0.03, ankle_share=4.0, upright=0.5, max_turn=8.0, slip=0.66,
             back_slip=0.56, side_slip=0.78, turn_slip=0.2, creep=6.0, side_wide=10.0, level=2.0, level_share=1.0,
-            level_rate=0.5)
-# ... and turning on the spot: slower steps with more time on both feet, because that is when he turns.
-SPIN = Gait(period=1.19, height=194.0, out=48.0, ahead=-3.0, lean=7.0, lean_speed=-2.5, sway=19.0, sway_lead=-0.035,
-            dwell=1.62, lift=16.0, swing=0.34, hip_out=2.8, ankle_out=-2.8, arms=12.0, turn_wide=5.0, roll_p=0.38,
-            roll_d=0.03, pitch_p=0.08, pitch_d=0.03, ankle_share=4.0, max_turn=15.0, slip=0.83, back_slip=0.87,
-            side_slip=0.55, turn_slip=0.34, creep=8.0, side_wide=10.0, level=2.0, level_share=1.0)
+            level_rate=0.5, side_level=2.0)
+# ... and turning on the spot: slower steps with more time on both feet, because that is when he turns. The sway and the
+# ankles bring him further over the standing foot than in a walk: a foot that still drags when it swings back turns him
+# back too.
+SPIN = Gait(period=1.19, height=194.0, out=48.0, ahead=-5.0, lean=7.0, lean_speed=-2.5, sway=22.0, sway_lead=-0.035,
+            dwell=1.62, lift=18.0, swing=0.34, hip_out=3.4, ankle_out=-4.5, arms=12.0, turn_wide=5.0, roll_p=0.38,
+            roll_d=0.045, pitch_p=0.08, pitch_d=0.035, ankle_share=4.0, max_turn=15.0, slip=0.83, back_slip=0.87,
+            side_slip=0.55, turn_slip=0.34, creep=8.0, side_wide=10.0, level=2.0, level_share=1.0,
+            level_rate=0.3, level_at=6.7, side_level=2.0)
 # Both feet flat, the centre of mass over the middle of the soles (it is 9 mm behind it in Hiwonder's stand). The knees
 # and the arms are where Hiwonder has them: Tony has stood like that for hours with his motors off.
 STAND = Gait(height=213.0, ahead=-13.0, out=50.0, lean=0.0)
@@ -124,7 +129,7 @@ STAND_ARMS = {"left_shoulder_pitch": 4.0, "right_shoulder_pitch": 4.0, "left_sho
               "right_shoulder_roll": -10.0, "left_elbow": -8.0, "right_elbow": 8.0}
 HEADING_GAIN = 1.2  # degrees/s of turning per degree off course
 HEADING_OK = 7.0  # end a turn on the spot this close: the last step still turns him
-LEVEL_MAX = 7.0  # degrees
+LEVEL_MAX, SIDE_MAX, SIDE_S, ANKLE_MAX = 7.0, 12.0, 2.0, 36.0  # degrees, mm, seconds, degrees
 STILL_DPS, STILL_S, SETTLE_S = 12.0, 0.15, 0.8  # he feels how he leans once he stood still this long; at most 0.8 s
 TURN_TRIES = 3  # steps again when he ends up further off than that (the body swings a few degrees within a step)
 
@@ -157,8 +162,8 @@ class Walk:
         self.ending = self.done = self._arrived = False
         self._tries, self._rest = TURN_TRIES, 0.0
         self.roll = self.pitch = self.droll = self.dpitch = 0.0
-        self.off_level = 0.0  # degrees the ankles have to make up for
-        self._settling, self._still, self._lean = SETTLE_S, 0.0, 0.0
+        self.off_level = self.off_side = 0.0  # degrees the ankles have to make up for, mm the body
+        self._settling, self._still, self._lean, self._side = SETTLE_S, 0.0, 0.0, 0.0
         self.turned: float | None = None  # degrees since the start
         self._last = None
 
@@ -201,8 +206,9 @@ class Walk:
             return self.pose()
         self.time += dt
         if self._felt:
-            more = self.gait.level_rate * dt * (self.pitch - self.gait.upright)
+            more = self.gait.level_rate * dt * (self.pitch - self.gait.level_at)
             self.off_level = _clip(self.off_level + more, LEVEL_MAX)
+            self.off_side += dt / SIDE_S * (self._over(self.roll) - self.off_side)
         if self._rest > 0:
             self._rest -= dt
             return self.pose()
@@ -225,12 +231,17 @@ class Walk:
         """He stands still, and the ankles know what they have to take off."""
         self._settling -= dt
         still = abs(self.dpitch) + abs(self.droll) < STILL_DPS
-        self._still, self._lean = (self._still + dt, self._lean + self.pitch * dt) if still else (0.0, 0.0)
+        self._still, self._lean, self._side = (
+            (self._still + dt, self._lean + self.pitch * dt, self._side + self.roll * dt) if still else (0.0, 0.0, 0.0))
         if self._still < STILL_S - 1e-6 and self._settling > 0:
             return False
-        lean = self._lean / self._still if self._still else self.pitch
+        lean, side = (self._lean / self._still, self._side / self._still) if self._still else (self.pitch, self.roll)
         self.off_level, self._settling = _clip(self.gait.level_share * (lean - self.gait.level), LEVEL_MAX), 0.0
+        self.off_side = self._over(side)
         return True
+
+    def _over(self, roll: float) -> float:
+        return _clip(self.gait.side_level * roll, SIDE_MAX)
 
     def _off(self) -> float:
         """Degrees still to turn."""
@@ -262,7 +273,7 @@ class Walk:
         stance = STAND.mix(g, k)
         height, out_mm, ahead, lean = stance.height, stance.out, stance.ahead, stance.lean
         wave = _clip(g.dwell * math.sin(2 * math.pi * (p + g.sway_lead)), 1.0)  # + = over the left foot
-        body = k * (g.sway * wave - _clip(g.roll_p * self.roll + g.roll_d * self.droll, 15.0))
+        body = k * (g.sway * wave - self.off_side - _clip(g.roll_p * self.roll + g.roll_d * self.droll, 15.0))
         fix = k * _clip(g.pitch_p * (self.pitch - g.upright) + g.pitch_d * self.dpitch, 12.0)
         lean += k * g.lean_speed * self.now[0] / 100
         stand, both = 1 - g.swing, max(0.02, 0.5 - g.swing)  # share of the period on the floor; on both feet, twice
@@ -288,7 +299,7 @@ class Walk:
             joints["hip_roll"] -= side * k * g.hip_out * press
             joints["ankle_roll"] += side * k * g.ankle_out * press
             joints["hip_pitch"] += fix - lean
-            joints["ankle_pitch"] += fix * g.ankle_share + k * self.off_level
+            joints["ankle_pitch"] += _clip(fix * g.ankle_share + k * self.off_level, ANKLE_MAX)
             pose |= {f"{name}_{j}": v for j, v in joints.items()}
         pose["left_shoulder_pitch"] += arm
         pose["right_shoulder_pitch"] -= arm

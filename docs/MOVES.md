@@ -105,25 +105,34 @@ so that it still knows how the move will end.
 - Before the first step he stands still for a moment (0.15 s, 0.8 s at most) and feels how far he leans: a sloping
   floor, joint zeros that are off, servos that give way. The ankles take that off. Without this he fell in up to 4 of
   10 worlds, nearly always backwards.
-- He has no joint that turns the leg, so he turns by sliding both soles while both are on the floor. A turn to a
-  heading measures itself with the gyro and corrects up to three times.
+- He goes on measuring that while he walks, against the lean that is normal for the gait (`level_at`: 0.5 degrees in a
+  walk, 6.7 in a turn). Once he has turned round, a sloping floor tips him the other way: with the correction from
+  before the first step he fell in one of twenty turns of 140 degrees, now in one of sixty.
+- When he leans to one side, his body moves over, 2 mm for a degree. A foot that carries too much never comes free of
+  a carpet. It is no more than that on purpose: a version that added the lean up fell nearly twice as often on a
+  hard floor.
+- He has no joint that turns the leg, so he turns by sliding both soles while both are on the floor, and only while they
+  carry about the same weight. The foot that then swings back has to be in the air. On a carpet it dragged and turned
+  him back: 8 of 100 turns ended where they had begun, or on the wrong side. So in a turn the sway and the ankles bring
+  him further over the standing foot than in a walk, and it is 2 of 100. A turn to a heading measures itself with the
+  gyro and corrects up to three times.
 
-`tonypi-lab check` lets every random world steer its own walk, three counts each: he stays up and clean in 59 or 60 of
-64 for each of the seven, and in 1344 such walks he fell five times. Ten counts in a row are as safe. With the numbers
-from before the carpet he fell in one of ten.
+`tonypi-lab check` lets every random world steer its own walk, three counts each, and it counts only if he went the way
+he should: 58 to 60 of 64 for each of the seven. In 1792 such walks and turns, in other worlds than the numbers were
+tuned in, he fell 16 times. With the numbers from before the carpet he fell in one of ten.
 
 Another 64 worlds, 5 seconds each; walking, he is pushed twice with 0.15 m/s:
 
 | Asked | Still up | Median result |
 |---|---|---|
-| forward 50 mm/s | 62 | 46 mm/s |
-| forward 60, 80 mm/s | 61, 52 | 60, 79 mm/s |
-| backward 32 mm/s | 63 | 37 mm/s |
-| backward 45 mm/s | 56 | 49 mm/s |
-| left 25 mm/s, right 25 mm/s | 64 and 64 | 25 and 25 mm/s |
-| forward 50 mm/s, curving left or right 8 degrees/s | 63 and 63 | 1.4 and 0.2 degrees/s |
-| turn 45 degrees on the spot (no push) | 64 left, 64 right | 38 and 39 degrees in 8 to 9 s |
-| turn 90 degrees (no push) | 64 left, 64 right | 80 and 82 degrees in 15 s |
+| forward 50 mm/s | 62 | 50 mm/s |
+| forward 60, 80 mm/s | 61, 56 | 64, 82 mm/s |
+| backward 32 mm/s | 62 | 42 mm/s |
+| backward 45 mm/s | 59 | 54 mm/s |
+| left 25 mm/s, right 25 mm/s | 64 and 64 | 27 and 26 mm/s |
+| forward 50 mm/s, curving left or right 8 degrees/s | 62 and 63 | 1.4 and 0.9 degrees/s |
+| turn 45 degrees on the spot (no push) | 64 left, 64 right | 37 and 38 degrees in 6 to 7 s |
+| turn 90 degrees (no push) | 64 left, 64 right | 80 and 82 degrees in 12 s |
 
 A carpet holds the soles, so turning takes longer than on a board (42 degrees in 6 s there), and a curve hardly bends.
 In the simulator the pads also creep a little under a sideways load. How far the real one turns has to be seen.
@@ -133,6 +142,10 @@ In the simulator the pads also creep a little under a sideways load. How far the
 Each one straightens the legs into the stand while it begins, and ends in the stand. They used to return to the pose
 measured at the start. Joints give way a little under load, so after a dozen gestures in a row he leaned by 20 degrees.
 Any new move should end in `stand()` too, and keep his weight within a centimetre of the middle of the soles.
+
+An arm that goes up in one keyframe gets the time for it: a joint that turns more than 60 degrees does at most 125 degrees
+a second on average. The servos can do 215 to 240, but a move eases in and out: at 160 degrees a second the shoulders
+ended 20 degrees late, now it is 10.
 
 The kicks are the only ones on one foot: he shifts his weight over the standing foot, swings the other one back and
 forward, and puts it down again. Meanwhile he leans up to 28 degrees, which the file declares. They hold in 61 (left)

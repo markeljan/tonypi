@@ -198,6 +198,36 @@ def test_he_levels_himself_on_a_sloping_floor(want, slope):
         Body.model.opt.gravity[:] = (0, 0, -9.81)
 
 
+@pytest.mark.parametrize("lean", [2.0, -2.0, 30.0])
+def test_he_moves_over_when_he_leans_to_one_side(lean):
+    """Degrees to the left, all the time. A foot that carries too much never comes free of a carpet."""
+    walk, up = gait.Walk(turn=15), (-math.cos(math.radians(lean)), math.sin(math.radians(lean)), 0.0)
+
+    def after(seconds, up):
+        for _ in range(round(seconds / gait.FRAME_S)):
+            walk.step({"up": up, "gyro": (0, 0, 0)}, gait.FRAME_S)
+        return walk.off_side
+
+    over = pytest.approx(gait._clip(gait.SPIN.side_level * lean, gait.SIDE_MAX), abs=0.2)
+    assert after(1, up) == over
+    assert after(20, up) == over  # it does not add up: what looks like a lean may be a sensor that sits crooked
+    assert after(10, (-1, 0, 0)) == pytest.approx(0, abs=0.2)
+
+
+def test_the_ankles_forget_a_slope_that_he_has_turned_away_from():
+    """Before the first step he stood on a slope. A quarter of a turn later it no longer tips him forward."""
+    walk = gait.Walk(turn=15)
+
+    def after(seconds, forward_deg):
+        up = (-math.cos(math.radians(forward_deg)), 0.0, math.sin(math.radians(forward_deg)))
+        for _ in range(round(seconds / gait.FRAME_S)):
+            walk.step({"up": up, "gyro": (0, 0, 0)}, gait.FRAME_S)
+        return walk.off_level
+
+    assert after(gait.STILL_S + gait.FRAME_S, -3) == pytest.approx(-3 - gait.SPIN.level, abs=0.5)
+    assert after(4, gait.SPIN.level_at + 4) > -1  # he leans further forward than he does in a turn
+
+
 def test_a_turn_that_does_not_work_ends_anyway():
     walk = gait.Walk(heading=30)
     for _ in range(round(15 / gait.FRAME_S)):

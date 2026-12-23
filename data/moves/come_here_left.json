@@ -3,7 +3,7 @@
  "description": "beckon twice with the left arm",
  "keyframes": [
   {
-   "ms": 700,
+   "ms": 800,
    "pose": {
     "left_shoulder_pitch": -95.0,
     "left_shoulder_roll": 15.0,
@@ -70,7 +70,7 @@
   "arms"
  ],
  "verified": {
-  "digest": "698d34ef10d10d459abd",
+  "digest": "def55f74d25a42052bbc",
   "worlds": 64,
   "passed": 58,
   "tilt_deg": 11.3,
