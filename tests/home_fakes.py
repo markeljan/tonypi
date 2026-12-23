@@ -11,12 +11,14 @@ import socket
 import struct
 import threading
 import time
+import urllib.parse
 from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 
 from tonypi.home import tlv
+from tonypi.home.owner import BLINK
 from tonypi.home.rtp import AccessUnit
 
 FPS = 10
@@ -186,12 +188,16 @@ def camera_service(name: str, port: int, maker: str = "Blink") -> dict:
                    maker, port)
 
 
+BLINK_SETTINGS = f"GET /config-editor/plugin/{urllib.parse.quote(BLINK, safe='')}"
+
+
 class Page:
     """Homebridge's page: what it was asked is in .asked, what it answers is in .answers ("GET /path" -> JSON)."""
 
     def __init__(self, services: list[dict], password: str = "right") -> None:
         self.services, self.password, self.logins, self.asked = services, password, 0, []
-        self.answers = {"GET /server/pairing": {"pincode": "111-22-333"}, "GET /server/port/new": {"port": 5555}}
+        self.answers = {"GET /server/pairing": {"pincode": "111-22-333"}, "GET /server/port/new": {"port": 5555},
+                        BLINK_SETTINGS: [{"platform": "BlinkSecurity", "username": "me", "password": "s3cret"}]}
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
