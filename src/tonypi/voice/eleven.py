@@ -63,11 +63,9 @@ def cannot() -> bytes:
 
 
 def tool_configs() -> dict[str, dict]:
-    """His tools in ElevenLabs' words. Only a look is slow enough to say something first: the desk camera has to be opened."""
+    """His tools in ElevenLabs' words. None makes anybody wait: what takes long answers when it has begun."""
     return {t.name: {"type": "client", "name": t.name, "description": t.description, "expects_response": True,
-                     "response_timeout_secs": 60 if t.name == "see" else 30,
-                     "pre_tool_speech": "auto" if t.name == "see" else "off",
-                     "tool_error_handling_mode": "passthrough",
+                     "response_timeout_secs": 30, "pre_tool_speech": "off", "tool_error_handling_mode": "passthrough",
                      **({"parameters": {"type": "object", "properties": {
                          k: {"description": k, **v} for k, v in t.properties.items()}, "required": list(t.required)}}
                         if t.properties else {})}
@@ -233,7 +231,7 @@ class ElevenTalk(Talk):
         self.account = account
         self.ws = None
         self.rate = OUT_RATE
-        self.dead = -1  # what was made up to this event was talked over
+        self.dead = -1  # what was made before this event was talked over
         self.hush_t = NEVER  # he was interrupted, and the agent does not know it yet
         self.turn_t = NEVER  # when the agent last took somebody's words as finished
 
@@ -287,6 +285,7 @@ class ElevenTalk(Talk):
             for _ in range(QUIET_S):
                 await self._send_audio(bytes(2 * MIC_RATE))
         if self.turn_t < since - 1:
+            log.info("a word alone: %d s of quiet for the agent", QUIET_S)
             self.go(quiet())
 
     async def _read(self) -> None:
@@ -302,7 +301,7 @@ class ElevenTalk(Talk):
         if kind == "user_transcript":
             self.turn_t = time.monotonic()
         if kind == "audio":
-            if int(ev["event_id"]) > self.dead and time.monotonic() - self.hush_t > HUSH_S:
+            if int(ev["event_id"]) >= self.dead and time.monotonic() - self.hush_t > HUSH_S:
                 self._signs(ev.get("alignment"))
                 self.audio.speaker.say(base64.b64decode(ev["audio_base_64"]), self.rate)
         elif kind == "ping":
@@ -314,7 +313,7 @@ class ElevenTalk(Talk):
         elif kind == "agent_response_correction":
             if self.saying:  # else he has noted himself how far he got
                 self.cut_off(EMOJI.sub("", ev["corrected_agent_response"]))
-        elif kind == "interruption":
+        elif kind == "interruption":  # a line that was typed gives its own number, the one of the next answer
             self.dead = int(ev["event_id"])
             self.cut_off()
         elif kind == "client_tool_call":

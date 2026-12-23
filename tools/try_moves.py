@@ -12,8 +12,8 @@ charged: after a fall he gets up, above 65 C he rests with his motors off, and t
 cannot get up, or as soon as someone says stop. It works on the simulated body too (tonyd --sim, same TONYPI_RUN_DIR).
 
 --watch: the desk camera is open all the time and says after each move how it looked. Before a move that takes him
-somewhere it has to say that he may go that way, before one that takes him to the floor that there is plenty of it, and
-the round ends when he is no longer well inside his place.
+somewhere it has to say that he may go that way and so far, before one that takes him to the floor that there is enough
+of it on every side, and the round ends when he is no longer well inside his place.
 
 Results in ~/.local/share/tonypi/trials/<time>/: moves.jsonl, one line per move, with what the simulator beside him had
 expected (`compared`, while tonypi-lab runs), and the whole course of each move (tools/tape.py).
@@ -34,6 +34,7 @@ from tonypi.lab.calibration import Calibration
 from tonypi.lab.check import EVERYDAY
 from tonypi.lab.moves import ends, read_file
 from tonypi.lab.robot import robot_lock
+from tonypi.motion.around import measured
 from tonypi.motion.library import REPO_DATA_DIR, load
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.tonyd.studio import USER_DIR
@@ -41,8 +42,9 @@ from tonypi.tonyd.studio import USER_DIR
 REST_C, COOL_C, EMPTY_MV, GUARD_DEG = 65, 58, 11_000, 40
 GOES = ("walk_", "step_left", "step_right", "turn_")
 WAY = {"walk_forward": "forward", "walk_backward": "back", "step_left": "left", "step_right": "right"}
-FLOOR = {"lie_down": ("back", "left", "right"), "lie_down_front": ("forward",), "push_ups": ("forward", "left", "right"),
-         "kneel": ("forward", "back"), "sit_down": ("forward", "back")}  # more than two steps of floor there
+FLOOR = {"lie_down": (15, 35, 29), "lie_down_front": (60, 10, 36), "push_ups": (47, 12, 31), "kneel": (29, 26, 22),
+         "sit_down": (15, 36, 29)}  # cm ahead, behind and to each side until he stands again (docs/MOVES.md)
+SPARE_CM = 5  # of floor beyond where his steps take him
 KEEP = ("id", "state", "error", "seconds", "max_tilt_deg", "end_tilt_deg", "lying_after", "yaw_deg", "hottest_after",
         "battery_mv", "t_start", "t_end")
 SIMULATED = json.loads((REPO_DATA_DIR / "original_moves.json").read_text())
@@ -95,18 +97,33 @@ def expected(compared: dict) -> str:
     return f"  (simulator: {e['tilt_deg']} and {e['turn_deg']}, surprise {compared['surprise']})"
 
 
-def may_go(name: str) -> bool:
+def needs(name: str, count: int = 1) -> dict[str, int]:
+    """cm of free floor on his sides."""
+    if name in WAY:
+        return {WAY[name]: round(100 * measured(name) * count) + SPARE_CM}
+    ahead, behind, aside = FLOOR.get(name, (0, 0, 0))
+    return {side: cm for side, cm in zip(("forward", "back", "left", "right"), (ahead, behind, aside, aside)) if cm}
+
+
+def may_go(name: str, count: int = 1) -> bool:
     """ValueError when the desk camera sees no room for it. True when it was asked and sees him well inside his place."""
     if not name.startswith(GOES) and name not in FLOOR:
         return False
     at = desk.where()
     if not at["may_walk"]:
         raise ValueError(f"not now: {at['why_not']}")
-    if taken := [f"{side} {at['room'][side]}" for side in FLOOR.get(name, ()) if at["room"][side] != "plenty"]:
-        raise ValueError(f"not enough floor around him: {', '.join(taken)}")
     if name.startswith(GOES) and (way := WAY.get(name, "turn")) not in at["may_go"]:  # a chair, a cable at his foot
         raise ValueError(f"no steps that way now: he may go {' and '.join(at['may_go']) or 'nowhere'}")
+    if short := [f"{side} {too_little}" for side, cm in needs(name, count).items() if (too_little := _short(at, side, cm))]:
+        raise ValueError(f"not enough floor around him: {', '.join(short)}")
     return True
+
+
+def _short(at: dict, side: str, cm: int) -> str | None:
+    if at["room"].get(side) == "cable":
+        return "a cable"
+    free = at["free_cm"].get(side)
+    return "unclear" if free is None else f"{free} of {cm} cm" if free < cm else None
 
 
 def ends_lying(name: str) -> bool:
@@ -167,7 +184,7 @@ def main() -> int:
             seen = gone = None
             try:
                 ready(tonyd)
-                if args.watch and may_go(name):
+                if args.watch and may_go(name, int(count or 1)):
                     tonyd.call("tether", seen=True)  # all is well with his cables: no more doubt about where he is
                 with Tape() as tape:
                     job = play(tonyd, name, int(count or 1), set() if args.original else set(own), saved)

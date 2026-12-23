@@ -44,6 +44,8 @@ SIGNS = {  # what he writes in front of a sentence, when to, and the moves it st
     "👍": ("yes, you nod", "nod"),
     "🫡": ("an order, taken seriously", "salute_right", "salute_left"),
     "🤗": ("a hug", "hug"),
+    "🤦": ("something silly was done", "facepalm"),
+    "🤝": ("you meet somebody new", "shake_hands"),
     "👈": ("over there, on your left", "point_left"),
     "👉": ("over there, on your right", "point_right"),
 }

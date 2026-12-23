@@ -51,8 +51,11 @@ def test_after_steps_he_has_to_be_seen_on_his_place(camera):
 
 def test_he_only_goes_where_the_camera_sees_a_way(camera):
     """On the picture of 2026-12-22 a cable lay behind his right foot: only his left was free."""
-    camera["where"] = {"may_walk": True, "why_not": "", "may_go": ["left"], "place": "on"}
-    assert try_moves.may_go("step_left") and not try_moves.may_go("wave_left")  # which nobody had to ask for
+    camera["where"] = {"may_walk": True, "why_not": "", "may_go": ["left"], "place": "on", "room": {"left": "little"},
+                       "free_cm": {"left": 15}}
+    assert try_moves.may_go("step_left", 4) and not try_moves.may_go("wave_left")  # which nobody had to ask for
+    with pytest.raises(ValueError, match="left 15 of 16 cm"):
+        try_moves.may_go("step_left", 5)
     for name in "step_right", "walk_backward", "walk_forward", "turn_left":
         with pytest.raises(ValueError, match="he may go left"):
             try_moves.may_go(name)
@@ -61,18 +64,20 @@ def test_he_only_goes_where_the_camera_sees_a_way(camera):
         try_moves.may_go("step_left")
 
 
-def test_down_to_the_floor_only_where_there_is_plenty_of_it(camera):
+def test_down_to_the_floor_only_where_there_is_enough_of_it(camera):
     """On that picture a box stood 22 cm to his right: his arm would have hit it as he lay down."""
-    room = {"forward": "plenty", "back": "plenty", "left": "plenty", "right": "little"}
-    camera["where"] = {"may_walk": True, "why_not": "", "may_go": ["left"], "place": "on", "room": room}
-    try_moves.may_go("kneel")
-    try_moves.may_go("lie_down_front")
-    for name in "lie_down", "push_ups":
-        with pytest.raises(ValueError, match="floor around him: right little"):
+    free, room = {"forward": 50, "back": 40, "left": 55, "right": 22}, {"right": "little"}
+    camera["where"] = {"may_walk": True, "why_not": "", "may_go": ["left"], "place": "on", "room": room, "free_cm": free}
+    assert try_moves.may_go("kneel")
+    for name, cm in (("lie_down", 29), ("push_ups", 31), ("sit_down", 29)):
+        with pytest.raises(ValueError, match=f"floor around him: right 22 of {cm} cm$"):
             try_moves.may_go(name)
-    room |= {"right": "plenty", "back": "cable"}
-    try_moves.may_go("push_ups")
-    with pytest.raises(ValueError, match="back cable"):
+    free["right"] = 60
+    assert try_moves.may_go("push_ups") and try_moves.may_go("lie_down")
+    with pytest.raises(ValueError, match="forward 50 of 60 cm"):
+        try_moves.may_go("lie_down_front")
+    room["back"], free["left"] = "cable", None
+    with pytest.raises(ValueError, match="back a cable, left unclear"):
         try_moves.may_go("sit_down")
 
 

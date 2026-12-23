@@ -214,9 +214,19 @@ first gets him up, so `lie_down lie_down_front stand` tries both get-ups without
 `push_ups` is of the same kind: down over his hands as for `kneel`, legs back into a plank, three push-ups, and gently
 onto his front. His hands stay where they are while the elbows go out to the sides (shoulder roll 20 to 62 degrees, elbow
 -8 to -60), and his shoulders come down by 3 cm. Deeper works too, but then the elbows are at their limit; like this
-elbow and shoulder reach 0.9 of it for moments. It takes 13 seconds and holds in 128 of 128 worlds. He needs 45 cm of
-floor ahead of his weight, 13 behind and 29 to each side, and stands 13 cm further forward when he is up again (96 of
-96). Asked for more of them he gets up and starts over.
+elbow and shoulder reach 0.9 of it for moments. It takes 13 seconds and holds in 128 of 128 worlds, and afterwards he
+got up in 96 of 96. Asked for more of them he gets up and starts over.
+
+The floor that all this needs, down and up again, in cm from where his weight stands at first (enough in 9 of 10 random
+worlds). `tools/try_moves.py --watch` asks the desk camera for that much before it lets him:
+
+| | ahead | behind | to each side | then he stands |
+|---|---|---|---|---|
+| `lie_down` | 15 | 35 | 29 | 2 cm further back (1 to 7) |
+| `lie_down_front` | 60 | 10 | 36 | 27 cm further ahead (23 to 31) |
+| `push_ups` | 47 | 12 | 31 | 12 cm further ahead (9 to 16) |
+| `kneel` | 29 | 26 | 22 | 11 cm further back (3 to 17) |
+| `sit_down` | 15 | 36 | 29 | 5 cm further back (3 to 8) |
 
 ## Kneeling and sitting
 
@@ -234,15 +244,15 @@ soles look backward, sitting they look forward. On his knees he plays a gesture 
 and `kneel` there just brings his arms down. For everything else he first gets up, with the get-up that fits (`"after"`
 in its file names the way down; it is checked from where that left him in each world).
 
-| Move | Seconds | Worlds | Floor he needs: ahead, behind, to each side of his weight |
-|---|---|---|---|
-| `kneel` | 4.9 | 64 of 64 | 29, 7, 15 cm |
-| `get_up_kneeling` | 6.0 | 64 of 64 | 17, 32, 20 cm |
-| `sit_down` | 5.2 | 61 of 64 | 15, 34, 16 cm |
-| `get_up_sitting` | 7.2 | 61 of 61 | 29, 20, 29 cm |
+| Move | Seconds | Worlds |
+|---|---|---|
+| `kneel` | 4.9 | 64 of 64 |
+| `get_up_kneeling` | 6.0 | 64 of 64 |
+| `sit_down` | 5.2 | 61 of 64 |
+| `get_up_sitting` | 7.2 | 61 of 61 |
 
-Afterwards he stands 10 cm (kneeling) or 5 cm (sitting) behind where he stood. In 128 other worlds 126 and 127 were back
-on their feet after both.
+In 128 other worlds 126 and 127 were back on their feet after both. How much floor it takes stands above, under "Lying
+down".
 
 What it took, all of it from the simulator:
 
@@ -374,8 +384,8 @@ Everything else on this page still has to be tried on him. In this order, the ge
 1. `wave_left`, `sway`, `hands_on_hips`, `shrug` and `stand` in their new form. Then `tools/find_middle.py`: those 3
    degrees may mean that his weight is up to 2 cm too far in front. With `--write` when it says so. Then a pose that
    balances with both feet on the floor: does the ankle answer the right way?
-2. `step_left` and `step_right`, then `step_in_place`, one or two at a time, as far as the desk camera says there is
-   room.
+2. `step_left` and `step_right`, then `step_in_place`, one or two at a time. The desk camera says how many cm are free
+   each way, and the tool lets him go only so far.
 3. `lie_down`, `stand`, `lie_down_front`, `stand`, and a few seconds of rest each time he lies: both get-ups without a
    fall, and his accelerometer measures its zero point. After that `kneel`, `wave`, `stand`, and `sit_down`, `stand`.
 4. `tools/measure_body.py`, one minute: does he stay up with the motors off, standing and resting? How stiff do the
