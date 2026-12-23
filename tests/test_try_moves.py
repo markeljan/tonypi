@@ -60,3 +60,23 @@ def test_he_only_goes_where_the_camera_sees_a_way(camera):
     camera["where"] |= {"may_walk": False, "why_not": "his cables are tight", "may_go": []}
     with pytest.raises(ValueError, match="cables are tight"):
         try_moves.may_go("step_left")
+
+
+def test_down_to_the_floor_only_where_there_is_plenty_of_it(camera):
+    """On that picture a box stood 22 cm to his right: his arm would have hit it as he lay down."""
+    room = {"forward": "plenty", "back": "plenty", "left": "plenty", "right": "little"}
+    camera["where"] = {"may_walk": True, "why_not": "", "may_go": ["left"], "place": "on", "room": room}
+    try_moves.may_go("kneel")
+    try_moves.may_go("lie_down_front")
+    for name in "lie_down", "push_ups":
+        with pytest.raises(ValueError, match="floor around him: right little"):
+            try_moves.may_go(name)
+    room |= {"right": "plenty", "back": "cable"}
+    try_moves.may_go("push_ups")
+    with pytest.raises(ValueError, match="back cable"):
+        try_moves.may_go("sit_down")
+
+
+def test_it_knows_which_moves_leave_him_lying():
+    assert all(map(try_moves.ends_lying, ("lie_down", "lie_down_front", "push_ups")))
+    assert not any(map(try_moves.ends_lying, ("kneel", "sit_down", "wave", "walk_forward", "somebody_elses_move")))

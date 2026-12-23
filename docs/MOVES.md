@@ -19,6 +19,7 @@ shown and what it still has to confirm.
 | 10 poses and `model` | `data/moves/pose_*.json`, `model.json` | Held for a photo: hand on the hip, disco, hero, archer, teapot, victory, fly, ta-da, robot, crane. `model` goes through six of them. The ones on one leg balance |
 | Look around | `motion/around.py` `look_around` | Turns his whole body to the left, to the right and back, and joins what he saw into one wide picture |
 | Turn to somebody | `motion/around.py` `face`, `turn_by` | Looks who is there, ahead, to the left and to the right, and turns to them; or turns by so many degrees |
+| Come, and go back | `motion/going.py` `come`, `go_back` | Turns to somebody, walks up and stops in front of them; or walks back to his place |
 | Turn the head | `motion/neck.py` `Neck`, off until the pan servo is replaced | Small steps, each checked with the camera |
 | Hiwonder's 116 originals | `data/original/`, results in `data/original_moves.json` | Recorded by the manufacturer |
 
@@ -306,6 +307,21 @@ after 3 s when they stood ahead, 7 to 18 s for up to 100 degrees to the left, ab
 `turn_by(BodyClient(), 90)` turns by so many degrees. Both go by the gyro and correct like `look_around`; a stop, a fall
 or another request ends them, also one that came while somebody was still looking at the picture. `bearing(x)` says how
 far to the left something is in his picture: his lens sees 91 degrees across, 22 to 24 for each quarter of the picture.
+
+## Coming, and going back
+
+`come(BodyClient(), look)` is "come here": he finds somebody like `face`, walks up to them, at most five steps at a time
+and only 0.8 of the way that is left, and looks again after each walk, because the `distance_m` of a look is a guess. He
+stops when that says 70 cm or less. When his cable allows fewer steps he makes those, and `why` says that it ends there;
+it also says when he lost them. In the simulator, with guesses 20 percent off, he came to 55 to 92 cm of them six times
+of six, in 7 seconds when he only had to turn and up to 31 for 40 cm.
+
+`go_back(BodyClient())` is "go back to your place": to where his cables were laid out or somebody set him down, looking
+the way he did there. He turns first, then walks back or ahead, then sideways, and reckons where he is from his steps
+and turns (`tonyd/leash.py`, `ahead_cm` and `left_cm` in `tether`). So only about: after coming and going back he stood 2
+to 16 cm from there in the simulator, mostly too far back.
+
+Both ask `may_go(move)` before every turn and walk, if they are given one: it raises a `BodyError` when there is no room.
 
 ## The neck
 
