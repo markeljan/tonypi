@@ -227,14 +227,15 @@ he should still go to `rest`; `stand` brings him back up from there.
 ## Looking around
 
 His neck cannot turn, so he turns himself: `look_around(BodyClient())` stands, takes a picture ahead, 40 degrees to the
-left and 40 to the right with the everyday turns, and turns back. That takes 25 seconds. He goes by his gyro and corrects
-until he is within 9 degrees; in the simulator he then stood within 4 degrees of where he had begun. The pictures become
-one, 170 degrees wide, with a scale in degrees on top ("30 left" is what he faces after two counts of `turn_left`): his
-lens, his lean and the tilt of his head are taken out, so upright things are upright and the horizon is a line.
+left and 40 to the right with the everyday turns, and turns back. That takes 25 seconds. He goes by his gyro and
+corrects until he is within 9 degrees; in the simulator he then stood within 4 degrees of where he had begun. The
+pictures become one, 170 degrees wide, with a scale in degrees on top ("30 left" is what he faces after two counts of
+`turn_left`): his lens, his lean and the tilt of his head are taken out, so upright things are upright and the horizon
+is a line.
 
-Everything that watches over a turn does here too: a stop, a fall or another command ends it, and when his cable does not
-allow a side he shows what he saw and turns back. `tools/look_around.py --watch` asks the desk camera before every turn,
-and puts the picture to his others.
+Everything that watches over a turn does here too: a stop, a fall or another command ends it, and when his cable does
+not allow a side he shows what he saw and turns back. `tools/look_around.py --watch` asks the desk camera before every
+turn, and puts the picture to his others.
 
 ## The neck
 
@@ -288,7 +289,7 @@ Everything else on this page still has to be tried on him. In this order, the ge
    fall, and his accelerometer measures its zero point.
 4. `tools/measure_body.py`, one minute: does he stay up with the motors off, standing and resting? How stiff do the
    servos hold? (`knee_bends`: joint error against load at three depths.)
-5. The other gestures and the poses, then turning and `tools/look_around.py --watch`, then walking, and the kicks and the
+5. The other gestures and the poses, then turning and `tools/look_around.py --watch`, then walking. The kicks and the
    crane last.
 6. The original moves that end on his feet in simulation.
 
