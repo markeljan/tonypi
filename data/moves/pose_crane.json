@@ -1,0 +1,103 @@
+{
+ "name": "pose_crane",
+ "description": "the crane: balance on the left leg, right knee up, both arms raised like wings",
+ "tags": [
+  "pose"
+ ],
+ "keyframes": [
+  {
+   "ms": 1000,
+   "pose": {
+    "left_hip_roll": 18.5,
+    "left_hip_pitch": -2.5,
+    "left_knee": 24.2,
+    "left_ankle_pitch": -21.7,
+    "left_ankle_roll": -16.5,
+    "right_hip_roll": 19.1,
+    "right_hip_pitch": -5.8,
+    "right_knee": 31.1,
+    "right_ankle_pitch": -25.3,
+    "right_ankle_roll": -17.1,
+    "left_shoulder_pitch": 0.0,
+    "right_shoulder_pitch": 0.0,
+    "left_shoulder_roll": 60.0,
+    "right_shoulder_roll": -60.0,
+    "left_elbow": -20.0,
+    "right_elbow": 20.0
+   },
+   "hold_ms": 200
+  },
+  {
+   "ms": 1000,
+   "pose": {
+    "left_hip_roll": 21.2,
+    "left_hip_pitch": 2.7,
+    "left_knee": 8.3,
+    "left_ankle_pitch": -11.0,
+    "left_ankle_roll": -19.2,
+    "right_hip_roll": 24.0,
+    "right_hip_pitch": -55.0,
+    "right_knee": 95.0,
+    "right_ankle_pitch": -40.0,
+    "right_ankle_roll": 0.0,
+    "left_shoulder_pitch": 0.0,
+    "right_shoulder_pitch": 0.0,
+    "left_shoulder_roll": 100.0,
+    "right_shoulder_roll": -100.0,
+    "left_elbow": -20.0,
+    "right_elbow": 20.0
+   },
+   "hold_ms": 1800
+  },
+  {
+   "ms": 1000,
+   "pose": {
+    "left_hip_roll": 18.5,
+    "left_hip_pitch": -2.5,
+    "left_knee": 24.2,
+    "left_ankle_pitch": -21.7,
+    "left_ankle_roll": -16.5,
+    "right_hip_roll": 19.1,
+    "right_hip_pitch": -5.8,
+    "right_knee": 31.1,
+    "right_ankle_pitch": -25.3,
+    "right_ankle_roll": -17.1,
+    "left_shoulder_pitch": 0.0,
+    "right_shoulder_pitch": 0.0,
+    "left_shoulder_roll": 60.0,
+    "right_shoulder_roll": -60.0,
+    "left_elbow": -20.0,
+    "right_elbow": 20.0
+   },
+   "hold_ms": 200
+  },
+  {
+   "ms": 1000,
+   "pose": {
+    "left_shoulder_pitch": 4.0,
+    "right_shoulder_pitch": 4.0,
+    "left_shoulder_roll": 10.0,
+    "right_shoulder_roll": -10.0,
+    "left_elbow": -8.0,
+    "right_elbow": 8.0,
+    "left_hip_roll": -0.2,
+    "left_hip_pitch": -13.4,
+    "left_knee": 45.8,
+    "left_ankle_pitch": -32.4,
+    "left_ankle_roll": 0.2,
+    "right_hip_roll": 0.2,
+    "right_hip_pitch": -13.4,
+    "right_knee": 45.8,
+    "right_ankle_pitch": -32.4,
+    "right_ankle_roll": -0.2
+   }
+  }
+ ],
+ "verified": {
+  "digest": "eb8167efb99a593557c5",
+  "worlds": 64,
+  "passed": 60,
+  "tilt_deg": 10.9,
+  "t": "2026-12-23"
+ }
+}

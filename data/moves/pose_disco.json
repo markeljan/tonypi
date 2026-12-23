@@ -1,0 +1,95 @@
+{
+ "name": "pose_disco",
+ "description": "the disco pose: right arm pointing up and out, left hand on the hip",
+ "keyframes": [
+  {
+   "ms": 1000,
+   "pose": {
+    "left_hip_roll": 8.4,
+    "left_hip_pitch": -5.6,
+    "left_knee": 36.9,
+    "left_ankle_pitch": -31.3,
+    "left_ankle_roll": -11.4,
+    "right_hip_roll": 8.6,
+    "right_hip_pitch": 0.8,
+    "right_knee": 23.2,
+    "right_ankle_pitch": -24.0,
+    "right_ankle_roll": -11.6,
+    "left_shoulder_pitch": 10.0,
+    "right_shoulder_pitch": -120.0,
+    "left_shoulder_roll": 48.0,
+    "right_shoulder_roll": -48.0,
+    "left_elbow": -75.0,
+    "right_elbow": 0.0
+   }
+  },
+  {
+   "ms": 600,
+   "pose": {
+    "left_hip_roll": 8.4,
+    "left_hip_pitch": -9.2,
+    "left_knee": 39.6,
+    "left_ankle_pitch": -30.4,
+    "left_ankle_roll": -11.4,
+    "right_hip_roll": 9.8,
+    "right_hip_pitch": -40.0,
+    "right_knee": 69.9,
+    "right_ankle_pitch": -7.4,
+    "right_ankle_roll": -11.8,
+    "left_shoulder_pitch": 10.0,
+    "right_shoulder_pitch": -120.0,
+    "left_shoulder_roll": 48.0,
+    "right_shoulder_roll": -48.0,
+    "left_elbow": -75.0,
+    "right_elbow": 0.0
+   },
+   "hold_ms": 2000
+  },
+  {
+   "ms": 600,
+   "pose": {
+    "left_hip_roll": 8.4,
+    "left_hip_pitch": -5.6,
+    "left_knee": 36.9,
+    "left_ankle_pitch": -31.3,
+    "left_ankle_roll": -11.4,
+    "right_hip_roll": 8.6,
+    "right_hip_pitch": 0.8,
+    "right_knee": 23.2,
+    "right_ankle_pitch": -24.0,
+    "right_ankle_roll": -11.6
+   }
+  },
+  {
+   "ms": 1000,
+   "pose": {
+    "left_hip_roll": -0.2,
+    "left_hip_pitch": -13.4,
+    "left_knee": 45.8,
+    "left_ankle_pitch": -32.4,
+    "left_ankle_roll": 0.2,
+    "right_hip_roll": 0.2,
+    "right_hip_pitch": -13.4,
+    "right_knee": 45.8,
+    "right_ankle_pitch": -32.4,
+    "right_ankle_roll": -0.2,
+    "left_shoulder_pitch": 4.0,
+    "right_shoulder_pitch": 4.0,
+    "left_shoulder_roll": 10.0,
+    "right_shoulder_roll": -10.0,
+    "left_elbow": -8.0,
+    "right_elbow": 8.0
+   }
+  }
+ ],
+ "tags": [
+  "pose"
+ ],
+ "verified": {
+  "digest": "1d3f078789c027f1cbfe",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 10.9,
+  "t": "2026-12-23"
+ }
+}
