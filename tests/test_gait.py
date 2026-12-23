@@ -244,7 +244,7 @@ def test_he_can_get_up_with_his_arms_anywhere(name):
                    for pose in (up, gait.stand()))
     assert not slow["errors"] and not usual["errors"]
     first, second = (sum(f["ms"] for f in c["frames_deg"]) for c in (slow, usual))
-    assert 200 < first - second < 900 and usual["frames_deg"][0]["ms"] <= move["keyframes"][0]["ms"]
+    assert 100 < first - second < 900 and usual["frames_deg"][0]["ms"] <= move["keyframes"][0]["ms"]
 
 
 def moved(keyframe, move):

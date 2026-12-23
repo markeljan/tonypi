@@ -11,7 +11,8 @@
   vision model, also where he is and whether he may walk.
 - `homebridge.py` Homebridge's REST API and live page; `scan.py` what is on the network.
 - `tools.py` the agent's tools (`register(mcp)`); `desk.py` the client for other processes; `cli.py` the terminal.
-- `album.py`, `album.html` his moves as a page of clips and pictures, which the lab's dashboard mounts at `/desk`.
+- `album.py`, `album.html` his moves as a page of clips and pictures, which the lab's dashboard mounts at `/desk`;
+  `film.py` the best of them as one MP4.
 - `owner.py` setup, and the sign-ins only the owner types.
 
 ## Rules

@@ -23,6 +23,7 @@ import time
 from tape import Tape
 
 from tonypi.lab.calibration import Calibration
+from tonypi.lab.check import EVERYDAY
 from tonypi.lab.robot import robot_lock
 from tonypi.motion.library import REPO_DATA_DIR, load
 from tonypi.tonyd.client import TonydClient, TonydError
@@ -36,6 +37,12 @@ SIMULATED = json.loads((REPO_DATA_DIR / "original_moves.json").read_text())
 
 class Over(Exception):
     """The round ends here."""
+
+
+def share(stays_up: str) -> float:
+    """In how many worlds he stays up: "23/24"."""
+    up, of = map(int, stays_up.split("/"))
+    return up / of
 
 
 def ready(tonyd: TonydClient) -> dict:
@@ -83,7 +90,7 @@ def main() -> int:
     tonyd = TonydClient()
     own = {m["name"]: m.get("ms", 0) for m in tonyd.call("moves")["moves"] if m["ok"] and m["source"] == "basic moves"}
     if args.original:
-        safe = {n: r for n, r in SIMULATED.items() if len(set(r["stays_up"].split("/"))) == 1}
+        safe = {n: r for n, r in SIMULATED.items() if share(r["stays_up"]) >= EVERYDAY}
         names = args.names or sorted(safe, key=lambda n: safe[n]["tilt_deg"])
     else:
         names = args.names or sorted((n for n in own if not n.startswith("get_up")), key=own.get)  # falls show those

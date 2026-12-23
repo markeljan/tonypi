@@ -5,10 +5,10 @@
   "wave_right"
  ],
  "verified": {
-  "digest": "533525aaad16b04f84c1",
+  "digest": "bf4b19e4e804418c4443",
   "worlds": 64,
-  "passed": 64,
-  "tilt_deg": 11.1,
-  "t": "2026-12-22"
+  "passed": 63,
+  "tilt_deg": 10.9,
+  "t": "2026-12-23"
  }
 }

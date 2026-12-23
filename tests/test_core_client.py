@@ -14,7 +14,7 @@ from tonypi.core.client import BodyClient, BodyError
 from tonypi.core.feed import EyeWriter
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import file_digest, move_digest, standing
-from tonypi.motion.library import Frame, move_ms
+from tonypi.motion.library import Frame
 
 ARM_UP = {"name": "arm_up", "description": "raise the left arm", "return_to_start": True, "return_ms": 400,
           "keyframes": [{"ms": 400, "pose": {"left_shoulder_pitch": -40}, "ease": "linear"}]}
@@ -164,6 +164,6 @@ def test_a_gait_is_steered_from_the_senses_while_it_runs(client, tony, monkeypat
     monkeypatch.setattr("tonypi.motion.gait", gait, raising=False)
     verify(tony.body.studio.user_dir / "moves" / "sway.json", {"description": "sway", "gait": "sway"})
     job = client.act("sway", count=2, wait=True)
-    frames = [(goal, ms) for sid, goal, ms in tony.moves() if sid == 8]
-    assert job["state"] == "done" and all(ms == move_ms(50) for _, ms in frames[1:])  # stands first
-    assert [Calibration().to_deg(8, goal) for goal, _ in frames[1:]] == pytest.approx([-32, -28, -24, -20], abs=2)
+    frames = [(goal, ms) for sid, goal, ms in tony.moves() if sid == 8][-4:]  # what came before is the stand
+    assert job["state"] == "done" and all(ms == 50 for _, ms in frames)
+    assert [Calibration().to_deg(8, goal) for goal, _ in frames] == pytest.approx([-32, -28, -24, -20], abs=2)

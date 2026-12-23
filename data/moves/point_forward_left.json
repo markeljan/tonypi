@@ -5,41 +5,41 @@
   {
    "ms": 700,
    "pose": {
-    "left_hip_roll": -0.3,
-    "left_hip_pitch": -29.8,
-    "left_knee": 63.7,
-    "left_ankle_pitch": -33.9,
-    "left_ankle_roll": 0.3,
-    "right_hip_roll": 0.3,
-    "right_hip_pitch": -29.8,
-    "right_knee": 63.7,
-    "right_ankle_pitch": -33.9,
-    "right_ankle_roll": -0.3,
-    "left_shoulder_pitch": -92,
-    "left_shoulder_roll": 2,
-    "left_elbow": 0
+    "left_shoulder_pitch": -92.0,
+    "left_shoulder_roll": 2.0,
+    "left_elbow": 0.0,
+    "left_hip_roll": -0.2,
+    "left_hip_pitch": -13.4,
+    "left_knee": 45.8,
+    "left_ankle_pitch": -32.4,
+    "left_ankle_roll": 0.2,
+    "right_hip_roll": 0.2,
+    "right_hip_pitch": -13.4,
+    "right_knee": 45.8,
+    "right_ankle_pitch": -32.4,
+    "right_ankle_roll": -0.2
    },
    "hold_ms": 1100
   },
   {
    "ms": 900,
    "pose": {
-    "left_shoulder_pitch": 14.0,
-    "right_shoulder_pitch": 14.0,
-    "left_shoulder_roll": 17.0,
-    "right_shoulder_roll": -17.0,
-    "left_elbow": -18.0,
-    "right_elbow": 18.0,
-    "left_hip_roll": -0.3,
-    "left_hip_pitch": -29.8,
-    "left_knee": 63.7,
-    "left_ankle_pitch": -33.9,
-    "left_ankle_roll": 0.3,
-    "right_hip_roll": 0.3,
-    "right_hip_pitch": -29.8,
-    "right_knee": 63.7,
-    "right_ankle_pitch": -33.9,
-    "right_ankle_roll": -0.3
+    "left_shoulder_pitch": 4.0,
+    "left_shoulder_roll": 10.0,
+    "left_elbow": -8.0,
+    "right_shoulder_pitch": 4.0,
+    "right_shoulder_roll": -10.0,
+    "right_elbow": 8.0,
+    "left_hip_roll": -0.2,
+    "left_hip_pitch": -13.4,
+    "left_knee": 45.8,
+    "left_ankle_pitch": -32.4,
+    "left_ankle_roll": 0.2,
+    "right_hip_roll": 0.2,
+    "right_hip_pitch": -13.4,
+    "right_knee": 45.8,
+    "right_ankle_pitch": -32.4,
+    "right_ankle_roll": -0.2
    }
   }
  ],
@@ -48,10 +48,10 @@
   "point"
  ],
  "verified": {
-  "digest": "f5a1c83b3056a8219a75",
+  "digest": "4851a3550465d5676947",
   "worlds": 64,
-  "passed": 64,
-  "tilt_deg": 11.1,
-  "t": "2026-12-22"
+  "passed": 63,
+  "tilt_deg": 10.9,
+  "t": "2026-12-23"
  }
 }

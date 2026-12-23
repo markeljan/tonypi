@@ -14,7 +14,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from tonypi.motion.library import Motion, move_ms
+from tonypi.motion.library import Motion
 
 IDS = tuple(range(1, 17))
 FAR_COUNTS = 40  # a joint this far (10 degrees) from what it was told is told again: a frame was lost, or it is blocked
@@ -73,7 +73,9 @@ class Motor:
             self._loose = {i: t for i, t in self._loose.items() if i not in ids}
 
     def _news(self, raw: dict[int, int]) -> dict[int, int]:
-        """The targets that a servo does not hold on to already. One that is let go hears its own a moment later."""
+        """The targets that a servo does not hold on to already. It starts every timed move from where the joint is, and
+        under load the joint hangs a little below its target: told the same again, it would only hold on less firmly.
+        One that is let go hears its own a moment later."""
         at = self.senses.raw if self.senses is not None else {}
         return {i: p for i, p in raw.items() if i not in self._loose
                 and (self._holding.get(i) != p or at.get(i) is None or abs(at[i] - p) > FAR_COUNTS)}
@@ -84,8 +86,8 @@ class Motor:
                 return False
             raw = self.transform(targets)
             if news := self._news(raw):
-                self.board.move(move_ms(ms), news)
-            due = time.monotonic() + move_ms(ms) / 1000
+                self.board.move(ms, news)
+            due = time.monotonic() + ms / 1000
             self._due |= {i: due for i, p in raw.items() if self._holding.get(i) != p}
             self._holding |= raw
             self.goals = {**self.goals, **targets}

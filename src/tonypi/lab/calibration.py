@@ -3,11 +3,11 @@
     pulse = zero + sign * radians(deg) * counts_per_rad        deg = degrees(sign * (pulse - zero) / counts_per_rad)
 
 `zero` is the raw servo count when the joint is at the simulator's home pose (legs straight, arms hanging), `sign`
-says whether more counts turn the joint in the model's positive direction. The defaults are the literal ZERO/SIGN
-tables of PAB47/TonyPi (MIT, measured on another TonyPi); `capture_zero`, the range recorder, the sign check and the
-simulation fit replace them with Tony's own numbers. A zero that was never measured on Tony follows the defaults, so
-better ones reach him with an update. Every saved change appends to `history` and changes `digest`, which invalidates
-every simulation report made with the old calibration.
+says whether more counts turn the joint in the model's positive direction. The default zeros were measured on pictures
+of Tony, the default signs are those of PAB47/TonyPi (MIT); `capture_zero`, the range recorder, the sign check and the
+simulation fit replace them with numbers measured on his joints. A zero that was never measured there follows the
+defaults, so better ones reach him with an update. Every saved change appends to `history` and changes `digest`, which
+invalidates every simulation report made with the old calibration.
 
 Raw counts are what the servo is commanded *after* tonyd's trim; frames sent to tonyd are raw minus trim
 (tonyd adds the trim back), so the lab owns the full mapping and tonyd's own soft limits stay a second fence.
@@ -37,11 +37,18 @@ COUNTS_PER_RAD = 1000 / math.radians(240)  # Hiwonder LX bus servos: 1000 counts
 RANGE_MARGIN_DEG = 3.0
 ZERO_SLACK_DEG = 8.0  # the servos' own EEPROM offsets line the joints up: real zeros are this close to the nominal
 
-# PAB47/TonyPi control/servo_map.py at 97807f5e (MIT, (c) 2026 Pranav Bhounsule). Measured on a TonyPi Pro.
-DEFAULT_ZERO = {1: 498, 2: 479, 3: 247, 4: 413, 5: 508, 6: 500, 7: 870, 8: 664,
-                9: 495, 10: 515, 11: 762, 12: 584, 13: 500, 14: 516, 15: 129, 16: 337}
+# Where Tony's joints are straight: legs in line, arms hanging along the body. Measured on eleven pictures of him
+# standing, lying and getting up (2026-12-23), give or take two degrees; his recorded get-ups, played again in the
+# simulator, say the same (docs/MOVES.md). Close to Hiwonder's own zero pose (action group "0"). The table of
+# PAB47/TonyPi that stood here before was measured on a TonyPi Pro: 22 degrees off at Tony's hips, 15 at his knees,
+# 11 at his shoulders.
+DEFAULT_ZERO = {1: 500, 2: 487, 3: 304, 4: 506, 5: 500, 6: 534, 7: 840, 8: 709,
+                9: 500, 10: 513, 11: 696, 12: 494, 13: 500, 14: 466, 15: 160, 16: 291}
+# Which way the counts go: PAB47/TonyPi control/servo_map.py at 97807f5e (MIT, (c) 2026 Pranav Bhounsule).
 DEFAULT_SIGN = {1: 1, 2: 1, 3: 1, 4: -1, 5: -1, 6: -1, 7: -1, 8: 1,
                 9: 1, 10: -1, 11: -1, 12: 1, 13: -1, 14: -1, 15: -1, 16: -1}
+
+
 class CalibrationError(ValueError):
     pass
 
@@ -55,7 +62,7 @@ def default_joint(sid: int) -> dict:
 class Calibration:
     def __init__(self, data: dict | None = None, path: Path | None = None) -> None:
         self.path, self._mtime = path, None
-        self.data = data or {"version": 1, "source": "default (PAB47 ZERO/SIGN, not measured on Tony)",
+        self.data = data or {"version": 1, "source": "default (zeros from pictures of Tony, signs from PAB47)",
                              "joints": {str(s): default_joint(s) for s in JOINTS}, "history": []}
         self._lock = threading.RLock()
 

@@ -11,12 +11,12 @@ import numpy as np
 
 from .physics import SIDS, Variant
 
-# What stays the same from move to move: (typical, spread) before anything was measured. Nobody has measured how stiffly
-# Tony's servos hold (stiffness 1 = 12 N m/rad): the model may be off by a factor of three.
-FIELDS = {"friction": (0.95, 0.2), "mass": (1.02, 0.04), "strength": (0.9, 0.07), "stiffness": (1.7, 0.6),
+# What stays the same from move to move: (typical, spread) before he learned anything from his own moves. How stiffly
+# his servos hold (stiffness 1 = 12 N m/rad) comes from four recorded get-ups of the real Tony, played again in here.
+FIELDS = {"friction": (0.95, 0.2), "mass": (1.02, 0.04), "strength": (0.9, 0.07), "stiffness": (2.7, 0.5),
           "lean": (0.0, 1.5), "roll": (0.0, 1.0)}  # lean, roll: degrees both ankles are off, forward and sideways
-LOW = np.array([0.4, 0.9, 0.7, 0.8, -5, -4])
-HIGH = np.array([1.5, 1.2, 1.1, 3.4, 5, 4])
+LOW = np.array([0.4, 0.9, 0.7, 1.0, -5, -4])
+HIGH = np.array([1.5, 1.2, 1.1, 4.4, 5, 4])
 FRESH = 0.15  # share of new guesses whenever the candidates are renewed: floors change and batteries run down
 JOINT_ERROR_DEG = 1.2  # each joint, different every time (play in the gears, a rough zero)
 SLOPE_DEG = 1.5  # the floor under him

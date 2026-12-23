@@ -38,7 +38,6 @@ def _program(move):
 def _by_hand(program, settle_s=0.5):
     """The same servo model written the slow, obvious way."""
     from tonypi.lab.physics import SAME
-    from tonypi.motion.library import ARRIVE, STREAM_MS
 
     mj, m = P.mj, P.model
     d = mj.MjData(m)
@@ -47,7 +46,7 @@ def _by_hand(program, settle_s=0.5):
         mj.mj_step(m, d)
     tilt, old, step = [], np.full(16, np.inf), 0
     for end, goal in zip(program.ends, program.goals):
-        first, lasts = step, (end - step) * (ARRIVE if (end - step) * P.dt * 1000 <= STREAM_MS else 1)
+        first, lasts = step, end - step
         begin = [new if abs(new - was) < SAME else at for new, was, at in zip(goal, old, d.qpos[P.qadr])]
         old = goal
         while step < end:

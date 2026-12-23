@@ -1,11 +1,13 @@
 """The corrected body model and the choice of get-up after a fall."""
 
+import json
 import math
 
 import numpy as np
 import pytest
 
 from tonypi.motion import body_model
+from tonypi.motion.library import ORIGINAL_DIR
 from tonypi.motion.recovery import TRIES, lying, recovery
 
 STAND, FRONT, BACK = (-1, 0, 0), (0, 0, 1), (0, 0, -1)
@@ -34,14 +36,65 @@ def test_ranges_are_mirrored():
     assert body_model.range_deg("head_pan") is None and body_model.range_deg("l_gripper") is None
 
 
+def _original(name):
+    """Hiwonder's move as [(ms, degrees in servo order)]."""
+    from tonypi.lab.calibration import Calibration
+
+    cal, rows = Calibration(), json.loads((ORIGINAL_DIR / f"{name}.json").read_text())["frames"]
+    return [(f["ms"], [cal.to_deg(s, f["pos"][str(s)]) for s in range(1, 17)]) for f in rows]
+
+
+def test_the_ranges_hold_whatever_hiwonders_moves_command():
+    from tonypi.lab.joints import JOINTS
+
+    for path in ORIGINAL_DIR.glob("*.json"):
+        for _, pose in _original(path.stem):
+            for joint, deg in zip(JOINTS.values(), pose):
+                lo, hi = body_model.range_deg(joint.sim)
+                assert lo - 0.1 <= deg <= hi + 0.1, (path.stem, joint.name)
+
+
 @needs_model
-def test_the_model_can_reach_what_the_oem_moves_command():
+def test_what_the_corrections_change():
+    import mujoco as mj
+
     model = body_model.load_model(PATH)
-    for name in ("l_hip_pitch", "r_hip_pitch"):
-        lo, hi = np.degrees(model.joint(name).range)
-        assert lo <= -107 and hi >= 107
-        assert np.degrees(model.actuator(name).ctrlrange) == pytest.approx((lo, hi))
+    data = mj.MjData(model)
+    for name in ("l_hip_pitch", "r_knee", "l_ankle_roll", "r_ankle_roll"):
+        assert np.degrees(model.joint(name).range) == pytest.approx(body_model.range_deg(name))
+        assert np.degrees(model.actuator(name).ctrlrange) == pytest.approx(body_model.range_deg(name))
     assert model.body_mass.sum() == pytest.approx(1.8 - 2 * 0.057, abs=0.01)  # no gripper servos
+    mj.mj_resetDataKeyframe(model, data, model.key("home").id)
+    mj.mj_forward(model, data)
+    assert abs(data.subtree_com[model.body("torso").id][0]) < 0.001  # m; the battery is in the middle
+
+    def corners(side):
+        """Of the sole in mm from the axis of the ankle: outward and forward."""
+        sole, foot = model.geom(f"{side}_ankle_roll_sole"), data.body(f"{side}_ankle_roll")
+        at, out = 1000 * (data.geom_xpos[sole.id] - foot.xpos), 1 if side == "l" else -1
+        wide, long = 1000 * sole.size[0], 1000 * sole.size[1]
+        return [(out * at[0] + a * wide, -at[1] + b * long) for a in (-1, 1) for b in (-1, 1)]
+
+    s = body_model.SOLE
+    for side in "lr":
+        assert corners(side) == [pytest.approx(c, abs=0.1) for c in (
+            (-s["in"], -s["back"]), (-s["in"], s["front"]), (s["out"], -s["back"]), (s["out"], s["front"]))]
+        servo = model.geom(f"{side}_foot_servo")  # it rolls with the foot and weighs what it weighed
+        assert servo.bodyid[0] == model.body(f"{side}_ankle_roll").id and not servo.contype[0]
+
+
+@needs_model
+@pytest.mark.parametrize("name,up", [("stand_up_front", "face_down"), ("stand_up_back", "on_back")])
+def test_hiwonders_get_ups_work_as_on_the_real_tony(name, up):
+    """They got the real Tony up in 21 of 22 tries. With the pinned model and its zeros the second one never did."""
+    from tonypi.lab.physics import LYING, SIDS, Physics, Program, Variant
+
+    p, world = Physics(PATH, threads=1), Variant(stiffness=2.7, strength=0.95)
+    frames = [{"ms": ms, "pose": dict(zip(SIDS, pose))} for ms, pose in _original(name) + _original("stand_slow")]
+    model = p.variant(world)
+    lies = p.settle(np.radians(_original("stand")[-1][1]), [world], [model], up=LYING[up], seconds=0.8)
+    trace = p.run(lies, [Program.of(frames, p.dt)], [world], [model])
+    assert trace.tilt[0, 0] > 70 and trace.tilt[0, -1] < 10
 
 
 @needs_model

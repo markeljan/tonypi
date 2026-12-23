@@ -5,8 +5,7 @@ where a servo frame starts or ends: everything between goes to `mujoco.rollout` 
 torque and tracking come back as arrays from sensors added to the model in memory (the pinned files stay untouched).
 
 A frame does what tonyd and an LX bus servo do with it: from where the joint is now, at constant speed, to the target.
-In a stream of frames the servo gets a share of the time for that, and a joint whose target stays is not told again
-(motion/library.py says why).
+A joint whose target stays is not told again (tonyd/motor.py says why).
 
 `World` (sim.py) uses this for the gate, `check.py` and the daydreamer for whole populations of moves. Each run has its
 own `Variant` of the world (worlds.py draws them), so what works here does not only work in one exact world.
@@ -24,8 +23,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-
-from tonypi.motion.library import ARRIVE, STREAM_MS
 
 from .joints import JOINTS
 
@@ -313,7 +310,6 @@ class Physics:
             left = np.where(end > step, end - step, total)
             block = int(min(left.min(), total - step))
             lasts = np.maximum(end - seg_t0, 1)
-            lasts = np.where(lasts * self.dt * 1000 <= STREAM_MS, lasts * ARRIVE, lasts)
             f = (step + 1 + np.arange(block)[None] - seg_t0[:, None]) / lasts[:, None]
             goal = goals[rows, seg]
             ctrl = np.zeros((n, block, ctrl_size))
