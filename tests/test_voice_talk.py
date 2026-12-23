@@ -530,6 +530,28 @@ def test_what_is_wrong_with_him_waits_until_somebody_is_there(house):
     asyncio.run(run())
 
 
+def test_a_sign_in_his_words_is_for_his_arms(house, monkeypatch):
+    monkeypatch.setattr("tonypi.voice.hands.CHANCE", (0.0,))  # no small gestures
+
+    async def run():
+        async with house() as h:
+            body = h.tony.d
+            monkeypatch.setattr(body.touch, "feed", lambda *a: [])
+            body.touch.held = False
+            t0 = []
+
+            async def answer(e):
+                await e.speaks("Good. You rather need it. 👋 Goodnight.", 2.0)
+                t0.append(time.monotonic())
+            await h.somebody_says("Teddy, I am going to bed.", answer)
+            await soon(lambda: body.current)
+            assert body.latest.skill in ("wave_left", "wave_right")
+            assert 1.0 < time.monotonic() - t0[0] < 2.0  # not before he gets there
+            await soon(lambda: said() == ["Good. You rather need it. Goodnight."])
+            assert "👋 hello" in h.eleven.prompt
+    asyncio.run(run())
+
+
 async def tells_a_story(h, seconds: float = 8.0) -> str:
     """He is in the middle of a long sentence, and nobody answers him any more."""
     story = "I would like to tell you a very long story about a kettle and a bear"

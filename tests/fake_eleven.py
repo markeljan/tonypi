@@ -131,7 +131,10 @@ class FakeEleven:
         await self.send("user_transcript", user_transcript=text)
 
     async def speaks(self, text: str, seconds: float = 0.2, event_id: int = 1) -> None:
-        await self.send("audio", audio_base_64=base64.b64encode(pcm(seconds)).decode(), event_id=event_id)
+        ms = seconds * 1000 / len(text)
+        await self.send("audio", audio_base_64=base64.b64encode(pcm(seconds)).decode(), event_id=event_id, alignment={
+            "chars": list(text), "char_start_times_ms": [i * ms for i in range(len(text))],
+            "char_durations_ms": [ms] * len(text)})
         await self.send("agent_response", agent_response=text, event_id=event_id)
 
     async def calls(self, name: str, timeout: float = 5, **args) -> dict:
