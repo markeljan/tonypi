@@ -200,13 +200,13 @@ class CompanionEngine:
 
     def talked_over(self, text: str) -> bool:
         """Somebody talks while Tony does: to him, as far as the first words tell? With a television on, that takes his
-        name, a stop or a command."""
+        name, a stop or a command. A single word does not interrupt him, so it may well be for somebody else."""
         now = self.clock()
         self.social.tony_spoke_t = now  # he is at it
         if now - self.others_t < OTHERS_S:
             return bool(NAME_EDGE.search(text)) or commands(text)
         v = judge(text, self.social, now, ambient_db=self.hearing.ambient_db)
-        return v.addressed == "yes" or not v.against
+        return v.addressed == "yes" or set(v.against) <= {"a single word"}
 
     def on_utterance(self, text: str, source: str = "mic", replayed_stop: bool = False) -> Verdict:
         """One finished utterance. source: mic (the voice session), local_asr, phone_mic, typed.

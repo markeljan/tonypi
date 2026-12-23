@@ -15,6 +15,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -237,8 +238,10 @@ class ElevenTalk(Talk):
         self.account = account
         self.ws = None
         self.rate = OUT_RATE
+        self.last = -1  # the number of the newest answer that he has begun to say
         self.dead = -1  # what was made before this event was talked over
-        self.hush_t = NEVER  # he was interrupted, and the agent does not know it yet
+        self.hush_t = NEVER  # he was interrupted, and the agent does not know it yet ...
+        self.fresh = math.inf  # ... but from this number on it answers what he has been told since then
         self.turn_t = NEVER  # when the agent last took somebody's words as finished
 
     async def _open(self, prompt: str) -> None:
@@ -262,6 +265,8 @@ class ElevenTalk(Talk):
         await self._send(user_audio_chunk=base64.b64encode(pcm).decode())
 
     async def _tell(self, text: str, answer: bool) -> None:
+        if answer:  # when it had nothing more to say, it tells of no interruption
+            self.fresh = self.last + 1
         await self._send(type="user_message" if answer else "contextual_update", text=text)
 
     async def _answer(self, call_id: str, name: str, result: dict) -> None:
@@ -280,7 +285,7 @@ class ElevenTalk(Talk):
         await self._tell(f"<said>You just said aloud: {text}</said>", answer=False)
 
     def hush(self) -> None:
-        self.hush_t = time.monotonic()
+        self.hush_t, self.fresh = time.monotonic(), math.inf
 
     def no_more(self, since: float) -> None:
         """After "Stop." and some other single words the agent can wait up to 7 s for the rest of the sentence, by the clock
@@ -301,12 +306,14 @@ class ElevenTalk(Talk):
     async def _on(self, m: dict) -> None:
         kind = m.get("type")
         ev = next((v for k, v in m.items() if k != "type" and isinstance(v, dict)), {})
-        if kind in ("interruption", "user_transcript"):  # it has noticed
+        if kind == "interruption" or kind == "user_transcript" and not self.audio.shut:  # it has noticed, and has heard it all
             self.hush_t = NEVER
         if kind == "user_transcript":
             self.turn_t = time.monotonic()
         if kind == "audio":
-            if int(ev["event_id"]) >= self.dead and time.monotonic() - self.hush_t > HUSH_S:
+            number = int(ev["event_id"])
+            self.last = max(self.last, number)
+            if number >= self.dead and (number >= self.fresh or time.monotonic() - self.hush_t > HUSH_S):
                 self._signs(ev.get("alignment"))
                 self.audio.speaker.say(base64.b64decode(ev["audio_base_64"]), self.rate)
         elif kind == "ping":

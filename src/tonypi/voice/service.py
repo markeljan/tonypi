@@ -43,7 +43,7 @@ from tonypi.mind import models
 from tonypi.mind.loop import Mind
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.voice import eleven, sock
-from tonypi.voice.audio import CHUNK_S, MIC_RATE, NEVER, Audio, resample
+from tonypi.voice.audio import CHUNK_S, ECHO_TAIL_S, MIC_RATE, NEVER, Audio, resample
 from tonypi.voice.live import LiveBrain, part_of
 
 log = logging.getLogger("tonypi.voice")
@@ -66,6 +66,7 @@ READ_LATE_S = 0.6  # ... and has read every word this long after it was said
 WORD_ALONE_S = 0.6  # after "Wait." and nothing new from the second pair of ears for so long, nobody says more
 PAUSED_S = 0.15  # ... and so long after a pause whoever talks over him has finished, if the engine does not hear them go on
 SILENT_S = 1.5  # ... or after their last word, when nobody notices a pause
+LITTLE_S = 0.35  # of a sentence he may have heard as sound before he is told all of it in words instead
 LOOK_UP_DEG = 20  # whoever talks to him is far above him
 UPRIGHT_DEG = 20  # he stands when he leans less than that
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
@@ -109,7 +110,8 @@ class Hub:
         self.wakes = 0  # times the engine woke the voice (status, tests)
         self.last_heard_t = self.last_wake_t = self.last_stop_t = self.last_switch_t = self.last_cannot_t = NEVER
         self.answering = ""  # the last words he got to answer
-        self.word_over, self.word_over_t = "", NEVER  # somebody said a word while he talked
+        self.word_over, self.word_over_t = [], NEVER  # somebody said a word while he talked
+        self.read_t = 0.0  # when the second pair of ears had the first word of what is being said, 0: nothing is
         self.over: list[str] = []  # somebody talks over him: what they have said so far, pause by pause
         self._word_alone: asyncio.TimerHandle | None = None
         self.looks_up = False  # at whoever talks to him
@@ -215,8 +217,10 @@ class Hub:
             # He is told it in words. In the sound there can be a rest of his own last sentence, and he answers himself. In
             # words he recognises it.
             if ago < 1 or audio.others_s():
-                self.over, audio.shut = [self.word_over if ago < 1 else ""], True
-                self._word_alone = asyncio.get_running_loop().call_later(PAUSED_S if ago < 1 else READ_LATE_S, self._pass_on, now)
+                self.over, audio.shut = list(self.word_over) if ago < 1 else [""], True
+                # as long as no pause was read, the word can be the first of a sentence, or is still being read
+                self._word_alone = asyncio.get_running_loop().call_later(PAUSED_S if len(self.over) > 1 else SILENT_S,
+                                                                         self._pass_on, now)
             return
         since = 0 if stopped else audio.others_s()  # what was said before a stop must not come after it
         if ago < 1:
@@ -227,12 +231,19 @@ class Hub:
     def reads(self, text: str, paused: bool = False) -> None:
         """What the second pair of ears makes out so far, until somebody pauses. It hears on while he talks; his own words
         do not count."""
+        now, audio = time.monotonic(), self.audio
+        first_t, self.read_t = self.read_t or now, 0.0 if paused else self.read_t or now
         if self.live.own_words(text, paused):
             return
+        short = len(text.split()) < 3 and re.search(r"[^.][.!?]$", text)
         if self.over:
             self.over[-1] = text
-        elif self.audio.talking and self.live.talk and self.audio.let_in_t < self.audio.began_t:
-            self._over_him(text)
+        elif self.live.talk and audio.let_in_t < audio.began_t:
+            open_t, talks = audio.speaker.until + ECHO_TAIL_S, self.engine.hearing.segment or self.engine.hearing.last
+            if audio.talking:
+                self._over_him(text, paused)
+            elif first_t - open_t < (SILENT_S if short else LITTLE_S) and not (talks and talks.start > open_t + 0.1):
+                self.over, audio.shut = [text], True  # it was begun before the microphone was open again
         self.engine.on_partial(text)
         if self._word_alone:
             self._word_alone.cancel()
@@ -242,9 +253,9 @@ class Hub:
                 self.live.talk.hush()
             if paused:
                 self.over.append("")
-            self._word_alone = later(PAUSED_S if paused else SILENT_S, self._pass_on, time.monotonic())
-        elif self.live.talk and len(text.split()) < 3 and re.search(r"[^.][.!?]$", text):
-            self._word_alone = later(WORD_ALONE_S, self._no_more, time.monotonic())
+            self._word_alone = later(PAUSED_S if paused else SILENT_S, self._pass_on, now)
+        elif self.live.talk and short:
+            self._word_alone = later(WORD_ALONE_S, self._no_more, now)
 
     def _no_more(self, since: float) -> None:
         if not self.live.talk:
@@ -276,7 +287,7 @@ class Hub:
         """His servos are at work, which sounds like somebody talking."""
         return self.live.talk.hands.moving or bool((s := self.body_now()) and s.busy)
 
-    def _over_him(self, text: str) -> None:
+    def _over_him(self, text: str, paused: bool) -> None:
         """Somebody talks while he does. At a stop, a "wait", or more than a word, he is quiet and listens. Any other
         single word ("yes") waits until he has finished (`_hear`)."""
         stop, wait, words, now = STOP_WORDS.match(text), WAIT_WORDS.match(text), len(text.split()), time.monotonic()
@@ -285,7 +296,7 @@ class Hub:
         if not stop and not self.engine.talked_over(text):
             return
         if not (stop or wait) and words == 1 and now < self.audio.voice_until:
-            self.word_over, self.word_over_t = text, now
+            self.word_over, self.word_over_t = [text, ""] if paused else [text], now
             return
         self.live.talk.interrupted()
         self.over, self.audio.shut = [text], True

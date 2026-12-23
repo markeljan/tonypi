@@ -1136,7 +1136,7 @@ def test_somebody_talks_over_him_and_he_listens(house):
             await soon(lambda: said()[2:] == ["Wednesday."] and h.eleven.heard_s - before > 0.4)
             assert [e["text"] for e in memory().events(("heard",))][1:] == ["Teddy, what time is it?", "And the day?"]
             assert said()[0].endswith("...") and story.startswith(said()[0][:-4]) and len(said()[0]) < 40
-            assert len(h.played) == 2  # the story, and "Late."
+            assert len(h.played) == 3  # the story, "Late." and "Wednesday."
     asyncio.run(run())
 
 
@@ -1161,6 +1161,23 @@ def test_a_quick_answer_is_told_to_him(house):
             await h.somebody_says("Yes, please.", lambda e: e.speaks("Good."), 0.8)  # before the microphone is open again
             await soon(lambda: h.eleven.got[-1:] == [{"type": "user_message", "text": "Yes, please."}])
             assert h.eleven.heard_s - before < 0.1
+            await h.eleven.send("audio", audio_base_64=PCM, event_id=1)  # a rest of the question
+            await soon(lambda: said() == ["Shall I wave?", "Good."])
+            assert len(h.played) == 2  # and that is heard, although nothing was interrupted
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("words, seconds, before_s, late_s", [
+    ("Can you wave at me?", 1.6, 0.55, 0), ("Why?", 0.4, 0.3, 0.7),  # begun over his last word, and read long after it
+    ("Why?", 0.4, -0.1, 0), ("Why?", 0.4, -0.3, 0)])  # begun after it: his microphone opens in the middle of the word
+def test_a_quick_answer_reaches_him_whole(house, words, seconds, before_s, late_s):
+    async def run():
+        async with house() as h:
+            await h.somebody_says("Teddy, hello.", lambda e: e.speaks("Shall I wave?", 2.0))
+            audio, h.eleven.reads_after_s, h.eleven.patience_s = h.hub.audio, late_s, 1
+            await soon(lambda: h.hub.reading and audio.talking and audio.voice_until - time.monotonic() < before_s, 5)
+            await h.somebody_says(words, lambda e: e.speaks("Good."), seconds)
+            await soon(lambda: [m["text"] for m in h.eleven.got if m["type"] == "user_message"] == [words])
             await soon(lambda: said() == ["Shall I wave?", "Good."])
     asyncio.run(run())
 

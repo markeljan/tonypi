@@ -34,7 +34,9 @@ class FakeEleven:
         self.answers: list = []  # one coroutine function per utterance: async def answer(fake)
         self.saying = ""  # the words that are being said while the microphone is loud, for the second pair of ears
         self.told = ""  # ... that reached him in words: he answers those, too, and nobody tells what he heard
+        self.number = 0  # of his newest answer
         self.ears: list = []  # their connections
+        self.reads_after_s = 0.0  # ... and so much later than they could they tell what was said
         self.ws = None
         self.http = httpx2.AsyncClient(base_url="http://eleven", transport=httpx2.MockTransport(self._rest))
 
@@ -115,6 +117,9 @@ class FakeEleven:
 
     async def _read_along(self, ws) -> None:
         """A word takes 0.3 s to say and is known 0.15 s later."""
+        async def tell(**m) -> None:
+            await asyncio.sleep(self.reads_after_s)
+            await ws.send(json.dumps(m))
         self.ears.append(ws)
         await ws.send(json.dumps({"message_type": "session_started", "session_id": "e1"}))
         loud = quiet = 0.0
@@ -125,10 +130,10 @@ class FakeEleven:
             if np.abs(x).max() > LOUD:
                 loud, quiet = loud + len(x) / 16_000, 0.0
                 words = self.saying.split()[:int((loud - 0.15) / 0.3)] if loud > 0.15 else []
-                await ws.send(json.dumps({"message_type": "partial_transcript", "text": " ".join(words)}))
+                asyncio.create_task(tell(message_type="partial_transcript", text=" ".join(words)))
             elif loud and (quiet := quiet + len(x) / 16_000) >= 0.3:
                 loud = 0.0
-                await ws.send(json.dumps({"message_type": "committed_transcript", "text": self.saying}))
+                asyncio.create_task(tell(message_type="committed_transcript", text=self.saying))
 
     async def send(self, kind: str, **ev) -> None:
         await self.ws.send(json.dumps({"type": kind, f"{kind}_event": ev}))
@@ -138,7 +143,9 @@ class FakeEleven:
         if text != self.told:
             await self.send("user_transcript", user_transcript=text)
 
-    async def speaks(self, text: str, seconds: float = 0.2, event_id: int = 1) -> None:
+    async def speaks(self, text: str, seconds: float = 0.2, event_id: int = 0) -> None:
+        """Every answer has a number of its own, higher than the one before."""
+        event_id = self.number = event_id or self.number + 1
         ms = seconds * 1000 / len(text)
         await self.send("audio", audio_base_64=base64.b64encode(pcm(seconds)).decode(), event_id=event_id, alignment={
             "chars": list(text), "char_start_times_ms": [i * ms for i in range(len(text))],
