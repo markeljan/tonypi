@@ -5,6 +5,7 @@ joints are off. So a move is tried in many worlds, and `Belief` learns from his 
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +19,8 @@ FIELDS = {"friction": (0.95, 0.2), "mass": (1.02, 0.04), "strength": (0.9, 0.07)
           "soft": (0.7, 0.35)}  # mm he sinks in: 0 is a board, and on his carpet it was 0.9 (2026-12-22)
 LOW = np.array([0.4, 0.9, 0.7, 1.0, -5, -4, 0.0])
 HIGH = np.array([1.5, 1.2, 1.1, 4.4, 5, 4, 1.4])
-FRESH = 0.15  # share of new guesses whenever the candidates are renewed: floors change and batteries run down
+KEEPS = 0.98  # from move to move a property keeps so much of its distance from the typical one: floors change, batteries
+# run down, and what his moves do not show slowly becomes a guess again
 JOINT_ERROR_DEG = 1.2  # each joint, different every time (play in the gears, a rough zero)
 SLOPE_DEG = 1.5  # the floor under him
 
@@ -94,12 +96,12 @@ class Belief:
         self.weights[idx] *= likely / likely.mean()
         self.weights /= self.weights.sum()
         self.seen += 1
-        if 1 / (self.weights ** 2).sum() < len(self.rows) / 2:  # few are left: more of the likely ones, slightly varied
-            n, spread = len(self.rows), np.array([s for _, s in FIELDS.values()])
-            fresh = round(FRESH * n)
-            kept = self.rows[self._draw(n - fresh, self.rng)]
-            kept = np.clip(kept + 0.15 * spread * self.rng.standard_normal(kept.shape), LOW, HIGH)
-            self.rows, self.weights = np.concatenate([kept, prior(fresh, self.rng)]), np.full(n, 1 / n)
+        n = len(self.rows)
+        if 1 / (self.weights ** 2).sum() < n / 2:  # few are left: more of the likely ones
+            self.rows, self.weights = self.rows[self._draw(n, self.rng)], np.full(n, 1 / n)
+        typical, spread = np.array(list(FIELDS.values())).T
+        moved = math.sqrt(1 - KEEPS ** 2) * spread * self.rng.standard_normal(self.rows.shape)
+        self.rows = np.clip(typical + KEEPS * (self.rows - typical) + moved, LOW, HIGH)
         self.save()
 
     def save(self) -> None:

@@ -73,15 +73,15 @@ def test_on_a_carpet_he_gets_up_because_his_ankles_balance(world, tmp_path, monk
 
 
 def test_belief_moves_towards_the_world_he_is_in(tmp_path):
-    belief, true = Belief(tmp_path / "belief.json"), 0.55  # a slippery floor
+    belief, true = Belief(tmp_path / "worlds.json"), 0.55  # a slippery floor
     guess = belief.summary()["friction"]
     for _ in range(12):
         idx, worlds = belief.suspects(48)
         belief.learn(idx, np.array([(w.friction - true) / 0.1 for w in worlds]))
-    now = Belief(tmp_path / "belief.json").summary()  # and he remembers it
+    now = Belief(tmp_path / "worlds.json").summary()  # and he remembers it
     assert now["moves_seen"] == 12 and abs(now["friction"]["believes"] - true) < 0.1
     assert now["friction"]["give_or_take"] < guess["give_or_take"] and set(FIELDS) < set(now)
-    old = json.loads((tmp_path / "belief.json").read_text())  # a file from before the floor could be soft
+    old = json.loads((tmp_path / "worlds.json").read_text())  # a file that does not know yet that a floor can be soft
     old["fields"], old["rows"] = old["fields"][:-1], [row[:-1] for row in old["rows"]]
     (tmp_path / "old.json").write_text(json.dumps(old))
     then = Belief(tmp_path / "old.json").summary()

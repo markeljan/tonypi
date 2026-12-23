@@ -4,12 +4,16 @@ When a move starts, tonyd publishes `moving` with its servo frames. The twin pla
 does, in a few dozen of the worlds Tony may be in, and publishes
 
     foreseen  {"job", "move", "p_fall", "in_s", "turn_deg", "tilt_deg"}     when a fall is not unlikely
-    compared  {"job", "move", "expected": {...}, "real": {...}, "surprise"} when the job is over
+    compared  {"job", "move", "expected": {...}, "real": {...}, "surprise", "late_ms"}     when the job is over
 
 Then the worlds that went like the real one become more likely (worlds.Belief): where he leaned and turned the same way
 and his joints gave way as much, moment by moment. So every move he makes teaches him how stiffly his servos hold, how
 slippery his floor is and how much he leans, and the gate and his dreams use that. A surprise above 3 (standard
 deviations) means that no world explains it: somebody held him, a cable, a broken servo.
+
+The body is always a little later than the simulator: a command crosses the servo bus, a reading comes back over it, and
+nobody knows how long a servo itself takes to start. A joint that is late looks like one that gives way, so every world
+is compared at the delay that suits it best (`late_ms`), and says by how far his joints and his balance are off then.
 """
 
 from __future__ import annotations
@@ -33,9 +37,18 @@ WORLDS = 32
 FALL_DEG = 45  # leaning this far, he is gone
 TELL = 0.25  # share of the worlds in which he falls from which on it is worth saying
 LEAN_SD, TURN_SD, ROCK_SD, JOINT_SD = 2.5, 6.0, 1.0, 0.4  # how far a right world is usually off (degrees)
-MOMENTS = 10.0  # the course of one move is worth so many independent looks
+MOMENTS, FLOOR = 10.0, 0.4  # the course of one move is worth so many independent looks; no world fits better than this
+COMMAND_S, READING_S = 0.00087, 0.002  # a frame reaches one servo after the other; a reading is older than it seems
+LATE_S = np.arange(0, 0.0651, 0.005)  # how long the servos may take on top of that
 KEEP_S = 9.0  # tonyd keeps real samples a little longer than this
 KEEP = 4  # jobs
+
+
+def _between(x: np.ndarray, at: np.ndarray) -> np.ndarray:
+    """x [world, moment, k] at the moments `at`: [rows], or [rows, k] when each of the k has its own."""
+    at = np.minimum(at if at.ndim == 2 else at[:, None], x.shape[1] - 1.001)
+    i, k = at.astype(int), np.arange(x.shape[2])
+    return x[:, i, k] + (at - i) * (x[:, i + 1, k] - x[:, i, k])
 
 
 class Twin:
@@ -145,37 +158,45 @@ class Twin:
         once = np.where(fell != real_fell, 20.0, 0.0)
         if not (real_fell or job["to_floor"]):  # how he lands is chance
             once = once + ((job["turn"] - (d.get("turn_deg") or 0.0)) / TURN_SD) ** 2
-        lean, course = self._off(job)
+        lean, course, late = self._off(job)
         once, best = once + lean, float(course.min())
         # nobody knows how good the model is, so the course counts by how much worse a world is than the best one
-        self.lab.belief.learn(job["idx"], np.sqrt(once + MOMENTS * (course - best) / max(best, 1.0)))
+        self.lab.belief.learn(job["idx"], np.sqrt(once + MOMENTS * (course - best) / max(best, FLOOR)))
         expected = self._expects(job) | {"p_fall": round(float(fell.mean()), 2)}
         bus.publish("compared", {"job": d["job"], "move": d["move"], "expected": expected,
                                  "surprise": round(float(((once + course) / 2).min()) ** 0.5, 1),
+                                 "late_ms": round(1000 * float(late[course.argmin()])),
                                  "real": {"turn_deg": d.get("turn_deg"), "tilt_deg": d["max_tilt_deg"], "fell": real_fell}})
 
-    def _off(self, job: dict) -> tuple[np.ndarray, np.ndarray]:
+    def _off(self, job: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """How far every world was from what the body felt: how he leaned on average (his joints are a little off, and
         the floor slopes), and the course of the move, how his joints gave way and how he rocked. Squares, about 1 for a
-        right world."""
-        rows, n, dt = self.lab.feed.window(KEEP_S)[::5], len(job["worlds"]), self.every * self.p.dt
+        right world. And the delay (seconds) at which its course fits best."""
+        rows, n = self.lab.feed.window(KEEP_S)[::5], len(job["worlds"])
         rows = rows[rows["mono"] > job["parts"][0][0]] if job["parts"] else rows[:0]  # before that he may have got up
         fallen = np.flatnonzero(rows["tilt"] > FALL_DEG)
         rows = rows[:fallen[0]] if len(fallen) else rows
-        real, leans, joints = self._degrees(rows["joints"]), [], []
+        real, dt = self._degrees(rows["joints"]), self.p.dt
+        parts = []
         for began, up, angles in job["parts"]:
-            at = np.round((rows["mono"] - began) / dt).astype(int)
-            here = (at > 0) & (at < up.shape[1])
-            at, row = at[here], rows[here]
-            read = np.maximum(at[:, None] - np.round(row["joint_age"] / dt).astype(int), 0)  # read a moment before
-            leans.append(np.degrees(up[:, at, 1:] - row["up"][:, 1:]))
-            joints.append(angles[:, read, np.arange(16)] - real[here])
-        if not leans or not (leans := np.concatenate(leans, 1)).shape[1]:
-            return np.zeros(n), np.zeros(n)
-        mean = leans.mean(1)
-        rocking = ((leans - mean[:, None]) ** 2).sum(-1).mean(1) / ROCK_SD ** 2
-        giving = np.nanmean(np.concatenate(joints, 1) ** 2, (1, 2)) / JOINT_SD ** 2
-        return tuple(np.nan_to_num(x, nan=100.0) for x in ((mean ** 2).sum(-1) / LEAN_SD ** 2, (rocking + giving) / 2))
+            since = rows["mono"] - began
+            here = (since > 0) & (since < up.shape[1] * self.every * dt)
+            read = since[here, None] - rows["joint_age"][here] - READING_S - COMMAND_S * np.arange(1, 17)
+            parts.append((since[here], up[..., 1:], rows["up"][here, 1:], read, angles, real[here]))
+        if not sum(len(p[0]) for p in parts):
+            return np.zeros(n), np.zeros(n), np.zeros(n)
+        moment = lambda t, late: np.maximum((t - late) / dt - 1, 0) / self.every  # noqa: E731  the first is one step in
+        fits = []
+        for late in LATE_S:
+            leans = np.degrees(np.concatenate([_between(up, moment(t, late)) - felt for t, up, felt, *_ in parts], 1))
+            joints = np.concatenate([_between(angles, moment(t, late)) - was for *_, t, angles, was in parts], 1)
+            mean = leans.mean(1)
+            rocking = ((leans - mean[:, None]) ** 2).sum(-1).mean(1) / ROCK_SD ** 2
+            giving = np.nanmean(joints ** 2, (1, 2)) / JOINT_SD ** 2
+            fits.append(((mean ** 2).sum(-1) / LEAN_SD ** 2, (rocking + giving) / 2))
+        lean, course = np.nan_to_num(np.moveaxis(fits, 1, 0), nan=100.0)
+        best = course.argmin(0), np.arange(n)
+        return lean[best], course[best], LATE_S[best[0]]
 
     def _degrees(self, counts: np.ndarray) -> np.ndarray:
         """Joint positions as in the feed (servo counts, calibration trim taken out) as angles; nan = not read yet."""

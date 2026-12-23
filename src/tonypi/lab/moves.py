@@ -193,6 +193,12 @@ def from_anywhere(move: dict) -> bool:
             and not move.get("return_to_start") and not move.get("relative"))
 
 
+def opening(move: dict) -> dict[int, float]:
+    """The first pose of a move that names every joint, by servo."""
+    pose = _pose(move["keyframes"][0]["pose"], "keyframe 0")
+    return {**mirror(pose), **pose} if move.get("symmetric") else pose
+
+
 def mirror_move(move: dict, name: str) -> dict:
     m = validate(move)
     out = json.loads(json.dumps(m))

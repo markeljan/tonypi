@@ -81,7 +81,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `mode` | tonyd | `mode` (active, awake, resting), `idle_s` |
 | `warn` | tonyd, shell | `text` (a sentence he can say: battery, charger, heat, camera, neck, falls, his computer went off, his network was stuck), sometimes `kind` and `why`. From a shell script: `python -m tonypi.core.bus warn "a sentence" kind` |
 | `foreseen` | the twin | He will probably fall in a moment: `job`, `move`, `p_fall`, `in_s`, `turn_deg`, `tilt_deg` |
-| `compared` | the twin | `job`, `move`, `expected` and `real` (`turn_deg`, `tilt_deg`, fall), `surprise` (above 3: none of his worlds explains it) |
+| `compared` | the twin | `job`, `move`, `expected` and `real` (`turn_deg`, `tilt_deg`, fall), `surprise` (above 3: none of his worlds explains it), `late_ms` |
 | `dreaming` | the dreamer | `state` (thinking, or why not), `about`, `tried`, `knows` |
 | `dreamed`, `skill_saved` | the dreamer | A new move: `name`, `says`, `effect`, `value`, `unit`, `holds_up`; `name`, `description`, `source` |
 | `dream.ask`, `dream.scene` | lab, dreamer | A wish for the dreamer; something of a dream to look at |
@@ -115,6 +115,7 @@ No brain is needed for these and none can switch them off:
   root) sees that nothing leaves, switches the port off and on, starts its driver anew if that does not help, and tells
   him (`warn`, kind `network`). `tools/update.sh` keeps it up to date but never turns it on: that is up to the owner.
 - **Torque off** 1.5 s after the last job. Every move of the library begins and ends in the stand, which stays up limp.
+  Out of any other pose, the low squat of `rest` too, he takes the stand first (`movebook._from_here`).
   Also when the daemon is told to end (`systemctl stop`): a move in progress is cancelled and he goes limp, because from
   then on nobody watches his servos.
 
@@ -128,9 +129,11 @@ No brain is needed for these and none can switch them off:
 - **Twin** (`lab/twin.py`): at every `moving` it plays the same frames ahead of him in the 32 likeliest worlds. It knows
   0.25 to 0.5 s after a move starts how it will probably end. It only tells (`foreseen`, `compared`); it stops nothing.
   Afterwards it compares every joint and his balance with each of those worlds, moment by moment (walks: only the turn and
-  whether he fell). That is how he learns his own body: in hidden simulated worlds he knew after 16 moves how stiffly the
-  servos hold to within 6 %, and roughly how slippery the floor is and how far he leans. Weight and the servos' greatest
-  torque do not show in such moves and stay a guess.
+  whether he fell), at the delay that suits each world best: a command and a reading take their time on the servo bus,
+  and a late joint looks like a soft one. That is how he learns his own body. In four hidden worlds on the simulated board
+  (`--world`) he knew after 24 moves how stiffly his servos hold and how strong they are to within 8 %, and roughly how
+  far he leans. His weight and how slippery the floor is hardly show in such moves: there the guess stays a guess, as wide
+  as before. `compared` also says how late his servos were (`late_ms`).
 - **Dreamer** (`lab/dream.py`, `tonypi-dream.service`): varies the moves he knows, keeps the best one for every step of 21
   effects (crouch 1 cm, 2 cm ..., turn, reach, lift a foot), and builds the next ones on those. What passes the gate in
   90 % of 64 likely worlds becomes a move of the library (`crouch_5cm`, `lean_forward_30deg`). It waits while he moves,

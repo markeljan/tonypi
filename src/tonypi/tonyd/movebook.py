@@ -34,6 +34,7 @@ SHIPPED = REPO_DATA_DIR / "moves"
 MAX_COUNT = 5
 ARMS = (6, 7, 8, 14, 15, 16)
 SOON_MS = 100  # that close to a pose is in it
+LEGS_DEG = 10  # and so are legs that are off by less: his weight bends them a few degrees
 
 
 @dataclass
@@ -154,14 +155,12 @@ class MoveBook:
     def _compile(self, row: dict) -> Motion:
         """Servo frames, of a get-up those before his feet carry him. A move begins where it was checked: standing. So
         he takes that pose first, if he is not in it."""
-        from tonypi.lab.moves import from_anywhere, standing, steering
+        from tonypi.lab.moves import standing, steering
 
-        cal, raw, anywhere = self._calibration(), self._joints()["raw"], from_anywhere(row["move"])
-        if any(v is None for v in raw.values()):
-            raise ValueError("not every servo answers; cannot start from an unknown pose")
-        now = {i: cal.to_deg(i, v) for i, v in raw.items()}
-        first = [] if anywhere else self._to_stand().frames
-        c, frames = self._frames(row["move"], now if anywhere else standing())
+        now = self._now()
+        here = self._from_here(row["move"], now)
+        first = [] if here else self._to_stand().frames
+        c, frames = self._frames(row["move"], now if here else standing())
         return Motion(row["move"]["name"], first + frames[:steering(c)[0]])
 
     def _frames(self, move: dict, start: dict[int, float]) -> tuple[dict, list[Frame]]:
@@ -178,6 +177,27 @@ class MoveBook:
                 if not lo <= v <= hi:
                     raise ValueError(f"servo {i} target {v} is outside its soft limits [{lo}, {hi}]")
         return c, [Frame(f["ms"], {i: v - trim.get(i, 0) for i, v in f["pos"].items()}) for f in c["raw_frames"]]
+
+    def _now(self) -> dict[int, float]:
+        """The measured joints in degrees."""
+        cal, raw = self._calibration(), self._joints()["raw"]
+        if any(v is None for v in raw.values()):
+            raise ValueError("not every servo answers; cannot start from an unknown pose")
+        return {i: cal.to_deg(i, v) for i, v in raw.items()}
+
+    def _from_here(self, move: dict, now: dict[int, float]) -> bool:
+        """Whether a move may begin where the joints are: one that names them all, when the legs are in the stand or in
+        its first pose already. Out of the low squat of `rest` a punch would throw him over. A get-up begins on the floor,
+        and `stand` is the way into the stand. Balancing begins in the stand."""
+        from tonypi.lab.moves import from_anywhere, opening, standing
+
+        if (move.get("limits") or {}).get("objective") == "recover":
+            return True
+        if not from_anywhere(move) or move.get("balance"):
+            return False
+        stand, first = standing(), opening(move)
+        near = lambda a, b: max(abs(a[i] - b[i]) for i in now if i not in ARMS) <= LEGS_DEG  # noqa: E731
+        return near(now, stand) or near(now, first) or len(move["keyframes"]) == 1 and near(first, stand)
 
     def _counts(self, pose: dict) -> dict[int, int]:
         """Joint angles (by name or servo) as servo counts, within the limits."""
@@ -196,10 +216,7 @@ class MoveBook:
         frames when he is close: his weight bends the joints a few degrees, and the next frame makes up for that."""
         from tonypi.lab.moves import eased, standing
 
-        cal, raw, goal = self._calibration(), self._joints()["raw"], standing()
-        if any(v is None for v in raw.values()):
-            raise ValueError("not every servo answers; cannot start from an unknown pose")
-        now = {i: cal.to_deg(i, v) for i, v in raw.items()}
+        now, goal = self._now(), standing()
         ms = max(abs(goal[i] - now[i]) * (8 if i in ARMS else 16) for i in goal)
         return Motion("stand", [Frame(t, self._counts(pose)) for t, pose in eased(now, goal, round(ms))] if ms > SOON_MS else [])
 
@@ -244,8 +261,6 @@ class MoveBook:
         return list(got)
 
     def _segments(self, path: Path, count: int) -> list[Motion | Later]:
-        from tonypi.lab.moves import from_anywhere
-
         row = read_move(path)
         if "gait" in row:
             return [Later("stand", self._to_stand), Later(row["gait"], lambda: self._steered(row["gait"], count))]
@@ -253,13 +268,18 @@ class MoveBook:
             m = row["move"]
             ms = sum(k["ms"] + k.get("hold_ms", 0) for k in m["keyframes"]) + m.get("return_ms", 900) * bool(m.get("return_to_start"))
             if m.get("balance"):  # a get-up begins with its frames on the floor, everything else standing
-                first = (m["name"], lambda: self._compile(row)) if from_anywhere(m) else ("stand", self._to_stand)
+                first = (m["name"], lambda: self._compile(row)) if m.get("balance_from") else ("stand", self._to_stand)
                 return [Later(*first), Later(m["name"], lambda: self._balanced(m), ms)] * count
             return [Later(m["name"], lambda: self._compile(row), ms)] * count
         out = []
         for part in row["sequence"]:  # the digest of the sequence covers its parts
             out += self._segments(path.with_name(part.lstrip("*") + ".json"), 1) * (count if part.startswith("*") else 1)
         return out
+
+    def takes_ms(self, name: str) -> int:
+        """How long one of his own moves takes from where he is now, standing up first included."""
+        ms, move = sum(m.duration_ms for m in self.resolve(name)), self._row(name).get("move")
+        return ms if move is None or self._from_here(move, self._now()) else ms + self._to_stand().duration_ms
 
     def ends_lying(self, name: str) -> bool:
         from tonypi.lab.moves import lies_down

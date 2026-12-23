@@ -5,9 +5,10 @@
     uv run python tools/browser_sim/build.py OUT --check    # and plays every move in Python and in the page's code (node)
 
 Everything in it comes from the lab: the body (lab/physics.py `build`), the worlds (lab/worlds.py), the moves (data/moves),
-the numbers of the gait (motion/gait.py). Run it again after any of these changed. tony.js is the page's copy of the
-servo rule, the gait and the get-up reflex; `--check` says when it no longer does the same as Python. MuJoCo itself is
-its official build for browsers, fetched from npm in the version Python has here.
+the numbers of the gait and of his balance (motion/gait.py, motion/balance.py, lab/feel.py). Run it again after any of
+these changed. tony.js is the page's copy of the servo rule, the gait, his balance and the get-up reflex; `--check` says
+when it no longer does the same as Python. MuJoCo itself is its official build for browsers, fetched from npm in the
+version Python has here.
 """
 
 from __future__ import annotations
@@ -29,15 +30,17 @@ from pathlib import Path
 
 import numpy as np
 
+from tonypi.hal.proto import GYRO_STEP
+from tonypi.lab import check, feel, worlds
 from tonypi.lab import moves as lab_moves
-from tonypi.lab import worlds
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.joints import JOINTS
-from tonypi.lab.physics import LIMP_FRICTION, LYING, SIDS, Physics, Program, build
+from tonypi.lab.physics import LIMP_FRICTION, LYING, MIDDLE, SIDS, SPRING, SPRINGY, Physics, Program, build
 from tonypi.lab.sim import World, model_path
-from tonypi.motion import gait
+from tonypi.motion import balance, gait
 from tonypi.motion.library import ORIGINAL_DIR, REPO_DATA_DIR
 from tonypi.motion.recovery import SIDE_LEAN, TRIES, UPRIGHT_DEG
+from tonypi.tonyd import senses
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -94,6 +97,8 @@ def body_facts(physics: Physics, model) -> dict:
                    "q": int(model.jnt_qposadr[model.joint(f"ball{i}").id]), "v": int(model.jnt_dofadr[model.joint(f"ball{i}").id])}
                   for i in range(BALLS)],
         "ball_radius": BALL_R, "sensors": sensors, "nq": physics.model.nq, "sole_half": physics.sole_half[:2].tolist(),
+        "pads": [ids(mj.mjtObj.mjOBJ_GEOM, [physics.model.geom(int(g)).name for g in foot]) for foot in physics.pads],
+        "carpet": {"springy": SPRINGY, "spring": SPRING, "middle": MIDDLE},
         "limp_friction": LIMP_FRICTION, "starts": starts(physics, model),
     }
 
@@ -225,6 +230,10 @@ def everyday() -> list[dict]:
             move = row["move"]
             objective = (move.get("limits") or {}).get("objective")
             out |= {"tags": move.get("tags") or [], "keys": targets(move)}
+            if move.get("balance"):
+                out["balance"] = move["balance"]
+            if move.get("balance_from"):  # so many of its keys come before his feet carry him
+                out["from"] = sum(1 + bool(k.get("hold_ms")) for k in move["keyframes"][:move["balance_from"]])
             if lab_moves.from_anywhere(move):
                 out["anywhere"] = 1
             if objective:
@@ -254,6 +263,20 @@ def walking() -> dict:
         "STAND_ARMS": gait.STAND_ARMS}
 
 
+def gaits() -> dict:
+    """What one count of every everyday walk asks for: mm/s, and degrees or seconds."""
+    return {name: {"forward": walk.want[0], "side": walk.want[1], "heading": walk.heading, "seconds": walk.seconds}
+            for name, make in gait.MOVES.items() for walk in [make(1)]}
+
+
+def balancing() -> tuple[dict, dict]:
+    """The numbers of his balance sensor and of the ankle that answers it, for the page's copies of both."""
+    take = lambda module, names: {k: getattr(module, k) for k in names.split()}  # noqa: E731
+    return (take(feel, "IMU_S LATE_S CROOKED_DEG ZERO_DPS") | {"GYRO_STEP": GYRO_STEP} | take(
+        senses, "GYRO_BIAS0 TILT_K TILT_K_JOLT TILT_K_REST COARSE_K ZERO_K OFF_MAX ZERO_MAX REST_S SURE_S CALM_G CALM_DPS"),
+        take(balance, "PER_DEG PER_DPS PER_DEG_S MOST FASTEST NEAR FAR EASE_S"))
+
+
 # ---- does the page do the same as the lab? --------------------------------------------------------------------------
 
 
@@ -264,38 +287,34 @@ def in_python(physics: Physics, name: str) -> dict:
     model = physics.variant(TYPICAL)
     begin = physics.settle(pose, [TYPICAL], [model], up=LYING.get(how), seconds=1.0)
     row = lab_moves.read_file(path) if path.exists() else {}
+    played, steered, trace = [], None, None
     if "gait" in row:
-        walk = gait.MOVES[row["gait"]](2)
-
-        def step(senses, dt):
-            if walk.done:
-                return None
-            if not walk.time and not walk._last:
-                walk.start(senses)
-            pose = walk.step(senses, dt)
-            return np.radians([pose[JOINTS[s].name] for s in SIDS])
-
-        trace = physics.steer(begin, [step], [TYPICAL], [model])
-    else:
+        steered = gait.MOVES[row["gait"]](2)
+    elif path.exists():
         now = dict(zip(SIDS, np.degrees(begin[0, physics.q0 + physics.qadr])))
-        if path.exists():
-            files = [path.with_name(n.lstrip("*") + ".json") for n in row.get("sequence", [path.name.removesuffix(".json")])]
-            parts = [lab_moves.read_file(f)["move"] for f in files]
-            played = [f for m in parts for f in lab_moves.compile_move(
-                m, Calibration(), now if lab_moves.from_anywhere(m) else lab_moves.standing())["frames_deg"]]
-        else:
-            played = [{"ms": f["ms"], "pose": {s: Calibration().to_deg(s, f["pos"][str(s)]) for s in SIDS}}
-                      for f in json.loads((ORIGINAL_DIR / f"{name.removeprefix('original/')}.json").read_text())["frames"]]
-        trace = physics.run(begin, [Program.of(played, physics.dt)], [TYPICAL], [model])
+        files = [path.with_name(n.lstrip("*") + ".json") for n in row.get("sequence", [path.name.removesuffix(".json")])]
+        for m in [lab_moves.read_file(f)["move"] for f in files]:
+            here = lab_moves.from_anywhere(m) and ("balance" not in m or "balance_from" in m)
+            c = lab_moves.compile_move(m, Calibration(), now if here else lab_moves.standing())
+            plain, steered = lab_moves.steering(c)
+            played += c["frames_deg"][:plain]
+    else:
+        played = [{"ms": f["ms"], "pose": {s: Calibration().to_deg(s, f["pos"][str(s)]) for s in SIDS}}
+                  for f in json.loads((ORIGINAL_DIR / f"{name.removeprefix('original/')}.json").read_text())["frames"]]
+    if played:
+        trace = physics.run(begin, [Program.of(played, physics.dt)], [TYPICAL], [model], settle_s=0.0 if steered else 1.0)
+    if steered:
+        trace = physics.steer(begin if trace is None else trace.end, [check.controller(steered, Calibration())], [TYPICAL],
+                              [model], gait.FRAME_S, before=trace)
     m = {k: float(v[0]) for k, v in trace.measures().items()}
-    x, y = trace.qpos[0, -1, :2] - trace.qpos[0, 0, :2]
+    x, y = trace.qpos[0, -1, :2] - begin[0, physics.q0:][:2]
     return {"tilt": m["max_tilt_deg"], "end": m["end_tilt_deg"], "forward": -float(y), "left": float(x), "turn": m["yaw_deg"],
             "seconds": len(trace.qpos[0]) * physics.dt}
 
 
 def compare(out: Path) -> int:
     """Prints where the page and the lab differ. Rolling over the floor is chaotic: there only the end counts."""
-    got = json.loads(subprocess.run(["node", str(HERE / "check.mjs"), str(out)], capture_output=True, text=True, check=True).stdout)
+    got = json.loads(subprocess.run(["node", str(HERE / "check.mjs"), str(out)], stdout=subprocess.PIPE, check=True).stdout)
     physics, wrong = Physics(model_path()), 0
     for name, js in got.items():
         py = in_python(physics, name)
@@ -348,10 +367,13 @@ def write(out: Path) -> None:
         model.geom_contype[g] = model.geom_conaffinity[g] = model.body_contype[b] = model.body_conaffinity[b] = 0
     binary = np.zeros(mj.mj_sizeModel(model), np.uint8)
     mj.mj_saveModel(model, None, binary)
+    felt, ankle = balancing()
+    usual = dataclasses.asdict(TYPICAL) | {"crooked": [0, 0], "zero": [0, 0, 0]}
     commit = subprocess.run(["git", "-C", str(ROOT), "log", "-1", "--format=%h %cs"], capture_output=True, text=True).stdout.strip()
     facts = {
         "made_from": commit, "mujoco": mj.__version__, "body": body_facts(world.physics, model), "walk": walking(),
-        "worlds": {"typical": dataclasses.asdict(TYPICAL), "fields": worlds.FIELDS, "low": worlds.LOW.tolist(),
+        "gaits": gaits(), "feel": felt, "balance": ankle,
+        "worlds": {"typical": usual, "fields": worlds.FIELDS, "low": worlds.LOW.tolist(),
                    "high": worlds.HIGH.tolist(), "joint_error_deg": worlds.JOINT_ERROR_DEG, "slope_deg": worlds.SLOPE_DEG},
         "recovery": {"side_lean": SIDE_LEAN, "tries": TRIES, "upright_deg": UPRIGHT_DEG},
         "stand": [round(lab_moves.standing()[s], 3) for s in SIDS],
