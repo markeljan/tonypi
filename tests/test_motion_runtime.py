@@ -11,6 +11,7 @@ from conftest import FakeSenses, until
 
 from tonypi import config
 from tonypi.core import bus
+from tonypi.motion.gait import stand
 from tonypi.motion.library import Frame, Motion
 from tonypi.motion.recovery import TRIES
 from tonypi.tonyd import body as body_module
@@ -25,6 +26,7 @@ from tonypi.tonyd.server import Tonyd
 def everyday(tmp_path):
     robot = Body.__new__(Body)
     robot.cancelled, robot.abort_reason, robot._guard, robot._everyday = threading.Event(), None, None, False
+    robot.overtaken = robot.rising = False
     robot._tripping, robot.asleep, robot.senses, robot.report = threading.Lock(), False, FakeSenses(), body_module.Report()
     robot.halts, robot.limps = [], []
     robot.motor = SimpleNamespace(halted=False, playing="step", halt=lambda freeze=True: robot.halts.append(freeze),
@@ -37,7 +39,7 @@ def everyday(tmp_path):
     names = {"walk_forward": ["start", "step", "end"]}
     motion = lambda n: Motion(n, [Frame(20, {1: 500})])  # noqa: E731
     robot.book = SimpleNamespace(resolve=lambda name, count=1: [motion(n) for n in names.get(name, [name])],
-                                 ends_lying=lambda name: name == "lie_down", degrees=lambda raw: {},
+                                 ends_lying=lambda name: name == "lie_down", degrees=lambda raw: stand(),
                                  step=lambda name: Step(0.05) if name == "walk_forward" else None,
                                  recovery=lambda state: ["get_up_front" if state.up[2] > 0 else "get_up_back"]
                                  if abs(state.up[2]) > 0.35 else None)
@@ -289,6 +291,22 @@ def test_cancellation_during_get_up_prevents_success(everyday):
     assert robot.cancelled.is_set() and len(calls) == 1
 
 
+def test_a_newer_job_waits_until_he_has_got_up(everyday):
+    robot, calls = everyday
+    robot.senses.lie(0.97)
+
+    def play(name):
+        robot.cancel()  # half way up
+        assert not robot.cancelled.is_set() and not robot.halts
+        robot.senses.tilt = 0
+        return True
+
+    scripted(robot, calls, play)
+    with pytest.raises(ValueError, match="cancelled"):
+        robot.perform("wave", 1, quiet)
+    assert [names for names, _ in calls] == [["get_up_front"]] and robot.senses.tilt == 0 and robot.cancelled.is_set()
+
+
 def test_temperature_rise_at_fall_prevents_get_up(everyday):
     robot, calls = everyday
 
@@ -345,30 +363,41 @@ def test_servo_calibration_drift_refuses_before_motion(everyday):
     assert robot.perform("wave", 1, quiet) and len(calls) == 2
 
 
-def test_propped_up_on_his_arm_he_gets_up_first(everyday):
+@pytest.mark.parametrize("deg", [53, 35])
+def test_propped_up_on_his_arm_he_gets_up_first(everyday, monkeypatch, deg):
     robot, calls = everyday
-    robot.senses.up, robot.senses.tilt = (-0.6, 0.0, 0.8), 53
-    robot.senses.still_for = lambda: 1.5
+    robot.senses.tilt = deg
 
     def play(name):
-        robot.senses.up, robot.senses.tilt = (-1.0, 0.0, 0.0), 0.0
+        robot.senses.tilt = 0
         return True
 
     scripted(robot, calls, play)
     robot.in_hands = lambda: True
-    with pytest.raises(ValueError, match="upright"):
+    with pytest.raises(ValueError, match="holding me"):
         robot.perform("wave", 1, quiet)
     robot.in_hands = lambda: False
-    assert robot.perform("wave", 1, quiet)
-    assert [names for names, _ in calls] == [["get_up_front"], ["wave"]]
-
-
-def test_standing_precondition_refuses_tilted_pose(everyday):
-    robot, calls = everyday
-    robot.senses.tilt = 35
-    with pytest.raises(ValueError, match="standing start"):
+    robot.senses.still_for = lambda: 0.5  # nobody told, but he does not come to rest
+    with monkeypatch.context() as m, pytest.raises(ValueError, match="holding or moving me"):
+        m.setattr(body_module.time, "monotonic", iter(range(1000)).__next__)
         robot.perform("wave", 1, quiet)
     assert calls == []
+    robot.senses.still_for = lambda: 1.5
+    assert robot.perform("wave", 1, quiet)
+    assert [names for names, _ in calls] == [["get_up_front"], ["wave"]] and robot.report.got_up_first
+
+
+def test_out_of_a_bow_he_goes_straight_on(everyday):
+    robot, calls = everyday
+    robot.book.degrees = lambda raw: stand() | {"left_hip_pitch": stand()["left_hip_pitch"] - 30}
+    robot.senses.still_for = lambda: 0.0
+    robot.senses.tilt = 30  # to the front, like his joints: a foot is flat on the floor
+    assert robot.perform("wave", 1, quiet) and calls == [(["wave"], EVERYDAY_TILT)] and not robot.report.got_up_first
+    robot.senses.up = [-math.cos(math.radians(30)), 0.5, 0.0]  # as far, but to the side: he tips over
+    assert not robot.on_his_feet()
+    robot.senses.tilt = 45
+    robot.book.degrees = lambda raw: stand() | {"left_hip_pitch": stand()["left_hip_pitch"] - 45}
+    assert not robot.on_his_feet()  # nothing he does every day bends him that far
 
 
 # ---- the guards, on every IMU sample --------------------------------------------------------------------------------
@@ -621,6 +650,40 @@ def test_he_stays_down_when_he_lay_down(library, monkeypatch):
         time.sleep(1.8)
         assert not tony.c.state()["busy"] and tony.arm() == [630]
         assert told.get(1).data["to_floor"] and told.get(0.1) is None
+        tony.c.call("execute", skill="wave")
+        until(lambda: 620 in tony.arm())
+        tony.puppet.tip(0, 0.25)
+        until(lambda: 700 in tony.arm())
+        assert [told.get(1).topic for _ in range(2)] == ["moving", "moving"]  # no fall: he lay there because he wanted to
+
+
+@pytest.mark.parametrize("then", ["wave", "stop"])
+def test_what_he_is_asked_while_he_gets_up_comes_after_it(library, then):
+    tony = library
+    tony.lib["get_up_back"] = [move("get_up_back", 620, 640, ms=400)]
+    tony.puppet.tip(88, 1.0)
+    until(lambda: tony.c.state()["lying"], 5)
+    first = tony.c.call("act", move="get_up")["job"]
+    until(lambda: 620 in tony.arm())
+    second = tony.c.call("act", move="wave")["job"]
+    tony.puppet.tip(0, 0.3)
+    if then == "stop":
+        tony.c.stop()
+    until(lambda: not tony.c.state()["busy"], 5)
+    states = [tony.c.call("job", id=j["id"])["job"]["state"] for j in (first, second)]
+    assert (states, tony.arm()) == ((["done", "done"], [620, 640, 700, 500]) if then == "wave"
+                                    else (["cancelled", "cancelled"], [620]))
+
+
+@pytest.mark.parametrize("falls", [4, 5])
+def test_after_five_falls_in_ten_minutes_he_asks_for_help(library, monkeypatch, falls):
+    tony = library
+    tony.d.falls.extend([time.monotonic() - 500] * falls)
+    with bus.subscribe("fell", "warn", "moving") as told:
+        knock_over(tony, monkeypatch)
+        assert told.get(6).topic == "fell"
+        then = told.get(1)
+    assert then.topic == "moving" if falls == 4 else then.data["text"].startswith("I keep falling over")
 
 
 def test_when_he_may_not_get_up_he_says_so(library, monkeypatch):

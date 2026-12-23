@@ -148,7 +148,7 @@ class Tonyd:
         self.touch = Touch()
         self.upright_t = -1e9  # last time he stood, and what happened since
         self.fall_rate = self.fall_hit = 0.0
-        self.falls: collections.deque[float] = collections.deque(maxlen=2)  # when he got up by himself
+        self.falls: collections.deque[float] = collections.deque(maxlen=5)  # when he got up by himself
         self.recent: collections.deque[dict] = collections.deque(maxlen=KEEP_JOBS)
         self.ids = itertools.count(self._last_logged_id() + 1)  # ids stay unique in the log across restarts
         self.waiting: list[tuple[float, Job, object]] = []  # (deadline, job, reply) of callers that wait
@@ -203,6 +203,10 @@ class Tonyd:
         self.outbox.put(lambda: bus.publish(topic, data, src="tonyd"))
 
     def _body_says(self, topic: str, **data) -> None:
+        if topic == "fell":  # no news when he lay down, or has told it already
+            if self.upright_t < 0 or self.body.asleep:
+                return
+            self.upright_t = -1e9
         if topic != "moving" or self.doing:  # a gesture by the way is no news; a fall during one is
             self.publish(topic, **data)
 
@@ -611,28 +615,23 @@ class Tonyd:
 
     def _fallen(self, now: float, busy: bool) -> None:
         """A fall outside a job: he tipped over fast, hit the floor and lies still. Laid down by hand is slower and
-        softer, and hands that pick him up keep him moving. He gets up by himself, twice in ten minutes at most, and
+        softer, and hands that pick him up keep him moving. He gets up by himself, five times in ten minutes at most, and
         never after a stop: then he waits until somebody asks for a move."""
         s = self.body.senses
         if (busy or self.touch.held or self.body.asleep or (s.tilt or 0) < LYING_DEG or s.still_for() < 1.0
                 or self.fall_rate < 120 or self.fall_hit < 1.6 or s.still_since - self.upright_t > REST_AFTER_FALL_S):
             return
-        self.upright_t = -1e9  # deal with it once
+        self._body_says("fell", tilt=round(s.tilt), up=[round(x, 2) for x in s.up])
         with self.command_lock:
             may, generation = SELF_RIGHT and not self.stay_down and not self.stop_latched, self.generation
-        why = None
-        if may and len(self.falls) == 2 and now - self.falls[0] < 600:
-            why = "I keep falling over, so I'll stay down. Can you help me up?"
+        if may and len(self.falls) == self.falls.maxlen and now - self.falls[0] < 600:
+            self.emit("warn", text="I keep falling over, so I'll stay down. Can you help me up?", kind="fall")
         elif may:
             self.falls.append(now)
             try:
-                self.submit("get_up", everyday=True, label=REFLEX, since=generation)  # this job says that he fell
-                return
+                self.submit("get_up", everyday=True, label=REFLEX, since=generation)
             except ValueError as e:  # a stop or another job came first
                 log.info("not getting up: %s", e)
-        self.publish("fell", tilt=round(s.tilt), up=[round(x, 2) for x in s.up])
-        if why:
-            self.emit("warn", text=why, kind="fall")
 
     def _watch(self, now: float) -> None:
         """Every WATCH_S while idle: torque someone left on, heat, battery, the servos' own settings."""
