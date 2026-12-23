@@ -33,6 +33,7 @@ from . import hap, media, settings
 from .eye import EyeConfig, Frame, LiveEye, NoPicture
 from .homebridge import Homebridge, HomebridgeError
 from .moves import Scorer
+from .owner import SIGN_IN, signed_in
 
 log = logging.getLogger("tonypi.home")
 
@@ -97,6 +98,8 @@ class Home:
     def _open(self, name: str, on_video, on_audio) -> hap.LiveStream:
         config, hb = settings.load(), self.homebridge()
         camera = hb.camera(config.get("desk_camera", "") if name == "desk" else name)
+        if camera.maker == "Blink" and not signed_in(hb):
+            raise HomebridgeError("setup", SIGN_IN)
         self._eyes[name].cfg.daily_minutes = float(config.get("daily_minutes") or (
             BATTERY_MINUTES if camera.battery else PLUGGED_IN_MINUTES))
         return hb.open(camera, on_video, on_audio)
@@ -145,7 +148,10 @@ class Home:
     def get_status(self) -> dict:
         try:
             hb = self.homebridge()
-            state = {"ok": True, "cameras": [asdict_camera(c) for c in hb.cameras()], "page": hb.page()}
+            cameras = hb.cameras()
+            state = {"ok": True, "cameras": [asdict_camera(c) for c in cameras], "page": hb.page()}
+            if all(c.maker == "Blink" for c in cameras) and not signed_in(hb):
+                state |= {"ok": False, "code": "setup", "problem": SIGN_IN}
         except HomebridgeError as e:
             state = {"ok": False, "code": e.code, "problem": str(e)}
         return {"homebridge": state, "eyes": {name: eye.status() for name, eye in self._eyes.items()}}
