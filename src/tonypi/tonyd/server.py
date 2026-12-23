@@ -947,10 +947,10 @@ def reserved() -> bool:
     return False
 
 
-def simulated_board(start: str, puppet: bool) -> str:
+def simulated_board(start: str, puppet: bool, world: list[str]) -> str:
     """Start the simulated controller board (its own process: physics must not share our interpreter) and return its
     device. It ends when we do."""
-    args = [sys.executable, "-m", "tonypi.hal.emulator", "--start", start] + (["--puppet"] if puppet else [])
+    args = [sys.executable, "-m", "tonypi.hal.emulator", "--start", start, "--world", *world, *["--puppet"] * puppet]
     proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                             start_new_session=True)  # Ctrl-C is for us; we still have to switch the servos off
     line = proc.stdout.readline()
@@ -967,6 +967,8 @@ def main() -> None:
     ap.add_argument("--sim", action="store_true", help="a simulated Tony instead of the robot; set TONYPI_RUN_DIR to a "
                     "folder of his own, here and in whatever talks to him")
     ap.add_argument("--start", default="standing", help="with --sim: standing, on_back, face_down, on_side")
+    ap.add_argument("--world", nargs="*", default=[], metavar="NAME=NUMBER", help="with --sim: what is not as he "
+                    "expects it, and nobody tells him: friction=0.6 strength=0.8 lean=2 (lab/worlds.py)")
     ap.add_argument("--puppet", action="store_true", help="with --sim: no physics, joints just go where they are told")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -974,7 +976,7 @@ def main() -> None:
     if args.sim:
         if not os.environ.get("TONYPI_RUN_DIR"):
             ap.error("a simulated Tony needs a folder of his own: TONYPI_RUN_DIR=/tmp/tonypi-sim")
-        device = simulated_board(args.start, args.puppet)
+        device = simulated_board(args.start, args.puppet, args.world)
         log.info("simulated Tony; talk to him with TONYPI_RUN_DIR=%s", os.environ["TONYPI_RUN_DIR"])
     sys.setswitchinterval(0.0005)  # the balance thread gets its turn 10 times sooner than by default
     camera = None if args.no_camera or args.sim else Camera()

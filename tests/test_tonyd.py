@@ -76,6 +76,7 @@ def test_a_command_and_a_stop_reach_the_servos_at_once(tony):
     tony.c.stop()
     until(lambda: sum(kind == "stop" for at, kind, _ in list(tony.board.log)) == 16)
     assert max(at for at, kind, _ in tony.board.log if kind == "stop") - t < 0.05  # 9 ms: the servo bus needs 8
+    until(lambda: not tony.puppet.servos.coming)
     where = tony.puppet.pos[8]
     time.sleep(0.2)
     assert 500 < where < 900 and tony.puppet.pos[8] == where  # it stands still halfway, it does not finish the frame
