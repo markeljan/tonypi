@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -23,10 +22,9 @@ from tonypi.motion.recovery import TRIES, recovery
 
 from . import gate
 from .calibration import Calibration
-from .joints import JOINTS
 from .moves import MoveError, compile_move, file_digest, from_anywhere, read_file, standing, steering
 from .physics import SIDS, Program, Variant
-from .sim import World
+from .sim import World, controller, radians
 from .worlds import sample
 
 WORLDS = 64
@@ -48,7 +46,7 @@ def parts(path: Path) -> list[dict]:
 
 def joined(moves: list[dict], cal: Calibration, start: dict[int, float]) -> dict:
     """Several moves as one compiled move, the way tonyd plays them (movebook.MoveBook)."""
-    if any("balance" in m for m in moves):
+    if len(moves) > 1 and any("balance" in m for m in moves):
         raise MoveError("a sequence cannot hold a move with balance")
     done = [compile_move(m, cal, start if from_anywhere(m) else standing()) for m in moves]
     limits = dict(done[0]["move"]["limits"])
@@ -64,62 +62,28 @@ def everyday(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: 
     """Share of worlds in which the move passes the gate, what stopped the others, and how far it carries him."""
     rng, moves, stand = np.random.default_rng(seed), parts(path), standing()
     starts = [{s: stand[s] + float(e) for s, e in zip(SIDS, rng.normal(0, START_NOISE_DEG, 16))} for _ in range(n)]
-    if len(moves) == 1 and "balance" in moves[0]:
-        return _result(path, *balancing(world, moves[0], cal, sample(n, seed), seed)[1:])
     compiled = [joined(moves, cal, q) for q in starts]
     if all(c["errors"] for c in compiled):
         raise MoveError(f"{path.stem}: " + "; ".join(compiled[0]["errors"][:3]))
-    rows = world.judged(world.run(compiled, sample(n, seed)))
+    rows = world.judged(world.run(compiled, sample(n, seed), seed=seed))
     verdicts = [{"passed": False, "blocked_by": ["too fast or too far from where he stood"]} if c["errors"]
                 else gate.verdict(gate.checks(c, r)) for c, r in zip(compiled, rows)]
     steps = STEPS if "sequence" in read_file(path) else 1
     return _result(path, rows, verdicts, travels=steps if compiled[0]["move"]["limits"]["locomotion"] else 0)
 
 
-def _radians(pose: dict[str, float], cal: Calibration) -> np.ndarray:
-    """What the servos make of it: whole counts, within their range."""
-    return np.radians([cal.to_deg(s, cal.to_pulse(s, pose[JOINTS[s].name])) for s in SIDS])
-
-
-def controller(walk, cal: Calibration):
-    """A walk of motion/gait.py, or a balanced move, for Physics.steer."""
-    begun = False
-
-    def step(senses, dt: float) -> np.ndarray | None:
-        nonlocal begun
-        if not begun:
-            walk.start(senses)
-            begun = True
-        return None if walk.done else _radians(walk.step(senses, dt), cal)
-
-    return step
-
-
-def _steer(world: World, make: Callable, compiled: dict, cal: Calibration, worlds: list[Variant], seed: int):
-    """What `make()` gives (`start`, `step`, `done`), steered in every world by one of its own from what the balance
-    sensor says there: the trace, its numbers and the gate's verdicts."""
+def walked(world: World, name: str, cal: Calibration, worlds: list[Variant], seed: int = 0, count: int = STEPS):
+    """A walk or a turn, steered in every world by what the balance sensor says there: the trace, its numbers and the
+    gate's verdicts."""
     from tonypi.motion import gait
 
     p, noise = world.physics, np.random.default_rng(seed).normal(0, START_NOISE_DEG, (len(worlds), 16))
     models = [p.variant(w) for w in worlds]
-    starts = p.settle(_radians(gait.stand(), cal) + np.radians(noise), worlds, models)
-    trace = p.steer(starts, [controller(make(), cal) for _ in worlds], worlds, models, gait.FRAME_S, seed=seed)
-    rows = world.judged(trace)
-    return trace, rows, [gate.verdict(gate.checks(compiled, r)) for r in rows]
-
-
-def walked(world: World, name: str, cal: Calibration, worlds: list[Variant], seed: int = 0, count: int = STEPS):
-    from tonypi.motion import gait
-
+    starts = p.settle(radians(standing()) + np.radians(noise), worlds, models)
+    trace = p.steer(starts, [controller(gait.MOVES[name](count), cal) for _ in worlds], worlds, models, gait.FRAME_S, seed=seed)
     limits = {"max_tilt_deg": GAIT_TILT_DEG, "allow_ground_contact": False, "locomotion": True}
-    return _steer(world, lambda: gait.MOVES[name](count), {"errors": [], "move": {"limits": limits}}, cal, worlds, seed)
-
-
-def balancing(world: World, move: dict, cal: Calibration, worlds: list[Variant], seed: int = 0):
-    c = compile_move(move, cal, standing())
-    if c["errors"]:
-        raise MoveError(f"{move['name']}: " + "; ".join(c["errors"][:3]))
-    return _steer(world, lambda: steering(c)[1], c, cal, worlds, seed)
+    rows = world.judged(trace)
+    return trace, rows, [gate.verdict(gate.checks({"errors": [], "move": {"limits": limits}}, r)) for r in rows]
 
 
 def steered(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0, count: int = STEPS) -> dict:
@@ -139,22 +103,14 @@ def _result(path: Path, rows: list[dict], verdicts: list[dict], travels: int = 0
     return out
 
 
-def _rise(world: World, states: np.ndarray, compiled: list[dict], cal: Calibration, worlds: list[Variant], models: list,
+def _rise(world: World, states: np.ndarray, compiled: list[dict], worlds: list[Variant], models: list,
           seed: int) -> tuple[np.ndarray, np.ndarray]:
     """Get-ups as tonyd plays them, the ankles balancing as soon as his feet carry him: who stands, and the ends."""
-    from tonypi.motion import gait
-
-    p, stands, ends = world.physics, np.zeros(len(compiled), bool), states.copy()
-    parts = [steering(c) for c in compiled]
-    plain = [Program.of(c["frames_deg"][:k], p.dt) for c, (k, _) in zip(compiled, parts)]
-    kinds = [(q.ends[-1], rest is not None) for q, (_, rest) in zip(plain, parts)]
-    for kind in set(kinds):  # the ones that take equally long together
+    stands, ends = np.zeros(len(compiled), bool), states.copy()
+    kinds = [(rest is None, sum(f["ms"] for f in c["frames_deg"][:k])) for c in compiled for k, rest in [steering(c)]]
+    for kind in set(kinds):  # the ones that take equally long until then together
         idx = [i for i, k in enumerate(kinds) if k == kind]
-        ws, ms = [worlds[i] for i in idx], [models[i] for i in idx]
-        trace = p.run(states[idx], [plain[i] for i in idx], ws, ms, settle_s=0.0 if kind[1] else 1.0)
-        if kind[1]:
-            steps = [controller(parts[i][1], cal) for i in idx]
-            trace = p.steer(trace.end, steps, ws, ms, gait.FRAME_S, seed=seed, before=trace)
+        trace = world.play(states[idx], [compiled[i] for i in idx], [worlds[i] for i in idx], [models[i] for i in idx], seed=seed)
         stands[idx] = [gate.passes(compiled[i], r) for i, r in zip(idx, world.judged(trace))]
         ends[idx] = trace.end
     return stands, ends
@@ -186,7 +142,7 @@ def get_ups(world: World, paths: list[Path], cal: Calibration, n: int = WORLDS, 
                 raise MoveError(f"{choice[0]}: " + "; ".join(c["errors"][:3]))
             names.append(choice[0])
             compiled.append(c)
-        stands, states[todo] = _rise(world, states[todo], compiled, cal, [worlds[i] for i in todo],
+        stands, states[todo] = _rise(world, states[todo], compiled, [worlds[i] for i in todo],
                                      [models[i] for i in todo], seed * TRIES + attempt)
         for name, ok in zip(names, stands):
             tried[name] += 1

@@ -167,6 +167,8 @@ def lab_try(move: dict, execute: StrictBool = False) -> dict:
     """Motion Lab: design a new move and simulate it in MuJoCo from Tony's measured pose. move = {"name",
     "description", "keyframes": [{"ms", "pose": {"left_shoulder_pitch": -150, ...}, "ease": "smooth", "hold_ms"}],
     "return_to_start": true, "symmetric": false, "limits": {"max_tilt_deg": 20}}; degrees, 0 = straight home pose.
+    When a foot leaves the floor add "balance": "left" or "right", the leg that carries him: its ankle then keeps his
+    balance while the move runs, and without that he tips over on a carpet.
     execute=true runs it on the body only if the gate passes (tilt, balance, contacts, torque, speed). Fix failed
     checks and try again. Not saved: use lab_save."""
     with _robot():

@@ -22,6 +22,7 @@ from tonypi.core.feed import BodyFeed
 from tonypi.core.paths import run_dir
 from tonypi.hal.proto import ACC_Z0
 from tonypi.lab.calibration import Calibration
+from tonypi.lab.moves import standing
 from tonypi.tonyd import server
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.tonyd.leash import Leash, Step
@@ -142,6 +143,22 @@ def test_on_one_leg_his_ankle_answers_his_lean_until_something_else_is_wanted(to
         tony.puppet.tip(0, 0.1)
         assert tony.c.call("act", move="stand", timeout=20, wait=True)["job"]["state"] == "done"
     assert tony.c.job(job["id"])["state"] == "cancelled"
+
+
+def test_frames_he_made_up_himself_may_ask_for_his_balance(tony):
+    """Like a get-up of his own: the first frame is played as it is, and once his feet carry him both ankles answer."""
+    told, cal, stand = bus.subscribe("moving"), Calibration(), standing()
+    up = [{"ms": ms, "pos": {str(i): cal.to_pulse(i, deg) for i, deg in stand.items()}} for ms in (300, 1500)]
+    for wrong in ({"balance": "hands"}, {"balance": ["left"]}, {"balance": "both", "balance_from": 2}):
+        with pytest.raises(TonydError, match="balance"):
+            tony.c.play(up, **wrong)
+    tony.puppet.tip(6, 0.2)  # backward
+    assert tony.c.play(up, balance="both", balance_from=1)["state"] == "done"
+    first, then = told.get(1).data, told.get(1).data
+    assert [ms for ms, _ in first["frames"]] == [300] and "balance" not in first
+    assert [ms for ms, _ in then["frames"]] == [1500] and then["balance"] == "both"
+    off = {sid: [cal.to_deg(sid, goal) - stand[sid] for s, goal, _ in tony.moves() if s == sid] for sid in (2, 3, 10, 11)}
+    assert min(off[2]) < -4 and min(off[10]) < -4 and max(map(abs, off[3] + off[11])) < 0.2
 
 
 def test_idle_relaxes_torque_but_never_early(tony, monkeypatch):

@@ -426,9 +426,15 @@ class Body:
             names += [n[1:]] * count if n.startswith("*") else [n]
         return self._motions(names, say, guard_tilt)
 
-    def play_frames(self, frames, say: Say, guard_tilt: float | None = None, name: str = "_play") -> bool:
-        """A brain's own keyframes (not saved), under the same guards as any skill."""
-        return self._motions([Motion(name, parse_frames(frames))], say, guard_tilt)
+    def play_frames(self, frames, say: Say, guard_tilt: float | None = None, name: str = "_play",
+                    balance: str | None = None, balance_from: int = 0) -> bool:
+        """A brain's own keyframes (not saved), under the same guards as any skill. balance: the legs that carry him from
+        frame `balance_from` on; their ankles answer his lean."""
+        frames = parse_frames(frames)
+        k = balance_from if balance else len(frames)
+        if k and not self._motions([Motion(name, frames[:k])], say, guard_tilt):
+            return False
+        return not balance or self._motions([self.book.balancing(Motion(name, frames[k:]), balance)], say, guard_tilt)
 
     def sleep(self, say: Say) -> bool:
         """Lie down, then switch all servo torque off (they cool down; the agent keeps listening)."""

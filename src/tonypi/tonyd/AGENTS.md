@@ -41,8 +41,10 @@ body samples, camera frames and events are in shared memory (docs/CORE.md). Acti
 `act {move, count 1-5, wait}, moves, stop {latch}, unlatch, state, job {id}, head {pan_deg, tilt_deg}, snapshot, scan, burst,
 relax, tether, ping, subscribe, aside {move}` (a gesture of the arms while he talks: no job, no event, and only when
 nothing else is going on; `execute` and `catalog` are the older names of `act` and `moves`). Learning: `run {skill,
-count, wait, guard_tilt_deg, trace}, play {frames, hold_s, guard_tilt_deg}, pose, torque, joints, skills, motions,
-motion_get/save/delete, skill_save/delete, calibration, servo_calibration, servo_calibrate {id, offset, limits, save, reason}`.
+count, wait, guard_tilt_deg, trace}, play {frames, hold_s, guard_tilt_deg, balance, balance_from}, pose, torque, joints,
+skills, motions, motion_get/save/delete, skill_save/delete, calibration, servo_calibration, servo_calibrate {id, offset,
+limits, save, reason}`. `balance` is "left", "right" or "both", the legs that carry him from frame `balance_from` on: their
+ankles answer the balance sensor meanwhile (`motion/balance.py`).
 - Every finished job is appended to `~/.local/share/tonypi/jobs.jsonl` (wall-clock t_start/t_end, max_tilt_deg,
   yaw_deg, rot_deg, end tilt, lying_after, hottest servo before/after, battery). The last 200 stay in memory for `job`.
   `trace: true` writes an IMU trace to `~/.local/share/tonypi/traces/<id>.jsonl`.

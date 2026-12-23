@@ -135,7 +135,8 @@ No brain is needed for these and none can switch them off:
   far he leans. His weight and how slippery the floor is hardly show in such moves: there the guess stays a guess, as wide
   as before. `compared` also says how late his servos were (`late_ms`).
 - **Dreamer** (`lab/dream.py`, `tonypi-dream.service`): varies the moves he knows, keeps the best one for every step of 21
-  effects (crouch 1 cm, 2 cm ..., turn, reach, lift a foot), and builds the next ones on those. What passes the gate in
+  effects (crouch 1 cm, 2 cm ..., turn, reach, lift a foot), and builds the next ones on those. Where a foot leaves the
+  floor he also tries out which ankle should keep his balance meanwhile (`motion/balance.py`). What passes the gate in
   90 % of 64 likely worlds becomes a move of the library (`crouch_5cm`, `lean_forward_30deg`). It waits while he moves,
   below 11.1 V and above 75 C, rests more and more from 58 C on, and thinks less and less when nothing new turns up. Its
   moves stay self-made: before one runs on the body it is simulated once more from where he really is.

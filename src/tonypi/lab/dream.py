@@ -1,9 +1,10 @@
 """Daydreaming: while Tony has nothing to do he tries movements in his head and keeps the good ones.
 
 A round takes moves he knows, changes them a little (the torso a bit lower, a hand further, another rhythm, the arms of
-one with the legs of another), plays all of them in MuJoCo at once and looks at what they do. EFFECTS says what counts:
-how far he turned, how low he crouched, how high a hand or a foot came, in small steps. For every step he remembers the
-cleanest move that gets there, and builds the next ones on it (MAP-Elites: many small discoveries feed each other).
+one with the legs of another, one ankle that keeps his balance), plays all of them in MuJoCo at once and looks at what
+they do. EFFECTS says what counts: how far he turned, how low he crouched, how high a hand or a foot came, in small steps.
+For every step he remembers the cleanest move that gets there, and builds the next ones on it (MAP-Elites: many small
+discoveries feed each other).
 
 What he finds has to hold up in worlds he may really be in (worlds.Belief), and before it is saved in the lab's library
 in 64 of them. It is saved under a name that says what it does, `crouch_4cm`, `turn_left_20deg`, and runs on the body
@@ -52,6 +53,7 @@ COOL_C, HOT_C = 58.0, 75.0  # in between he thinks less and less of the time, ab
 SAY_S, SCENE_S = 10.0, 4.0  # how often he says how far he is, and shows something of what he dreams
 TRY_WORLDS, FINAL_WORLDS, HOLDS_UP = 10, 64, 0.9
 MOVES_DEG = 1.5  # joints that never move further than this are left out of a saved move
+OTHER = {"left": "right", "right": "left", "both": "both", "": ""}  # legs, seen in a mirror
 
 
 @dataclass(frozen=True)
@@ -125,10 +127,11 @@ class Idea:
     ms: np.ndarray  # [K]
     hold: np.ndarray  # [K]
     origin: str = ""  # what it came from
+    leg: str = ""  # "left", "right" or "both": whose ankle keeps his balance (motion/balance.py)
 
     def copy(self, **changes) -> Idea:
         return Idea(**{"angles": self.angles.copy(), "ms": self.ms.copy(), "hold": self.hold.copy(),
-                       "origin": self.origin} | changes)
+                       "origin": self.origin, "leg": self.leg} | changes)
 
 
 @dataclass
@@ -179,7 +182,7 @@ class Mind:
                 t = 0
         if len(angles) > 1 and np.abs(angles[-1]).max() < 1:  # the way back is part of every idea
             del angles[-1], ms[-1], hold[-1]
-        return self._possible(Idea(np.array(angles), np.array(ms), np.array(hold), move.get("name", "")))
+        return self._possible(Idea(np.array(angles), np.array(ms), np.array(hold), move.get("name", ""), move.get("balance", "")))
 
     def move_of(self, idea: Idea, name: str = "dream", effect: Effect | None = None, says: str = "") -> dict:
         used = [k for k in range(16) if np.abs(idea.angles[:, k]).max() > MOVES_DEG] or [0]
@@ -188,7 +191,7 @@ class Mind:
         frames = [{"ms": int(ms), "hold_ms": int(hold), "ease": "smooth",
                    "pose": {JOINTS[SIDS[k]].name: round(float(self.stand[k] + row[k]), 1) for k in used}}
                   for row, ms, hold in zip([*idea.angles, np.zeros(16)], [*idea.ms, back], [*idea.hold, 0])]  # ends standing
-        return validate({"name": name, "description": says, "keyframes": frames,
+        return validate({"name": name, "description": says, "keyframes": frames, **({"balance": idea.leg} if idea.leg else {}),
                          "limits": limits_for(effect), "author": "dream", "tags": ["dreamed", effect.name] if effect else ["dreamed"]})
 
     def _possible(self, idea: Idea) -> Idea:
@@ -213,8 +216,8 @@ class Mind:
         """One change. b: another move to borrow from."""
         rng, kid = self.rng, a.copy()
         k, n = rng.integers(len(a.ms)), len(a.ms)
-        kind = rng.choice(["torso", "foot", "hand", "joints", "scale", "mix", "borrow", "mirror", "time", "frames"],
-                          p=[.18, .12, .14, .14, .10, .08, .08, .04, .06, .06])
+        kind = rng.choice(["torso", "foot", "hand", "joints", "scale", "mix", "borrow", "mirror", "time", "frames", "leg"],
+                          p=[.17, .12, .14, .13, .10, .08, .08, .04, .06, .06, .02])
         pose = self.stand + kid.angles[k]
         if kind in ("torso", "foot", "hand"):
             size = rng.choice([0.5, 1.0, 2.0])
@@ -224,6 +227,8 @@ class Mind:
                 pose = self.reach.move(pose, torso=size * keep * rng.normal(0, [1.2, 1.2, 1.5, 5, 6]))
             elif kind == "foot":
                 pose = self.reach.move(pose, feet={side: size * rng.normal(0, [0.8, 1.5, 1.2])})
+                if rng.random() < 0.5:
+                    kid.leg = OTHER[side]
             else:
                 by = size * rng.normal(0, [3, 4, 5])
                 both = {"left": by, "right": by * [-1, 1, 1]}
@@ -239,11 +244,15 @@ class Mind:
         elif kind == "mix" and len(b.ms) == n:
             kid.angles += rng.normal(0, 0.6) * (b.angles - a.angles)
         elif kind == "borrow":  # his arms like this, his legs like that
-            part = [ROW[s] for ids in (ARM if rng.random() < 0.5 else LEG).values() for s in ids]
+            limbs = ARM if rng.random() < 0.5 else LEG
+            part = [ROW[s] for ids in limbs.values() for s in ids]
             at = np.round(np.linspace(0, len(b.ms) - 1, n)).astype(int)
             kid.angles[:, part] = b.angles[at][:, part]
+            kid.leg = b.leg if limbs is LEG else kid.leg
         elif kind == "mirror":
-            kid.angles = mirrored(kid.angles)
+            kid.angles, kid.leg = mirrored(kid.angles), OTHER[kid.leg]
+        elif kind == "leg":
+            kid.leg = str(rng.choice(list(OTHER)))
         elif kind == "time":
             kid.ms = kid.ms * (rng.lognormal(0, 0.35) if rng.random() < 0.5 else rng.lognormal(0, 0.35, n))
             kid.hold = kid.hold + rng.choice([0, 0, 240]) - rng.choice([0, 0, 240])
@@ -258,16 +267,22 @@ class Mind:
     # ---- trying them ------------------------------------------------------------------------------------------------
 
     def play(self, ideas: list[Idea], worlds=None) -> tuple[list[dict], list[dict], dict[str, np.ndarray]]:
-        """(compiled, the gate's measures, effects) of moves played side by side."""
+        """(compiled, the gate's measures, effects) of moves played side by side. In worlds other than the model's own his
+        balance sensor has its faults too."""
         start = dict(zip(SIDS, map(float, self.stand)))
         compiled = [compile_move(self.move_of(i), self.cal, start) for i in ideas]
-        rows, got = [], []
-        for k in range(0, len(ideas), AT_ONCE):
-            trace = self.world.run(compiled[k:k + AT_ONCE], worlds and worlds[k:k + AT_ONCE], settle_s=0.6)
-            rows += self.world.judged(trace)
-            got.append(effects(trace))
+        rows, got = [{}] * len(ideas), {name: np.zeros(len(ideas)) for name in EFFECTS}
+        seed = None if worlds is None else int(self.rng.integers(1 << 30))
+        for alike in ([i for i, x in enumerate(ideas) if not x.leg], [i for i, x in enumerate(ideas) if x.leg]):
+            for k in range(0, len(alike), AT_ONCE):
+                some = alike[k:k + AT_ONCE]
+                trace = self.world.run([compiled[i] for i in some], worlds and [worlds[i] for i in some], settle_s=0.6, seed=seed)
+                for i, row in zip(some, self.world.judged(trace)):
+                    rows[i] = row
+                for name, values in effects(trace).items():
+                    got[name][some] = values
         self.tried += len(ideas)
-        return compiled, rows, {name: np.concatenate([g[name] for g in got]) for name in EFFECTS}
+        return compiled, rows, got
 
     @staticmethod
     def _passes(compiled: dict, row: dict, effect: Effect) -> bool:
@@ -275,11 +290,11 @@ class Mind:
         return not compiled["errors"] and gate.passes(c, row)
 
     def _quality(self, idea: Idea, row: dict, effect: Effect, got: dict[str, float]) -> float:
-        """Clean: quick, calm, and nothing else going on."""
+        """Clean: quick, calm, nothing else going on, and an ankle that balances only where it takes one."""
         travel = 0 if effect.travels else 1.0 * row["displacement_m"] * 100 + 0.4 * abs(row["yaw_deg"])
         drift = 0.4 * abs(got["turn_left"]) if effect.travels and "turn" not in effect.name else 0
         return -(3 * (idea.ms.sum() + idea.hold.sum()) / 1000 + 0.02 * np.abs(np.diff(idea.angles, axis=0, prepend=0)).sum()
-                 + travel + drift + 20 * row["torque_saturation_s"]
+                 + travel + drift + 20 * row["torque_saturation_s"] + (2 if idea.leg else 0)
                  + (0 if effect.name.startswith("lean") else 0.3 * row["max_tilt_deg"]))
 
     def round(self, about: str | None = None, kids: int = KIDS) -> list[tuple[str, int]]:
@@ -332,13 +347,14 @@ class Mind:
         return {"tried": self.tried, "rounds": self.rounds, "elites": [
             {"effect": k[0], "step": k[1], "value": e.value, "quality": round(e.quality, 2), "share": e.share, "saved": e.saved,
              "angles": e.idea.angles.round(2).tolist(), "ms": e.idea.ms.tolist(), "hold": e.idea.hold.tolist(),
-             "origin": e.idea.origin} for k, e in self.elites.items()]}
+             "origin": e.idea.origin, "leg": e.idea.leg} for k, e in self.elites.items()]}
 
     def recall(self, data: dict) -> None:
         self.tried, self.rounds = data["tried"], data["rounds"]
         for r in data["elites"]:
             if r["effect"] in EFFECTS:
-                idea = self._possible(Idea(np.array(r["angles"]), np.array(r["ms"]), np.array(r["hold"]), r["origin"]))
+                idea = self._possible(Idea(np.array(r["angles"]), np.array(r["ms"]), np.array(r["hold"]), r["origin"],
+                                           r.get("leg", "")))
                 self.elites[r["effect"], r["step"]] = Elite(idea, r["value"], r["quality"], r["share"],
                                                                 saved=r["saved"])
 

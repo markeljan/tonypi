@@ -15,8 +15,8 @@ A move is JSON, angles in simulator degrees per named joint (see joints.MEANING 
 - `symmetric: true` copies every left/right joint to its mirror (both arms up); `mirror_of` names a saved move to
   reflect (left_arm_up -> right_arm_up), see `mirror_move`.
 - `balance`: "left", "right" or "both", the legs that carry him: their ankles answer the balance sensor while the move
-  runs (motion/balance.py). For poses on one leg and for getting up, where `balance_from` says with which keyframe
-  (counted from 0) his feet begin to carry him. Only Tony's own moves in data/moves are played that way.
+  runs (motion/balance.py). On a carpet he can hardly stand on one leg without it. For getting up too, where
+  `balance_from` says with which keyframe (counted from 0) his feet begin to carry him.
 - `limits`: what the simulation gate accepts: `max_tilt_deg` (default 20, up to 45), `allow_ground_contact`
   (kneeling, sitting, lying), `locomotion` (feet may travel; refused while tethered), `objective`: "recover" for a
   get-up, which starts on the floor, may roll and push off anywhere, and has to end standing; "lie_down" for the way

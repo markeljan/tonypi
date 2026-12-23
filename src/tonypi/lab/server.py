@@ -158,7 +158,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
 
     async def api_simulate(request):
         b = await body(request)
-        if b.get("name") in WALKS or "count" in b and lab.library.balances(b["name"]):  # as tonyd would play it
+        if b.get("name") in WALKS:
             return await call(lab.walk, b["name"], max(1, min(5, int(b.get("count", STEPS)))))
         return await call(lab.simulate, b.get("move"), b.get("name"), start=b.get("start", "auto"),
                           render=bool(b.get("render")))

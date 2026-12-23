@@ -52,7 +52,8 @@ Every path to the body is the same: **compile → simulate from the measured pos
    idle; a half-commanded body would not match the simulation).
 2. **Simulate** (`sim.py`): from the pose the body holds right now (or a named pose; the default without a body is the
    stand, where every move begins), servo-like linear moves per frame, then a 1 s settle. Records tilt, support margin,
-   ground and self contacts, torque saturation, joint speed, final tracking, travel and a 30 Hz trajectory. A move that
+   ground and self contacts, torque saturation, joint speed, final tracking, travel and a 30 Hz trajectory. With `balance`
+   the ankle answers his simulated balance sensor 20 times a second, as on the robot. A move that
    passes is played again in 12 likely worlds (`worlds.py`) and has to pass in 9 of them.
 3. **Gate** (`gate.py`): blocking checks: compiles, finite physics, peak tilt ≤ `limits.max_tilt_deg` (default
    20), ends upright (≤ 12°), only feet touch the floor (unless `allow_ground_contact`), no self-collision, torque
@@ -86,10 +87,10 @@ knees keep the angle, roll joints and elbows negate it (`symmetric: true`, `mirr
 
 Options: `relative` (angles add to the start pose), `ease` linear|smooth (cosine, 60 ms steps), `hold_ms`,
 `return_to_start` + `return_ms`, `balance`: "left", "right" or "both" (the legs that carry him; their ankles balance
-while the move runs: `motion/balance.py`, docs/MOVES.md), `balance_from` (for a get-up: the keyframe, counted from 0,
-with which his feet begin to carry him), `limits.max_tilt_deg` (5–45), `limits.allow_ground_contact`,
-`limits.locomotion`, `limits.objective`: "recover" for a get-up (starts on the floor, has to end standing), "lie_down"
-for the way down (has to end lying, 70–110°, and may not drop faster than 0.4 m/s).
+while the move runs: `motion/balance.py`, docs/MOVES.md; on a carpet he needs it whenever a foot leaves the floor),
+`balance_from` (for a get-up: the keyframe, counted from 0, with which his feet begin to carry him), `limits.max_tilt_deg`
+(5–45), `limits.allow_ground_contact`, `limits.locomotion`, `limits.objective`: "recover" for a get-up (starts on the
+floor, has to end standing), "lie_down" for the way down (has to end lying, 70–110°, and may not drop faster than 0.4 m/s).
 
 ## Calibration (`calibration.py`, dashboard Calibrate tab)
 

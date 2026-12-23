@@ -21,9 +21,11 @@ from tonypi.lab.calibration import (
     nominal_zero,
 )
 from tonypi.lab.joints import JOINTS, mirror, resolve
-from tonypi.lab.moves import MoveError, compile_move, mirror_move, validate
+from tonypi.lab.moves import MoveError, compile_move, mirror_move, read_file, standing, steering, validate
 from tonypi.lab.robot import RobotError, RobotLink
+from tonypi.lab.worlds import FIELDS
 from tonypi.motion.body_model import range_deg
+from tonypi.motion.library import REPO_DATA_DIR
 
 HOME = {s: 0.0 for s in JOINTS}
 ARM_UP = {"name": "salute_low", "keyframes": [{"ms": 1500, "pose": {"left_shoulder_pitch": -150}, "hold_ms": 400}],
@@ -263,7 +265,17 @@ def test_executor_refuses_and_runs():
         gate.run_on_body(FakeRobot(start_raw), loco, _passed(loco), cal)
     trial = gate.run_on_body(robot, c, _passed(c), cal)
     assert trial["ok"] and robot.played[0][0] == c["raw_frames"]
-    assert robot.played[0][1]["guard_tilt_deg"] == 30
+    assert robot.played[0][1]["guard_tilt_deg"] == 30 and "balance" not in robot.played[0][1]
+
+
+@pytest.mark.parametrize("name, legs", [("pose_crane", "left"), ("get_up_back", "both")])
+def test_the_body_balances_from_the_same_frame_on_as_in_the_simulation(name, legs):
+    cal, start = Calibration(), standing()
+    c = compile_move(read_file(REPO_DATA_DIR / "moves" / f"{name}.json")["move"], cal, start)
+    robot = FakeRobot({s: cal.to_pulse(s, v) for s, v in start.items()})
+    gate.run_on_body(robot, c, _passed(c), cal)
+    frames, how = robot.played[0]
+    assert how["balance"] == legs and how["balance_from"] == steering(c)[0] < len(frames)
 
 
 def test_robotlink_subtracts_trim_and_refuses_tonyd_clamp():
@@ -327,6 +339,29 @@ def test_gate_passes_slow_arm_and_fails_fast_kick(world):
     assert not gate.verdict(gate.checks(kc, world.evaluate(kc)))["passed"]
     # deterministic
     assert world.evaluate(c)["max_tilt_deg"] == arm["max_tilt_deg"]
+
+
+@needs_model
+def test_what_he_makes_up_on_one_leg_is_tried_with_the_ankle_that_will_balance(tmp_path, world):
+    from tonypi.lab.service import Lab
+
+    lab = Lab(world, None, Calibration(), root=tmp_path, live=False)
+    lab.belief.rows[:, list(FIELDS).index("soft")] = 1.2  # mm: a deep carpet
+    heron = lab.library.get("pose_crane")["move"] | {"name": "heron"}
+    assert lab.simulate(heron)["passed"]
+    without = lab.simulate({k: v for k, v in heron.items() if k != "balance"})
+    assert not without["passed"] and "other worlds" in without["verdict"]
+
+
+@needs_model
+@pytest.mark.parametrize("name", ["get_up_front", "get_up_back"])
+def test_the_lab_shows_a_get_up_from_the_floor_to_his_feet(tmp_path, world, name):
+    from tonypi.lab.service import Lab
+
+    out = Lab(world, None, Calibration(), root=tmp_path, live=False).simulate(name=name)
+    assert out["passed"], out["verdict"]
+    assert out["metrics"]["max_tilt_deg"] > 60 and out["metrics"]["end_tilt_deg"] < 10
+    assert out["metrics"]["sim_seconds"] == pytest.approx(out["duration_s"] + 1.0, abs=0.2)  # all of it, and a second after
 
 
 @needs_model

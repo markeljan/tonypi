@@ -31,6 +31,7 @@ from . import gate
 from .joints import JOINTS
 from .moves import balanced
 from .physics import SIDS, Program
+from .sim import controller
 
 log = logging.getLogger(__name__)
 WORLDS = 32
@@ -116,7 +117,6 @@ class Twin:
         if "gait" in d or "balance" in d:
             from tonypi.motion import gait
 
-            from .check import controller
             steered = lambda: (gait.MOVES[d["gait"]](d["count"]) if "gait" in d else  # noqa: E731
                                balanced(poses, begin, d["balance"]))
             each = [controller(steered(), self.lab.cal) for _ in worlds]

@@ -44,6 +44,7 @@ from tonypi.core import bus
 from tonypi.core.feed import UNKNOWN, BodyFeedWriter, BodyState, flags
 from tonypi.core.paths import robot_lock, run_dir, user_dir
 from tonypi.motion import neck
+from tonypi.motion.balance import LEGS
 from tonypi.motion.catalog import is_promoted
 from tonypi.simulation.catalog import digest
 from tonypi.tonyd import sock_path
@@ -256,9 +257,10 @@ class Tonyd:
 
     def submit(self, skill: str, count: int = 1, frames=None, hold_s: float = 0.0, guard_tilt_deg: float | None = None,
                label: str | None = None, trace: bool = False, everyday: bool = False, since: int | None = None,
-               aside: bool = False) -> Job:
+               aside: bool = False, balance: str | None = None, balance_from: int = 0) -> Job:
         """Queue a job; it starts within a millisecond and takes over from a running one. ValueError = refused.
-        since: the `generation` it was decided at; refused when a stop or another job came in between."""
+        since: the `generation` it was decided at; refused when a stop or another job came in between.
+        balance: the legs whose ankles keep his balance (motion/balance.py) from frame `balance_from` on."""
         params = None
         if everyday:
             if type(count) is not int or not 1 <= count <= MAX_COUNT:
@@ -273,6 +275,10 @@ class Tonyd:
             canon = json.dumps([[f.ms, sorted(f.pos.items())] for f in parsed], separators=(",", ":"))
             params = {"frames": len(parsed), "ms": sum(f.ms for f in parsed),
                       "hash": hashlib.sha1(canon.encode()).hexdigest()[:10]}
+            if balance is not None:
+                if balance not in [*LEGS] or balance_from not in range(len(parsed)):
+                    raise ValueError(f"balance: {', '.join(LEGS)}, the legs that carry him; balance_from: a frame, from 0 on")
+                params |= {"balance": balance, "balance_from": balance_from}
         elif skill not in (known := self.skills()):
             raise ValueError(f"unknown skill {skill!r}; known: {', '.join(known)}")
         if self.stop_latched:
@@ -405,7 +411,8 @@ class Tonyd:
                 if ok and body.lying():
                     self.upright_t = -1e9  # he lay down, that was no fall
             elif job.frames is not None:
-                ok = body.play_frames(job.frames, job.said.append, job.guard_tilt_deg, job.move)
+                ok = body.play_frames(job.frames, job.said.append, job.guard_tilt_deg, job.move,
+                                      **{k: job.params[k] for k in ("balance", "balance_from") if k in job.params})
             else:
                 ok = body.run(job.skill, job.count, job.said.append, job.guard_tilt_deg)
         finally:
@@ -742,7 +749,8 @@ class Tonyd:
                 frames = frames or []
             self._job(self.submit(str(msg.get("skill", "")), msg.get("count", 1), frames=frames, hold_s=msg.get("hold_s", 0),
                                   guard_tilt_deg=msg.get("guard_tilt_deg"), label=msg.get("label"),
-                                  trace=bool(msg.get("trace")) and op != "pose"), msg, reply)
+                                  trace=bool(msg.get("trace")) and op != "pose", balance=msg.get("balance"),
+                                  balance_from=msg.get("balance_from", 0)), msg, reply)
         elif op == "scan":
             reply(self.look.scan(msg.get("pans") or (30, 0, -30), msg.get("tilt_deg"), msg.get("settle_s", 0.2), asked_at))
         else:

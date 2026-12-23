@@ -17,7 +17,7 @@ from tonypi.motion.gait import MOVES as WALKS
 from . import calibration as calib
 from . import gate
 from .calibration import LAB_DIR, Calibration
-from .check import STEPS, balancing, walked
+from .check import STEPS, walked
 from .joints import JOINTS, resolve, table
 from .library import BASIC, Library
 from .moves import MoveError, compile_move, mirror_move, read_file, standing, validate
@@ -187,11 +187,9 @@ class Lab:
         return self.brief(report) | ({"images_b64": images} if render else {})
 
     def walk(self, name: str, count: int = STEPS) -> dict:
-        """A walk, a turn or a basic move that balances, steered by his balance step by step as on the robot, in a dozen
-        worlds as likely as the real one. The dashboard shows the first of those that went the way most of them did."""
-        worlds = self.belief.worlds(OTHER_WORLDS, seed=1)
-        trace, rows, verdicts = (walked(self.world, name, self.cal, worlds, count=count) if name in WALKS else
-                                 balancing(self.world, self.resolve_move(name=name), self.cal, worlds))
+        """A walk or a turn, steered by his balance step by step as on the robot, in a dozen worlds as likely as the real
+        one. The dashboard shows the first of those that went the way most of them did."""
+        trace, rows, verdicts = walked(self.world, name, self.cal, self.belief.worlds(OTHER_WORLDS, seed=1), count=count)
         n = sum(v["passed"] for v in verdicts)
         passed = n >= HOLDS_UP * OTHER_WORLDS
         k = next(i for i, v in enumerate(verdicts) if v["passed"] == passed)
@@ -203,7 +201,7 @@ class Lab:
 
     def _elsewhere(self, compiled: dict, up) -> dict:
         """The same move where the floor, the servos and the joints are a bit different, as they always are."""
-        trace = self.world.run([compiled] * OTHER_WORLDS, self.belief.worlds(OTHER_WORLDS, seed=1), [up] * OTHER_WORLDS)
+        trace = self.world.run([compiled] * OTHER_WORLDS, self.belief.worlds(OTHER_WORLDS, seed=1), [up] * OTHER_WORLDS, seed=1)
         verdicts = [gate.verdict(gate.checks(compiled, r)) for r in self.world.judged(trace)]
         n, why = sum(v["passed"] for v in verdicts), [w for v in verdicts for w in v["blocked_by"]]
         return {"check": "holds up in other worlds", "ok": n >= HOLDS_UP * OTHER_WORLDS, "value": f"{n} of {OTHER_WORLDS}",

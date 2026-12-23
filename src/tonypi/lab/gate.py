@@ -11,6 +11,7 @@ from __future__ import annotations
 import time
 
 from .joints import JOINTS
+from .moves import steering
 from .robot import RobotError, robot_lock
 
 MAX_SATURATION_S = 0.25
@@ -122,14 +123,15 @@ def run_on_body(robot, compiled: dict, report: dict, cal) -> dict:
         raise RobotError("this simulation did not pass; the body only runs passed simulations")
     if report.get("digest") != compiled["digest"] or compiled["calibration"] != cal.digest():
         raise RobotError("move, start pose or calibration changed since the simulation; simulate again")
-    lim = compiled["move"]["limits"]
+    lim, (plain, steered) = compiled["move"]["limits"], steering(compiled)
+    balance = {"balance": compiled["move"]["balance"], "balance_from": plain} if steered else {}
     with robot_lock():
         before = preflight(robot, compiled)
         t0 = time.time()
         guard = None if lim.get("objective") else min(45.0, lim["max_tilt_deg"] + 10)  # to or from the floor he tilts
         job = robot.play(compiled["raw_frames"], hold_s=0.6, guard_tilt_deg=guard,
                          label=f"lab:{compiled['move']['name']}", trace=True,
-                         timeout=compiled["duration_ms"] / 1000 + 30)
+                         timeout=compiled["duration_ms"] / 1000 + 30, **balance)
         try:
             after_raw = robot.joints_raw()
         except Exception:

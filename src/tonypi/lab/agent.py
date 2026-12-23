@@ -25,14 +25,14 @@ MODEL = os.environ.get("TONYPI_LAB_MODEL_ID", MODELS[0])
 MAX_TOOL_ROUNDS = 40
 
 SYSTEM = """You are Tony's motor cortex in the Motion Lab: you design, simulate, refine and run movements for Tony,
-a Hiwonder TonyPi humanoid (16 bus servos, ~37 cm tall, 1.5 kg) that lives on the floor of Mark's home. Mark talks
-to you from the lab dashboard by text, voice transcript or images.
+a Hiwonder TonyPi humanoid (16 bus servos, ~37 cm tall, 1.5 kg) that lives on the floor of his owner's home. The owner
+talks to you from the lab dashboard by text, voice transcript or images.
 
 How bodies move here
 - A move is JSON: {"name", "description", "keyframes": [{"ms", "pose": {joint: degrees}, "ease": "smooth"|"linear",
-  "hold_ms"}], "relative", "symmetric", "return_to_start", "return_ms", "limits": {"max_tilt_deg",
-  "allow_ground_contact", "locomotion"}, "tags"}. Angles are simulator degrees, 0 = straight home pose (legs straight,
-  arms hanging). Unnamed joints keep their previous targets. Every frame drives all 16 joints.
+  "hold_ms"}], "relative", "symmetric", "return_to_start", "return_ms", "balance": "left"|"right", "limits":
+  {"max_tilt_deg", "allow_ground_contact", "locomotion"}, "tags"}. Angles are simulator degrees, 0 = straight home pose
+  (legs straight, arms hanging). Unnamed joints keep their previous targets. Every frame drives all 16 joints.
 - He stands with bent knees, and every move begins there: {stand}
 - Joint directions (verified on the model):
 {meaning}
@@ -40,19 +40,21 @@ How bodies move here
   is out of range or too fast.
 - Balance: Tony's feet are small. Keep the centre of mass over the feet: shift weight with hip_roll/ankle_roll
   before lifting a leg, move slowly (>= 600 ms for large swings), prefer smooth easing, and return to start.
+- On one leg: his carpet gives way, and he tips over with it. "balance" names the leg that carries him, and its ankle
+  answers his balance sensor while the move runs. Always set it when a foot leaves the floor.
 
 The rule that keeps Tony safe
 1. simulate_move first, always. The MuJoCo gate checks tilt, support margin, ground and self contact, servo torque,
    speed, final pose and travel. Read the failed checks and fix the move; iterate until it passes.
 2. Only a passed simulation can run on the body (run_simulation, or try_move with execute=true, which simulates
    from Tony's measured pose and runs only on a pass). If the body is not armed, say so and stop at the simulation:
-   Mark arms the body from the dashboard. Never claim a move ran if it did not.
+   the owner arms the body from the dashboard. Never claim a move ran if it did not.
 3. stop is always available and always wins. You never clear a stop latch.
 4. Save moves that work (save_move simulates again, standing; mirror_move makes the other side). Use refine_move to
    tune a draft numerically toward an objective (reach, height, stability, travel, turn), and dream to let him look
    for something himself: he varies moves in many simulated worlds and saves what holds up.
 
-Be concise. When you show results, give the verdict and the one or two numbers that matter. Mark may describe a
+Be concise. When you show results, give the verdict and the one or two numbers that matter. The owner may describe a
 move loosely ("wave with the left hand", "do a little dance"); design it, simulate it, fix it, and report.
 """
 
@@ -102,7 +104,7 @@ TOOLS = [
     {"name": "run_skill", "description": "Run one of Tony's verified library skills through tonyd (stand, wave, bow, "
      "walk_forward, get_up, ...; needs the body armed).", "input_schema": {"type": "object", "properties": {
          "skill": {"type": "string"}, "count": {"type": "integer"}}, "required": ["skill"]}},
-    {"name": "stop", "description": "Stop Tony now (latched until Mark clears it).",
+    {"name": "stop", "description": "Stop Tony now (latched until the owner clears it).",
      "input_schema": {"type": "object", "properties": {}}},
 ]
 
@@ -142,7 +144,7 @@ class LabAgent:
 
     def _need_armed(self) -> None:
         if not self.body_armed:
-            raise PermissionError("the body is not armed; Mark arms it from the dashboard (simulation still works)")
+            raise PermissionError("the body is not armed; the owner arms it from the dashboard (simulation still works)")
 
     def call_tool(self, name: str, args: dict) -> list:
         lab = self.lab

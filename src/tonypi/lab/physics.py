@@ -389,6 +389,14 @@ class Trace:
         self.overlaps: list[dict[str, float]] = [{}] * len(programs)  # start, and which of them the move pressed
         self.pressed: list[set[str]] = [set()] * len(programs)  # clearly deeper
 
+    def then(self, more: Trace) -> Trace:
+        """This and what came after it, as one."""
+        n = self.state.shape[1]
+        programs = [Program(np.r_[a.ends, n + b.ends], np.r_[a.goals, b.goals], a.keys + [len(a.ends) + k for k in b.keys])
+                    for a, b in zip(self.programs, more.programs)]
+        return Trace(self.p, programs, self.worlds, self.starts, np.concatenate([self.state, more.state], 1),
+                     np.concatenate([self.sensors, more.sensors], 1), more.final_goal, more.end)
+
     def __getitem__(self, name: str) -> np.ndarray:
         return self.sensors[:, :, self.p.sensor[name]]
 

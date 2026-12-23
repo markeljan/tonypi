@@ -168,9 +168,8 @@ def test_a_get_up_balances_from_the_moment_his_feet_carry_him(name):
 
 
 def test_in_the_simulator_the_crane_stands_on_a_carpet_only_with_it():
-    from tonypi.lab import check, sim
+    from tonypi.lab import check, gate, sim
     from tonypi.lab.calibration import Calibration
-    from tonypi.lab.physics import Program
 
     try:
         world = sim.World(threads=2)
@@ -179,10 +178,9 @@ def test_in_the_simulator_the_crane_stands_on_a_carpet_only_with_it():
     move, cal = moves.read_file(FOLDER / "pose_crane.json")["move"], Calibration()
     worlds = [w for w in check.sample(32, 5) if w.soft > 0.8]
     fell = lambda trace: int((trace.tilt.max(1) > 40).sum())  # noqa: E731
-    with_it, _, verdicts = check.balancing(world, move, cal, worlds, seed=5)
-    p, models = world.physics, [world.physics.variant(w) for w in worlds]
-    start = p.settle(check._radians(STAND, cal), worlds, models)
-    frames = moves.compile_move(move, cal, moves.standing())["frames_deg"]
-    without = p.run(start, [Program.of(frames, p.dt)] * len(worlds), worlds, models)
+    crane, plain = (moves.compile_move(m, cal, moves.standing()) for m in (move, {k: v for k, v in move.items() if k != "balance"}))
+    with_it, without = (world.run([c] * len(worlds), worlds, seed=5) for c in (crane, plain))
     assert len(worlds) >= 8 and fell(with_it) <= 1 < len(worlds) / 2 < fell(without)
-    assert sum(v["passed"] for v in verdicts) >= 0.85 * len(worlds)
+    assert sum(gate.passes(crane, row) for row in world.judged(with_it)) >= 0.85 * len(worlds)
+    with pytest.raises(ValueError, match="apart"):
+        world.run([crane, plain])

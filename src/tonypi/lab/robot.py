@@ -79,10 +79,12 @@ class RobotLink:
         return out
 
     def play(self, raw_frames: list[dict], *, hold_s: float = 0.0, guard_tilt_deg: float = 30.0,
-             label: str = "lab", trace: bool = True, wait: bool = True, timeout: float = 120) -> dict:
+             label: str = "lab", trace: bool = True, wait: bool = True, timeout: float = 120,
+             **balance) -> dict:
+        """balance, balance_from: see tonyd's op `play`."""
         frames = self.to_motion_space(raw_frames)
         return self.client.play(frames, hold_s=hold_s, wait=wait, timeout=timeout,
-                                guard_tilt_deg=guard_tilt_deg, label=label, trace=trace)
+                                guard_tilt_deg=guard_tilt_deg, label=label, trace=trace, **balance)
 
     def pose(self, raw: dict[int, int], ms: int = 600, hold_s: float = 2.0, guard_tilt_deg: float = 20.0,
              wait: bool = True) -> dict:

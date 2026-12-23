@@ -178,9 +178,9 @@ class MoveBook:
                     raise ValueError(f"servo {i} target {v} is outside its soft limits [{lo}, {hi}]")
         return c, [Frame(f["ms"], {i: v - trim.get(i, 0) for i, v in f["pos"].items()}) for f in c["raw_frames"]]
 
-    def _now(self) -> dict[int, float]:
-        """The measured joints in degrees."""
-        cal, raw = self._calibration(), self._joints()["raw"]
+    def _now(self, which: str = "raw") -> dict[int, float]:
+        """The joints in degrees: as measured, or "held" (Body.joints)."""
+        cal, raw = self._calibration(), self._joints()[which]
         if any(v is None for v in raw.values()):
             raise ValueError("not every servo answers; cannot start from an unknown pose")
         return {i: cal.to_deg(i, v) for i, v in raw.items()}
@@ -225,15 +225,24 @@ class MoveBook:
 
         return Steered(name, self._follow(gait.MOVES[name](count)), {"gait": name, "count": count})
 
+    def balancing(self, motion: Motion, legs: str) -> Steered:
+        """The same, and on top of it the ankles of these legs answer the balance sensor (motion/balance.py)."""
+        from tonypi.lab.moves import balanced
+
+        cal, trim, frames = self._calibration(), self.studio.calibration()["trim"], []
+        pose = start = self._now("held")
+        for f in motion.frames:
+            pose = pose | {i: cal.to_deg(i, p + trim.get(i, 0)) for i, p in f.pos.items()}
+            frames.append({"ms": f.ms, "pose": pose})
+        return Steered(motion.name, self._follow(balanced(frames, start, legs)),
+                       {"frames": [[f.ms, f.pos] for f in motion.frames], "balance": legs})
+
     def _balanced(self, move: dict) -> Steered:
-        """The part of a move in which his ankles answer the balance sensor (motion/balance.py): all of it, or the end
-        of a get-up."""
+        """The part of a move in which his ankles balance: all of it, or the end of a get-up."""
         from tonypi.lab.moves import standing, steering
 
         c, frames = self._frames(move, standing())
-        k, rest = steering(c)
-        return Steered(move["name"], self._follow(rest),
-                       {"frames": [[f.ms, f.pos] for f in frames[k:]], "balance": move["balance"]})
+        return self.balancing(Motion(move["name"], frames[steering(c)[0]:]), move["balance"])
 
     def _follow(self, walk) -> Callable[[object, float], dict[int, int] | None]:
         started = False

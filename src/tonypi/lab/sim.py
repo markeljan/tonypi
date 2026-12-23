@@ -19,9 +19,11 @@ from pathlib import Path
 
 import numpy as np
 
+from tonypi.motion import gait
 from tonypi.motion.body_model import load_spec
 
 from .joints import JOINTS
+from .moves import steering
 from .physics import SIDS, Physics, Program, Trace, Variant
 
 SAMPLE_HZ = 30
@@ -61,6 +63,24 @@ def radians(pose_deg: dict[int, float]) -> np.ndarray:
     return np.radians([pose_deg.get(s) or 0.0 for s in SIDS])
 
 
+def controller(walk, cal=None) -> Callable[[object, float], np.ndarray | None]:
+    """A walk of motion/gait.py or a balanced move, for Physics.steer. With a calibration in whole servo counts."""
+    begun = False
+
+    def step(senses, dt: float) -> np.ndarray | None:
+        nonlocal begun
+        if not begun:
+            walk.start(senses)
+            begun = True
+        if walk.done:
+            return None
+        pose = walk.step(senses, dt)
+        deg = {s: pose[JOINTS[s].name] for s in SIDS}
+        return radians(deg if cal is None else {s: cal.to_deg(s, cal.to_pulse(s, d)) for s, d in deg.items()})
+
+    return step
+
+
 def torso_up(board_up) -> tuple[float, float, float]:
     """The world's up direction, from board axes (the IMU, BodyState.up) to the torso frame of the model."""
     x, y, z = board_up
@@ -89,9 +109,9 @@ class World:
     # ---- what would happen ------------------------------------------------------------------------------------------
 
     def run(self, compiled: list[dict], worlds: list[Variant] | None = None, ups: list | None = None,
-            settle_s: float = 1.0) -> Trace:
+            settle_s: float = 1.0, seed: int | None = None) -> Trace:
         """Play compiled moves (moves.compile_move) side by side, each from its own start pose in its own world.
-        ups: the world's up direction in the torso frame where Tony is not standing.
+        ups: the world's up direction in the torso frame where Tony is not standing. seed: see `play`.
 
         Body parts that overlap in the start pose already (usually a measured pose under a rough calibration: the
         model's shapes are fatter than the real parts) do not push on each other in that run. Otherwise the simulation
@@ -114,10 +134,27 @@ class World:
             models.append(made[key])
         up = None if all(u is None for u in ups) else [(0, 0, 1) if u is None else u for u in ups]
         begin = p.settle(starts, worlds, models, up)
-        trace = p.run(begin, [Program.of(c["frames_deg"], p.dt) for c in compiled], worlds, models, settle_s)
+        trace = self.play(begin, compiled, worlds, models, settle_s, seed)
         trace.overlaps, trace.models = overlaps, models
         trace.pressed = [self._pressed(trace, i) for i in range(n)]
         return trace
+
+    def play(self, starts: np.ndarray, compiled: list[dict], worlds: list[Variant], models: list, settle_s: float = 1.0,
+             seed: int | None = None) -> Trace:
+        """Compiled moves from these states, as tonyd plays them: the part with `balance` is steered by what the balance
+        sensor says in that world. With a seed every sensor is a little off, each in its own way. That part has to begin
+        at the same time in all of them, so moves with and without it go apart."""
+        p, parts = self.physics, [steering(c) for c in compiled]
+        plain = [Program.of(c["frames_deg"][:k], p.dt) for c, (k, _) in zip(compiled, parts)]
+        if not any(rest for _, rest in parts):
+            return p.run(starts, plain, worlds, models, settle_s)
+        if len({(rest is None, *q.ends[-1:]) for q, (_, rest) in zip(plain, parts)}) > 1:
+            raise ValueError("moves that do not balance from the same moment on have to be simulated apart")
+        steps = [controller(rest) for _, rest in parts]
+        if not parts[0][0]:
+            return p.steer(starts, steps, worlds, models, gait.FRAME_S, settle_s=settle_s, seed=seed)
+        before = p.run(starts, plain, worlds, models, settle_s=0)
+        return before.then(p.steer(before.end, steps, worlds, models, gait.FRAME_S, settle_s=settle_s, seed=seed, before=before))
 
     def judged(self, trace: Trace) -> list[dict]:
         """The gate's numbers of each run as plain dicts."""

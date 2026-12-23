@@ -1,5 +1,6 @@
 """What the simulator does by itself: dream up moves, run ahead of real ones and learn from them, answer the brains."""
 
+import json
 from pathlib import Path
 import time
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from tonypi.lab.moves import compile_move, read_file, standing
 from tonypi.lab.robot import RobotLink
 from tonypi.lab.service import Lab
 from tonypi.lab.sim import World, model_path
-from tonypi.lab.worlds import FIELDS
+from tonypi.lab.worlds import FIELDS, sample
 from tonypi.motion.library import REPO_DATA_DIR
 
 if not Path(model_path()).exists():
@@ -58,6 +59,24 @@ def test_a_move_he_could_not_do_is_a_start_for_dreams(world, tmp_path):
     move = mind.move_of(mind.idea_of(hasty))
     assert not compile_move(move, Calibration(), standing())["errors"]
     assert move["keyframes"][0]["pose"]["left_shoulder_pitch"] < -90 and move["keyframes"][0]["ms"] > 600
+
+
+def test_an_idea_keeps_the_leg_that_carries_him(world):
+    """What lifts a foot stands on a carpet only while the other ankle balances: he can find that out, and remembers it."""
+    from tonypi.lab.calibration import Calibration
+    from tonypi.lab.dream import Elite, Mind
+
+    mind, again = (Mind(world, Calibration(), standing(), seed=1) for _ in range(2))
+    kick = mind.idea_of(read_file(REPO_DATA_DIR / "moves" / "kick_left.json")["move"])
+    assert kick.leg == "right" == mind.move_of(kick)["balance"] and "balance" not in mind.move_of(kick.copy(leg=""))
+    worlds = [w for w in sample(64, 3) if w.soft > 0.9][:8]
+    _, rows, _ = mind.play([kick, kick.copy(leg="")] * 8, [w for w in worlds for _ in range(2)])
+    fell = [r["max_tilt_deg"] > 40 for r in rows]
+    assert sum(fell[::2]) <= 1 < 3 <= sum(fell[1::2])
+    mind.elites["left_foot_up", 3] = Elite(kick, 3.2, -9.0, 0.95)
+    again.recall(json.loads(json.dumps(mind.to_json())))
+    assert again.elites["left_foot_up", 3].idea.leg == "right"
+    assert {mind.vary(kick, kick.copy(leg="")).leg for _ in range(300)} >= {"", "left", "right"}
 
 
 def test_dreams_leave_a_warm_computer_time_to_cool(monkeypatch):
