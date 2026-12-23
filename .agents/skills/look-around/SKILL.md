@@ -6,7 +6,7 @@ description: 'Look around the room and say what is where, or take one wide pictu
 # Look around
 
 1. `look_around({})`: my neck cannot turn, so I turn all of me, left, right and back, in about 25 s. I get one picture,
-   170 degrees wide, with a scale: what stands at "30 left" I face after turning 30 degrees to the left. With
+   170 degrees wide, with a scale: what stands at "30 left" I face after `turn({to: "left", degrees: 30})`. With
    `keep: true`, when my human wants the picture, it goes to my others. `why_not_more` says what I could not see.
    Ahead only, or not on my feet: `perceive({})`, with `look({tilt_deg: 15})` for shelves and -30 for the floor before
    it, and back to 0 after.

@@ -355,7 +355,8 @@ def test_he_knows_less_and_less_where_he_is(tmp_path):
     leash.moved(step, 4, 1.0, False, 0.0)  # stopped after one of four steps
     assert leash.public() | {"on": True} == {"on": True, "max_steps": 10, "walked": 1, "away_cm": 5, "ahead_cm": 5, "left_cm": 0,
                                               "turned_deg": 0}
-    leash.moved(Step(turn_deg=15), 5, 6.0, True, 90.0)
+    leash.moved(Step(turn_deg=15), 5, 6.0, True, 90.0)  # a turn carries him off as much as a step may miss
+    assert leash.public()["walked"] == 6
     leash.moved(step, 2, 2.0, True, 0.0)  # now to his left
     assert (round(leash.x, 2), round(leash.y, 2)) == (0.05, 0.1)
     leash.moved(Step(), 1, 9.0, True, 0.0, ["get_up_front"])  # he fell on his face and stands further on
@@ -364,13 +365,18 @@ def test_he_knows_less_and_less_where_he_is(tmp_path):
     with pytest.raises(ValueError, match="not sure enough"):
         leash.check(step, 1)
     leash.check(Step(-0.05), 2)  # home
+    leash.seen()  # the desk camera: he is on his place and his cables are loose
+    leash.check(step, 1)
+    assert leash.public()["walked"] == 0 and leash.public()["left_cm"] == 28
+    with pytest.raises(ValueError, match="too far"):
+        leash.check(step, 5)
 
 
 def test_turning_often_carries_him_off(tmp_path):
     leash = Leash(tmp_path / "tether.json", tmp_path / "leash.json")
     for way in (1, -1) * 10:
         leash.moved(Step(-0.004 - 0.004 * way, 0.0, 12.0 * way, 2.1), 4, 8.4, True, 48.0 * way)
-    assert leash.public() | {"on": True} == {"on": True, "max_steps": 10, "walked": 0, "away_cm": 32, "ahead_cm": -29,
+    assert leash.public() | {"on": True} == {"on": True, "max_steps": 10, "walked": 80, "away_cm": 32, "ahead_cm": -29,
                                              "left_cm": -13, "turned_deg": 0}
 
 

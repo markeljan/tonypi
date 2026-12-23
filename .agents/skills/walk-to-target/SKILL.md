@@ -9,8 +9,9 @@ description: 'Walk to something ("go to the chair", "walk to the door"), even wh
    `tony recall "<target>"` for where it was. A latch/refusal stops body work.
 2. Find it with `perceive({})`; use `look` then perceive for head views (see `find-object`). A mounted phone's
    `phone_find` / `phone_locate` gives bearing and distance. Never treat a companion phone's pose as Tony's pose.
-3. Face it with short `move({direction:"turn_left"|"turn_right",steps:1})` jobs; inspect returned gyro yaw and
-   re-observe. Do not assume a fixed angle per step or a distance from image size.
+3. A person: `go({to: "somebody"})` does all of this by itself, `go({to: "my_place"})` the way back. Anything else: face it
+   with `turn({to: "left"|"right", degrees})`; it answers how far my gyro says I turned. What `look_around({})` showed at
+   "30 left" is left, 30. Then re-observe. Do not take a distance from image size.
 4. Walk short legs with `move({direction:"forward",steps:1})`, then perceive and re-centre as needed.
    Distance claims require validated phone tracking, not completed step counts or screenshots.
 5. Stop short of the target. A large/low image is a proximity hint, not measured arrival. Check depth when available.

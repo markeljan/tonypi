@@ -322,6 +322,7 @@ and turns (`tonyd/leash.py`, `ahead_cm` and `left_cm` in `tether`). So only abou
 to 16 cm from there in the simulator, mostly too far back.
 
 Both ask `may_go(move)` before every turn and walk, if they are given one: it raises a `BodyError` when there is no room.
+`BodyClient().come()` and the tool `go` (docs/MOTION_LAYER.md) give one that asks the desk camera while his cables hold him.
 
 ## The neck
 

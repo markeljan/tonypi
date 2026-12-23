@@ -9,6 +9,8 @@
     body.context()                           # the body in a few words, for a model's prompt
     body.picture("head")                     # JPEG of the newest frame
     body.look_around()                       # he turns left and right: one wide JPEG of the whole room
+    body.turn(90)                            # to the left, by his gyro; face() = to whoever is there
+    body.come(); body.go_back()              # up to somebody; back to his place
 
 A live voice model gets `body.tool_schemas("gemini")` (or "openai", "anthropic") and each of its calls is answered by
 `body.call_tool(name, args)`, which returns a small dict and never raises. What the body does later (it fell, somebody
@@ -24,7 +26,7 @@ import json
 import socket
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from tonypi.core import bus
 from tonypi.core.feed import BodyFeed, BodyState, Eye
@@ -35,6 +37,7 @@ BodyError = TonydError
 EYE_AGE_S = {"head": 2.0}  # other eyes come over the network, seconds late
 MOVES_S = 30.0  # the list of moves is asked again after this long, or when a move was saved
 LOOKS = {"ahead": (0, 0), "up": (None, 20), "down": (None, -30), "left": (30, None), "right": (-30, None)}
+WAYS = {"walk_forward": "forward", "walk_backward": "back", "step_left": "left", "step_right": "right"}
 POWER = ((12_200, "full"), (11_500, "good"), (11_100, "getting low"), (10_900, "low"), (1, "too low to move"))
 
 
@@ -199,6 +202,54 @@ class BodyClient:
         return {"jpeg": cv2.imencode(".jpg", wide, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes(), "why": got.why,
                 "shows": f"the room from {left:.0f} degrees to the left to {right:.0f} to the right"}
 
+    # He goes on until he is there or something ends it: a stop, another request, a fall, his cables. "why" says what kept
+    # him from it, or None (motion/around.py, motion/going.py).
+
+    def turn(self, deg: float) -> dict:
+        """On the spot, so many degrees by his gyro, + = left, right to about 9: some 7 s for 45. {"turned_deg", "why"}."""
+        from tonypi.motion.around import turn_by
+
+        turned, why = turn_by(self, deg)
+        return {"turned_deg": turned, "why": why}
+
+    def face(self, x: float | None = None) -> dict:
+        """To somebody, best to one who looks at him. Nobody ahead: he looks to the left and to the right, up to 40 s.
+        x: where in his picture they were a moment ago, from 0, left, to 1. {"found", "person", "turned_deg", "why"}."""
+        from tonypi.motion.around import face
+
+        return _plain(face(self, _who, x))
+
+    def come(self, x: float | None = None) -> dict:
+        """Up to them, and he stops 70 cm in front of them: up to two minutes. While his cables hold him, he walks only
+        where the desk camera sees floor. {"there", "walked_cm", "person", "why"}."""
+        from tonypi.motion.going import come
+
+        bus.publish("home.watch", {"seconds": 90, "why": "he comes to somebody"})  # opening it takes a while
+        return _plain(come(self, _who, x, self._may_go))
+
+    def go_back(self) -> dict:
+        """To where his cables were laid out or somebody set him down, looking the way he did there, as he reckons it.
+        Answers like `come`."""
+        from tonypi.motion.going import go_back
+
+        return _plain(go_back(self))
+
+    def _may_go(self, move: str) -> None:
+        """BodyError when the desk camera sees no room for a walk that way (docs/HOME.md)."""
+        from tonypi.home import desk
+
+        if move not in WAYS or not self.tonyd.state()["tether"]["on"]:
+            return
+        try:
+            at = desk.where()
+        except desk.HomeError as e:
+            raise BodyError(f"nobody sees from outside whether I may walk: {e}") from e
+        if not at["may_walk"]:
+            raise BodyError(f"I may not walk now: {at['why_not']}")
+        if (floor := at["room"].get(WAYS[move], "unclear")) != "plenty":
+            raise BodyError(f"I may not walk {WAYS[move]}: the free floor there, seen from the desk, is \"{floor}\"")
+        self.tonyd.call("tether", seen=True)
+
     def context(self) -> str:
         """The body in two or three short sentences."""
         s = self.now()
@@ -310,3 +361,18 @@ class BodyClient:
         except desk.HomeError as e:
             raise ValueError(str(e)) from e
         return {"eye": eye, "age_s": float(got.headers["x-age-s"]), "jpeg": got.data}
+
+
+def _plain(got) -> dict:
+    return {k: round(v) if isinstance(v, float) else v for k, v in asdict(got).items()}
+
+
+def _who(jpeg: bytes):
+    """Who is in this picture, and where?"""
+    from tonypi.companion.sight import look
+    from tonypi.mind.models import NoModel
+
+    try:
+        return look(jpeg)
+    except NoModel as e:
+        raise BodyError(f"I can't make out who is there: {e}") from e

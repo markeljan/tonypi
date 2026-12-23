@@ -21,7 +21,7 @@ def profile_tools(profile):
 
 def test_everyday_has_only_the_curated_lab_home_and_memory_tools_and_learning_is_separate():
     everyday = profile_tools('everyday')
-    assert everyday == server.EVERYDAY_TOOLS | server.HOME_TOOLS | server.MIND_TOOLS and len(everyday) == 26
+    assert everyday == server.EVERYDAY_TOOLS | server.HOME_TOOLS | server.MIND_TOOLS and len(everyday) == 28
     assert server.MIND_TOOLS == {'recall', 'remember', 'forget'}
     assert {'lab_moves', 'lab_try', 'lab_save', 'lab_run', 'lab_dream', 'lab_practise'} <= everyday  # sim-gated self-made moves
     assert not {'set_pose', 'play_frames', 'set_torque'} & everyday
@@ -45,6 +45,23 @@ def test_the_whole_room_in_one_picture_for_his_mind_and_when_asked_for_his_human
     assert image.data == b'wide' and json.loads(says) == {'shows': 'the room', 'why_not_more': None} and not kept
     server.look_around(keep=True)
     assert kept == [(b'wide', 'head', 'I looked around: the room')]
+
+
+def test_his_mind_turns_him_and_sends_him_to_somebody_or_back(monkeypatch):
+    asked = []
+    for name in ('turn', 'face', 'come', 'go_back'):
+        monkeypatch.setattr(server.body, name, lambda *a, name=name: asked.append((name, *a)) or {'why': None})
+    call = lambda tool, **args: asyncio.run(server.mcp.call_tool(tool, args))  # noqa: E731
+    call('turn', to='left')
+    call('turn', to='right', degrees=30)
+    call('turn', to='somebody')
+    call('go', to='somebody')
+    call('go', to='my_place')
+    assert asked == [('turn', 90), ('turn', -30), ('face',), ('come',), ('go_back',)]
+    for wrong in ({'to': 'up'}, {'to': 'left', 'degrees': 5}, {'to': 'left', 'degrees': 720}):
+        with pytest.raises(Exception, match='validation error'):
+            call('turn', **wrong)
+    assert len(asked) == 5
 
 
 def test_on_the_robot_the_learning_tools_have_a_server_that_runs_only_when_asked():

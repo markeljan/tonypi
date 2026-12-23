@@ -2,8 +2,9 @@
 before they wind around him. The board can't tell whether he is plugged in, so that is a setting (tether.json).
 
 Where he is now is reckoned: a step counts with what it measured in the simulator, a turn with what the gyro says. Each
-step makes that less certain, so after a while of walking to and fro he may not go out again until somebody who sees him
-resets it, or takes him up and puts him on his feet. The way home is always free.
+step makes that less certain, and so does each turn, which on some floors carries him off by centimetres. After a while of
+that he may not go out again until somebody who sees him says that all is well (`seen`), or takes him up and puts him on
+his feet. The way home is always free.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import NamedTuple
 log = logging.getLogger("tonypi.tonyd")
 DEFAULT = {"on": True, "max_steps": 10}
 STEP_M = 0.05  # a step forward: `max_steps` of them are the reach
-DOUBT_M = 0.01  # how much less he knows where he is after a step
+DOUBT_M = 0.01  # how much less he knows where he is after a step, or one count of a turn
 RISES = {"get_up_back": -0.03, "get_up_front": 0.27,  # how far forward he stands afterwards (24 simulated worlds) ...
          "get_up_kneeling": -0.10, "get_up_sitting": -0.05}  # ... of these two from before he went down
 RISE_STEPS = 10  # give or take: as much doubt as after so many steps
@@ -77,6 +78,11 @@ class Leash:
         self.x = self.y = self.turned = self.walked = 0.0
         self._keep()
 
+    def seen(self) -> None:
+        """Somebody sees that he is on his place and his cables are loose, but not how far he has come."""
+        self.walked = 0.0
+        self._keep()
+
     def check(self, step: Step, count: int) -> None:
         """ValueError when these steps would lead too far."""
         if not self.set["on"]:
@@ -99,7 +105,6 @@ class Leash:
         share = 1.0 if done else min(1.0, seconds / (step.seconds * count))
         if step.walks or step.turns:  # a turn carries him off a little too, and he turns often
             self.x, self.y = self._after(step, count * share, turn_deg / 2)
-        if step.walks:
             self.walked += count * share
         self.turned += turn_deg
         for name in rose:

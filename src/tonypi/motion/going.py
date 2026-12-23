@@ -91,8 +91,8 @@ def _walk(turning: Turning, move: str, cm: float, may_go: Callable[[str], None])
     """So far at once, or as far as his cable lets him. Says how far that was."""
     each = 100 * measured(move)
     count = max(1, min(MOST, round(cm / each)))
+    may_go(move)
     while True:
-        may_go(move)
         try:
             turning.act(move, count)
             return count * each

@@ -6,6 +6,8 @@ servos/camera and reflexes. The HTTP MCP service defaults to the everyday profil
 | Tool | Arguments / purpose |
 |---|---|
 | `move` | `direction`: forward, backward, turn_left, turn_right, side_left, side_right; `steps=1`, `wait=true` |
+| `turn` | `to`: left, right, somebody; `degrees=90` (10..360), counted by his gyro and right to about 9; somebody: he looks ahead, left and right for people and turns to who looks at him (up to 40 s) |
+| `go` | `to`: somebody ("come here": he walks up to 70 cm, looking again after each short walk) or my_place (where his cables were laid out). On his cables only as far as they reach, and to somebody only where the desk camera sees free floor (docs/HOME.md). Up to two minutes |
 | `posture` | `name`: stand, squat, rest (a low squat that stays up with the motors off), kneel (both hands free, legs off), sit_down (needs his hands), lie_down; `wait=true` |
 | `get_up` | `wait=true`; tonyd chooses the get-up from how he lies |
 | `gesture` | a `name` from `status`, `wait=true` |
@@ -21,8 +23,11 @@ servos/camera and reflexes. The HTTP MCP service defaults to the everyday profil
 
 Without MCP, any brain has the same through `core.client.BodyClient` (docs/CORE.md).
 
-Unknown names and invalid counts/arguments fail. A requested distance or turn angle needs measured calibration;
-step count is not distance. If no available action fits, Tony says so and waits for an owner request to learn,
+`turn` and `go` answer when it is over, with `why` when something kept him from it: a stop, another request, a fall, his
+cables, nobody there.
+
+Unknown names and invalid counts/arguments fail. A requested distance needs measured calibration; step count is not
+distance. A turn by degrees goes by the gyro. If no available action fits, Tony says so and waits for an owner request to learn,
 practice or calibrate. He does not route around missing tools with shell/socket calls or an alternate hardware API.
 A body task or autonomy goal by itself does not enable fine control.
 

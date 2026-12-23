@@ -248,11 +248,13 @@ class Tonyd:
         out = {k: {"description": v, "source": "builtin"} for k, v in (RAW | SAYS).items()}
         return out | {k: v | {"source": "user"} for k, v in self.body.studio.skills().items()}
 
-    def tether(self, on: bool | None = None, max_steps: int | None = None, reset: bool = False) -> dict:
+    def tether(self, on: bool | None = None, max_steps: int | None = None, reset: bool = False, seen: bool = False) -> dict:
         if on is not None or max_steps is not None:
             self.leash.change(on, max_steps)
         elif reset:
             self.leash.reset()
+        elif seen:
+            self.leash.seen()
         return self.leash.public()
 
     def submit(self, skill: str, count: int = 1, frames=None, hold_s: float = 0.0, guard_tilt_deg: float | None = None,
@@ -811,7 +813,7 @@ class Tonyd:
         return {"relaxed": True}
 
     def _op_tether(self, msg):
-        return {"tether": self.tether(msg.get("on"), msg.get("max_steps"), bool(msg.get("reset")))}
+        return {"tether": self.tether(msg.get("on"), msg.get("max_steps"), bool(msg.get("reset")), bool(msg.get("seen")))}
 
     def _op_joints(self, msg):
         return self.body.joints()

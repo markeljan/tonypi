@@ -14,9 +14,11 @@ from tonypi.core import bus
 from tonypi.core.client import BodyClient, BodyError
 from tonypi.core.feed import BodyFeed, EyeWriter
 from tonypi.core.paths import robot_lock
+from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import file_digest, full_pose, move_digest, read_file, standing
-from tonypi.motion import around
+from tonypi.mind.models import NoModel
+from tonypi.motion import around, going
 from tonypi.motion.library import REPO_DATA_DIR, Frame
 
 ARM_UP = {"name": "arm_up", "description": "raise the left arm", "return_to_start": True, "return_ms": 400,
@@ -77,6 +79,55 @@ def test_every_brain_can_see_the_whole_room(client, monkeypatch):
     assert got["shows"] == "the room from 86 degrees to the left to 45 to the right"
     monkeypatch.setattr(around, "look_around", lambda body: around.Around([], "stand was cancelled"))
     assert client.call_tool("see", {"eye": "around"}) == {"ok": False, "why": "stand was cancelled"}
+
+
+def test_every_brain_can_turn_him_call_him_and_send_him_back(client, monkeypatch):
+    somebody = {"facing": True, "x": 0.4, "distance_m": 1.3, "gesture": "beckoning"}
+    monkeypatch.setattr(around, "turn_by", lambda body, deg: (deg + 4.0, None))
+    monkeypatch.setattr(around, "face", lambda body, look, x: around.Faced(True, 38.4, None, somebody))
+    monkeypatch.setattr(going, "come", lambda body, look, x, may_go: going.Went(False, 17.6, "my cables", somebody))
+    monkeypatch.setattr(going, "go_back", lambda body: going.Went(True, 13.2))
+    with bus.subscribe("home.watch") as told:
+        assert client.turn(-90) == {"turned_deg": -86.0, "why": None}
+        assert client.face() == {"found": True, "turned_deg": 38, "why": None, "person": somebody}
+        assert client.come() == {"there": False, "walked_cm": 18, "why": "my cables", "person": somebody}
+        assert client.go_back() == {"there": True, "walked_cm": 13, "why": None, "person": None}
+        assert told.get(1).data["seconds"] == 90 and told.get(0.1) is None  # the desk camera opens when he comes
+
+
+def test_without_a_model_his_eyes_know_nobody(client, tony, monkeypatch):
+    def nobody_answers(*args, **kwargs):
+        raise NoModel("claude: not signed in")
+
+    monkeypatch.setattr("tonypi.companion.sight.ask", nobody_answers)
+    monkeypatch.setattr(around.Turning, "view", lambda self: around.View(np.zeros((480, 640, 3), np.uint8), 0.0))
+    got = client.face()
+    assert not got["found"] and "who is there: claude: not signed in" in got["why"] and not tony.moves()
+
+
+def test_on_his_cables_he_walks_only_where_somebody_sees_free_floor(client, tony, monkeypatch):
+    def down():
+        raise desk.HomeError("down", "tonypi-home does not answer")
+
+    at = {"may_walk": True, "why_not": "", "room": {"forward": "plenty", "left": "little"}}
+    monkeypatch.setattr(desk, "where", lambda: at)
+    tony.d.leash.walked = 40
+    client._may_go("turn_left")
+    assert tony.d.leash.walked == 40
+    client._may_go("walk_forward")
+    assert tony.d.leash.walked == 0  # he has been seen on his place
+    with pytest.raises(BodyError, match='walk left.*"little"'):
+        client._may_go("step_left")
+    with pytest.raises(BodyError, match='walk back.*"unclear"'):
+        client._may_go("walk_backward")
+    at.update(may_walk=False, why_not="he is at the edge of his place")
+    with pytest.raises(BodyError, match="edge of his place"):
+        client._may_go("walk_forward")
+    monkeypatch.setattr(desk, "where", down)
+    with pytest.raises(BodyError, match="nobody sees .* does not answer"):
+        client._may_go("walk_forward")
+    client.tonyd.call("tether", on=False)
+    client._may_go("walk_forward")
 
 
 def test_the_head_can_be_asked_for_by_both_names_of_the_request(client, tony):

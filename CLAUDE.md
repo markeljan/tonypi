@@ -12,8 +12,8 @@ is the full hardware/service reference for Claude Code and for Teddy when he nee
 ## Hard rules
 - **One process owns `/dev/ttyAMA0`: `tonyd`** (`tonypi.hal.board.Board` opens it exclusively; a second open fails with EBUSY). tonyd also owns the camera. Everything else acts through its socket (`core.client.BodyClient`) or the MCP server, and reads the body, the camera and events from shared memory (docs/CORE.md).
 - **Library motions first** (owner's direction, 2026-10-31): everyday agents choose validated named motions and
-  composites through `move`, `posture`, `get_up`, `gesture`, `look`, `look_around`, `perceive`, `say`, `stop`, `status`,
-  `run_skill`.
+  composites through `move`, `turn`, `go`, `posture`, `get_up`, `gesture`, `look`, `look_around`, `perceive`, `say`, `stop`,
+  `status`, `run_skill`.
   No joint-angle invention outside the Motion Lab and no silent fallback to shell/socket authoring. The owner
   explicitly requests learning/practice/calibration before opening the separate `TONYPI_MCP_PROFILE=learning` server.
 - **Self-made moves only through the Motion Lab** (owner's direction, 2026-12-10; docs/MOTION_LAB.md): an LLM may
@@ -122,7 +122,9 @@ before `tools/bench.py`** or anything else that opens the board.
 - **Tether** (charging cable): the board reports only voltage, so it's a setting (`tether.json` in the user dir, default
   on, `max_steps` 10). He goes no further than 10 steps (half a metre) from where the cable was laid out and turns at most
   120° to one side, reckoned from the moves' measured steps and the gyro (`tonyd/leash.py`); the way back is free. Set down on
-  his feet by hand he starts anew. `tether {on, max_steps, reset}` op / MCP tool. Turn it off when Tony runs on battery.
+  his feet by hand he starts anew. Steps and turns make him less sure where he is, until he may not go out any more; a look
+  from outside settles that (`seen`; the tool `go` asks the desk camera). `tether {on, max_steps, reset, seen}` op /
+  learning MCP tool. Turn it off when Tony runs on battery.
 - Learning-profile internals, not an everyday tool path: writing moves (`studio.py`): user layer in `~/.local/share/tonypi/` (`motions/*.json` =
   recordings in servo counts, before Hiwonder's of the same name; `skills.json` = name → sequence of them with `"*step"`
   repeated by count, for `run` alone; `calibration.json` = per-servo `trim` + soft `limits`). `tonypi-lab convert NAME` makes
@@ -136,8 +138,8 @@ before `tools/bench.py`** or anything else that opens the board.
 - Every finished job is appended to `~/.local/share/tonypi/jobs.jsonl` (wall-clock times, tilt, yaw, temps, battery);
   op `job {id}` reads one (last 200 in memory); `trace: true` writes an IMU trace to `~/.local/share/tonypi/traces/`.
 - MCP: `tonypi-mcp.service` → `http://127.0.0.1:8765/mcp` (Streamable HTTP, localhost by default).
-  Everyday surface: `move, posture, get_up, gesture, look, look_around, perceive, say, stop, status, run_skill`, the lab's
-  `lab_*` and the home's tools. It is thin: the simulator runs in the lab's process only.
+  Everyday surface: `move, turn, go, posture, get_up, gesture, look, look_around, perceive, say, stop, status, run_skill`, the
+  lab's `lab_*` and the home's tools. It is thin: the simulator runs in the lab's process only.
   The explicit learning profile (`TONYPI_MCP_PROFILE=learning`) retains joint/frame/torque tools, calibration,
   measured trials and simulation. It is a server of its own (stdio, or `sudo systemctl start tonypi-mcp-learning` →
   :8768 for RoboHarness; it never starts by itself). Never connect that profile to the everyday brain by default.

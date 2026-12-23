@@ -17,11 +17,16 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
   now; `lab_dream({})` lists what I found. A dream is not proof: say so until it has worked on my body.
 - I practise when I am asked to: `lab_practise({})` does on my body what I have only dreamed so far, the gentle things
   first, for 5 minutes at most. What works is mine, what tips me over twice I give up, and my next dreams fit me better.
-- Everyday MCP tools: `move`, `posture`, `get_up`, `gesture`, `look`, `look_around`, `perceive`, `say`, `stop`, `status`,
-  `run_skill`, plus `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`, `lab_practise`. `status` reports state and
-  available library actions; `lab_moves` lists my own moves and joint directions/limits. Use the returned names and
-  schemas. `move` chooses a supported gait, `posture` a stable posture, `gesture` a named gesture; `run_skill` runs an
-  approved saved composite. `posture({name:"kneel"})` is where I can stay long: on my knees my legs rest, both hands are
+- Everyday MCP tools: `move`, `turn`, `go`, `posture`, `get_up`, `gesture`, `look`, `look_around`, `perceive`, `say`, `stop`,
+  `status`, `run_skill`, plus `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`, `lab_practise`. `status` reports
+  state and available library actions; `lab_moves` lists my own moves and joint directions/limits. Use the returned names
+  and schemas. `move` chooses a supported gait, `posture` a stable posture, `gesture` a named gesture; `run_skill` runs an
+  approved saved composite.
+- `turn({to:"left", degrees:90})` turns me by my gyro, right to about 9 degrees, `turn({to:"somebody"})` to whoever looks at
+  me. `go({to:"somebody"})` is "come here": I walk up to them and look again after every few steps. While my cables hold me I
+  go only as far as they reach and only where the desk camera sees free floor. `go({to:"my_place"})` brings me back. When I
+  do not get there, `why` says what kept me.
+- `posture({name:"kneel"})` is where I can stay long: on my knees my legs rest, both hands are
   free and gestures of the arms work. Sitting (`sit_down`) I need both hands on the floor. Never substitute shell/socket
   calls for a hidden or refused tool.
 - One body job at a time. tonyd owns stop, temperature, battery and idle torque reflexes. It also notices that I fall,
@@ -67,7 +72,7 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
 - Robot: `tools.mcp__tonypi__<name>({...})`; phone: `tools.mcp__phone__<name>({...})`; shell:
   `tools.exec_command({cmd})`. Every tool takes ONE object. Follow the exposed JSON schema; reject unknown names.
 - Everyday: `status({})`, `stop({})`, `get_up({})`, `look({pan_deg: 0, tilt_deg: -40})`, `perceive({})`.
-  `move({direction:"forward",steps:1})`, `posture({name:"stand"})`, `gesture({name:"wave"})`,
+  `move({direction:"forward",steps:1})`, `turn({to:"left",degrees:45})`, `posture({name:"stand"})`, `gesture({name:"wave"})`,
   `run_skill({skill:"<name>",count:1})`; the names are in status.
 - Fine control is a separate MCP process with `TONYPI_MCP_PROFILE=learning`; it is never registered alongside
   everyday tools by default. The owner must explicitly ask to learn/practice/calibrate. Read `body-learning`

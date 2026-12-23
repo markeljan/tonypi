@@ -49,7 +49,8 @@ mcp = MCPServer(
     lifespan=_lifespan,
     instructions=(
         "Tony's everyday interface uses a curated motion library. Use status for available names, move for bounded "
-        "steps, posture, get_up, gesture or run_skill for library composites. Moves the library lacks (one arm up, "
+        "steps, turn for degrees or to face somebody, go to come to somebody or go back, posture, get_up, gesture or "
+        "run_skill for library composites. Moves the library lacks (one arm up, "
         "a new gesture) are designed as Motion Lab moves: lab_try simulates a joint-space move in MuJoCo from the "
         "measured pose and runs it on the body only if the simulation gate passes; lab_save keeps it; lab_run runs "
         "a saved one (simulated again first). Never send joint angles any other way. "
@@ -67,8 +68,8 @@ PROFILE = os.environ.get("TONYPI_MCP_PROFILE", "everyday")
 if PROFILE not in ("everyday", "learning"):
     raise ValueError("TONYPI_MCP_PROFILE must be everyday or learning")
 StepCount = Annotated[int, Field(strict=True, ge=1, le=5)]
-EVERYDAY_TOOLS = {"move", "posture", "get_up", "gesture", "look", "look_around", "perceive", "say", "stop", "status",
-                  "run_skill",
+EVERYDAY_TOOLS = {"move", "turn", "go", "posture", "get_up", "gesture", "look", "look_around", "perceive", "say", "stop",
+                  "status", "run_skill",
                   # Motion Lab (owner, 2026-12-10): Tony designs his own moves; MuJoCo gates every body run.
                   "lab_moves", "lab_run", "lab_try", "lab_save", "lab_dream", "lab_practise"}
 # The desk camera and the home's devices (owner, 2026-12-22; docs/HOME.md): they ask tonypi-home, none moves the body.
@@ -103,6 +104,25 @@ def move(direction: Literal["forward", "backward", "turn_left", "turn_right", "s
     if direction not in names:
         raise ToolError("unknown direction; use " + ", ".join(names))
     return _execute(names[direction], steps, wait)
+
+
+@_tool()
+def turn(to: Literal["left", "right", "somebody"], degrees: Annotated[float, Field(ge=10, le=360)] = 90) -> dict:
+    """Turn on the spot by so many degrees, as his gyro counts them, right to about 9: 180 is "turn around", and what
+    look_around showed at "30 left" is left, 30. About 7 s for 45. to="somebody" ("look at me"): he looks ahead, left and
+    right for people, up to 40 s, and turns to the one who looks at him. why: what kept him from it."""
+    with _robot():
+        return body.face() if to == "somebody" else body.turn(degrees if to == "left" else -degrees)
+
+
+@_tool()
+def go(to: Literal["somebody", "my_place"]) -> dict:
+    """somebody ("come here"): he turns to whoever looks at him, walks up a few steps at a time, looking again after each
+    walk, and stops 70 cm in front of them. On his cables he goes only as far as they reach and only where the desk camera
+    sees free floor. my_place ("go back"): to where his cables were laid out, looking the way he did there. Up to two
+    minutes; stop ends it. why: what kept him from getting there."""
+    with _robot():
+        return body.come() if to == "somebody" else body.go_back()
 
 
 Posture = Literal["stand", "squat", "rest", "kneel", "sit_down", "lie_down"]
@@ -481,13 +501,14 @@ def servo_calibrate(servo_id: int, reason: str, offset: int | None = None, limit
 
 
 @_tool()
-def tether(on: bool | None = None, max_steps: int | None = None, reset: bool = False) -> dict:
+def tether(on: bool | None = None, max_steps: int | None = None, reset: bool = False, seen: bool = False) -> dict:
     """His cables (charger, Ethernet). While on, he goes no further than max_steps steps (default 10: half a metre) from
     where they were laid out and turns at most 120 degrees to one side; the way back is always free. away_cm and turned_deg
-    are reckoned, and walked says after how many steps, so look where he stands before you say reset=True (he is where the
-    cables are laid out). on=False once unplugged. No arguments = just read it."""
+    are reckoned, and walked says after how many steps and turns; the more, the less he may go out. seen=True: you see that
+    he is on his place with loose cables. reset=True: you see that he stands where they are laid out. on=False once
+    unplugged. No arguments = just read it."""
     with _robot():
-        return tonyd.call("tether", on=on, max_steps=max_steps, reset=reset)["tether"]
+        return tonyd.call("tether", on=on, max_steps=max_steps, reset=reset, seen=seen)["tether"]
 
 
 # ---- body learning (tonypi.learn; docs/BODY_LEARNING.md) -----------------------------------------------------------
