@@ -71,7 +71,7 @@ class Lab:
 
     # ---- events -----------------------------------------------------------------------------------------------------
 
-    def emit(self, kind: str, **data) -> None:
+    def emit(self, kind: str, /, **data) -> None:  # a warning has a `kind` of its own in `data`
         event = {"event": kind, "t": time.strftime("%H:%M:%S"), **data}
         for fn in list(self.listeners):
             try:

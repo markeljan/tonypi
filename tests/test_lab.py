@@ -815,6 +815,16 @@ def test_dashboard_api(tmp_path, world):
 
 
 @needs_model
+def test_a_warning_reaches_the_live_page(tmp_path, world):
+    from tonypi.lab.service import Lab
+
+    lab, told = Lab(world, None, Calibration(), root=tmp_path, live=False), []
+    lab.listeners.append(told.append)
+    lab._heard(bus.Event("warn", {"text": "My camera is gone.", "kind": "camera"}))
+    assert told[0]["event"] == "warn" and told[0]["text"] == "My camera is gone."
+
+
+@needs_model
 def test_the_live_page_shows_and_does_every_move_by_name(tmp_path, world, monkeypatch):
     from starlette.testclient import TestClient
 
