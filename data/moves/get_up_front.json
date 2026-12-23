@@ -176,22 +176,24 @@
   "allow_ground_contact": true,
   "max_tilt_deg": 45
  },
+ "balance": "both",
+ "balance_from": 9,
  "tags": [
   "recover"
  ],
  "author": "Hiwonder's MIT licensed TonyPi action group stand_up_front",
  "verified": {
-  "digest": "f0fe9d13dd436601ff1c",
+  "digest": "e678cb41eebb8fb463c1",
   "worlds": 64,
   "passed": 64,
   "up_after_tries": [
-   60,
+   64,
    64,
    64,
    64
   ],
-  "tries": 33,
-  "tries_that_worked": 30,
+  "tries": 32,
+  "tries_that_worked": 32,
   "t": "2026-12-23"
  }
 }

@@ -134,22 +134,24 @@
   "allow_ground_contact": true,
   "max_tilt_deg": 45
  },
+ "balance": "both",
+ "balance_from": 6,
  "tags": [
   "recover"
  ],
  "author": "movement thread, from Hiwonder's MIT licensed TonyPi action groups",
  "verified": {
-  "digest": "5d05344482777c86ffd7",
+  "digest": "5e395627da15be7878ac",
   "worlds": 64,
   "passed": 64,
   "up_after_tries": [
-   60,
+   64,
    64,
    64,
    64
   ],
-  "tries": 35,
-  "tries_that_worked": 34,
+  "tries": 32,
+  "tries_that_worked": 32,
   "t": "2026-12-23"
  }
 }

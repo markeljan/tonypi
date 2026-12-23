@@ -16,7 +16,7 @@ from tonypi.core.feed import BodyFeed, EyeWriter
 from tonypi.core.paths import robot_lock
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import file_digest, move_digest, standing
-from tonypi.motion.library import Frame
+from tonypi.motion.library import REPO_DATA_DIR, Frame
 
 ARM_UP = {"name": "arm_up", "description": "raise the left arm", "return_to_start": True, "return_ms": 400,
           "keyframes": [{"ms": 400, "pose": {"left_shoulder_pitch": -40}, "ease": "linear"}]}
@@ -189,6 +189,18 @@ def test_a_move_begins_standing_whatever_came_before(client, tony):
     frames = segment.make().frames
     there = next(i for i, f in enumerate(frames) if f.pos == STANDING)
     assert sum(f.ms for f in frames[:there + 1]) > 300 and frames[-1].pos == STANDING
+
+
+@pytest.mark.parametrize("name", ["get_up_back", "get_up_front"])
+def test_a_get_up_is_played_as_it_is_until_his_feet_carry_him_and_then_steered(client, tony, name):
+    row = json.loads((REPO_DATA_DIR / "moves" / f"{name}.json").read_text())
+    ms, k = [key["ms"] for key in row["keyframes"]], row["balance_from"]
+    floor, rest = tony.body.book.resolve(name)
+    assert [f.ms for f in floor.make().frames] == ms[:k]
+    plan = rest.make().plan  # what the twin hears
+    assert plan["balance"] == "both" and sum(t for t, _ in plan["frames"]) == sum(ms[k:])
+    assert plan["frames"][-1][1] == pytest.approx(STANDING, abs=1)
+    assert next(m["ms"] for m in client.moves() if m["name"] == name) == sum(ms)
 
 
 class Sway:

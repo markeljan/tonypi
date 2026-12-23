@@ -76,7 +76,7 @@ So the moves of 23 December do three things:
 
 - **Weight in the middle.** 28 gestures were bent anew: whatever the arms do, the hips take the weight back over the
   middle of both soles. Leaning in while he talks used to end in a fall in 19 of 64 worlds, now in none.
-- **The ankles balance**, in every walk and in whatever stands on one leg (next two sections).
+- **The ankles balance**, in every walk, in whatever stands on one leg and at the end of a get-up (next sections).
 - **Slower steps back and shorter ones forward**, 32 and 50 mm/s instead of 45 and 60.
 
 ## Balancing on one leg
@@ -84,16 +84,16 @@ So the moves of 23 December do three things:
 A move file with `"balance": "left"` or `"right"` names the leg that carries him, and tonyd plays it through
 `motion/balance.py`: 20 times a second the ankle of that leg takes off what the balance sensor says he leans away from
 the pose, at most 8 degrees and 60 degrees/s. It works against how far, how fast and how long he leans. In kicks, crane,
-the heel-up poses and `model` he fell in every second world on the carpet without it. With it, in 1152 tries:
+the heel-up poses and `model` he fell in every second world on the carpet without it. With it, in 384 worlds each:
 
-| | clean, of 192 worlds |
-|---|---|
-| `kick_left`, `kick_right` | 186, 184 |
-| `pose_crane`, `pose_disco`, `pose_hip`, `model` | 184, 186, 186, 184 |
+| | clean | fell |
+|---|---|---|
+| `kick_left`, `kick_right` | 367, 367 | 5, 7 |
+| `pose_crane`, `pose_disco`, `pose_hip`, `model` | 368, 374, 375, 371 | 5, 0, 1, 1 |
 
-Four of the 1152 were falls. The numbers in `balance.py` were picked so that they also hold when his servos answer 24 ms
-later than we think (59 to 62 of 64). A stop freezes him in the middle of it like in any other move, and the twin beside
-him balances the same way, so that it still knows how the move will end.
+The numbers in `balance.py` were picked so that they also hold when his servos answer 24 ms later than we think (59 to
+62 of 64). A stop freezes him in the middle of it like in any other move, and the twin beside him balances the same way,
+so that it still knows how the move will end.
 
 ## Walking
 
@@ -161,11 +161,19 @@ first gets him up, so `lie_down lie_down_front stand` tries both get-ups without
 
 `recovery.py` looks at which side is down and picks the move. `get_up_front` is Hiwonder's own, which never failed on
 Tony; `get_up_back` is theirs, tuned. In 1152 simulated falls on carpets (96 random worlds with each of 12 seeds) he
-came back to his feet 1143 times: 1048 times with the first try or because he had caught himself, 82 with the second and
-13 with the third or fourth. On a board it was every time. Falls onto his side need nothing special, either move also
-turns him over. What had kept him on his back in 1 % of the falls was the push with both arms (the fifth keyframe):
-servos at three quarters of their strength need 0.8 s for it, not 0.5. The first step waits until every joint can be
-there, so he also gets up when he fell with his arms in the air. Both moves end in `stand`.
+came back to his feet every time: 1121 times with the first try or because he had caught himself, 31 with the second.
+Falls onto his side need nothing special, either move also turns him over. What had kept him on his back in 1 % of the
+falls was the push with both arms (the fifth keyframe): servos at three quarters of their strength need 0.8 s for it,
+not 0.5. The first step waits until every joint can be there, so he also gets up when he fell with his arms in the air.
+Both moves end in `stand`.
+
+Reaching his feet was not the end of it. On a carpet he leaned back while he straightened up and tipped over again, in
+one of ten falls, every try the same way. So a get-up has `"balance": "both"`, and `"balance_from"` names the keyframe
+with which his feet begin to carry him: from there on both ankles answer the balance sensor, forward and back, as on one
+leg. Before it the keyframes run whole, because in steps of 50 ms his arms push weaker. Beginning one keyframe later is
+too late: then the first try works in 92 of 100 falls, without the ankles in 90, now in 97. It also makes up for ankles
+that are 3 degrees off (or a weight 7 mm from where the simulator has it): there it was 75 and is 96. More than 40
+degrees from where he should lean the ankles do nothing: then he falls, and that is the business of tonyd's reflex.
 
 A joint that hangs somewhere (the right arm did, in the one get-up that failed on the real Tony) is let go for a moment
 and told again (`tonyd/motor.py`).

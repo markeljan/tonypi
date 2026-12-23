@@ -142,6 +142,34 @@ def test_falls_end_lying_and_the_imu_direction_tells_how():
     assert calm.sum() > 12 and np.allclose(acc[calm], up[calm], atol=0.15)
 
 
+def test_whoever_steers_him_begins_with_what_his_sensor_felt_before():
+    from tonypi.lab.physics import Program, Variant
+    from tonypi.motion.balance import felt
+
+    worlds = [Variant(stiffness=2.7)]
+    models = [P.variant(w) for w in worlds]
+    start = P.settle(np.zeros(16), worlds, models)
+    bent = np.zeros(16)
+    bent[[1, 9]] = math.radians(10)  # both ankles: he tips back
+    bow = P.run(start, [Program(np.array([50, 100]), np.stack([bent, bent]))], worlds, models, settle_s=0)
+
+    def first_look(before):
+        said = []
+
+        def hold(senses, dt):
+            said.append((senses.t, felt(senses)))
+            return bent if len(said) < 2 else None
+
+        P.steer(bow.end, [hold], worlds, models, before=before)
+        return said[0]
+
+    (t0, plain), (t1, after) = first_look(None), first_look(bow)
+    true = np.degrees(np.arctan2(-bow["up"][0, -1, 1], bow["up"][0, -1, 2]))
+    assert t0 is None and 100 * P.dt - 0.04 < t1 <= 100 * P.dt
+    assert plain[0] == pytest.approx(true, abs=0.2) and 0.2 < abs(after[0] - true) < 6  # it believes nearly that
+    assert plain[2] == 0 and after[2] != 0  # and it knows how fast he tips
+
+
 def test_while_he_is_steered_he_feels_what_his_real_sensor_would_say():
     """The pitch gyro in steps, the up of gravity and not of the floor, a board that sits a little crooked."""
     from tonypi.hal.proto import GYRO_STEP

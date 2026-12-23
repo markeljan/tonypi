@@ -84,7 +84,7 @@ def play(state, leg: str = "left", dt: float = 0.05) -> list[dict]:
 
 
 def as_he_should(move) -> dict:
-    return leaning(*balance.lean(move.pose(), move.leg))
+    return leaning(*balance.lean(move.pose(), move.legs[0]))
 
 
 def test_without_a_lean_or_without_a_sensor_it_is_just_the_move():
@@ -109,14 +109,32 @@ def test_the_ankle_of_that_leg_takes_off_what_he_leans_too_far(leg):
             assert abs(fix[0]) < 1 and fix[-1] == 0  # it begins and ends gently
 
 
+def test_on_both_feet_both_ankles_answer_and_only_forward_and_back():
+    plain, got = play(None, "both"), play(lambda m: leaning(5, 5), "both")
+    off = [{j: a[j] - b[j] for j in a if abs(a[j] - b[j]) > 1e-9} for a, b in zip(got, plain)]
+    assert {j for o in off for j in o} == {"left_ankle_pitch", "right_ankle_pitch"}
+    assert all(o.get("left_ankle_pitch", 0) == pytest.approx(o.get("right_ankle_pitch", 0)) for o in off)
+    assert off[30]["left_ankle_pitch"] >= balance.PER_DEG * 5
+
+
+FALLING = leaning(balance.FAR + 5)["up"], leaning(0, -balance.FAR - 5)["up"]
+
+
+@pytest.mark.parametrize("up", [*FALLING, (0, 0, 1), (0, 0, -1), (1, 0, 0)])
+def test_who_falls_or_lies_is_not_balanced(up):
+    for leg in balance.LEGS:
+        for a, b in zip(play({"up": up, "gyro": (0, 99, 0)}, leg), play(None, leg)):
+            assert a == pytest.approx(b, abs=1e-9)
+
+
 def test_a_jolt_is_answered_within_limits():
-    got = np.array([p["left_ankle_pitch"] for p in play(leaning(40, 0, gyro=(0, -300, 0)))]) - STAND["left_ankle_pitch"]
+    got = np.array([p["left_ankle_pitch"] for p in play(leaning(15, 0, gyro=(0, -300, 0)))]) - STAND["left_ankle_pitch"]
     assert got.max() == pytest.approx(balance.MOST) and abs(np.diff(got)).max() <= balance.FASTEST * 0.05 + 1e-9
 
 
-def test_the_moves_on_one_leg_ask_for_it():
+def test_the_moves_on_one_leg_and_the_get_ups_ask_for_it():
     assert BALANCED == {"kick_left": "right", "kick_right": "left", "pose_crane": "left", "pose_hip": "left",
-                        "pose_disco": "left", "model": "left"}
+                        "pose_disco": "left", "model": "left", "get_up_front": "both", "get_up_back": "both"}
     for name in BALANCED:  # what runs by the way while he talks is played without it
         assert "talk" not in moves.read_file(FOLDER / f"{name}.json")["move"].get("tags", ())
 
@@ -125,10 +143,28 @@ def test_a_move_file_says_which_leg():
     row = json.loads((FOLDER / "pose_crane.json").read_text())
     crane = moves.validate(row)
     assert crane["balance"] == "left" and moves.mirror_move(crane, "x")["balance"] == "right"
-    with pytest.raises(moves.MoveError, match="balance"):
-        moves.validate(row | {"balance": "both"})
+    for wrong in ({"balance": "right hand"}, {"balance_from": 1}, {"balance_from": 99}, {"balance_from": "1"}):
+        with pytest.raises(moves.MoveError, match="balance"):
+            moves.validate(row | wrong)
     without = moves.validate({k: v for k, v in row.items() if k != "balance"})
     assert "balance" not in without and moves.move_digest(without) != moves.move_digest(crane)
+
+
+@pytest.mark.parametrize("name", ["get_up_front", "get_up_back"])
+def test_a_get_up_balances_from_the_moment_his_feet_carry_him(name):
+    from tonypi.lab.calibration import Calibration
+
+    up = ROWS[name]
+    c = moves.compile_move(up, Calibration(), moves.standing())
+    k, rest = moves.steering(c)
+    before = sum(f["ms"] for f in c["frames_deg"][:k])
+    assert before == sum(key["ms"] for key in up["keyframes"][:up["balance_from"]])  # whole keyframes until then
+    assert before / 1000 + rest.ends[-1] == pytest.approx(c["duration_ms"] / 1000)
+    assert rest.poses[0]["left_knee"] == up["keyframes"][up["balance_from"] - 1]["pose"]["left_knee"]
+    assert rest.poses[-1] == pytest.approx(STAND, abs=0.1)
+    assert moves.mirror_move(up, "x")["balance"] == "both"
+    with pytest.raises(moves.MoveError, match="balance_from"):
+        moves.validate({k: v for k, v in up.items() if k != "balance_from"})
 
 
 def test_in_the_simulator_the_crane_stands_on_a_carpet_only_with_it():

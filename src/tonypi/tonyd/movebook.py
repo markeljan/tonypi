@@ -6,9 +6,9 @@ A name is looked up in this order:
    `data/moves/<name>.json`, once they carry `verified` with the digest of exactly this move
 3. the curated factory library (`data/motion_catalog.json`), the entries that passed the model check
 
-`resolve` gives the segments to play: `Motion` (keyframes), `Steered` (a gait, or a pose on one leg: it watches where he
-leans while it runs) or `Later`, one of these that is made from where the joints are when its turn comes: after a get-up
-he is somewhere else than when he was asked.
+`resolve` gives the segments to play: `Motion` (keyframes), `Steered` (a gait, a pose on one leg, the end of a get-up:
+it watches where he leans while it runs) or `Later`, one of these that is made from where the joints are when its turn
+comes: after a get-up he is somewhere else than when he was asked.
 
 Everything is checked as strictly as before (hashes, calibration, limits), but only once: results are kept until one of
 the files they come from changes, so a command does not wait for 20 files to be read and hashed.
@@ -152,18 +152,20 @@ class MoveBook:
         return {JOINTS[i].name: None if raw.get(i) is None else cal.to_deg(i, raw[i]) for i in JOINTS}
 
     def _compile(self, row: dict) -> Motion:
-        """Servo frames. A move begins where it was checked: standing. So he takes that pose first, if he is not in it."""
-        from tonypi.lab.moves import from_anywhere, standing
+        """Servo frames, of a get-up those before his feet carry him. A move begins where it was checked: standing. So
+        he takes that pose first, if he is not in it."""
+        from tonypi.lab.moves import from_anywhere, standing, steering
 
         cal, raw, anywhere = self._calibration(), self._joints()["raw"], from_anywhere(row["move"])
         if any(v is None for v in raw.values()):
             raise ValueError("not every servo answers; cannot start from an unknown pose")
         now = {i: cal.to_deg(i, v) for i, v in raw.items()}
         first = [] if anywhere else self._to_stand().frames
-        return Motion(row["move"]["name"], first + self._frames(row["move"], now if anywhere else standing())[1])
+        c, frames = self._frames(row["move"], now if anywhere else standing())
+        return Motion(row["move"]["name"], first + frames[:steering(c)[0]])
 
-    def _frames(self, move: dict, start: dict[int, float]) -> tuple[list[dict], list[Frame]]:
-        """The move from that pose, in degrees and as servo frames. ValueError when he cannot play it like that."""
+    def _frames(self, move: dict, start: dict[int, float]) -> tuple[dict, list[Frame]]:
+        """The compiled move from that pose, and its servo frames. ValueError when he cannot play it like that."""
         from tonypi.lab.moves import compile_move
 
         c = compile_move(move, self._calibration(), start)
@@ -175,8 +177,7 @@ class MoveBook:
                 lo, hi = limits.get(i, (0, 1000))
                 if not lo <= v <= hi:
                     raise ValueError(f"servo {i} target {v} is outside its soft limits [{lo}, {hi}]")
-        return c["frames_deg"], [Frame(f["ms"], {i: v - trim.get(i, 0) for i, v in f["pos"].items()})
-                                 for f in c["raw_frames"]]
+        return c, [Frame(f["ms"], {i: v - trim.get(i, 0) for i, v in f["pos"].items()}) for f in c["raw_frames"]]
 
     def _counts(self, pose: dict) -> dict[int, int]:
         """Joint angles (by name or servo) as servo counts, within the limits."""
@@ -208,12 +209,14 @@ class MoveBook:
         return Steered(name, self._follow(gait.MOVES[name](count)), {"gait": name, "count": count})
 
     def _balanced(self, move: dict) -> Steered:
-        """A move whose ankle answers the balance sensor (motion/balance.py)."""
-        from tonypi.lab.moves import balanced, standing
+        """The part of a move in which his ankles answer the balance sensor (motion/balance.py): all of it, or the end
+        of a get-up."""
+        from tonypi.lab.moves import standing, steering
 
-        degrees, frames = self._frames(move, standing())
-        return Steered(move["name"], self._follow(balanced(degrees, standing(), move["balance"])),
-                       {"frames": [[f.ms, f.pos] for f in frames], "balance": move["balance"]})
+        c, frames = self._frames(move, standing())
+        k, rest = steering(c)
+        return Steered(move["name"], self._follow(rest),
+                       {"frames": [[f.ms, f.pos] for f in frames[k:]], "balance": move["balance"]})
 
     def _follow(self, walk) -> Callable[[object, float], dict[int, int] | None]:
         started = False
@@ -241,14 +244,17 @@ class MoveBook:
         return list(got)
 
     def _segments(self, path: Path, count: int) -> list[Motion | Later]:
+        from tonypi.lab.moves import from_anywhere
+
         row = read_move(path)
         if "gait" in row:
             return [Later("stand", self._to_stand), Later(row["gait"], lambda: self._steered(row["gait"], count))]
         if "sequence" not in row:
             m = row["move"]
             ms = sum(k["ms"] + k.get("hold_ms", 0) for k in m["keyframes"]) + m.get("return_ms", 900) * bool(m.get("return_to_start"))
-            if m.get("balance"):
-                return [Later("stand", self._to_stand), Later(m["name"], lambda: self._balanced(m), ms)] * count
+            if m.get("balance"):  # a get-up begins with its frames on the floor, everything else standing
+                first = (m["name"], lambda: self._compile(row)) if from_anywhere(m) else ("stand", self._to_stand)
+                return [Later(*first), Later(m["name"], lambda: self._balanced(m), ms)] * count
             return [Later(m["name"], lambda: self._compile(row), ms)] * count
         out = []
         for part in row["sequence"]:  # the digest of the sequence covers its parts

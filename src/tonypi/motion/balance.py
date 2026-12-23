@@ -1,11 +1,13 @@
-"""Keeping his balance in a pose: the ankle he stands on answers what the balance sensor says.
+"""Keeping his balance in a pose: the ankles he stands on answer what the balance sensor says.
 
 `Balanced` plays the frames of a move (lab/moves.py) like any other, and on top of them the ankle of the leg that
-carries him takes off what he leans away from the pose. A move file asks for it with `"balance": "left"` or "right".
+carries him takes off what he leans away from the pose. A move file asks for it with `"balance": "left"`, "right" or
+"both".
 
 On one leg on his carpet nothing else holds him: he sinks in a millimetre or two, tips with the floor, and tips it
-further. In the simulator the crane ended on the floor in 32 of 64 worlds without this, and in none or one with it. The
-numbers are the ones that also hold when the servos answer 25 ms later than we think (docs/MOVES.md).
+further. In the simulator the crane ended on the floor in 32 of 64 worlds without this, and in none or one with it. On
+both feet he needs it when he has just got up: he used to reach his feet and tip back over, in one of ten falls.
+The numbers are the ones that also hold when the servos answer 25 ms later than we think (docs/MOVES.md).
 
 Which way: one degree more of either ankle joint takes one degree off his lean, forward and to the left, on both legs.
 That is so in the model (tests/test_motion_balance.py). On the real Tony no balanced move has run yet: begin with one
@@ -21,7 +23,9 @@ import math
 
 PER_DEG, PER_DPS, PER_DEG_S = 0.7, 0.12, 1.0  # degrees of ankle per degree off, per degree/s, and per degree and second
 MOST, FASTEST = 8.0, 60.0  # degrees, and degrees/s, that the ankle goes away from the pose
+NEAR, FAR = 20.0, 40.0  # degrees off: up to the first the ankle does what it can, from the second on nothing: he falls
 EASE_S = 0.4  # it begins and ends gently; before and after the move he stands on both feet
+LEGS = {"left": ("left",), "right": ("right",), "both": ("left", "right")}
 
 
 def felt(state) -> tuple[float, float, float, float] | None:
@@ -46,10 +50,10 @@ def lean(pose: dict[str, float], leg: str) -> tuple[float, float]:
 
 
 class Balanced:
-    """`frames`: [(ms, joint name -> degrees)], the first pose with 0 ms. `leg`: the one that carries him."""
+    """`frames`: [(ms, joint name -> degrees)], the first pose with 0 ms. `leg`: the one that carries him, or both."""
 
     def __init__(self, frames: list[tuple[float, dict[str, float]]], leg: str) -> None:
-        self.poses, self.leg, self.ends = [pose for _, pose in frames], leg, []
+        self.poses, self.legs, self.ends = [pose for _, pose in frames], LEGS[leg], []
         for ms, _ in frames:
             self.ends.append(ms / 1000 + (self.ends[-1] if self.ends else 0.0))
         self.start()
@@ -67,19 +71,23 @@ class Balanced:
 
     def step(self, state, dt: float) -> dict[str, float]:
         """The pose to be in `dt` seconds from now."""
-        got, want, fix = felt(state), lean(self.pose(), self.leg), [0.0, 0.0]
+        got, pose, fix = felt(state), self.pose(), [0.0, 0.0]
         if got is not None:
             pitch, roll, dpitch, droll = got
+            want = [sum(both) / len(self.legs) for both in zip(*(lean(pose, leg) for leg in self.legs))]
             off, rate = (pitch - want[0], roll - want[1]), (dpitch, droll)
-            self.held = [_clip(h + PER_DEG_S * o * dt, MOST) for h, o in zip(self.held, off)]
-            fix = [_clip(PER_DEG * o + PER_DPS * r + h, MOST) for o, r, h in zip(off, rate, self.held)]
+            near = max(0.0, min(1.0, (FAR - math.hypot(*off)) / (FAR - NEAR)))
+            self.held = [_clip(h + near * PER_DEG_S * o * dt, MOST) for h, o in zip(self.held, off)]
+            fix = [near * _clip(PER_DEG * o + PER_DPS * r + h, MOST) for o, r, h in zip(off, rate, self.held)]
         self.fix = [f + _clip(x - f, FASTEST * dt) for f, x in zip(self.fix, fix)]
         self.time += dt
         self.done = self.time > self.ends[-1] - 1e-6
         ease = max(0.0, min(1.0, self.time / EASE_S, (self.ends[-1] - self.time) / EASE_S))
         pose = self.pose()
-        pose[f"{self.leg}_ankle_pitch"] += ease * self.fix[0]
-        pose[f"{self.leg}_ankle_roll"] += ease * self.fix[1]
+        for leg in self.legs:
+            pose[f"{leg}_ankle_pitch"] += ease * self.fix[0]
+            if len(self.legs) == 1:  # both feet stand wide enough apart to keep him from going over sideways
+                pose[f"{leg}_ankle_roll"] += ease * self.fix[1]
         return pose
 
 

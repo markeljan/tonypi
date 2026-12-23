@@ -71,7 +71,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | Topic | From | Data |
 |---|---|---|
 | `felt.lifted`, `felt.tilted`, `felt.turned`, `felt.limb_moved`, `felt.set_down` | tonyd | `text` (a sentence), `deg`, `parts` |
-| `moving` | tonyd | A part of a move begins: `job`, `move`, its `frames` ([ms, servo positions]), with `balance` if the ankle of that leg balances on top of them, or `gait` and `count`; `to_floor` (he is going to lie down, that is no fall) |
+| `moving` | tonyd | A part of a move begins: `job`, `move`, its `frames` ([ms, servo positions]), with `balance` if the ankles of that leg (or both) balance on top of them, or `gait` and `count`; `to_floor` (he is going to lie down, that is no fall) |
 | `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `lying`, `recoveries` (falls on the way that he got up from), `got_up_first` (he was lying when it began; lean and turn count from his feet on), `label` |
 | `falling` | tonyd | He gave a move up because he falls: `tilt`, `ahead` (where the tilt is heading), `move` |
 | `fell`, `recovered` | tonyd | `tilt`, `up`; `tries`, `moves` |
@@ -96,7 +96,7 @@ No brain is needed for these and none can switch them off:
 - **Falling**: a move is given up when the tilt is heading past its guard (`senses.ahead`), and the servos let go before
   he hits the floor. On 141 simulated falls it caught all, on 471 upright runs it was never wrong.
 - **Getting up**: from the floor with the get-up that fits how he lies (`motion/recovery.py`), up to four tries, then the
-  interrupted part of the move once more.
+  interrupted part of the move once more. As soon as his feet carry him both ankles balance (docs/MOVES.md).
 - **Getting up by himself**, after a fall while he had nothing to do: at most twice in ten minutes, and only after a real
   fall (fast, with a hit, then still within 3 s). Not when he slowly sagged down, not in somebody's hands, and not after
   any `stop`, latched or not, or after joints were switched off by hand, until somebody asks him for a move. If he cannot,

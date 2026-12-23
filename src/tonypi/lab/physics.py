@@ -339,19 +339,31 @@ class Physics:
         return Trace(self, programs, worlds, np.array(starts, dtype=float), states, sensors, goals[rows, last], state)
 
     def steer(self, starts: np.ndarray, steps: list, worlds: list[Variant], models: list, frame_s: float = 0.05,
-              most_s: float = 30.0, settle_s: float = 1.0, seed: int | None = None) -> Trace:
+              most_s: float = 30.0, settle_s: float = 1.0, seed: int | None = None,
+              before: Trace | None = None) -> Trace:
         """Closed loop, as tonyd runs a gait: every frame steps[i](senses, dt) looks at the balance sensor of its own
         world (feel.py) and gives the joint angles (radians [16]) for the next one, or None when it is done. With a
-        seed every sensor is also a little off, each in its own way."""
+        seed every sensor is also a little off, each in its own way. `before`: what led to `starts`; the sensors have
+        felt that too, and what they believe after a jolt is not quite true."""
         from .feel import IMU_S, LATE_S, Feeler
 
         n, end = len(steps), np.array([round(frame_s / self.dt)])
         rng = None if seed is None else np.random.default_rng(seed)
         state, told, busy, blocks = np.array(starts, dtype=float), None, [True] * n, []
         goals = [[] for _ in range(n)]
-        feel = [Feeler(self._up(s, m), rng) for s, m in zip(state, models)]
+        first, past = state, np.empty((n, 0, self.model.nsensordata))
+        if before is not None:
+            first, past, told = before.starts, before.sensors, np.array([p.goals[-1] for p in before.programs])
+        feel = [Feeler(self._up(s, m), rng) for s, m in zip(first, models)]
         samples = 0  # so many readings they have had
         while any(busy) and len(blocks) * end[0] * self.dt < most_s:
+            known = past.shape[1] + len(blocks) * end[0] - round(LATE_S / self.dt)  # steps
+            while (at := round(samples * IMU_S / self.dt)) < known:
+                k, j = divmod(at - past.shape[1], end[0])
+                seen = (past[:, at] if k < 0 else blocks[k].sensors[:, j]).astype(float)
+                for i in np.flatnonzero(busy):
+                    feel[i].read(seen[i, self.sensor["acc"]], seen[i, self.sensor["gyro"]])
+                samples += 1
             for i in np.flatnonzero(busy):
                 got = steps[i](feel[i], end[0] * self.dt)
                 busy[i] = got is not None
@@ -360,12 +372,6 @@ class Physics:
             frame = [Program(end, g[-1][None]) for g in goals]
             blocks.append(self.run(state, frame, worlds, models, settle_s=0, told=told))
             state, told = blocks[-1].end, np.array([g[-1] for g in goals])
-            known = len(blocks) * end[0] - round(LATE_S / self.dt)  # steps
-            while (at := round(samples * IMU_S / self.dt)) < known:
-                seen = blocks[at // end[0]].sensors[:, at % end[0]].astype(float)
-                for i in np.flatnonzero(busy):
-                    feel[i].read(seen[i, self.sensor["acc"]], seen[i, self.sensor["gyro"]])
-                samples += 1
         blocks.append(self.run(state, frame, worlds, models, settle_s, told=told))
         programs = [Program(end[0] * np.arange(1, len(g) + 1), np.array(g)) for g in goals]
         return Trace(self, programs, worlds, np.array(starts, dtype=float), np.concatenate([b.state for b in blocks], 1),

@@ -1,13 +1,16 @@
 """Moves are checked in many worlds, and Tony learns which worlds are likely."""
 
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
 from test_lab import needs_model
 
-from tonypi.lab.check import check, parts
+from tonypi.lab.calibration import Calibration
+from tonypi.lab.check import check, get_ups, parts
 from tonypi.lab.moves import file_digest
+from tonypi.lab.physics import SIDS
 from tonypi.lab.worlds import FIELDS, Belief, sample
 from tonypi.motion.library import REPO_DATA_DIR
 
@@ -50,6 +53,23 @@ def test_lying_down_is_not_falling_down(world, tmp_path):
     got = check(world, [REPO_DATA_DIR / "moves" / "lie_down.json", drop, stay], n=8)
     assert got["lie_down"]["passed"] == 8 and not got["drop"]["ok"] and not got["stay"]["ok"]
     assert "goes down gently" in got["drop"]["why_not"] and "ends lying" in got["stay"]["why_not"]
+
+
+@needs_model
+def test_on_a_carpet_he_gets_up_because_his_ankles_balance(world, tmp_path, monkeypatch):
+    """Ankles 3 degrees off, or his weight 7 mm too far back: that alone tips him over once he is up."""
+    soft = [replace(w, offsets=tuple(o + 3 * (s in (2, 10)) for s, o in zip(SIDS, w.offsets)))
+            for w in sample(200, 3) if w.soft > 0.8][:24]
+    monkeypatch.setattr("tonypi.lab.check.sample", lambda n, seed: soft)
+    plain = []
+    for name in ("get_up_back", "get_up_front"):
+        row = json.loads((REPO_DATA_DIR / "moves" / f"{name}.json").read_text())
+        plain.append(tmp_path / f"{name}.json")
+        plain[-1].write_text(json.dumps({k: v for k, v in row.items() if not k.startswith("balance")}))
+    tries = [get_ups(world, paths, Calibration(), n=24)["get_up_back"]["up_after_tries"]
+             for paths in ([REPO_DATA_DIR / "moves" / p.name for p in plain], plain)]
+    assert len(soft) == 24 and tries[0][0] >= 21 and tries[0][1] == 24
+    assert tries[1][0] <= tries[0][0] - 5, tries
 
 
 def test_belief_moves_towards_the_world_he_is_in(tmp_path):
