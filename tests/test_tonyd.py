@@ -21,6 +21,7 @@ from tonypi.core import bus
 from tonypi.core.feed import BodyFeed
 from tonypi.core.paths import run_dir
 from tonypi.hal.proto import ACC_Z0
+from tonypi.lab.calibration import Calibration
 from tonypi.tonyd import server
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.tonyd.leash import Leash, Step
@@ -111,6 +112,36 @@ def test_a_joint_that_is_caught_is_let_go_for_a_moment(tony, sid, times):
     assert [(ev["joint"], ev["goal"], ev["times"]) for ev in events] == [
         ("right shoulder", 800, n + 1) for n in range(min(times, 2) if sid == 15 else 0)]
     assert tony.torque() == 16  # nothing stays limp behind his back
+
+
+@pytest.mark.parametrize("then", ["stop", "stand"])
+def test_on_one_leg_his_ankle_answers_his_lean_until_something_else_is_wanted(tony, then):
+    """The crane, asked for over the socket, plays with motion/balance.py: a stop or the next move ends it like any other."""
+    told, cal = bus.subscribe("moving"), Calibration()
+    ankle = lambda: next((goal for sid, goal, _ in reversed(tony.moves()) if sid == 2), None)  # noqa: E731
+    with pytest.raises(TonydError, match="pose_crane"):
+        tony.c.call("aside", move="pose_crane")  # not a gesture by the way
+    job = tony.c.call("act", move="pose_crane", wait=False)["job"]
+    plan = until(lambda: next((ev.data for ev in iter(lambda: told.get(0.1), None) if ev.data["move"] == "pose_crane"), None))
+    assert plan["balance"] == "left" and len(plan["frames"]) > 10
+    began, ends = time.monotonic(), np.cumsum([ms for ms, _ in plan["frames"]]) / 1000
+    planned = lambda: plan["frames"][min(np.searchsorted(ends, time.monotonic() - began), len(ends) - 1)][1]["2"]  # noqa: E731
+    leans = lambda: cal.to_deg(2, ankle()) - cal.to_deg(2, planned())  # noqa: E731
+    time.sleep(0.5)
+    before = leans()
+    tony.puppet.tip(6, 0.2)  # backward
+    until(lambda: leans() < before - 4)  # the ankle takes it off: fewer degrees, as tests/test_motion_balance.py says
+    t = time.monotonic()
+    if then == "stop":
+        tony.c.stop()
+        until(lambda: sum(kind == "stop" for at, kind, _ in list(tony.board.log)) == 16)
+        assert max(at for at, kind, _ in tony.board.log if kind == "stop") - t < 0.05
+        time.sleep(0.15)
+        assert not tony.moves(after=t + 0.05)
+    else:
+        tony.puppet.tip(0, 0.1)
+        assert tony.c.call("act", move="stand", timeout=20, wait=True)["job"]["state"] == "done"
+    assert tony.c.job(job["id"])["state"] == "cancelled"
 
 
 def test_idle_relaxes_torque_but_never_early(tony, monkeypatch):

@@ -71,7 +71,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | Topic | From | Data |
 |---|---|---|
 | `felt.lifted`, `felt.tilted`, `felt.turned`, `felt.limb_moved`, `felt.set_down` | tonyd | `text` (a sentence), `deg`, `parts` |
-| `moving` | tonyd | A part of a move begins: `job`, `move`, its `frames` ([ms, servo positions]) or `gait` and `count`, `to_floor` (he is going to lie down, that is no fall) |
+| `moving` | tonyd | A part of a move begins: `job`, `move`, its `frames` ([ms, servo positions]), with `balance` if the ankle of that leg balances on top of them, or `gait` and `count`; `to_floor` (he is going to lie down, that is no fall) |
 | `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `lying`, `recoveries` (falls on the way that he got up from), `got_up_first` (he was lying when it began; lean and turn count from his feet on), `label` |
 | `falling` | tonyd | He gave a move up because he falls: `tilt`, `ahead` (where the tilt is heading), `move` |
 | `fell`, `recovered` | tonyd | `tilt`, `up`; `tries`, `moves` |
@@ -122,8 +122,10 @@ No brain is needed for these and none can switch them off:
 ## Imagination (the lab)
 
 - **Physics** (`lab/physics.py`): MuJoCo rollouts on all cores, many worlds at once, about 400 times real time in bulk.
-- **Worlds** (`lab/worlds.py`): nobody knows Tony's exact weight, friction or servo stiffness, so a move has to hold up in
-  many likely worlds. `Belief` weighs 64 of them by how well they predicted his real moves.
+- **Worlds** (`lab/worlds.py`): nobody knows Tony's exact weight, his servos' stiffness or how soft and slippery his carpet
+  is, so a move has to hold up in many likely worlds. `Belief` weighs 64 of them by how well they predicted his real moves.
+- **Feeler** (`lab/feel.py`): tonyd's own senses, fed with what his balance sensor would say in such a world: in coarse
+  steps, a little off and a little late. Whatever steers by it is tried with that.
 - **Twin** (`lab/twin.py`): at every `moving` it plays the same frames ahead of him in the 32 likeliest worlds. It knows
   0.25 to 0.5 s after a move starts how it will probably end. It only tells (`foreseen`, `compared`); it stops nothing.
   Afterwards it compares every joint and his balance with each of those worlds, moment by moment (walks: only the turn and

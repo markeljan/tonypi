@@ -739,6 +739,19 @@ def test_when_a_model_is_gone_the_next_one_thinks_in_the_same_voice(house, monke
     asyncio.run(run())
 
 
+def test_a_conversation_goes_on_while_his_deep_half_cannot_start(house, monkeypatch):
+    monkeypatch.setattr("tonypi.voice.service.RETRY_S", 0.2)
+
+    async def run():
+        async with house() as h:
+            await h.somebody_says("Teddy, hello.", lambda e: e.speaks("Hello."))
+            await soon(lambda: said() == ["Hello."])
+            talk, failures = h.hub.live.talk, h.hub.brain_failures
+            await soon(lambda: h.hub.brain_failures > failures + 1)
+            assert h.hub.live.voice_on and h.hub.live.talk is talk
+    asyncio.run(run())
+
+
 def test_without_any_voice_he_does_not_break(house):
     async def run():
         async with house() as h:

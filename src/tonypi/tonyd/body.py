@@ -251,8 +251,7 @@ class Body:
                     continue
                 log.info("motion %s", m.name)
                 self.notify("moving", job=self.job, move=m.name, to_floor=self.book.ends_lying(m.name),
-                            **({"gait": m.name, "count": m.count} if isinstance(m, Steered)
-                               else {"frames": [[f.ms, f.pos] for f in m.frames]}))
+                            **(m.plan if isinstance(m, Steered) else {"frames": [[f.ms, f.pos] for f in m.frames]}))
                 if not (self.motor.control(m.name, functools.partial(m.step, self.senses)) if isinstance(m, Steered)
                         else self.motor.play(m)):
                     break

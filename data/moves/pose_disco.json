@@ -1,6 +1,7 @@
 {
  "name": "pose_disco",
  "description": "the disco pose: right arm pointing up and out, left hand on the hip",
+ "balance": "left",
  "keyframes": [
   {
    "ms": 1000,
@@ -86,10 +87,10 @@
   "pose"
  ],
  "verified": {
-  "digest": "946dbe71e521a15a4be9",
+  "digest": "16cb89999d09d0d042b1",
   "worlds": 64,
-  "passed": 64,
-  "tilt_deg": 10.9,
+  "passed": 63,
+  "tilt_deg": 11.4,
   "t": "2026-12-23"
  }
 }

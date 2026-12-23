@@ -29,6 +29,7 @@ from tonypi.core.feed import UNKNOWN
 
 from . import gate
 from .joints import JOINTS
+from .moves import balanced
 from .physics import SIDS, Program
 
 log = logging.getLogger(__name__)
@@ -86,8 +87,8 @@ class Twin:
         return {"idx": idx, "worlds": worlds, "models": models, "state": self.p.settle(q, worlds, models, seconds=0.2),
                 "goal": np.degrees(q), "tilt": np.zeros(n), "turn": np.zeros(n), "parts": [], "down": False, "to_floor": False}
 
-    def _program(self, frames: list, goal: np.ndarray) -> Program:
-        """tonyd's frames ([ms, {servo: counts}], calibration trim taken out) as joint angles."""
+    def _poses(self, frames: list, goal: np.ndarray) -> list[dict]:
+        """tonyd's frames ([ms, {servo: counts}], calibration trim taken out) as joint angles in degrees."""
         trim = {int(k): v for k, v in (self.lab.robot.tonyd_calibration().get("trim") or {}).items()}
         out = []
         for ms, pos in frames:
@@ -96,7 +97,7 @@ class Twin:
                 if int(i) in JOINTS:
                     goal[SIDS.index(int(i))] = self.lab.cal.to_deg(int(i), v + trim.get(int(i), 0))
             out.append({"ms": ms, "pose": dict(zip(SIDS, goal))})
-        return Program.of(out, self.p.dt)
+        return out
 
     def ahead(self, d: dict, began: float) -> None:
         job = self.jobs.get(d["job"])
@@ -109,15 +110,19 @@ class Twin:
         if job is None or job["down"]:
             return
         worlds, job["to_floor"] = job["worlds"], bool(d.get("to_floor"))
-        if "gait" in d:
+        poses, begin = self._poses(d.get("frames") or [], job["goal"]), dict(zip(SIDS, job["goal"]))
+        if poses:
+            job["goal"] = np.array([poses[-1]["pose"][s] for s in SIDS])
+        if "gait" in d or "balance" in d:
             from tonypi.motion import gait
 
             from .check import controller
-            walks = [controller(gait.MOVES[d["gait"]](d["count"]), self.lab.cal) for _ in worlds]
-            trace = self.p.steer(job["state"], walks, worlds, job["models"], gait.FRAME_S, settle_s=0.0)
+            steered = lambda: (gait.MOVES[d["gait"]](d["count"]) if "gait" in d else  # noqa: E731
+                               balanced(poses, begin, d["balance"]))
+            each = [controller(steered(), self.lab.cal) for _ in worlds]
+            trace = self.p.steer(job["state"], each, worlds, job["models"], gait.FRAME_S, settle_s=0.0)
         else:
-            program = self._program(d["frames"], job["goal"])
-            job["goal"] = np.degrees(program.goals[-1])
+            program = Program.of(poses, self.p.dt)
             trace = self.p.run(job["state"], [program] * len(worlds), worlds, job["models"], settle_s=0.0)
         tilt = np.nan_to_num(trace.tilt, nan=180.0)
         job["state"], job["tilt"] = trace.end, np.maximum(job["tilt"], tilt.max(1))

@@ -1,6 +1,7 @@
 {
  "name": "model",
  "description": "pose like a model for photos: hand on the hip, disco, hero, victory, archer and ta-da, a moment each",
+ "balance": "left",
  "keyframes": [
   {
    "ms": 1000,
@@ -264,10 +265,10 @@
   "pose"
  ],
  "verified": {
-  "digest": "4620b997890a5233ed08",
+  "digest": "47575cbb8e9c2239465b",
   "worlds": 64,
-  "passed": 62,
-  "tilt_deg": 11.5,
+  "passed": 63,
+  "tilt_deg": 12.6,
   "t": "2026-12-23"
  }
 }

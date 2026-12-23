@@ -1,6 +1,7 @@
 {
  "name": "pose_hip",
  "description": "stand like a model: weight on the left leg, right heel up, left hand on the hip",
+ "balance": "left",
  "keyframes": [
   {
    "ms": 800,
@@ -86,10 +87,10 @@
   "pose"
  ],
  "verified": {
-  "digest": "411ec5a27de7ccd6c380",
+  "digest": "7a5afd56b8809e7c267c",
   "worlds": 64,
-  "passed": 64,
-  "tilt_deg": 11.6,
+  "passed": 63,
+  "tilt_deg": 12.5,
   "t": "2026-12-23"
  }
 }

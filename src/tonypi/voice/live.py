@@ -368,7 +368,7 @@ class LiveBrain(Codex):
         except BaseException:
             await talk.close()
             raise
-        self.talk, self.voice_closed = talk, talk.over
+        self.talk = talk
 
     async def stop_voice(self) -> None:
         # What wasn't replayed is gone with the session (else the next wake replays it). Dropped first: words heard while

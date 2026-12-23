@@ -6,9 +6,9 @@ A name is looked up in this order:
    `data/moves/<name>.json`, once they carry `verified` with the digest of exactly this move
 3. the curated factory library (`data/motion_catalog.json`), the entries that passed the model check
 
-`resolve` gives the segments to play: `Motion` (keyframes), `Steered` (a gait that watches where he leans while it runs)
-or `Later`, one of these that is made from where the joints are when its turn comes: after a get-up he is somewhere else
-than when he was asked.
+`resolve` gives the segments to play: `Motion` (keyframes), `Steered` (a gait, or a pose on one leg: it watches where he
+leans while it runs) or `Later`, one of these that is made from where the joints are when its turn comes: after a get-up
+he is somewhere else than when he was asked.
 
 Everything is checked as strictly as before (hashes, calibration, limits), but only once: results are kept until one of
 the files they come from changes, so a command does not wait for 20 files to be read and hashed.
@@ -43,7 +43,7 @@ class Steered:
 
     name: str
     step: Callable[[object, float], dict[int, int] | None]  # (senses, dt) -> servo -> counts; None = done
-    count: int = 1
+    plan: dict  # what the `moving` event says about it, so that the twin can do the same
 
 
 @dataclass
@@ -154,12 +154,18 @@ class MoveBook:
 
     def _compile(self, row: dict) -> Motion:
         """Servo frames. A move begins where it was checked: standing. So he takes that pose first, if he is not in it."""
-        from tonypi.lab.moves import compile_move, standing
+        from tonypi.lab.moves import standing
 
-        cal, now = self._calibration(), self._now()
-        anywhere = self._from_here(row["move"], now)
-        first = [] if anywhere else self._to_stand().frames
-        c = compile_move(row["move"], cal, now if anywhere else standing())
+        now = self._now()
+        here = self._from_here(row["move"], now)
+        first = [] if here else self._to_stand().frames
+        return Motion(row["move"]["name"], first + self._frames(row["move"], now if here else standing())[1])
+
+    def _frames(self, move: dict, start: dict[int, float]) -> tuple[list[dict], list[Frame]]:
+        """The move from that pose, in degrees and as servo frames. ValueError when he cannot play it like that."""
+        from tonypi.lab.moves import compile_move
+
+        c = compile_move(move, self._calibration(), start)
         if c["errors"]:
             raise ValueError("; ".join(c["errors"][:3]))
         limits, trim = (self.studio.calibration()[k] for k in ("limits", "trim"))
@@ -168,8 +174,8 @@ class MoveBook:
                 lo, hi = limits.get(i, (0, 1000))
                 if not lo <= v <= hi:
                     raise ValueError(f"servo {i} target {v} is outside its soft limits [{lo}, {hi}]")
-        return Motion(row["move"]["name"], first + [Frame(f["ms"], {i: v - trim.get(i, 0) for i, v in f["pos"].items()})
-                                                    for f in c["raw_frames"]])
+        return c["frames_deg"], [Frame(f["ms"], {i: v - trim.get(i, 0) for i, v in f["pos"].items()})
+                                 for f in c["raw_frames"]]
 
     def _now(self) -> dict[int, float]:
         """The measured joints in degrees."""
@@ -180,11 +186,11 @@ class MoveBook:
 
     def _from_here(self, move: dict, now: dict[int, float]) -> bool:
         """Whether a move may begin where the joints are: one that names them all, when the legs are in the stand or in
-        its first pose already. Out of the low squat of `rest` a kick would throw him over. A get-up begins on the floor,
-        and `stand` is the way into the stand."""
+        its first pose already. Out of the low squat of `rest` a punch would throw him over. A get-up begins on the floor,
+        and `stand` is the way into the stand. Balancing begins in the stand."""
         from tonypi.lab.moves import from_anywhere, opening, standing
 
-        if not from_anywhere(move):
+        if not from_anywhere(move) or move.get("balance"):
             return False
         if (move.get("limits") or {}).get("objective") == "recover":
             return True
@@ -216,18 +222,27 @@ class MoveBook:
     def _steered(self, name: str, count: int) -> Steered:
         from tonypi.motion import gait
 
-        walk, started = gait.MOVES[name](count), False
+        return Steered(name, self._follow(gait.MOVES[name](count)), {"gait": name, "count": count})
+
+    def _balanced(self, move: dict) -> Steered:
+        """A move whose ankle answers the balance sensor (motion/balance.py)."""
+        from tonypi.lab.moves import balanced, standing
+
+        degrees, frames = self._frames(move, standing())
+        return Steered(move["name"], self._follow(balanced(degrees, standing(), move["balance"])),
+                       {"frames": [[f.ms, f.pos] for f in frames], "balance": move["balance"]})
+
+    def _follow(self, walk) -> Callable[[object, float], dict[int, int] | None]:
+        started = False
 
         def step(senses, dt: float) -> dict[int, int] | None:
             nonlocal started
             if not started:
                 walk.start(senses)
                 started = True
-            if walk.done:
-                return None
-            return self._counts(walk.step(senses, dt))
+            return None if walk.done else self._counts(walk.step(senses, dt))
 
-        return Steered(name, step, count)
+        return step
 
     # ---- what the body asks -----------------------------------------------------------------------------------------
 
@@ -249,6 +264,8 @@ class MoveBook:
         if "sequence" not in row:
             m = row["move"]
             ms = sum(k["ms"] + k.get("hold_ms", 0) for k in m["keyframes"]) + m.get("return_ms", 900) * bool(m.get("return_to_start"))
+            if m.get("balance"):
+                return [Later("stand", self._to_stand), Later(m["name"], lambda: self._balanced(m), ms)] * count
             return [Later(m["name"], lambda: self._compile(row), ms)] * count
         out = []
         for part in row["sequence"]:  # the digest of the sequence covers its parts

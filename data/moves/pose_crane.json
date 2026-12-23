@@ -1,6 +1,7 @@
 {
  "name": "pose_crane",
  "description": "the crane: balance on the left leg, right knee up, both arms raised like wings",
+ "balance": "left",
  "tags": [
   "pose"
  ],
@@ -94,10 +95,10 @@
   }
  ],
  "verified": {
-  "digest": "eb8167efb99a593557c5",
+  "digest": "cd7a035dedf0e5c118c5",
   "worlds": 64,
-  "passed": 60,
-  "tilt_deg": 10.9,
+  "passed": 63,
+  "tilt_deg": 11.4,
   "t": "2026-12-23"
  }
 }

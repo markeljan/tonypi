@@ -17,6 +17,7 @@ from tonypi.lab.moves import compile_move, read_file, standing
 from tonypi.lab.robot import RobotLink
 from tonypi.lab.service import Lab
 from tonypi.lab.sim import World, model_path
+from tonypi.lab.worlds import FIELDS
 from tonypi.motion.library import REPO_DATA_DIR
 
 if not Path(model_path()).exists():
@@ -113,6 +114,23 @@ def test_lying_down_is_no_fall_and_the_twin_begins_before_the_first_frame(lab, t
     twin.close()
 
 
+def test_the_twin_balances_as_he_does(lab, tony):
+    """On one leg nearly every world falls without it. The moments of the move stay comparable."""
+    from tonypi.lab.twin import Twin
+
+    lab.belief.rows[:, list(FIELDS).index("soft")] = 1.2  # mm: a deep carpet
+    crane = read_file(REPO_DATA_DIR / "moves" / "pose_crane.json")["move"]
+    frames = compile_move(crane, lab.cal, standing())["raw_frames"]
+    moving = {"move": "pose_crane", "frames": [[f["ms"], {str(i): v for i, v in f["pos"].items()}] for f in frames]}
+    twin = Twin(lab)
+    twin.ahead({"job": 902, "balance": "left"} | moving, time.monotonic())
+    twin.ahead({"job": 903} | moving, time.monotonic())
+    fell = {job: float((twin.jobs[job]["tilt"] > 40).mean()) for job in (902, 903)}
+    lasts = {job: twin.jobs[job]["parts"][0][1].shape[1] * twin.every * twin.p.dt for job in (902, 903)}
+    assert fell[902] < 0.15 and fell[903] > 0.5 and lasts[902] == pytest.approx(lasts[903], abs=0.2)
+    twin.close()
+
+
 @pytest.mark.parametrize("late", [0.01, 0.04])
 def test_he_learns_how_stiffly_his_servos_hold(world, late):
     """The same moves in a hidden world; all he gets to know is what the body feed says, and that is always late: by the
@@ -120,18 +138,19 @@ def test_he_learns_how_stiffly_his_servos_hold(world, late):
     from tonypi.core.feed import BODY_DTYPE
     from tonypi.lab.calibration import Calibration
     from tonypi.lab.moves import compile_move
-    from tonypi.lab.physics import SIDS, Program, Variant
+    from tonypi.lab.physics import SIDS, Program
     from tonypi.lab.twin import Twin
-    from tonypi.lab.worlds import Belief
+    from tonypi.lab.worlds import Belief, variant
 
-    p, cal, stand, rows, hidden = world.physics, Calibration(), standing(), [], Variant(stiffness=1.8)
+    p, cal, stand, rows = world.physics, Calibration(), standing(), []
+    hidden = variant([1.8 if name == "stiffness" else typical for name, (typical, _) in FIELDS.items()])
     model, q = p.variant(hidden), np.radians([stand[s] for s in SIDS])
     start, belief = p.settle(q, [hidden], [model], seconds=0.5), Belief(seed=3)
     twin = Twin(SimpleNamespace(
         world=world, cal=cal, belief=belief, robot=SimpleNamespace(tonyd_calibration=dict),
         feed=SimpleNamespace(window=lambda s: rows[0], latest=lambda max_age: None)))
     before = belief.summary()["stiffness"]
-    for job, name in enumerate(["bow", "crouch"] * 3):
+    for job, name in enumerate(["bow", "crouch"] * 6):
         c = compile_move(read_file(REPO_DATA_DIR / "moves" / f"{name}.json")["move"], cal, stand)
         felt = p.run(start, [Program.of(c["frames_deg"], p.dt)], [hidden], [model], settle_s=0.0)
         rows[:] = [np.zeros(felt.state.shape[1], BODY_DTYPE)]
