@@ -17,7 +17,7 @@ import json
 import logging
 import os
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from urllib.parse import urlencode
 
 import httpx2
@@ -38,6 +38,7 @@ EARS = "scribe_v3_live"
 BACKUPS = ("gemini-helium", "deepseek-v41-flash-1214")  # one of them thinks when the voice's own model is silent for 2 s
 OUT_RATE = 24_000
 ADDRESS_S = 600  # the address of a conversation can be used for 15 minutes
+CANNOT = "I can't reach my mind right now."  # he carries the sound of it with him, for when nothing can be reached
 SILENT = "Stay silent. Use it whenever nothing needs saying: the words were not meant for you (a television, people talking " \
          "to each other), or silence is the better answer."
 EVENTS = ["conversation_initiation_metadata", "ping", "audio", "interruption", "user_transcript", "agent_response",
@@ -46,6 +47,14 @@ EVENTS = ["conversation_initiation_metadata", "ping", "audio", "interruption", "
 
 class Gone(RuntimeError):
     """What we remember of the workspace is not there any more."""
+
+
+def cannot() -> bytes:
+    """CANNOT in his voice, or nothing when it was never fetched."""
+    try:
+        return (live_dir() / "cannot.pcm").read_bytes()
+    except OSError:
+        return b""
 
 
 def tool_configs() -> dict[str, dict]:
@@ -76,7 +85,8 @@ def agent_config(voice: str, route: Route, tool_ids: list[str]) -> dict:
         "asr": {"quality": "high", "provider": EARS, "user_input_audio_format": f"pcm_{MIC_RATE}",
                 "keywords": ["Teddy", "Tony"]},
         "vad": {"background_voice_detection": False},  # people talk to him from across the room
-        "tts": {"model_id": SPEECH, "voice_id": voice, "agent_output_audio_format": f"pcm_{OUT_RATE}"},
+        "tts": {"model_id": SPEECH, "voice_id": voice, "agent_output_audio_format": f"pcm_{OUT_RATE}",
+                "expressive_mode": False},  # deadpan
         "conversation": {"max_duration_seconds": 7200, "client_events": EVENTS}},
         "platform_settings": {"auth": {"enable_auth": True}, "privacy": {"record_voice": False, "retention_days": 1},
                               "overrides": {"conversation_config_override": {"agent": {"prompt": {"prompt": True}}}}}}
@@ -87,7 +97,7 @@ class Account:
         self.route = route  # the model that thinks for the voice
         self.http = http or httpx2.AsyncClient(base_url=API, timeout=10, limits=httpx2.Limits(keepalive_expiry=120),
                                                headers={"xi-api-key": os.environ.get("ELEVENLABS_API_KEY", "")})
-        self.file = live_dir() / "eleven.json"  # the ids of what was made: {"voice", "agent", "tools", "made"}
+        self.file = live_dir() / "eleven.json"  # what was made: {"voice", "agent", "tools": ids, "want", "cannot"}
         self._busy = asyncio.Lock()
         self._next: tuple[str, float] = ("", 0.0)  # an address kept ready, and until when it is good
 
@@ -169,9 +179,12 @@ class Account:
         return url if time.monotonic() < until else await self._sign()
 
     async def get_ready(self) -> None:
-        """Called now and then: keep a fresh address."""
+        """Called now and then: keep a fresh address, and the sentence for when there is none."""
         if time.monotonic() > self._next[1]:
             self._next = await self._sign(), time.monotonic() + ADDRESS_S
+        if not (made := self._made()).get("cannot"):  # nor after a change of his voice, which writes the file anew
+            (live_dir() / "cannot.pcm").write_bytes(b"".join([pcm async for pcm in self._speech(CANNOT)]))
+            self.file.write_text(json.dumps({**made, "cannot": True}, indent=1))
 
     async def _sign(self) -> str:
         ask = "/v1/convai/conversation/get-signed-url"
@@ -183,6 +196,10 @@ class Account:
 
     async def speak(self, text: str, speaker: Speaker) -> None:
         """Exactly these words, in his voice, with or without a conversation."""
+        async for pcm in self._speech(text):
+            speaker.say(pcm, OUT_RATE)
+
+    async def _speech(self, text: str) -> AsyncIterator[bytes]:
         async with self.http.stream("POST", f"/v1/text-to-speech/{await self.voice()}/stream",
                                     params={"output_format": f"pcm_{OUT_RATE}"},
                                     json={"text": text, "model_id": SPEECH}) as r:
@@ -192,7 +209,7 @@ class Account:
             async for piece in r.aiter_bytes():
                 piece = half + piece
                 half = piece[len(piece) & ~1:]
-                speaker.say(piece[:len(piece) & ~1], OUT_RATE)
+                yield piece[:len(piece) & ~1]
 
 
 class ElevenTalk(Talk):

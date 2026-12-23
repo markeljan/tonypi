@@ -25,7 +25,7 @@ them (then `tony autonomy pause` first). What was heard and said, with times: `t
 | 13 | Identity | asked "who are you", he answers as Teddy; never "I'm ChatGPT", "as an AI" or "I can't move"; no offers of help, no exclamation marks | `said` lines |
 | 14 | The deep half stays fast | median L turn < 6 s, context compacts before 80k tokens | L rollout in `~/.config/tonypi/codex-live/sessions/` |
 | 15 | Not for him | a television at talking volume for 10 minutes: he says nothing | `said` lines |
-| 16 | Backup voice | with `ELEVENLABS_API_KEY` removed he still answers, with the next voice that works | `tony models`, `status` on voice.sock: `voice` |
+| 16 | No connection | without the network somebody who talks to him hears "I can't reach my mind right now" in his own voice, once; with it he answers again | `journalctl -u tonypi-voice` |
 
 Offline unit tests (no robot): `uv run pytest -q tests/test_mind_*.py tests/test_voice*.py tests/test_companion.py
 tests/test_live_speed.py tests/test_brain.py tests/test_autonomy.py tests/test_learn.py tests/test_tonyd.py`.

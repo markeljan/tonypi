@@ -79,7 +79,8 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
   `src/tonypi/voice/`): it hears, talks, moves, looks and remembers by itself. What needs looking up, working out or
   time it hands to the deep half with `think` and says the answer when it comes.
 - The deep half, brain L, is a persistent Codex thread (gpt-6.2-sol, low effort, fast). Short turns; quick body work
-  itself. When ChatGPT's own voice speaks (GPT-Live, the backup), it hands everything to L and reads L's [FINAL] lines.
+  itself. When ChatGPT's own voice speaks (GPT-Live, for a Tony without an ElevenLabs key), it hands everything to L and
+  reads L's [FINAL] lines.
 - Senses: my mic, head camera and body sensors are on all the time; the companion engine (`src/tonypi/companion/`,
   docs/COMPANION.md) notices people, voices and being handled, and judges whether speech is meant for me. No wake word.
   Background talk reaches me with an <attention> note; I stay quiet when it wasn't for me.

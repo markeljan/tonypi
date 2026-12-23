@@ -58,6 +58,7 @@ VOICE_START_TIMEOUT_S = 28.0  # below the 30 s the microphone is held: what was 
 READY_EVERY_S = 60
 RETRY_S = 120  # the deep brain, or the cloud voice while the local ears stand in
 WAKE_FAILS_LOCAL = 2  # failed starts in a row before the local ears take over
+CANNOT_EVERY_S = 300  # somebody who goes on talking to him hears only this often that he can't answer
 BODY_POLL_S = 0.05
 EARS_STAY_S = 10  # the second pair of ears goes this long after it was last needed
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
@@ -98,7 +99,7 @@ class Hub:
         self.voice = "off"  # the live voice: off (asleep) | starting | on
         self.senses = False  # the engine hears the microphone: a voice may go to sleep, somebody talking wakes it
         self.wakes = 0  # times the engine woke the voice (status, tests)
-        self.last_heard_t = self.last_wake_t = self.last_stop_t = self.last_switch_t = NEVER
+        self.last_heard_t = self.last_wake_t = self.last_stop_t = self.last_switch_t = self.last_cannot_t = NEVER
         self.last_stop_latched = False
         self.unlatching: threading.Thread | None = None
         self.wake_failures = self.brain_failures = 0  # in a row
@@ -254,6 +255,10 @@ class Hub:
         return await self.say_local(text)
 
     async def say_local(self, text: str) -> bool:
+        """Without the cloud: the one sentence he carries with him, or Piper."""
+        if text == eleven.CANNOT and (pcm := eleven.cannot()):
+            self.audio.speaker.say(pcm, eleven.OUT_RATE)
+            return True
         if not local_models.allowed():  # Piper never loads
             log.warning("can't say %r: no cloud voice, and local models are off", text)
             return False
@@ -320,8 +325,9 @@ class Hub:
                 self.next_retry_t = time.monotonic() + min(60.0, 5.0 * 2 ** (self.wake_failures - 1))
                 if self.wake_failures >= WAKE_FAILS_LOCAL and local_models.mode() == "fallback":
                     await self._go_local()
-                elif self.last_wake_t >= t0 - 1.0:  # someone is talking to him: say why nothing comes
-                    await self.say_local("I can't reach my voice right now.")
+                elif self.last_wake_t >= t0 - 1.0 and time.monotonic() - self.last_cannot_t > CANNOT_EVERY_S:
+                    self.last_cannot_t = time.monotonic()  # someone is talking to him: say why nothing comes
+                    await self.say_local(eleven.CANNOT)
                 return False
             self.voice, self.wake_failures = "on", 0
             if self.local_fallback:

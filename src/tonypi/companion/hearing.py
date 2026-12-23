@@ -70,12 +70,14 @@ class Hearing:
         return self.segment is not None
 
     def feed(self, chunk: bytes | np.ndarray, deaf: bool = False) -> list[str]:
-        """deaf: Tony is talking (half duplex, the mic chunk is muted) or it is otherwise not the world: ignored."""
+        """deaf: Tony is talking (half duplex, the mic chunk is muted) or it is otherwise not the world: ignored. What was
+        being said when he began is over soon after."""
         now = self.clock()
         events: list[str] = []
         if deaf:  # muted chunks (zeros) or Tony's own voice: neither the floor nor speech
             self._above = self._loud = 0
-            return events
+            self._below += 1
+            return self._over(now)
         level = self.rms(chunk)
         db = _db(level / max(self.floor, 1.0))
         # floor: fast down, slow up, frozen while someone talks
@@ -107,13 +109,17 @@ class Hearing:
                 seg.n += 1
                 seg.mean_db += (db - seg.mean_db) / seg.n
                 seg.peak_db = max(seg.peak_db, db)
-            if self._below * CHUNK_S >= self.hangover_s:
-                seg.end = now - self.hangover_s
-                self.last, self.segment = seg, None
-                events.append("offset")
+            events += self._over(now)
         if self._loud == max(1, round(self.startle_s / CHUNK_S)) and self._quiet_before >= 10:
             events.append("startle")
         return events
+
+    def _over(self, now: float) -> list[str]:
+        if self.segment is None or self._below * CHUNK_S < self.hangover_s:
+            return []
+        self.segment.end = now - self.hangover_s
+        self.last, self.segment = self.segment, None
+        return ["offset"]
 
     # ---- habituation ----------------------------------------------------------------------------------------
 

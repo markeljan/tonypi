@@ -153,8 +153,9 @@ before `tools/bench.py`** or anything else that opens the board.
 ## Voice (`tonypi-voice.service`, enabled at boot): his ears + mouth
 `src/tonypi/voice/` owns the USB mic + speaker (conflicts with tonypi-agent: starting one stops the other). The quick half of
 his mind is one live conversation that hears, talks and acts by itself with ten tools (`talk.py`). `eleven.py` is the Teddy
-voice: an agent in the owner's ElevenLabs workspace that the code makes and keeps up to date. GPT-Live on the ChatGPT login
-(`codex.py`, docs/GPT_LIVE.md) and Google's (`gemini_live.py`) stand in, in the order of the job `voice`. Socket
+voice: an agent in the owner's ElevenLabs workspace that the code makes and keeps up to date. With its key nobody else speaks
+for him (owner, 2026-12-22): out of reach, he says so with one stored sentence. GPT-Live on the ChatGPT login (`codex.py`,
+docs/GPT_LIVE.md) and Google's voice (`gemini_live.py`) are for a Tony without the key, or for `TONYPI_MODEL_VOICE`. Socket
 `/run/tonypi/voice.sock` (`VoiceClient`): say, text (typed request), status, models, tasks, ping, record, inject (a WAV as if
 the user spoke; tests). Half duplex by default (mic silenced while he talks: no echo cancellation). `tools/voice_check.py`
 talks to the real voice without a robot and prints how quickly it answers.

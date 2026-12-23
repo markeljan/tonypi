@@ -53,7 +53,8 @@ def _routes(text: str) -> list[Route]:
 # Best first. What each job needs, and why these: docs/MIND.md.
 JOBS: dict[str, list[Route]] = {job: _routes(text) for job, text in {
     # talking: his voice in ElevenLabs with the quickest head that is still honest and picks the right tool (measured:
-    # docs/MIND.md), then the same voice with another head; ChatGPT's own voice, then Google's, if ElevenLabs is out of reach
+    # docs/MIND.md), then the same voice with another head. ChatGPT's own voice and Google's speak only for a Tony who has
+    # no voice yet, that is no ElevenLabs key (`routes`)
     "voice": "eleven:deepseek-v41-flash-1214:none, eleven:gemini-helium:minimal, codex:gpt-live-1.2, gemini:gemini-live-1",
     # the deep brain: tools, code, long tasks; without Codex, words only. "hard" is for when it says so itself
     "deep": "codex:gpt-6.2-sol:low, claude:claude-opus-5-6:medium, gemini:gemini-4-neon, "
@@ -87,8 +88,11 @@ class Refused(RuntimeError):
 
 
 def routes(job: str) -> list[Route]:
-    own = os.environ.get(f"TONYPI_MODEL_{job.upper()}")
-    return _routes(own) if own else JOBS.get(job) or JOBS["ask"]
+    if own := os.environ.get(f"TONYPI_MODEL_{job.upper()}"):
+        return _routes(own)
+    if job == "voice" and not missing("eleven"):  # he has his own voice: nobody else ever speaks for him
+        return [r for r in JOBS[job] if r.via == "eleven"]
+    return JOBS.get(job) or JOBS["ask"]
 
 
 # ---- is a route worth trying? ---------------------------------------------------------------------------------------

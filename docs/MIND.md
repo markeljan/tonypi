@@ -61,7 +61,7 @@ one, two, four minutes and so on, and the next one answers. `tony models` shows 
 
 | Job | First choice | Then | Why |
 |---|---|---|---|
-| `voice` | ElevenLabs agent with `deepseek-v41-flash-1214` | the same with `gemini-helium`; `gpt-live-1.2` on the ChatGPT plan; `gemini-live-1` | only ElevenLabs has the Teddy voice made for him; of the models it offers, the quickest that is honest and picks the right tool (measured below) |
+| `voice` | ElevenLabs agent with `deepseek-v41-flash-1214` | the same with `gemini-helium`; without an ElevenLabs key `gpt-live-1.2` on the ChatGPT plan, `gemini-live-1` | only ElevenLabs has the Teddy voice made for him; of the models it offers, the quickest that is honest and picks the right tool (measured below) |
 | `deep` | `gpt-6.2-sol` low (Codex) | words only: `claude-opus-5-6` medium, `gemini-4-neon` | persistent thread with tools, web and workers; flagship without being the dearest |
 | `hard` | `gpt-6.3-astra` medium | `claude-fable-5-2` high | only when the deep half says so itself |
 | `ask` | `claude-opus-5-6` low | `gpt-6.2-sol`, `gemini-4-neon` | one question, one answer |
@@ -90,11 +90,14 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   turn is over, so a second transcription reads along for "stop" and for words that are not for him (docs/COMPANION.md).
 - **When the model is slow or gone.** If it has not begun to answer after 2 s, ElevenLabs asks the other one by itself.
   If ElevenLabs does not have it any more, the agent gets the other one and he keeps his voice.
+- **When ElevenLabs is out of reach** nobody else speaks for him (owner, 2026-12-22). Somebody who talks to him hears "I
+  can't reach my mind right now" in his own voice, at most every five minutes: he carries the sound of that sentence with
+  him. A shout still pauses him, but a spoken "stop" needs the connection. The voices of ChatGPT and Google are for a Tony
+  without an ElevenLabs key, or for an owner who puts them into `TONYPI_MODEL_VOICE`.
 - **Where the words go.** To ElevenLabs. The DeepSeek model runs on
   [ElevenLabs' own computers in the United States](https://elevenlabs.io/docs/eleven-agents/customization/llm); its maker
   gets neither the words nor the answers. `TONYPI_MODEL_VOICE` chooses another head, and its maker then gets both:
-  `eleven:gpt-6-sol:none:fast,codex:gpt-live-1.2` for OpenAI, `eleven:gemini-helium:minimal,gemini:gemini-live-1` for
-  Google.
+  `eleven:gpt-6-sol:none:fast` for OpenAI, `eleven:gemini-helium:minimal` for Google.
 - **Asleep and awake.** The conversation is open only while there is something to hear. Someone talking wakes it (what
   was said meanwhile is held and played to it, so nothing is lost), and it closes after three minutes of quiet
   (`TONYPI_TALK_IDLE_S`; GPT-Live one minute, `TONYPI_VOICE_IDLE_S`).
@@ -221,9 +224,9 @@ has the rest.
 | ElevenLabs API key (Agents, Voices, Text to Speech and Speech to Text allowed) | `ELEVENLABS_API_KEY` in `/home/pi/tonypi/.env` |
 | Claude plan | `claude setup-token` on any computer, the token as `CLAUDE_CODE_OAUTH_TOKEN` in the same file |
 | ChatGPT plan | as before (docs/BRAIN.md) |
-| Google API key, for `look`, `point` and the third voice | `GEMINI_API_KEY` |
+| Google API key, for `look` and `point` | `GEMINI_API_KEY` |
 
-Without the ElevenLabs key he talks with ChatGPT's voice as before. Nothing of this runs a model on the robot.
+Without the ElevenLabs key he talks with ChatGPT's voice or Google's. Nothing of this runs a model on the robot.
 
 ## Checks
 

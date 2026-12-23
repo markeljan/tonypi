@@ -14,7 +14,7 @@ from tonypi.companion.attention import STOP_WORDS, Social
 from tonypi.core import bus
 from tonypi.mind import models
 from tonypi.mind.memory import memory
-from tonypi.voice import codex, live, service
+from tonypi.voice import codex, eleven, live, service
 from tonypi.voice.audio import MIC_CHUNK, NEVER, Audio
 
 
@@ -1119,7 +1119,7 @@ def test_a_failed_start_tells_someone_talking_that_joined_it(monkeypatch):
         hub.wake_voice("someone started talking")  # joins the typed request's start
         gate.set()
         assert not await t
-        assert "I can't reach my voice right now." in hub.said
+        assert eleven.CANNOT in hub.said
     asyncio.run(run())
 
 

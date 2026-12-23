@@ -9,7 +9,7 @@ offline fallback; the bake-off harnesses are retired to branches `deprecated/har
 ## Parts
 ```
 mic/speaker ── tonypi-voice (src/tonypi/voice/service.py) ── companion engine ── stop → tonyd stop + latch, no model
-                 │ the quick half: ElevenLabs agent, Gemini Live (talk.py), or GPT-Live (codex.py)
+                 │ the quick half: ElevenLabs agent (talk.py, eleven.py); GPT-Live or Gemini Live without its key
                  │ think ▼                      ▲ [FINAL] lines, spoken
                codex app-server, CODEX_HOME ~/.config/tonypi/codex-live (src/tonypi/voice/live.py)
                  ├ L: persistent thread (gpt-6.2-sol, low, fast) ← AGENTS.md + soul.md + codex_developer.md + memory
@@ -25,7 +25,7 @@ brain dir ~/.local/share/tonypi/brain (memory.sqlite, goals, learning) ← mind/
   sensors run all the time through the companion engine. A voice is connected only while there is something to hear. L,
   tasks and autonomy keep running without one.
 - Which voice: the first of the `voice` routes in `mind/models.py` that answers in time (6 s; GPT-Live 15 s). A route
-  that failed rests and is tried last.
+  that failed rests and is tried last. With an ElevenLabs key all of them speak in his own voice (docs/MIND.md).
 - Waking: the engine's energy voice detector (no model) hears every mic chunk. A speech onset that stands out from
   habituated background talk, or any speech while someone is engaged with Teddy (conversation, facing him, touching
   him), holds the mic from 2 s before the onset and replays it into the voice once it is ready (3 times as fast,
@@ -39,8 +39,8 @@ brain dir ~/.local/share/tonypi/brain (memory.sqlite, goals, learning) ← mind/
   does `say` on voice.sock: an error when he could not, `spoken: false` when he waits for a pause. A voice that drops
   while it is needed reconnects with backoff. Two failed starts in a row: with local models "fallback"
   (`tonypi-models`), the local ears (streaming ASR) send what the engine judges meant for him to L and Piper answers;
-  with "off" (the default) nothing local loads and he waits for the cloud, retried every 120 s. `status`: `session`,
-  `voice`, `idle_s`, `busy`, `wakes`, `replay`, `local_models`, `companion`.
+  with "off" (the default) nothing local loads: he says that he can't reach his mind (one stored sentence, in his own
+  voice, at most every 5 min) and tries again when somebody talks to him. `status`: `session`, `voice`, `idle_s`, `busy`, `wakes`, `replay`, `local_models`, `companion`.
 - Stop is an intent in the engine, not a keyword override: a stop at the start of an utterance stops a moving body on
   the partial transcript (latched, before any model); while nothing moves, only a stop judged meant for him stops
   and latches, and a doubtful one goes to the voice with an <attention> note. A sudden shout pauses a moving body (no

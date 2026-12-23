@@ -46,7 +46,7 @@ Provisioning installs the Python dependencies, the simulator's model, Claude Cod
 ELEVENLABS_API_KEY=
 # your Claude plan: `claude setup-token` on any computer makes this
 CLAUDE_CODE_OAUTH_TOKEN=
-# Google: quick looks through the camera, and a third voice
+# Google: quick looks through the camera
 GEMINI_API_KEY=
 ```
 

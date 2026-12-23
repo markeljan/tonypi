@@ -94,6 +94,7 @@ def test_an_address_is_kept_ready_for_the_next_conversation_and_used_once():
             assert e.requests.count(sign) == 1
             one, two = await a.address(), await a.address()
             assert one != two and e.requests.count(sign) == 2
+            assert e.read_out == [eleven.CANNOT] and eleven.cannot()  # fetched once, for when nothing can be reached
     asyncio.run(run())
 
 
@@ -313,16 +314,20 @@ def house(tony, monkeypatch):
         def __init__(self) -> None:
             self.tony, self.now = tony, tony.d.feed
             self.level = 200  # what the microphone hears
+            self.played: list[bytes] = []  # what went to the loudspeaker
 
         async def __aenter__(self):
             self.eleven = await FakeEleven().__aenter__()
             monkeypatch.setattr(eleven, "API", f"http://127.0.0.1:{self.eleven.port}")
             self.hub = hub = service.Hub()
             hub.live._account = Account(ROUTE, self.eleven.http)
+            say = hub.audio.speaker.say
+            hub.audio.speaker.say = lambda pcm, rate: (self.played.append(pcm), say(pcm, rate))
             self.sock = str(tony.d.run_dir / "voice.sock")
             monkeypatch.setattr(service.Hub, "serve", lambda self_, path=self.sock, serve=service.Hub.serve: serve(self_, path))
             self.tasks = [asyncio.create_task(hub.main()), asyncio.create_task(self.microphone())]
-            await soon(lambda: hub.senses and self.eleven.agents)  # the agent is ready before anybody talks
+            await soon(lambda: hub.senses and eleven.cannot())  # everything is ready before anybody talks
+            self.eleven.read_out.clear()
             await asyncio.sleep(0.3)
             return self
 
@@ -520,11 +525,13 @@ def test_without_any_voice_he_does_not_break(house):
         async with house() as h:
             h.eleven.down = True
             h.hub.live._account._next = ("", NEVER)
-            await h.somebody_says("Teddy, are you there?")
-            await soon(lambda: h.hub.wake_failures)
-            assert h.hub.voice == "off" and not h.hub.audio.replaying
+            for failed in (1, 2):
+                await h.somebody_says("Teddy, are you there?")
+                await soon(lambda n=failed: h.hub.wake_failures == n)
+                assert h.hub.voice == "off" and not h.hub.audio.replaying
+                await asyncio.sleep(0.8)  # until these words count as over
+            assert h.played.count(eleven.cannot()) == 1  # he says so in his own voice, and does not go on about it
             h.eleven.down = False
-            await asyncio.sleep(0.8)  # until the first words count as over
             await h.somebody_says("Teddy, hello?")
             await soon(lambda: h.hub.voice == "on")
     asyncio.run(run())

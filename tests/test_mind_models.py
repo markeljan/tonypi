@@ -118,6 +118,13 @@ def test_a_route_reads_back_as_it_was_written(monkeypatch):
     assert models.routes("voice")[0].tier == "fast"
 
 
+def test_with_a_voice_of_his_own_nobody_else_speaks_for_him(tools, monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "x")
+    assert len(models.routes("voice")) > 1 and {r.via for r in models.routes("voice")} == {"eleven"}
+    monkeypatch.setenv("TONYPI_MODEL_VOICE", "codex:gpt-live-1.2")  # unless his owner says so
+    assert [r.via for r in models.routes("voice")] == ["codex"]
+
+
 def test_pick_skips_what_is_missing(tools):
     assert models.pick("voice").via == "codex"  # no ElevenLabs key in this test
     models.health.failed(models.Route("codex", "gpt-live-1.2"), "no network")
