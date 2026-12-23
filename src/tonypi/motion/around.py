@@ -36,6 +36,7 @@ SEARCH = (0, 60, -60)  # the same when he looks for somebody: people he sees abo
 NEAR_DEG = 9.0  # close enough: less than one count of a turn
 TRIES, MOST = 3, 4  # turns that may miss for one goal, and counts in one turn
 QUIET_S, PICTURE_S = 0.7, 3.0  # he stands still before a picture; so long he waits for one
+NEXT_S = 5.0  # he keeps his knees bent so long after a turn: somebody looks at his picture, then he turns on
 UPRIGHT_DEG = 20.0  # leaning more than this he gets up before he looks
 PX_PER_DEG, UP_DEG, DOWN_DEG, SIDE_DEG = 6, 40, 35, 45  # of the wide picture; so far to a side his lens is good
 EDGE = 1.3  # further out than this (squared, in units of the focal length) the lens data is not to be trusted
@@ -95,7 +96,7 @@ class Turning:
         others = bus.recent("moved", n=1, max_age_s=time.monotonic() - self._since)
         if _now(self.body).job not in (0, self._job) or any(e.data["job"] != self._job for e in others):
             raise Ended("I was given something else to do")
-        job = self.body.act(move, count, wait=True)
+        job = self.body.act(move, count, wait=True, hold_s=NEXT_S)
         self._job, self._since = job["id"], time.monotonic()
         if job["state"] != "done":
             raise Ended(job.get("error") or f"{move} was {job['state']}")

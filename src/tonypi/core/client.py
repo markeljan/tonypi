@@ -127,16 +127,18 @@ class BodyClient:
 
     # ---- acting -----------------------------------------------------------------------------------------------------
 
-    def act(self, move: str, count: int = 1, wait: bool = False, timeout: float = 120.0, label: str | None = None) -> dict:
+    def act(self, move: str, count: int = 1, wait: bool = False, timeout: float = 120.0, label: str | None = None,
+            hold_s: float = 0.0) -> dict:
         """Do a move by name; it takes over from a running one. BodyError says why it may not. A move he made up is
-        simulated first, from where he is now (about 0.3 s)."""
+        simulated first, from where he is now (about 0.3 s). hold_s: more is to come, so he stays that long as he ends
+        it before he goes back to how he stands around."""
         if any(m["name"] == move and m["source"] == "self-made" for m in self.moves()):
             got = self.lab.run(move, wait=wait)
             if not got["executed"]:
                 raise BodyError(f"{move} would not work from here: {got['simulation']['verdict']}")
             return got["body"]["job"] if wait else {"id": None, "skill": move, "state": "running"}
         return self.tonyd.call("act", timeout=timeout + 5 if wait else 5, move=move, count=count, wait=wait,
-                               wait_s=timeout, label=label)["job"]
+                               wait_s=timeout, label=label, hold_s=hold_s)["job"]
 
     def aside(self, move: str) -> float:
         """One of `asides()`, by the way: only when his body has nothing else to do, and whatever he is asked for takes

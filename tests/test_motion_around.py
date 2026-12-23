@@ -93,7 +93,7 @@ class Body:
     def now(self):
         return SimpleNamespace(heading=self.heading, up=(-1.0, 0.0, 0.0), tilt=self.tilt, job=0)
 
-    def act(self, move, count, wait):
+    def act(self, move, count, wait, hold_s):
         if move in self.refuse:
             raise BodyError("the cable is too short")
         self.jobs += 1

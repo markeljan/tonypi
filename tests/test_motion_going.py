@@ -31,7 +31,7 @@ class Body:
         return {"tether": {"ahead_cm": round(100 * self.x), "left_cm": round(100 * self.y),
                            "turned_deg": round(self.turned)}}
 
-    def act(self, move, count, wait):
+    def act(self, move, count, wait, hold_s):
         turned = self.turned + {"turn_left": 12, "turn_right": -12}.get(move, 0) * count
         ahead, left = (d * count * self.steps for d in WAY.get(move, (0, 0)))
         a = math.radians(turned)

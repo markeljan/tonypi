@@ -54,6 +54,15 @@ def test_after_a_move_he_goes_into_his_stance_and_then_limp(shown):
     assert shown.act("stand")["state"] == "done" and len(shown.moves()) == n  # he stands like that already
 
 
+def test_he_keeps_his_knees_bent_while_more_is_to_come(shown):
+    """Turning to somebody: a turn, a look at the picture, the next turn. No standing up in between."""
+    assert BodyClient().act("turn_left", wait=True, hold_s=1.0)["state"] == "done"
+    n = len(shown.moves())
+    time.sleep(0.7)
+    assert len(shown.moves()) == n and shown.torque() > 0
+    until(lambda: shown.at(SHOWN) and shown.torque() == 0)
+
+
 def test_in_his_stance_a_gesture_moves_his_arms_alone_and_for_the_rest_he_bends_his_knees_first(shown):
     shown.puppet.pos.update(SHOWN)
     until(lambda: shown.c.state()["in_stance"])
