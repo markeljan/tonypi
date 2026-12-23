@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 AXIS = {ch: axis for axis, ch in CHANNEL.items()}
 GESTURES = {"look_left": (30, None), "look_right": (-30, None), "look_up": (None, 22), "look_down": (None, -32),
             "look_center": (0, 0), "nod": "tilt", "shake_head": "pan"}  # (pan, tilt) to look at, or the axis to swing
+SAYS = {"look_left": "turn head left", "look_right": "turn head right", "look_up": "tilt head up",
+        "look_down": "tilt head down", "look_center": "head straight", "nod": "nod yes", "shake_head": "shake head no"}
 
 
 class HeadBusy(ValueError):

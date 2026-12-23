@@ -32,6 +32,8 @@ import threading
 import time
 import tty
 
+from tonypi import config
+
 from . import proto
 from .proto import ACC_Z0, GYRO_STEP, BusCmd, Func, PwmCmd
 
@@ -367,13 +369,6 @@ class Emulator:
         return struct.pack(proto.BUS_READ_FORMATS[BusCmd(cmd)], sid, cmd, 0, *value)
 
 
-def tonys_eeprom() -> dict[int, dict]:
-    """The servo settings recorded from the real Tony, so the everyday calibration check passes."""
-    from tonypi.motion.catalog import manifest
-
-    return {int(k): v for k, v in manifest()["hardware_calibration_snapshot"].items()}
-
-
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--start", default="standing", choices=Physical.STARTS)
@@ -385,7 +380,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
     world = {k: float(v) for k, _, v in (pair.partition("=") for pair in args.world)}
     body = Puppet() if args.puppet else Physical(args.start, world=world)
-    with Emulator(body, args.battery_mv, tonys_eeprom(), events=True) as e:
+    with Emulator(body, args.battery_mv, config.eeprom(), events=True) as e:
         print(json.dumps({"device": e.device}), flush=True)
         sys.stdin.read()  # whoever started this one closes it
 

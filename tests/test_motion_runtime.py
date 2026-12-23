@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import FakeSenses, until
 
+from tonypi import config
 from tonypi.core import bus
 from tonypi.motion.library import Frame, Motion
 from tonypi.motion.recovery import TRIES
@@ -38,7 +39,6 @@ def everyday(tmp_path):
     robot.book = SimpleNamespace(resolve=lambda name, count=1: [motion(n) for n in names.get(name, [name])],
                                  ends_lying=lambda name: name == "lie_down", degrees=lambda raw: {},
                                  step=lambda name: Step(0.05) if name == "walk_forward" else None,
-                                 expected_eeprom=lambda: {"1": {"offset": 0, "limits": [0, 1000]}},
                                  recovery=lambda state: ["get_up_front" if state.up[2] > 0 else "get_up_back"]
                                  if abs(state.up[2]) > 0.35 else None)
     calls = []
@@ -336,10 +336,10 @@ def test_everyday_submit_honors_tether_before_queueing(everyday, tmp_path):
 def test_servo_calibration_drift_refuses_before_motion(everyday):
     robot, calls = everyday
     robot._eeprom_t = -1e9
-    robot.servo_calibration = lambda: {1: {"offset": 1, "limits": [0, 1000]}}
-    with pytest.raises(ValueError, match="EEPROM calibration"):
+    robot.servo_calibration = lambda: config.eeprom() | {3: {"offset": 7, "limits": [0, 1000]}}
+    with pytest.raises(ValueError, match=r"servo 3 \(EEPROM calibration\)"):
         robot.perform("wave", 1, quiet)
-    robot.servo_calibration = lambda: {1: {"offset": 0, "limits": [0, 1000]}}
+    robot.servo_calibration = config.eeprom
     assert robot.perform("wave", 1, quiet)
     robot.servo_calibration = None  # not read again for every move
     assert robot.perform("wave", 1, quiet) and len(calls) == 2

@@ -7,7 +7,8 @@ controller:
   baudrate: 1000000
 
 bus_servos:
-  # id: {name, side, group, deviation (EEPROM offset recorded 2026-03-31; lives in the servo)}
+  # id: {name, side, group, deviation (the offset stored in the servo itself, EEPROM: recorded 2026-03-31, read from him
+  # again 2026-10-31)}. tonyd plays no everyday move while a servo has another one, or limits other than 0..1000.
   1:  {name: left_ankle_roll,      side: left,  group: leg, deviation: -16}
   2:  {name: left_ankle_pitch,     side: left,  group: leg, deviation: 0}
   3:  {name: left_knee,            side: left,  group: leg, deviation: 6}

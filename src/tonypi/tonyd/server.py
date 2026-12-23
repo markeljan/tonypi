@@ -45,17 +45,15 @@ from tonypi.core.feed import UNKNOWN, BodyFeedWriter, BodyState, flags
 from tonypi.core.paths import robot_lock, run_dir, user_dir
 from tonypi.motion import neck
 from tonypi.motion.balance import LEGS
-from tonypi.motion.catalog import is_promoted
-from tonypi.simulation.catalog import digest
 from tonypi.tonyd import sock_path
-from tonypi.tonyd.body import LOW_BATTERY_MV, LYING_DEG, UPRIGHT_DEG, Body
+from tonypi.tonyd.body import LOW_BATTERY_MV, LYING_DEG, RAW, UPRIGHT_DEG, Body
 from tonypi.tonyd.camera import Camera
-from tonypi.tonyd.head import GESTURES, Head
+from tonypi.tonyd.head import GESTURES, SAYS, Head
 from tonypi.tonyd.leash import Leash, Step, older
 from tonypi.tonyd.look import Look
 from tonypi.tonyd.motor import IDS
+from tonypi.tonyd.movebook import MAX_COUNT
 from tonypi.tonyd.pulse import Now, Pulse
-from tonypi.tonyd.skills import MAX_COUNT, SKILLS
 from tonypi.tonyd.studio import parse_frames
 from tonypi.tonyd.touch import Touch
 
@@ -240,10 +238,10 @@ class Tonyd:
         job = self.current
         return None if job is None or job.aside else job
 
-    def skills(self) -> dict[str, dict]:
-        """Every skill a learning brain can run: the built-in ones plus the studio's (defaults + the user's)."""
-        out = {k: {"description": v, "source": "builtin"} for k, v in SKILLS.items()}
-        return out | self.body.studio.skills()
+    def raw(self) -> dict[str, dict]:
+        """What `run` knows: a few things of the body's own, and the sequences of recordings that a learning brain saved."""
+        out = {k: {"description": v, "source": "builtin"} for k, v in (RAW | SAYS).items()}
+        return out | {k: v | {"source": "user"} for k, v in self.body.studio.skills().items()}
 
     def tether(self, on: bool | None = None, max_steps: int | None = None, reset: bool = False) -> dict:
         if on is not None or max_steps is not None:
@@ -279,13 +277,12 @@ class Tonyd:
                 if balance not in [*LEGS] or balance_from not in range(len(parsed)):
                     raise ValueError(f"balance: {', '.join(LEGS)}, the legs that carry him; balance_from: a frame, from 0 on")
                 params |= {"balance": balance, "balance_from": balance_from}
-        elif skill not in (known := self.skills()):
-            raise ValueError(f"unknown skill {skill!r}; known: {', '.join(known)}")
+        elif skill not in (known := self.raw()):
+            self.body.book.resolve(skill, 1)  # says so when there is no such move at all
+            raise ValueError(f"{skill} is a move of the library, ask for it with `act`; `run` knows {', '.join(known)}")
         if self.stop_latched:
             raise ValueError("stopped by the user (stop latch): don't move again until they ask for a move")
         steps = max(1, min(MAX_COUNT, int(count)))
-        if self.leash.set["on"] and everyday and is_promoted(skill, self.body.studio.user_dir):
-            raise ValueError("promoted custom skills require tether off; displacement accounting is unknown")
         self.leash.check(self._step(skill, everyday), steps)
         job = Job(next(self.ids), skill, steps, hold_s=max(0.0, min(120.0, float(hold_s or 0))), frames=frames,
                   guard_tilt_deg=None if guard_tilt_deg is None else max(5.0, min(120.0, float(guard_tilt_deg))),
@@ -395,8 +392,8 @@ class Tonyd:
         hot = body.hottest()
         job.hottest_before = None if hot is None else list(hot)
         cal = body.studio.calibration()
-        job.params = {**(job.params or {}), "start_tilt_deg": s.tilt, "start_lying": body.lying(), "calibration_digest": digest(
-            {k: {str(i): v for i, v in cal.get(k, {}).items()} for k in ("trim", "limits")})}
+        job.params = {**(job.params or {}), "start_tilt_deg": s.tilt, "start_lying": body.lying(),
+                      "calibration_digest": body.studio.digest(cal)}
         self._announce(job)
         log.info("skill %s x%d (job %d)", job.skill, job.count, job.id)
         done = threading.Event()
@@ -739,9 +736,7 @@ class Tonyd:
         if fn is not None:
             reply(fn(msg))
         elif op in ("act", "execute"):
-            self.act(msg, reply) if op == "act" else self._job(
-                self.submit(str(msg.get("skill", "")), msg.get("count", 1), label=msg.get("label"),
-                            trace=bool(msg.get("trace")), everyday=True), msg, reply)
+            self.act(msg, reply)
         elif op in ("run", "play", "pose"):
             frames = None
             if op != "run":
@@ -763,21 +758,21 @@ class Tonyd:
         return {"pong": True}
 
     def _op_skills(self, msg):
-        details = self.skills()
+        """Everything with a name: the moves of the library, and what `run` knows."""
+        details = {m["name"]: {"description": m["description"], "source": "library"} for m in self.body.book.list()}
+        details |= {"get_up": {"description": "get up from lying, or wake up from sleep", "source": "builtin"}} | self.raw()
         return {"skills": {k: v.get("description", "") for k, v in details.items()}, "details": details, "max_count": MAX_COUNT}
 
     def _op_moves(self, msg):
         rows = self.body.book.list()
         turns = {"look_left", "look_right", "shake_head"}
-        return {"moves": rows + [{"name": n, "description": SKILLS.get(n, ""), "source": "head"} | (
+        return {"moves": rows + [{"name": n, "description": SAYS[n], "source": "head"} | (
             {"ok": True} if self.head.pan_ok or n not in turns else {"ok": False, "why": "the pan servo is off"})
             for n in GESTURES]}
 
     def _op_catalog(self, msg):
-        from tonypi.motion.catalog import skill_catalog
-
-        studio = self.body.studio
-        return {"skills": skill_catalog(user_dir=studio.user_dir, calibration=studio.calibration())}
+        return {"skills": {m["name"]: {"description": m["description"], "available": m["ok"], "availability_reason": m.get("why")}
+                           for m in self.body.book.list()}}
 
     def _op_job(self, msg):
         return {"job": self.job(msg.get("id"))}

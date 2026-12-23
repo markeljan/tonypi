@@ -4,21 +4,21 @@ A move starts from what the senses already know (nothing is read first), and whi
 guards: heat, battery for everyday moves, how far he leans and where the lean is going. A tripped guard stops the servos
 and lets go of them within 20 ms; everyday jobs then get up once and go on, unless somebody said stop.
 
-Everyday jobs (`perform`) play verified library moves only. Raw jobs (`run`, `play_frames`) are for learning: their
-tilt guard is opt-in, and a fall ends them.
+Everyday jobs (`perform`) play verified library moves only. Raw jobs (`run`, `play_frames`) are what a learning brain
+recorded or made up itself: their tilt guard is opt-in, and a fall ends them.
 """
 
 from __future__ import annotations
 
 import functools
 import logging
-import random
 import threading
 import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Callable
 
+from tonypi import config
 from tonypi.hal.board import Board
 from tonypi.hal.proto import BusCmd
 from tonypi.motion.library import Motion
@@ -26,7 +26,6 @@ from tonypi.motion.recovery import TRIES
 from tonypi.tonyd.motor import IDS, Motor
 from tonypi.tonyd.movebook import Later, MoveBook, Steered
 from tonypi.tonyd.senses import Senses
-from tonypi.tonyd.skills import SKILLS
 from tonypi.tonyd.studio import Studio, parse_frames
 
 log = logging.getLogger(__name__)
@@ -43,23 +42,9 @@ FALL_AHEAD_DEG = 6  # ... or at once (3 samples) when the lean is heading this f
 UPRIGHT_DEG, LYING_DEG = 20, 60
 PROPPED_S = 1.0  # leaning somewhere in between and this still, not in someone's hands: he lies, on his own arm perhaps
 IMU_SILENT_S = 0.3
-EEPROM_CHECK_S = 1800  # the servos' own settings are compared with the audited ones at start and this often
+EEPROM_CHECK_S = 1800  # the servos' own settings are compared with config/robot.yaml at start and this often
 
-# action -> motion sequence; "*" repeats that motion `count` times
-SEQUENCES: dict[str, list[str]] = {
-    "wave": ["wave"], "bow": ["bow"], "kung_fu": ["wing_chun"], "twist": ["twist"],
-    "punch_left": ["left_uppercut"], "punch_right": ["right_uppercut"],
-    "kick_left": ["left_shot_fast"], "kick_right": ["right_shot_fast"],
-    "squat": ["squat_down", "squat_up"], "arms_up": ["both_arms_up"], "flap_wings": ["wings_up"],
-    "step_in_place": ["*stepping"],
-    "walk_forward": ["go_forward_start", "*go_forward", "go_forward_end"],
-    "walk_backward": ["back_start", "*back", "back_end"],
-    "turn_left": ["*turn_left"], "turn_right": ["*turn_right"],
-    "step_left": ["*left_move"], "step_right": ["*right_move"],
-    "stand": ["stand_slow"], "lie_down": ["lie_down"],
-}
-DEFAULT_SKILLS = {name: {"motions": seq, "description": SKILLS.get(name, "")} for name, seq in SEQUENCES.items()}
-DANCES = [f"dance{i}" for i in range(1, 10)]
+RAW = {"sleep": "lie down and switch the motors off", "settle": "back into the stand; nothing when he lies"}
 JOINT_NAMES = {1: "left ankle", 2: "left ankle", 3: "left knee", 4: "left hip", 5: "left hip", 6: "left elbow",
                7: "left shoulder", 8: "left shoulder", 9: "right ankle", 10: "right ankle", 11: "right knee",
                12: "right hip", 13: "right hip", 14: "right elbow", 15: "right shoulder", 16: "right shoulder"}
@@ -90,7 +75,7 @@ class Report:
 class Body:
     def __init__(self, device: str = "/dev/ttyAMA0", board=None, studio: Studio | None = None) -> None:
         self.board = board if board is not None else Board(device)
-        self.studio = studio or Studio(default_skills=DEFAULT_SKILLS)
+        self.studio = studio or Studio()
         self.senses = Senses(self.board, self.studio.user_dir / "accelerometer.json")
         self.motor = Motor(self.board, self.senses)
         self.motor.tick = self._check_imu
@@ -108,7 +93,6 @@ class Body:
         self._tripping = threading.Lock()  # a job ends only after its guard has let go of the servos
         self._everyday = False
         self._eeprom_t = -1e9
-        self._last_dance: str | None = None
         self.reload_calibration()
         self.senses.on_sample.append(self._check)
         self.senses.start()
@@ -286,13 +270,13 @@ class Body:
             raise ValueError("all servo temperatures must be measured and below 70 C")
 
     def check_eeprom(self, max_age_s: float = EEPROM_CHECK_S) -> None:
-        """The servos' stored offsets and limits are still the ones the library was checked with."""
+        """The servos' stored offsets and limits are still the ones all moves were made with (config/robot.yaml)."""
         if time.monotonic() - self._eeprom_t < max_age_s:
             return
-        expected = self.book.expected_eeprom()
-        measured = {str(s): v for s, v in self.servo_calibration().items()}
-        if measured != expected:
-            raise ValueError("servo EEPROM calibration differs from library audit; validate again before moving")
+        stored = self.servo_calibration()
+        if wrong := [i for i, want in config.eeprom().items() if stored.get(i) != want]:
+            raise ValueError(f"the settings stored in servo {', '.join(map(str, wrong))} (EEPROM calibration) are not the "
+                             "ones all moves were made with: no everyday moves before somebody has looked at that")
         self._eeprom_t = time.monotonic()
 
     def perform(self, action: str, count: int, say: Say) -> bool:
@@ -399,30 +383,18 @@ class Body:
     # ---- raw jobs: learning and the offline agent -------------------------------------------------------------------
 
     def run(self, action: str, count: int, say: Say, guard_tilt: float | None = None) -> bool:
-        """Run one skill. False if it was refused, cancelled or ended by a guard. guard_tilt (degrees, opt-in) stops
-        it when Tony tilts past that angle; nothing else reacts to tilt."""
+        """One of RAW, or a sequence of recordings that somebody saved (studio.py). False if it was refused, cancelled or
+        ended by a guard. guard_tilt (degrees, opt-in) stops it when Tony tilts past that angle; nothing else reacts to
+        tilt."""
         if self.cancelled.is_set():
             return False
         if action == "sleep":
             return self.sleep(say)
         self.asleep = False  # any body move re-enables torque; getting up first is the brain's call
         if action == "settle":
-            return self.lying() or self._motions(["stand_slow"], say)
-        if action == "get_up" or (action == "stand" and self.lying()):  # stand_slow alone fails from the floor
-            if not self.lying():
-                return self._motions(["stand_slow"], say)
-            front = self.senses.up is not None and self.senses.up[2] > 0
-            return self._motions(["stand_up_front" if front else "stand_up_back", "stand_slow"], say)
-        if action == "dance":
-            name = random.choice([d for d in DANCES if d != self._last_dance])
-            self._last_dance = name
-            return self._motions([name], say, guard_tilt)
-        skill = self.studio.skills().get(action)
-        if skill is None:
-            log.warning("unknown action %s", action)
-            return False
+            return self.lying() or self._motions(self.book.resolve("stand"), say)
         names = []
-        for n in skill["motions"]:
+        for n in self.studio.skills()[action]["motions"]:
             names += [n[1:]] * count if n.startswith("*") else [n]
         return self._motions(names, say, guard_tilt)
 

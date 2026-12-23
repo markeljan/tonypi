@@ -27,13 +27,11 @@ from tonypi.tonyd import server
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.tonyd.leash import Leash, Step
 from tonypi.tonyd.senses import Senses
-from tonypi.tonyd.skills import SKILLS
 from tonypi.tonyd.studio import Studio, StudioError
 
 
-def test_skills_match_the_llm_actions():
-    agent_only = {"describe_view", "report_status", "stop"}
-    assert set(ACTIONS) - agent_only == set(SKILLS) - {"settle"}
+def test_the_offline_agent_only_knows_what_the_body_can_do(tony):
+    assert set(ACTIONS) - {"describe_view", "report_status", "stop"} <= set(tony.c.skills())
 
 
 # ---- jobs -----------------------------------------------------------------------------------------------------------
@@ -50,8 +48,10 @@ def test_run_waits_and_reports(tony):
 
 
 def test_unknown_skill_and_count_clamp(tony):
-    with pytest.raises(TonydError, match="unknown skill"):
+    with pytest.raises(TonydError, match="don't know a move called 'fly'"):
         tony.c.run("fly")
+    with pytest.raises(TonydError, match="ask for it with `act`"):  # there he gets up after a fall
+        tony.c.run("bow")
     assert tony.c.run("turn_left", 99)["count"] == 5 and len(tony.arm()) == 10
 
 
@@ -482,11 +482,12 @@ def test_user_motion_and_skill_round_trip(tony):
     c.call("skill_save", name="shuffle", motions=["*my_step"], description="shuffle forward")
     assert c.call("skills")["details"]["shuffle"]["source"] == "user"
     assert c.run("shuffle", 1)["state"] == "done" and (4, 620, 300) in tony.moves()
-    # overriding a default, then restoring it
-    assert c.call("skill_save", name="turn_left", motions=["*my_step"])["overrides_default"]
-    assert c.call("skills")["details"]["turn_left"]["motions"] == ["*my_step"]
-    c.call("skill_delete", name="turn_left")
-    assert c.call("skills")["details"]["turn_left"]["motions"] == ["*turn_left"]
+    # under the name of a library move it is still only what `run` plays
+    c.call("skill_save", name="bow", motions=["*my_step"])
+    assert c.call("skills")["details"]["bow"]["motions"] == ["*my_step"] and c.run("bow")["state"] == "done"
+    assert not any(m.name == "my_step" for m in tony.body.book.resolve("bow"))
+    c.call("skill_delete", name="bow")
+    assert c.call("skills")["details"]["bow"]["source"] == "library"
 
 
 def test_calibration_trim_and_limits(tmp_path):

@@ -57,6 +57,22 @@ def test_a_checked_move_runs_from_where_the_joints_are_and_a_changed_one_does_no
     assert rows["arm_up"]["ok"] and rows["arm_up"]["ms"] == 800 and not rows["arm_higher"]["ok"]
 
 
+def test_a_walk_that_was_not_checked_is_refused_and_nothing_else_plays(client, tony):
+    """Until 2026-12-23 the old factory recording of the same name ran in its place, without a word."""
+    walk = read_file(REPO_DATA_DIR / "moves" / "walk_forward.json")
+    walk["verified"]["digest"] = "gait.py has changed since"
+    (tony.body.studio.user_dir / "moves" / "walk_forward.json").write_text(json.dumps(walk))
+    with pytest.raises(BodyError, match="has changed since it was checked.*tonypi-lab check --write"):
+        client.act("walk_forward", 2)
+    assert not tony.moves() and tony.d.current is None
+    assert "tonypi-lab check" in {m["name"]: m for m in client.moves()}["walk_forward"]["why"]
+
+
+def test_the_head_can_be_asked_for_by_both_names_of_the_request(client, tony):
+    for ask in ({"op": "act", "move": "look_up"}, {"op": "execute", "skill": "look_up"}):
+        assert tony.c.call(**ask)["job"]["state"] == "running"
+
+
 def test_a_gesture_by_the_way_is_in_nobodys_way(client, tony, monkeypatch):
     """While he talks: it is no event and no job, everything else comes first, and after a stop there is none."""
     assert "talk_open_left" in client.asides() and not any(m["name"].startswith("talk") for m in client.moves())

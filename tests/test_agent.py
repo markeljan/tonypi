@@ -63,8 +63,6 @@ class _FakeMotor:
 
     def play(self, motion):
         self.played.append(motion.name)
-        if motion.name.startswith("stand_up") or motion.name == "stand_slow":
-            self.senses.tilt = 0  # now upright
         if motion.name == "lie_down":
             self.senses.lie(-0.97)
         return True
@@ -79,31 +77,22 @@ def _body(lying, asleep=False):
     from conftest import FakeSenses
 
     from tonypi.motion.library import Frame, Motion
-    from tonypi.tonyd.body import DEFAULT_SKILLS, Body
+    from tonypi.tonyd.body import Body
     from tonypi.tonyd.studio import Studio
     b = Body.__new__(Body)
     b.senses, b.board, b.cancelled, b.abort_reason = FakeSenses(), _FakeBoard(), threading.Event(), None
-    b._tripping, b._guard, b._everyday, b._last_dance, b.asleep = threading.Lock(), None, False, None, asleep
+    b._tripping, b._guard, b._everyday, b.asleep = threading.Lock(), None, False, asleep
     b.motor = _FakeMotor(b.senses)
     b.notify, b.job = lambda topic, **data: None, 0
     if lying:
         b.senses.lie(-0.97)
-    b.studio = Studio(Path(tempfile.mkdtemp()), default_skills=DEFAULT_SKILLS)
+    b.studio = Studio(Path(tempfile.mkdtemp()))
+    b.studio.skills = lambda: {"wave": {"motions": ["wave"]}}
     # Routing tests need named synthetic data, never the owner's factory recordings.
     b.studio.load_motion = lambda name: Motion(name, [Frame(20, {1: 510})])
     b.book = SimpleNamespace(resolve=lambda name, count=1: [Motion(name, [Frame(20, {1: 510})])] * count,
                              ends_lying=lambda name: name == "lie_down")
     return b
-
-
-def test_every_action_routes_without_error():
-    from tonypi.agent.brain import ACTIONS
-    for name in ACTIONS:
-        if name in ("describe_view", "report_status", "stop"):
-            continue  # handled by the daemon, not Body.run
-        for lying, asleep in ((False, False), (True, False), (True, True)):
-            body = _body(lying, asleep)
-            assert body.run(name, 2, lambda s: None) in (True, False), name
 
 
 def test_sleep_and_wake():
@@ -150,12 +139,10 @@ def test_thermal_stop_relaxes_instead_of_standing():
     assert body.motor.limp_count == 1 and "motors off" in said[0]
 
 
-def test_stand_while_lying_gets_up_first():
-    body = _body(lying=True)
-    assert body.run("stand", 1, lambda s: None)
-    assert body.motor.played == ["stand_up_back", "stand_slow"]
-    body.motor.played.clear()
-    assert body.run("stand", 1, lambda s: None) and body.motor.played == ["stand_slow"]  # already upright
+def test_settling_is_standing_but_never_getting_up():
+    for lying, played in ((True, []), (False, ["stand"])):
+        body = _body(lying)
+        assert body.run("settle", 1, lambda s: None) and body.motor.played == played
 
 
 def test_lfm_second_pass(monkeypatch):

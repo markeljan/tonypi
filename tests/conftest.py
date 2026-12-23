@@ -89,21 +89,24 @@ def frames(*arm: int, ms: int = 40) -> list[dict]:
 
 @pytest.fixture
 def tony(tmp_path):
-    """The real daemon with the real board driver on a simulated board (no physics), and a client on its socket. The
-    factory library is replaced by small moves with the same names."""
-    from tonypi.hal.emulator import Emulator, Puppet, tonys_eeprom
-    from tonypi.tonyd.body import DANCES, DEFAULT_SKILLS, Body
+    """The real daemon with the real board driver on a simulated board (no physics), and a client on its socket. A
+    learning brain left a few small recordings there under the names of library moves; `run` plays them."""
+    from tonypi import config
+    from tonypi.hal.emulator import Emulator, Puppet
+    from tonypi.tonyd.body import Body
     from tonypi.tonyd.client import TonydClient
     from tonypi.tonyd.server import Tonyd
     from tonypi.tonyd.studio import Studio
 
     factory = tmp_path / "factory"
     factory.mkdir()
-    names = {m.lstrip("*") for s in DEFAULT_SKILLS.values() for m in s["motions"]}
-    for k, name in enumerate(sorted(names | set(DANCES) | {"stand_up_front", "stand_up_back"})):
+    studio = Studio(tmp_path / "user", defaults=(factory,))
+    for k, motion in enumerate(("wave", "squat", "*turn_left", "*walk_forward", "*walk_backward")):
+        name = motion.lstrip("*")
         (factory / f"{name}.json").write_text(json.dumps({"name": name, "frames": frames(520 + k, 500)}))
-    board = Emulator(Puppet(), battery_mv=11_500, eeprom=tonys_eeprom())
-    body = Body(board.device, studio=Studio(tmp_path / "user", defaults=factory, default_skills=DEFAULT_SKILLS))
+        studio.save_skill(name, [motion])
+    board = Emulator(Puppet(), battery_mv=11_500, eeprom=config.eeprom())
+    body = Body(board.device, studio=studio)
     daemon = Tonyd(body).start()
     sock = daemon.run_dir / "tonyd.sock"
     threading.Thread(target=daemon.serve, args=(sock,), daemon=True).start()

@@ -1,31 +1,26 @@
 """Which moves tonyd plays when asked, and their servo frames. Nothing here invents a joint angle.
 
-A name is looked up in this order:
-1. the owner's promoted moves (measured on this robot, `promoted_skills.json`)
-2. Tony's own basic moves in Motion Lab format (degrees), `~/.local/share/tonypi/moves/<name>.json` before
-   `data/moves/<name>.json`, once they carry `verified` with the digest of exactly this move
-3. the curated factory library (`data/motion_catalog.json`), the entries that passed the model check
+A move is a file in Motion Lab format (degrees, lab/moves.py): `~/.local/share/tonypi/moves/<name>.json`, or else
+`data/moves/<name>.json`. It is played only while it carries `verified` with the digest of exactly this move, and nothing
+else is ever played in its place.
 
 `resolve` gives the segments to play: `Motion` (keyframes), `Steered` (a gait, a pose on one leg, the end of a get-up:
 it watches where he leans while it runs) or `Later`, one of these that is made from where the joints are when its turn
 comes: after a get-up he is somewhere else than when he was asked.
 
-Everything is checked as strictly as before (hashes, calibration, limits), but only once: results are kept until one of
-the files they come from changes, so a command does not wait for 20 files to be read and hashed.
+What was read is kept until its file changes, so a command does not wait for the disk.
 """
 
 from __future__ import annotations
 
 import functools
-import json
 import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from tonypi.motion import catalog
-from tonypi.motion.library import DATA_DIR, REPO_DATA_DIR, Frame, Motion
+from tonypi.motion.library import REPO_DATA_DIR, Frame, Motion
 from tonypi.motion.recovery import recovery
 from tonypi.tonyd.leash import Step
 
@@ -66,16 +61,6 @@ def stamp(*paths: Path) -> tuple:
 
 
 @functools.lru_cache(maxsize=256)
-def _read(path: Path, _stamp: tuple) -> dict:
-    return json.loads(path.read_text())
-
-
-def read(path: Path) -> dict | None:
-    s = stamp(path)
-    return None if s == (None,) else _read(path, s)
-
-
-@functools.lru_cache(maxsize=256)
 def _read_move(path: Path, _stamp: tuple) -> dict:
     from tonypi.lab.moves import read_file
 
@@ -90,32 +75,9 @@ class MoveBook:
     def __init__(self, studio, joints: Callable[[], dict], shipped: Path = SHIPPED) -> None:
         self.studio, self._joints = studio, joints
         self.own = (studio.user_dir / "moves", shipped)
-        self._library = functools.lru_cache(maxsize=256)(self._from_library)
-
-    # ---- the factory library and promoted moves ---------------------------------------------------------------------
-
-    def _files(self) -> tuple:
-        user = self.studio.user_dir
-        return stamp(catalog.MANIFEST, DATA_DIR, user / "promoted_skills.json", user / "skills.json", user / "motions",
-                     user / "calibration.json")
-
-    def _from_library(self, name: str, count: int, _stamp: tuple) -> tuple[Motion, ...] | ValueError:
-        try:
-            return tuple(catalog.resolve_skill(name, calibration=self.studio.calibration(), count=count,
-                                               user_dir=self.studio.user_dir))
-        except ValueError as e:
-            return e
-
-    def _promoted(self, name: str) -> bool:
-        return name in (read(self.studio.user_dir / "promoted_skills.json") or {})
-
-    def expected_eeprom(self) -> dict:
-        return read(catalog.MANIFEST)["hardware_calibration_snapshot"]
-
-    # ---- Tony's own basic moves -------------------------------------------------------------------------------------
 
     def _own(self, name: str) -> Path | None:
-        """The file of an own move (lab/moves.py says what it can hold)."""
+        """The file of a move (lab/moves.py says what it can hold)."""
         if name.replace("_", "").isalnum():
             for folder in self.own:
                 if (path := folder / f"{name}.json").exists():
@@ -262,12 +224,11 @@ class MoveBook:
         """The segments to play. ValueError says why a move is not available."""
         if type(count) is not int or not 1 <= count <= MAX_COUNT:
             raise ValueError("count must be an integer from 1 to 5")
-        if not self._promoted(name) and (path := self._own(name)) and self._checked(path):
-            return self._segments(path, count)
-        got = self._library(name, count, self._files())
-        if isinstance(got, ValueError):
-            raise got
-        return list(got)
+        if (path := self._own(name)) is None:
+            raise ValueError(f"I don't know a move called {name!r}")
+        if not self._checked(path):
+            raise ValueError(f"{name} has changed since it was checked, or never was: tonypi-lab check --write {path}")
+        return self._segments(path, count)
 
     def _segments(self, path: Path, count: int) -> list[Motion | Later]:
         row = read_move(path)
@@ -286,7 +247,7 @@ class MoveBook:
         return out
 
     def takes_ms(self, name: str) -> int:
-        """How long one of his own moves takes from where he is now, standing up first included."""
+        """How long a move takes from where he is now, standing up first included."""
         ms, move = sum(m.duration_ms for m in self.resolve(name)), self._row(name).get("move")
         return ms if move is None or self._from_here(move, self._now()) else ms + self._to_stand().duration_ms
 
@@ -317,22 +278,14 @@ class MoveBook:
 
     def list(self) -> list[dict]:
         """Every move with whether he can do it, and if not, why."""
-        rows = {name: {"description": row.get("description", ""), "source": "factory library"}
-                for name, row in read(catalog.MANIFEST)["skills"].items()}
-        for name, row in (read(self.studio.user_dir / "promoted_skills.json") or {}).items():
-            rows[name] = {"description": row.get("description", ""), "source": "promoted on this robot"}
-        for name in {path.stem for folder in self.own for path in folder.glob("*.json")}:
-            row, path = self._row(name), self._own(name)
-            if path and (name not in rows or self._checked(path)) and not self._promoted(name):
-                rows[name] = {"description": row.get("description") or row.get("move", {}).get("description", ""),
-                              "source": "basic moves", "digest": (row.get("verified") or {}).get("digest"),
-                              **({"aside": True} if "talk" in self._tags(name) else {})}  # no move to ask for
         out = []
-        for name, row in sorted(rows.items()):
-            entry = {"name": name, **row}
+        for name in sorted({path.stem for folder in self.own for path in folder.glob("*.json")}):
+            row = self._row(name)
+            entry = {"name": name, "description": row.get("description") or row.get("move", {}).get("description", ""),
+                     "source": "basic moves", "digest": (row.get("verified") or {}).get("digest"),
+                     **({"aside": True} if "talk" in self._tags(name) else {})}  # no move to ask for
             try:
-                moves = self.resolve(name, 1)
-                entry |= {"ok": True, "ms": sum(m.duration_ms for m in moves)}
+                entry |= {"ok": True, "ms": sum(m.duration_ms for m in self.resolve(name))}
             except ValueError as e:
                 entry |= {"ok": False, "why": str(e)}
             out.append(entry)

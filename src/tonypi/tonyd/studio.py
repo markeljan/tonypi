@@ -1,10 +1,11 @@
-"""The editable motion library: brains write their own moves, skills and calibration here.
+"""The learning brain's workbench: recordings in servo counts, sequences of them, and the calibration. Everyday moves are
+something else (movebook.py) and nothing from here ever becomes one by its name.
 
 Three layers, all plain JSON so any brain (or a person) can read, diff and edit them:
-- motions: keyframes `{"frames": [{"ms": 400, "pos": {"1": 500, ...}}]}`. The owner-imported factory motions in `~/.local/share/tonypi/factory-motions`
-  are the defaults/examples; a user motion with the same name overrides one (delete it to get the default back).
-- skills: a named sequence of motions, `"*name"` repeats with `count` (e.g. walk = start, *step, end). User skills add
-  new ones or override the default sequences in body.py (walk_forward, turn_left, ...).
+- motions: keyframes `{"frames": [{"ms": 400, "pos": {"1": 500, ...}}]}`. The owner's imported factory motions in
+  `~/.local/share/tonypi/factory-motions` and Hiwonder's official ones in `data/original` are the defaults/examples; a
+  user motion with the same name overrides one (delete it to get the default back).
+- skills: a named sequence of motions, `"*name"` repeats with `count` (e.g. walk = start, *step, end).
 - calibration: per-servo `trim` (counts added to every target, e.g. to straighten a leg) and soft `limits`
   `[lo, hi]` that every target is clamped to. Below that sit the servos' own EEPROM offset and angle limits
   (tonyd `servo_calibration` / `servo_calibrate`), only for fixing a bad calibration.
@@ -15,13 +16,14 @@ and session sees the same live robot. tonyd still guards whatever is played: sto
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
 from pathlib import Path
 
 from tonypi.core.paths import user_dir
-from tonypi.motion.library import DATA_DIR, Frame, Motion
+from tonypi.motion.library import DATA_DIR, ORIGINAL_DIR, Frame, Motion
 
 USER_DIR = user_dir()
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
@@ -66,32 +68,30 @@ def frames_json(frames: list[Frame]) -> list[dict]:
 
 
 class Studio:
-    def __init__(self, user_dir: Path = USER_DIR, defaults: Path = DATA_DIR,
-                 default_skills: dict[str, dict] | None = None) -> None:
-        self.user_dir, self.defaults = Path(user_dir), Path(defaults)
+    def __init__(self, user_dir: Path = USER_DIR, defaults: tuple[Path, ...] = (DATA_DIR, ORIGINAL_DIR)) -> None:
+        self.user_dir, self.defaults = Path(user_dir), tuple(map(Path, defaults))
         self.motions_dir = self.user_dir / "motions"
-        self.default_skills = default_skills or {}
         self._lock = threading.Lock()
 
     # ---- motions ------------------------------------------------------------------------------------------------
 
-    def _motion_path(self, name: str) -> Path | None:
-        for d in (self.motions_dir, self.defaults):
+    def _motion_path(self, name: str) -> Path:
+        for d in (self.motions_dir, *self.defaults):
             if (p := d / f"{name}.json").exists():
                 return p
-        return None
+        raise StudioError(f"no motion {name!r} (docs/FACTORY_MOTIONS.md says how to import the owner's recordings)")
+
+    def _is_default(self, name: str) -> bool:
+        return any((d / f"{name}.json").exists() for d in self.defaults)
 
     def load_motion(self, name: str) -> Motion:
-        p = self._motion_path(name)
-        if p is None:
-            raise StudioError(f"no motion {name!r}; import owner-supplied factory actions with tools/import_factory_motions.py (docs/FACTORY_MOTIONS.md)")
-        raw = json.loads(p.read_text())
+        raw = json.loads(self._motion_path(name).read_text())
         return Motion(name, [Frame(f["ms"], {int(k): v for k, v in f["pos"].items()}) for f in raw["frames"]])
 
     def list_motions(self) -> list[dict]:
-        user = {p.stem for p in self.motions_dir.glob("*.json")} if self.motions_dir.exists() else set()
+        user = {p.stem for p in self.motions_dir.glob("*.json")}
         out = []
-        for name in sorted(user | {p.stem for p in self.defaults.glob("*.json")}):
+        for name in sorted(user | {p.stem for d in self.defaults for p in d.glob("*.json")}):
             m = self.load_motion(name)
             out.append({"name": name, "source": "user" if name in user else "default",
                         "frames": len(m.frames), "ms": m.duration_ms})
@@ -99,8 +99,6 @@ class Studio:
 
     def get_motion(self, name: str) -> dict:
         p = self._motion_path(_name(name, "motion"))
-        if p is None:
-            raise StudioError(f"no motion {name!r}; import owner-supplied factory actions with tools/import_factory_motions.py (docs/FACTORY_MOTIONS.md)")
         raw = json.loads(p.read_text())
         return {"name": name, "source": "user" if p.parent == self.motions_dir else "default",
                 "description": raw.get("description", ""), "frames": raw["frames"]}
@@ -111,48 +109,41 @@ class Studio:
         data = {"name": name, "description": str(description)[:500], "frames": frames_json(parsed)}
         self._write(self.motions_dir / f"{name}.json", data)
         return {"saved": name, "frames": len(parsed), "ms": sum(f.ms for f in parsed),
-                "overrides_default": (self.defaults / f"{name}.json").exists()}
+                "overrides_default": self._is_default(name)}
 
     def delete_motion(self, name: str) -> dict:
         p = self.motions_dir / f"{_name(name, 'motion')}.json"
         if not p.exists():
             raise StudioError(f"no user motion {name!r} (defaults can't be deleted, only overridden)")
         p.unlink()
-        return {"deleted": name, "default_restored": (self.defaults / f"{name}.json").exists()}
+        return {"deleted": name, "default_restored": self._is_default(name)}
 
     # ---- skills -------------------------------------------------------------------------------------------------
 
-    def _user_skills(self) -> dict[str, dict]:
+    def skills(self) -> dict[str, dict]:
+        """name -> {motions, description}"""
         p = self.user_dir / "skills.json"
         return json.loads(p.read_text()) if p.exists() else {}
-
-    def skills(self) -> dict[str, dict]:
-        """name -> {motions, description, source}: the defaults overlaid with the user's."""
-        out = {k: {**v, "source": "default"} for k, v in self.default_skills.items()}
-        for k, v in self._user_skills().items():
-            out[k] = {**v, "source": "user"}
-        return out
 
     def save_skill(self, name: str, motions: list[str], description: str = "") -> dict:
         _name(name, "skill")
         if not isinstance(motions, list) or not motions:
             raise StudioError("motions: a list of motion names; '*name' repeats with count")
         for m in motions:
-            if self._motion_path(_name(str(m).lstrip("*"), "motion")) is None:
-                raise StudioError(f"no motion {m!r} (save it first)")
+            self._motion_path(_name(str(m).lstrip("*"), "motion"))
         with self._lock:
-            skills = self._user_skills()
+            skills = self.skills()
             skills[name] = {"motions": [str(m) for m in motions], "description": str(description)[:300]}
             self._write(self.user_dir / "skills.json", skills)
-        return {"saved": name, "overrides_default": name in self.default_skills}
+        return {"saved": name}
 
     def delete_skill(self, name: str) -> dict:
         with self._lock:
-            skills = self._user_skills()
+            skills = self.skills()
             if skills.pop(name, None) is None:
                 raise StudioError(f"no user skill {name!r}")
             self._write(self.user_dir / "skills.json", skills)
-        return {"deleted": name, "default_restored": name in self.default_skills}
+        return {"deleted": name}
 
     # ---- calibration --------------------------------------------------------------------------------------------
 
@@ -161,6 +152,12 @@ class Studio:
         raw = json.loads(p.read_text()) if p.exists() else {}
         return {"trim": {int(k): int(v) for k, v in raw.get("trim", {}).items()},
                 "limits": {int(k): [int(v[0]), int(v[1])] for k, v in raw.get("limits", {}).items()}}
+
+    @staticmethod
+    def digest(cal: dict) -> str:
+        """Names a calibration in a job's record: trials are only compared under the same one."""
+        rows = {k: {str(i): v for i, v in cal[k].items()} for k in ("trim", "limits")}
+        return hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
     def set_calibration(self, trim: dict | None = None, limits: dict | None = None) -> dict:
         """Merges into the stored calibration; a trim of 0 or limits of null removes that servo's entry."""
