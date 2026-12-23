@@ -304,7 +304,7 @@ def test_where_he_is_and_whether_he_may_walk(home):
     assert e.value.code == "no_model"
 
 
-def test_he_says_once_that_his_camera_does_not_show_him_any_more(home):
+def test_he_says_that_his_camera_does_not_show_him_any_more(home):
     look = dict(SEEN)
     home.ask = lambda prompt, images, schema: look
 
@@ -314,11 +314,11 @@ def test_he_says_once_that_his_camera_does_not_show_him_any_more(home):
         desk.where()
         return [d["text"] for t, d in home.events[before:] if t == "warn" and d["kind"] == "desk camera"]
 
-    assert says() == []
-    assert "doesn't show me any more" in says(visible=False, whole=False, box=[])[0] and says() == []
-    assert says(**SEEN) == [] and says(whole=False, box=[120, 770, 340, 1000]) == []  # a step back brings him into it
-    assert "show all of me" in says(box=[800, 300, 1000, 900])[0]
-    assert says(**SEEN) == [] and says(whole=False, pose="held") == []
+    assert says() == [] and says(whole=False, pose="held") == []
+    assert "doesn't show all of me any more" in says(pose="standing")[0]
+    assert says() == [] and says(**SEEN) == [] and says(visible=False, whole=False, box=[]) == []  # not again so soon
+    home._missed -= home_service.MISSED_S
+    assert "doesn't show me any more" in says()[0]
 
 
 def test_the_last_look_is_remembered_until_he_goes_somewhere(home):

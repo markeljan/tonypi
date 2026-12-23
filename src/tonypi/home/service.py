@@ -48,6 +48,7 @@ WALKS = ("walk_", "step_", "turn_")  # where he is after these can be reckoned, 
 DOWN = ("lie_down", "sit_down", "kneel")  # ... after these not, and he does not walk before he is up again ...
 UP = ("get_up", "push_ups")  # ... after these not ...
 HANDS = ("felt.lifted", "felt.tilted", "felt.turned", "felt.set_down", "fell")  # ... and after these neither
+MISSED_S = 3600.0  # he does not say more often than this that his camera does not show him
 BATTERY_MINUTES = 10.0  # Blink's two years on one set of batteries include 98 minutes of live view in all
 PLUGGED_IN_MINUTES = 120.0
 
@@ -64,7 +65,7 @@ class Home:
         self.scorer = scorer(self.desk, self.publish, settings.DATA / "moves", about=_about)
         self.ask = judge.ask_soon
         self._where: dict = {}  # the last look at where he stands
-        self._missed = ""  # what of him that look did not show
+        self._missed = 0.0  # when he last said that it does not show him
         self._path: deque[tuple] = deque(maxlen=60)  # his steps and turns: when, and as judge.carried wants them
         # since when nobody knows where he is without a new look; when the move he is in began (0 = he rests) and the last
         # one ended; when somebody talked to him, and when somebody asked where he stands
@@ -268,14 +269,13 @@ class Home:
             self._looks.release()
 
     def _miss_him(self, look: dict) -> None:
-        """The camera was knocked round, or he was put down elsewhere: he says so once, because he may not walk then and
-        only somebody with hands can help. Where a step takes him back into the picture he needs nobody."""
-        missed = "me" if not look["visible"] else "all of me" if look["pose"] == "standing" and not (
-            look["whole"] or look["into_view"]) else ""
-        if missed and not self._missed:
+        """The camera was knocked round, or he was put down elsewhere. He may not walk then, and somebody with hands has to
+        help, so he says it; not more than once an hour."""
+        missed = "me" if not look["visible"] else "all of me" if look["pose"] == "standing" and not look["whole"] else ""
+        if missed and time.time() - self._missed > MISSED_S:
+            self._missed = time.time()
             self.publish("warn", {"kind": "desk camera", "text": f"My camera on the desk doesn't show {missed} any more, so "
                                   "I'd rather not walk around. Can you turn it so that I'm in the picture, feet and all?"})
-        self._missed = missed
 
     def get_still(self, camera: str = "") -> tuple:
         hb = self.homebridge()

@@ -101,8 +101,8 @@ word: none, little (less than the five steps he takes at once need), plenty (35 
 lies beside his feet. `into_view` are the free ways that bring him back into the picture when its edge cuts him off: then
 one or two steps that way, and another look. It never steers him while he walks.
 
-When a look does not show him, or he stands half outside where no step of his own helps, somebody has knocked the camera
-round or put him down elsewhere. Then he says so once and asks for it to be turned (`warn`, kind `desk camera`).
+When a look does not show him, or he stands with a part of him outside, the camera was knocked round or he was put down
+elsewhere. Then he says so and asks for it to be turned (`warn`, kind `desk camera`, at most once an hour).
 
 A look takes about 20 seconds, nearly all of it thinking (`claude-opus-5-6`, low effort; medium was no better at this), and
 up to 20 more while the camera opens: far too long to wait for before every few steps.
@@ -174,6 +174,8 @@ Its sound is 0.2 to 0.4 s late (compared twice with Tony's own microphone). A vi
 showed its first picture 7 s later. In 50 s the picture came late 17 times by 0.4 to 2 s and caught up again; once 3.5 s
 of picture and 2.6 s of sound never arrived. The stream's own clock stays true through all of that.
 
-Not checked yet with the real camera: the score of a real move.
+The first real scores (2026-12-22 and 23): 77 to 90 for six poses and gestures that his body finished without a fall, 5
+each for two turns whose clips show him falling. Two of the first six moves were lost in holes of the picture. Four that
+were outside it got 0 then; now they have no score. `where` found his feet cut off when they were.
 
 Tests: `uv run pytest -q tests/test_home_*.py` (no network, no robot, no Homebridge).
