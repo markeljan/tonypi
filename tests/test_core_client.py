@@ -15,8 +15,8 @@ from tonypi.core.client import BodyClient, BodyError
 from tonypi.core.feed import BodyFeed, EyeWriter
 from tonypi.core.paths import robot_lock
 from tonypi.lab.calibration import Calibration
-from tonypi.lab.moves import file_digest, move_digest, standing
-from tonypi.motion.library import Frame
+from tonypi.lab.moves import file_digest, move_digest, opening, read_file, standing
+from tonypi.motion.library import REPO_DATA_DIR, Frame
 
 ARM_UP = {"name": "arm_up", "description": "raise the left arm", "return_to_start": True, "return_ms": 400,
           "keyframes": [{"ms": 400, "pose": {"left_shoulder_pitch": -40}, "ease": "linear"}]}
@@ -103,6 +103,22 @@ def test_a_gesture_of_the_arms_is_a_move_and_goes_by_the_way_too(client, tony, m
     until(lambda: tony.d.current)
     assert not tony.c.state()["busy"]
     client.aside("stand")
+
+
+def test_out_of_the_low_squat_he_stands_up_first(client, tony):
+    """A punch names every joint, so it may begin wherever he is. Right after `rest` that threw him over."""
+    book, cal = tony.body.book, Calibration()
+    names = ("punch_left", "sway", "bow", "talk_offer_left", "stand", "rest", "get_up_back")
+    before = {name: book.takes_ms(name) for name in names}
+    low = opening(read_file(REPO_DATA_DIR / "moves" / "rest.json")["move"])
+    tony.puppet.pos.update({sid: cal.to_pulse(sid, deg) for sid, deg in low.items()})
+    until(lambda: tony.body.senses.positions() == tony.puppet.pos)
+    longer = {name: book.takes_ms(name) - ms for name, ms in before.items()}
+    assert {name for name in names if longer[name]} == {"punch_left", "sway", "bow", "talk_offer_left"}
+    assert all(1000 < ms < 2500 for ms in longer.values() if ms)  # the way up, which a voice has to know
+    played = book.resolve("punch_left")[0].make().frames
+    up = next(i for i, f in enumerate(played) if f.pos == STANDING)
+    assert sum(f.ms for f in played[:up + 1]) == longer["punch_left"] and len(played) > up + 1
 
 
 def test_a_model_can_use_the_body(client, tony):

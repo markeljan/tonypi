@@ -115,6 +115,7 @@ No brain is needed for these and none can switch them off:
   root) sees that nothing leaves, switches the port off and on, starts its driver anew if that does not help, and tells
   him (`warn`, kind `network`). `tools/update.sh` keeps it up to date but never turns it on: that is up to the owner.
 - **Torque off** 1.5 s after the last job. Every move of the library begins and ends in the stand, which stays up limp.
+  Out of any other pose, the low squat of `rest` too, he takes the stand first (`movebook._from_here`).
   Also when the daemon is told to end (`systemctl stop`): a move in progress is cancelled and he goes limp, because from
   then on nobody watches his servos.
 
