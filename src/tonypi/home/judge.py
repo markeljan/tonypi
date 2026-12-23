@@ -16,7 +16,7 @@ PLACE = {"type": "string", "enum": ["on", "edge", "off", "unclear"],
 SPACE = {"type": "string", "enum": ["none", "little", "plenty", "unclear"]}
 WHERE = {
     "type": "object", "additionalProperties": False,
-    "required": ["visible", "whole", "box", "pose", "faces", "place", "space", "cables", "somebody", "seen"],
+    "required": ["visible", "whole", "box", "pose", "faces", "place", "space", "cables", "cable_at", "somebody", "seen"],
     "properties": {
         "visible": {"type": "boolean", "description": "Tony is in the picture"},
         "whole": WHOLE,
@@ -31,8 +31,11 @@ WHERE = {
                   "properties": {k: SPACE for k in ("left", "right", "near", "far")},
                   "description": "free floor on his place beside him, as the picture shows it (near = towards the "
                                  "camera): none, little (one or two of his 5 cm steps) or plenty"},
-        "cables": {"type": "string", "enum": ["free", "tight", "in the way", "unclear"],
-                   "description": "the cables that go to him: loose behind him, tight, or where he would step on them"},
+        "cables": {"type": "string", "enum": ["free", "tight", "under his feet", "unclear"],
+                   "description": "the cables that go to him: with slack, tight, or he stands on one"},
+        "cable_at": {"type": "array", "items": {"type": "string", "enum": ["left", "right", "near", "far"]},
+                     "description": "the sides of him, as the picture shows them, where a cable lies on the floor so "
+                                    "near his feet that one or two steps that way could land on it; [] if none"},
         "somebody": {"type": "string", "enum": ["nobody", "in the picture", "within his reach"],
                      "description": "a person or an animal, also when only a part of them can be seen"},
         "seen": {"type": "string", "description": "what matters for his next step, in one plain sentence"}}}
@@ -62,8 +65,9 @@ def ask_model(prompt: str, images: list[bytes], schema: dict) -> dict:
 
 
 def where(picture: bytes, place: str, ask: Callable[[str, list[bytes], dict], dict] = ask_model) -> dict:
-    """WHERE, and for his next step: `may_walk` with `why_not`, and in his own directions `room`, the free floor, and
-    `into_view`, the ways that bring him back into the picture when its edge cuts him off."""
+    """WHERE, and for his next step: `may_walk` with `why_not`, and in his own directions `room` (the free floor, or a
+    cable), `may_go` (the ways he may take a step) and `into_view` (the ways that bring him back into the picture when its
+    edge cuts him off)."""
     found = ask(LOOK.format(place=place), [picture], WHERE)
     his = dict(zip(AROUND.get(found["faces"], ()), ("forward", "right", "back", "left")))
     left, top, right, bottom = found["box"] if len(found["box"]) == 4 else (500, 500, 500, 500)
@@ -75,7 +79,9 @@ def where(picture: bytes, place: str, ask: Callable[[str, list[bytes], dict], di
         (found["pose"] != "standing", f"he is {found['pose']}" if found["pose"] != "unclear" else "his pose is unclear"),
         (found["place"] != "on", {"edge": "he is at the edge of his place", "off": "he is off his place"}.get(
             found["place"], "it is unclear where his feet are")),
-        (found["cables"] in ("tight", "in the way"), f"his cables are {found['cables']}"),
+        (found["cables"] in ("tight", "under his feet"), f"his cables are {found['cables']}"),
         (found["somebody"] == "within his reach", "somebody is within his reach")) if wrong]
-    return {**found, "room": {d: found["space"][way] for way, d in his.items()}, "into_view": into_view,
-            "may_walk": not why, "why_not": "; ".join(why)}
+    room = {d: "cable" if way in found["cable_at"] else found["space"][way] for way, d in his.items()}
+    may_go = [d for d, free in room.items() if free in ("little", "plenty") and not why]
+    return {**found, "room": room, "may_go": may_go, "into_view": into_view, "may_walk": not why,
+            "why_not": "; ".join(why)}

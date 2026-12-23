@@ -252,7 +252,7 @@ def test_the_score_comes_from_the_minds_models(monkeypatch):
 
 SEEN = {"visible": True, "whole": True, "box": [400, 500, 600, 800], "pose": "standing", "faces": "camera", "place": "on",
         "space": {"left": "none", "right": "plenty", "near": "little", "far": "plenty"}, "cables": "free",
-        "somebody": "in the picture", "seen": "He stands on the carpet."}
+        "cable_at": [], "somebody": "in the picture", "seen": "He stands on the carpet."}
 
 
 def test_where_he_is_and_whether_he_may_walk(home):
@@ -262,6 +262,9 @@ def test_where_he_is_and_whether_he_may_walk(home):
     here = desk.where()
     assert here["may_walk"] and here["why_not"] == "" and here["seen"] == SEEN["seen"] and here["taken"] > 1e9
     assert here["room"] == {"forward": "little", "right": "none", "back": "plenty", "left": "plenty"}
+    assert here["may_go"] == ["forward", "back", "left"]
+    cable = judge.where(b"", "", lambda *_: {**SEEN, "cable_at": ["right"]})  # on the picture's right: his left
+    assert cable["may_walk"] and cable["room"]["left"] == "cable" and cable["may_go"] == ["forward", "back"]
     assert "the blue rug" in asked[0][0] and asked[0][1:] == (1, judge.WHERE)
     away = judge.where(b"", "", lambda *_: {**SEEN, "faces": "away"})["room"]
     assert away == {"forward": "plenty", "right": "plenty", "back": "little", "left": "none"}
@@ -278,7 +281,7 @@ def test_where_he_is_and_whether_he_may_walk(home):
                        ({"somebody": "within his reach"}, "somebody"),
                        ({"visible": False, "whole": False, "faces": "unclear"}, "not in the picture")):
         there = judge.where(b"", "", lambda *_, w=wrong: {**SEEN, **w})
-        assert not there["may_walk"] and why in there["why_not"]
+        assert not there["may_walk"] and there["may_go"] == [] and why in there["why_not"]
 
     def nobody(*_):
         raise judge.NoVerdict("every route is down")

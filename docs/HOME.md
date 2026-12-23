@@ -85,14 +85,16 @@ He may walk only where the camera sees him: on his place, `place` in the setting
 `tonypi-home where`) takes one picture and lets the same judge say where he is, for his next step:
 
 ```json
-{"may_walk": false, "why_not": "not all of him is in the picture", "into_view": ["back"], "place": "on",
- "room": {"forward": "little", "right": "none", "back": "plenty", "left": "plenty"}, "pose": "standing",
- "faces": "camera", "cables": "free", "somebody": "nobody", "box": [120, 770, 340, 1000], "seen": "..."}
+{"may_walk": true, "why_not": "", "may_go": ["back", "left"], "into_view": [], "place": "on", "whole": true,
+ "room": {"forward": "unclear", "right": "cable", "back": "plenty", "left": "plenty"}, "pose": "standing",
+ "faces": "camera", "cables": "free", "somebody": "nobody", "box": [354, 468, 536, 988], "seen": "..."}
 ```
 
-`room` is the free floor in his own directions (none, little, plenty or unclear), and `into_view` the ways that bring him back into the picture when its edge
-cuts him off: then one or two steps that way, and another look. A look takes some seconds, so it belongs before and after
-walking, never into it.
+`may_walk` is about him (on his place, whole in the picture, standing, his cables loose, nobody within reach), `may_go`
+about the ways: a step only where it says so. `room` is the free floor in his own directions (none, little, plenty,
+unclear, or `cable` where one lies beside his feet), and `into_view` the ways that bring him back into the picture when
+its edge cuts him off: then one or two steps that way, and another look. A look takes some seconds, so it belongs before
+and after walking, never into it.
 
 ## Devices
 
@@ -110,8 +112,8 @@ Limits that do not depend on a prompt:
 
 ## Settings: `~/.config/tonypi/home.json` (chmod 600)
 
-`desk_camera` (its name), `daily_minutes`, `auto_watch` (true), `place` (where Tony may walk), `allow` (devices the agent may switch although they are
-guarded), and `homebridge` (Tony's login, written by the setup). Changes count at once.
+`desk_camera` (its name), `daily_minutes`, `auto_watch` (true), `place` (where Tony may walk), `allow` (devices the agent
+may switch although they are guarded), and `homebridge` (Tony's login, written by the setup). Changes count at once.
 
 ## When there is no picture
 
