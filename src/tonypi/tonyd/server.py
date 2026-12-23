@@ -92,6 +92,7 @@ class Job:
     max_tilt_raw_deg: float | None = None  # the same from the accelerometer alone (spikes on fast moves)
     yaw_deg: float | None = None  # how far he turned during the job, from the gyro (+ = left)
     rot_deg: list[float] | None = None  # gyro integral on each axis during the job (x, y, z)
+    went_cm: list[float] | None = None  # ahead and to the left of where it began, as reckoned; None: a brain's own frames
     label: str | None = None  # the caller's tag (e.g. a learning experiment id), kept in the job log
     params: dict | None = None  # what ran: frames count/ms/hash for "_play"
     t_start: float | None = None  # wall clock (epoch s), to line up with camera frames and logs
@@ -456,9 +457,10 @@ class Tonyd:
             job.end_tilt_deg = None if tilt is None else round(tilt, 1)
             job.lying_after = self.body.lying()
             job.hottest_after = None if hot is None else list(hot)
-            self.leash.moved(job.step, job.count, job.seconds, state == "done", job.yaw_deg or 0,
-                             self.body.report.rose if job.everyday else [])
+            went = self.leash.moved(job.step, job.count, job.seconds, state == "done", job.yaw_deg or 0,
+                                    self.body.report.rose if job.everyday else [])
             self.leash.heading = self.body.senses.heading  # that is counted
+            job.went_cm = None if job.frames is not None else [round(100 * went.x, 1), round(100 * went.y, 1)]
         job.battery_mv = self.body.board.battery_mv
         rec = job.public()
         job.finished.set()
@@ -474,7 +476,7 @@ class Tonyd:
         if job.started is not None:
             bus.publish("moved", {"move": job.move, "job": job.id, "result": job.state, "error": job.error,
                                   "t_start": job.t_start, "t_end": job.t_end, "max_tilt_deg": job.max_tilt_deg,
-                                  "turn_deg": job.yaw_deg, "lying": job.lying_after, "label": job.label,
+                                  "turn_deg": job.yaw_deg, "went_cm": job.went_cm, "lying": job.lying_after, "label": job.label,
                                   "guard": (job.params or {}).get("guard"),
                                   "recoveries": (job.params or {}).get("recoveries", 0),
                                   "got_up_first": (job.params or {}).get("got_up_first", False)}, src="tonyd")

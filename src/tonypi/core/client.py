@@ -21,6 +21,7 @@ Every guard stays in tonyd: a move this client asks for can still be refused, st
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import socket
@@ -38,6 +39,7 @@ EYE_AGE_S = {"head": 2.0}  # other eyes come over the network, seconds late
 MOVES_S = 30.0  # the list of moves is asked again after this long, or when a move was saved
 LOOKS = {"ahead": (0, 0), "up": (None, 20), "down": (None, -30), "left": (30, None), "right": (-30, None)}
 WAYS = {"walk_forward": "forward", "walk_backward": "back", "step_left": "left", "step_right": "right"}
+SEEN_S = 300  # a look from the desk is good for a walk so long, and for a turn six times as long
 POWER = ((12_200, "full"), (11_500, "good"), (11_100, "getting low"), (10_900, "low"), (1, "too low to move"))
 
 
@@ -235,20 +237,26 @@ class BodyClient:
         return _plain(go_back(self))
 
     def _may_go(self, move: str) -> None:
-        """BodyError when the desk camera sees no room for a walk that way (docs/HOME.md)."""
+        """BodyError when the desk camera sees no room for a walk that way, or cables that a turn would pull at
+        (docs/HOME.md). A yes may be some minutes old, before a no he has it look again. A turn waits for no first look."""
         from tonypi.home import desk
 
-        if move not in WAYS or not self.tonyd.state()["tether"]["on"]:
+        if not self.tonyd.state()["tether"]["on"]:
             return
+        way, asked = WAYS.get(move), time.time()
         try:
-            at = desk.where()
+            at = desk.where(max_age_s=SEEN_S) if way else desk.where(wait_s=0, max_age_s=6 * SEEN_S)
         except desk.HomeError as e:
+            if way is None:
+                return
             raise BodyError(f"nobody sees from outside whether I may walk: {e}") from e
-        if not at["may_walk"]:
-            raise BodyError(f"I may not walk now: {at['why_not']}")
-        if (floor := at["room"].get(WAYS[move], "unclear")) != "plenty":
-            raise BodyError(f"I may not walk {WAYS[move]}: the free floor there, seen from the desk, is \"{floor}\"")
-        self.tonyd.call("tether", seen=True)
+        if _against(at, way) and at["age_s"] > time.time() - asked:
+            with contextlib.suppress(desk.HomeError):  # then the old look has to do
+                at = desk.where()
+        if why := _against(at, way):
+            raise BodyError(f"I may not {f'walk {way}' if way else 'turn'} now: {why}")
+        if way and not at["reckoned"]:
+            self.tonyd.call("tether", seen=True)
 
     def context(self) -> str:
         """The body in two or three short sentences."""
@@ -361,6 +369,17 @@ class BodyClient:
         except desk.HomeError as e:
             raise ValueError(str(e)) from e
         return {"eye": eye, "age_s": float(got.headers["x-age-s"]), "jpeg": got.data}
+
+
+def _against(at: dict, way: str | None) -> str:
+    """What a look from the desk (home.desk.where) says against a walk that way, or against a turn on the spot (None)."""
+    if way is None:
+        near = at["cables"] in ("tight", "under his feet") or at["somebody"] == "within his reach"
+        return at["why_not"] if near else ""
+    if not at["may_walk"]:
+        return at["why_not"]
+    floor = at["room"].get(way, "unclear")
+    return "" if floor == "plenty" else f'the free floor there, seen from the desk, is "{floor}"'
 
 
 def _plain(got) -> dict:

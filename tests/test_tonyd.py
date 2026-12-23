@@ -353,12 +353,13 @@ def test_his_cables_do_not_wind_around_him(tmp_path):
 
 def test_he_knows_less_and_less_where_he_is(tmp_path):
     leash, step = Leash(tmp_path / "tether.json", tmp_path / "leash.json"), Step(0.05)
-    leash.moved(step, 4, 1.0, False, 0.0)  # stopped after one of four steps
+    went = leash.moved(step, 4, 1.0, False, 0.0)  # stopped after one of four steps
+    assert went == pytest.approx((0.05, 0, 0))
     assert leash.public() | {"on": True} == {"on": True, "max_steps": 10, "walked": 1, "away_cm": 5, "ahead_cm": 5, "left_cm": 0,
                                               "turned_deg": 0}
     leash.moved(Step(turn_deg=15), 5, 6.0, True, 90.0)  # a turn carries him off as much as a step may miss
     assert leash.public()["walked"] == 6
-    leash.moved(step, 2, 2.0, True, 0.0)  # now to his left
+    assert leash.moved(step, 2, 2.0, True, 0.0) == pytest.approx((0.1, 0, 0))  # ahead of him, and that is to the left now
     assert (round(leash.x, 2), round(leash.y, 2)) == (0.05, 0.1)
     leash.moved(Step(), 1, 9.0, True, 0.0, ["get_up_front"])  # he fell on his face and stands further on
     assert (round(leash.x, 2), round(leash.y, 2)) == (0.05, 0.37)
@@ -481,6 +482,10 @@ def test_the_end_of_a_move_is_an_event(tony):
         ev = moved.get(1)
     assert ev.data["job"] == job["id"] and ev.data["move"] == "wave" and ev.data["result"] == "done"
     assert ev.data["label"] == "x" and ev.data["t_end"] >= ev.data["t_start"]
+    with bus.subscribe("moved") as moved:
+        tony.c.run("walk_forward", 2)
+        tony.c.play(frames(540, ms=40), wait=True)
+        assert [moved.get(1).data["went_cm"] for _ in range(2)] == [[10.0, 0.0], None]  # nobody knows about his own frames
 
 
 def test_hands_are_felt(tony, monkeypatch):

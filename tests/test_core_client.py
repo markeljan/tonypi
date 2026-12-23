@@ -105,29 +105,71 @@ def test_without_a_model_his_eyes_know_nobody(client, tony, monkeypatch):
     assert not got["found"] and "who is there: claude: not signed in" in got["why"] and not tony.moves()
 
 
-def test_on_his_cables_he_walks_only_where_somebody_sees_free_floor(client, tony, monkeypatch):
-    def down():
-        raise desk.HomeError("down", "tonypi-home does not answer")
+class Desk:
+    """The desk camera: what it saw a while ago, and what a new look would show. None: nobody has looked."""
 
-    at = {"may_walk": True, "why_not": "", "room": {"forward": "plenty", "left": "little"}}
-    monkeypatch.setattr(desk, "where", lambda: at)
+    free = {"may_walk": True, "why_not": "", "room": {"forward": "plenty", "left": "little"}, "cables": "free",
+            "somebody": "nobody", "reckoned": False}
+
+    def __init__(self, monkeypatch, old, new) -> None:
+        self.old, self.new, self.asked = old, new, []
+        monkeypatch.setattr(desk, "where", self.where)
+
+    def where(self, wait_s=45, max_age_s=0):
+        self.asked.append("new" if not max_age_s else "old" if wait_s else "at once")
+        if max_age_s and self.old is not None:
+            return self.free | {"age_s": 100.0} | self.old
+        if wait_s == 0 or self.new is None:
+            raise desk.HomeError("no_picture", "nobody has looked where he stands")
+        return self.free | {"age_s": 0.0} | self.new
+
+
+def test_on_his_cables_he_walks_only_where_somebody_sees_free_floor(client, tony, monkeypatch):
+    eye = Desk(monkeypatch, None, {})
     tony.d.leash.walked = 40
-    client._may_go("turn_left")
-    assert tony.d.leash.walked == 40
     client._may_go("walk_forward")
-    assert tony.d.leash.walked == 0  # he has been seen on his place
+    assert eye.asked == ["old"] and tony.d.leash.walked == 0  # he has been seen on his place
     with pytest.raises(BodyError, match='walk left.*"little"'):
         client._may_go("step_left")
     with pytest.raises(BodyError, match='walk back.*"unclear"'):
         client._may_go("walk_backward")
-    at.update(may_walk=False, why_not="he is at the edge of his place")
+    eye.new = {"may_walk": False, "why_not": "he is at the edge of his place"}
     with pytest.raises(BodyError, match="edge of his place"):
         client._may_go("walk_forward")
-    monkeypatch.setattr(desk, "where", down)
-    with pytest.raises(BodyError, match="nobody sees .* does not answer"):
+    eye.new = None
+    with pytest.raises(BodyError, match="nobody sees .* nobody has looked"):
         client._may_go("walk_forward")
+    assert eye.asked == ["old"] * 5  # none of these looks was an old one
     client.tonyd.call("tether", on=False)
     client._may_go("walk_forward")
+
+
+def test_an_old_yes_is_enough_to_walk_but_an_old_no_is_worth_a_new_look(client, tony, monkeypatch):
+    eye = Desk(monkeypatch, {"reckoned": True}, {})
+    tony.d.leash.walked = 40
+    client._may_go("walk_forward")
+    assert eye.asked == ["old"] and tony.d.leash.walked == 40  # he has gone on since then, so nobody saw him here
+    eye.old = {"room": {"forward": "little"}}
+    client._may_go("walk_forward")
+    assert eye.asked[1:] == ["old", "new"] and tony.d.leash.walked == 0
+    eye.new = None
+    with pytest.raises(BodyError, match='walk forward.*"little"'):  # nobody can look now
+        client._may_go("walk_forward")
+
+
+def test_before_a_turn_nobody_is_waited_for(client, tony, monkeypatch):
+    tight = {"may_walk": False, "why_not": "his cables are tight", "cables": "tight"}
+    eye = Desk(monkeypatch, None, tight)
+    client._may_go("turn_left")
+    eye.old = {"may_walk": False, "why_not": "he is at the edge of his place", "room": {"right": "cable"}}
+    client._may_go("turn_left")
+    assert eye.asked == ["at once"] * 2
+    eye.old = tight
+    with pytest.raises(BodyError, match="may not turn now: his cables are tight"):
+        client._may_go("turn_left")
+    eye.new = {}  # somebody has laid them out again
+    client._may_go("turn_left")
+    assert eye.asked[2:] == ["at once", "new"] * 2
 
 
 def test_the_head_can_be_asked_for_by_both_names_of_the_request(client, tony):

@@ -139,8 +139,10 @@ class Leash:
             raise ValueError(f"tethered: I'd have turned {abs(turned):.0f} degrees to the {'left' if turned > 0 else 'right'} "
                              "in all, and my cables would wind around me. I can turn the other way")
 
-    def moved(self, step: Step, count: int, seconds: float, done: bool, turn_deg: float, rose: Sequence[str] = ()) -> None:
-        """A move is over: it ran for so long, he turned so far, and these get-ups were part of it."""
+    def moved(self, step: Step, count: int, seconds: float, done: bool, turn_deg: float, rose: Sequence[str] = ()) -> At:
+        """A move is over: it ran for so long, he turned so far, and these get-ups were part of it. Says where that took him,
+        seen from where it began."""
+        start = self.at
         share = 1.0 if done else min(1.0, seconds / (step.seconds * count))
         if step.walks or step.turns:  # a turn carries him off a little too, and he turns often
             self.x, self.y = self._after(step, count * share, turn_deg / 2)
@@ -151,6 +153,7 @@ class Leash:
             self.walked += RISE_STEPS
         if step.walks or rose or abs(turn_deg) > 1:
             self._keep()
+        return self.at.since(start)
 
     def _after(self, step: Step, count: float, turn_deg: float = 0.0) -> tuple[float, float]:
         way = math.radians(self.turned + turn_deg)
