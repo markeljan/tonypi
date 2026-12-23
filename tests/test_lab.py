@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 from conftest import needs_model, until
 
+from tonypi.core import bus
 from tonypi.lab import gate
 from tonypi.lab.calibration import (
     DEFAULT_ZERO,
@@ -80,7 +81,7 @@ class FakeRobot:
         self.raw, self.trim = dict(raw or {}), {}
         self.played, self.torqued = [], []
         self.state_ = {"busy": False, "stop_latched": False, "battery_mv": 11800, "hottest": [6, "elbow", 40],
-                       "tilt_deg": 2.0, "lying": False, "tether": {"on": True}} | state
+                       "tilt_deg": 2.0, "lying": False, "posture": "standing", "tether": {"on": True}} | state
 
     def ping(self):
         return True
@@ -106,6 +107,11 @@ class FakeRobot:
 
     def pose(self, raw, **kw):
         return self.play([{"ms": kw.get("ms", 600), "pos": raw}], **kw)
+
+    def act(self, name, count=1, label=""):
+        self.played.append(name)
+        self.state_["posture"] = "standing"
+        return {"id": 6, "state": "done"}
 
     def stop(self, latch=False):
         self.state_["stop_latched"] = latch
@@ -526,6 +532,36 @@ def test_arms_that_sink_while_he_thinks_are_no_reason_to_refuse(tmp_path, world)
 
 
 @needs_model
+def test_he_gets_up_before_a_move_he_made_up(tmp_path, world):
+    """As for his everyday moves. Whoever does not wait hears at once whether it will work."""
+    from tonypi.lab.service import Lab
+
+    robot = FakeRobot({s: Calibration().to_pulse(s, deg) for s, deg in standing().items()})
+    lab = Lab(world, robot, Calibration(), root=tmp_path, live=False)
+    lab.library.save(ARM_UP)
+    for wait in (True, False):
+        robot.state_["posture"] = "kneeling"
+        robot.played.clear()
+        assert lab.run_move("salute_low", wait=wait)["executed"]
+        until(lambda: len(robot.played) >= 2)
+        assert robot.played[0] == "get_up" and len(robot.played) == 2
+    robot.state_["posture"], robot.act = "sitting", lambda *a, **k: {"state": "failed", "error": "a hand holds me"}
+    with pytest.raises(RobotError, match="did not get up .a hand holds me"):
+        lab.run_move("salute_low")
+    told = bus.subscribe("warn")
+    assert lab.run_move("salute_low", wait=False)["executed"]
+    assert "could not do salute_low" in told.get(2).data["text"]
+    robot.state_["stop_latched"] = True
+    with pytest.raises(RobotError, match="stop latch"):
+        lab.run_move("salute_low", wait=False)
+    robot.state_["stop_latched"] = False
+    robot.played.clear()
+    lab.library.save(ARM_UP | {"name": "arm_up_down_there", "limits": {"allow_ground_contact": True}})
+    lab.run_move("arm_up_down_there")  # may be done where he is
+    assert "get_up" not in robot.played
+
+
+@needs_model
 def test_refiner_improves_objective(tmp_path, world):
     from tonypi.lab.learn import Refiner
     from tonypi.lab.service import Lab
@@ -782,7 +818,6 @@ def test_dashboard_api(tmp_path, world):
 def test_the_live_page_shows_and_does_every_move_by_name(tmp_path, world, monkeypatch):
     from starlette.testclient import TestClient
 
-    from tonypi.core import bus
     from tonypi.core.client import BodyClient
     from tonypi.core.feed import EyeWriter
     from tonypi.lab.server import create_app

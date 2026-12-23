@@ -106,9 +106,9 @@ def passes(compiled: dict, physics: dict) -> bool:
     return verdict(checks(compiled, physics))["passed"]
 
 
-def preflight(robot, compiled: dict) -> dict:
-    """Everything the body must satisfy right now. Raises RobotError with the reason."""
-    st, lim = robot.state(), compiled["move"]["limits"]
+def able(robot) -> dict:
+    """His state, when nothing speaks against body work. Raises RobotError with what does."""
+    st = robot.state()
     if st.get("stop_latched"):
         raise RobotError("stop latch is on; the owner clears it (the lab never does)")
     if st.get("busy"):
@@ -118,6 +118,12 @@ def preflight(robot, compiled: dict) -> dict:
     hottest = st.get("hottest")
     if hottest and hottest[2] is not None and hottest[2] >= MAX_TEMP_C:
         raise RobotError(f"servo {hottest[0]} at {hottest[2]} C; pause body work below {MAX_TEMP_C} C")
+    return st
+
+
+def preflight(robot, compiled: dict) -> dict:
+    """Everything the body must satisfy right now. Raises RobotError with the reason."""
+    st, lim = able(robot), compiled["move"]["limits"]
     if not lim["allow_ground_contact"] and (st.get("lying") or (st.get("tilt_deg") or 0) > UPRIGHT_DEG):
         raise RobotError(f"Tony is not upright (tilt {st.get('tilt_deg')}); get_up first")
     if not lim["allow_ground_contact"] and (now := st.get("posture")) in ("kneeling", "sitting"):

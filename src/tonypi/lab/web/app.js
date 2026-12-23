@@ -40,7 +40,7 @@ function renderPills(e) {
     p.push(`<span class="pill ${st.battery_mv < 10900 ? "bad" : "ok"}">${v} V</span>`);
     p.push(`<span class="pill ${st.hottest && st.hottest[2] >= 70 ? "bad" : ""}">hottest ${hot}</span>`);
     p.push(`<span class="pill ${st.tilt_deg > 15 ? "warn" : ""}">tilt ${st.tilt_deg}°</span>`);
-    if (st.lying) p.push(`<span class="pill warn">lying</span>`);
+    if (st.posture && st.posture !== "standing") p.push(`<span class="pill warn">${st.posture}</span>`);
     if (st.busy) p.push(`<span class="pill warn">busy</span>`);
     if (st.stop_latched) p.push(`<span class="pill bad">STOP latched</span>`);
     if (st.tether?.on) p.push(`<span class="pill">cables: ${st.tether.away_cm ?? 0} cm, ${st.tether.turned_deg ?? 0}°</span>`);

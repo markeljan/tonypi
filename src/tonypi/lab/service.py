@@ -346,29 +346,57 @@ class Lab:
     def run_move(self, name: str, wait: bool = True) -> dict:
         """A saved move, if it holds up from where he is now. wait=False: it has begun when this returns, and tonyd's
         `moved` event says how it ended."""
-        def play(report: str) -> None:
-            try:
-                self.run_report(report)
-            except (RobotError, OSError, ValueError) as e:
-                log.warning("%s did not run: %s", name, e)  # run_report told the dashboard
+        if wait:
+            return self.try_move(name=name, execute=True)
+
+        def later(run) -> None:
+            def quietly() -> None:
+                try:
+                    run()
+                except (RuntimeError, OSError, ValueError) as e:
+                    log.warning("%s did not run: %s", name, e)
+                    bus.publish("warn", {"text": f"I could not do {name}: {e}"})
+            threading.Thread(target=quietly, name="lab-run", daemon=True).start()
+
+        if self._is_down(self.resolve_move(name=name)):  # to get up takes seconds, so the answer is what will come then
+            self._take_over()
+            gate.able(self.robot)
+            sim = self.simulate(name=name, start="stand")
+            if sim["passed"]:
+                later(lambda: self.try_move(name=name, execute=True))
+            return self._answer(sim)
 
         def begin(report: str) -> dict:
             gate.preflight(self.robot, self.library.report(report)["compiled"])
-            threading.Thread(target=play, args=(report,), name="lab-run", daemon=True).start()
+            later(lambda: self.run_report(report))
             return {}
 
-        return self.try_move(name=name, execute=True) if wait else self._from_here(begin, name=name)
+        return self._from_here(begin, name=name)
+
+    def _is_down(self, move: dict) -> bool:
+        """On the floor or on his knees, for a move that he does on his feet."""
+        return (self.robot.available and not move["limits"]["allow_ground_contact"]
+                and self.robot.state(fresh=True)["posture"] in ("lying", "kneeling", "sitting"))
+
+    @staticmethod
+    def _answer(sim: dict, **more) -> dict:
+        return {"simulation": sim, "executed": sim["passed"], **more,
+                **({} if sim["passed"] else {"reason": "simulation failed; the body did not move"})}
 
     def _from_here(self, run, move=None, name: str | None = None, render: bool = False) -> dict:
-        """Simulate from the pose he has now, and `run` the report if it passes. A second time when he did not stay as he
-        was: 1.5 s after a move his motors let go, and his arms sink a little."""
+        """Simulate from the pose he has now, and `run` the report if it passes. He gets up for it first, as for any other
+        move. A second time when he did not stay as he was: 1.5 s after a move his motors let go, and his arms sink."""
         self._take_over()
+        if self._is_down(self.resolve_move(move, name)):
+            up = self.robot.act("get_up", label="lab")
+            if up["state"] != "done":
+                raise RobotError(f"Tony did not get up ({up.get('error') or up['state']})")
         for again in (True, False):
             sim = self.simulate(move, name, start="current", render=render)
             if not sim["passed"]:
-                return {"simulation": sim, "executed": False, "reason": "simulation failed; the body did not move"}
+                return self._answer(sim)
             try:
-                return {"simulation": sim, "executed": True, **run(sim["report_id"])}
+                return self._answer(sim, **run(sim["report_id"]))
             except gate.Moved:
                 if not again:
                     raise

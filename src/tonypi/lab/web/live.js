@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { $, api, listen, stage, watch } from "./viewer.js";
 
 const GROUPS = [["own", "Made up by himself"], ["greet", "Say hello"], ["feeling", "Show a feeling"], ["fun", "Have fun"],
-  ["point", "Point"], ["walk", "Walk"], ["rest", "Lie down"], ["recover", "Get up"], ["legs", "Legs"], ["arms", "Arms"]];
+  ["point", "Point"], ["walk", "Walk"], ["rest", "Down to the floor"], ["recover", "Get up"], ["legs", "Legs"], ["arms", "Arms"]];
 const START = { get_up_back: "on_back", get_up_front: "face_down" };  // everything else is imagined from the stand
 const APART = 0.25;  // the real one stands this far to the left of the imagined one, in metres
 const FAR = /^(.+)_(\d+)(cm|deg)$/;  // what he dreamed up: crouch_4cm
@@ -53,6 +53,7 @@ function frameThem() {  // both fit in, in a tall picture too
 
 // ---- what he does -------------------------------------------------------------------------------------------------
 let state = null, doing = null, news = null, body = false;
+const DOWN = { lying: "He is lying down.", kneeling: "He is on his knees, with both hands free.", sitting: "He is sitting on the floor." };
 const NEWS = {
   moving: (e) => { doing = words(e.move); return null; },
   moved: (e) => { doing = null; return e.result === "done" ? null : e.result === "failed" ? `${words(e.move)} did not work out. ${e.error || ""}` : null; },
@@ -69,7 +70,7 @@ function describe() {
   $("says").textContent = !s ? "Only his imagination is here. His body is not answering."
     : s.stop_latched ? "He was told to stop, and stays put."
     : doing ? `He does it: ${doing}.` : s.busy ? "He is moving."
-    : news || (s.lying ? "He is lying down." : s.torque_on ? "He is standing." : "He is standing at ease.");
+    : news || DOWN[s.posture] || (s.torque_on ? "He is standing." : "He is standing at ease.");
   const hot = s?.hottest?.[2], volts = s?.battery_mv / 1000;
   $("vitals").textContent = !s ? "" : `Battery ${volts.toFixed(1)} V${volts < 11.1 ? ", time to charge" : ""}. Warmest joint ${hot ?? "?"} °C${hot >= 70 ? ", he rests until it is below 70" : ""}.`;
   $("stop").textContent = s?.stop_latched ? "Let him move" : "Stop";

@@ -181,7 +181,8 @@ def lab_save(move: dict, note: str = "") -> dict:
 
 @_tool()
 def lab_run(name: str) -> dict:
-    """Motion Lab: run a saved move on the body (simulated again from the measured pose first; refused if it fails)."""
+    """Motion Lab: run a saved move on the body. He gets up first when he is down; then it is simulated again from the
+    measured pose, and refused if it fails."""
     with _robot():
         return lab.run(name)
 
