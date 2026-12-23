@@ -12,7 +12,7 @@ running() { systemctl is-active -q "$1"; }
 
 main() {
   cd "${TONYPI_REPO:-/home/pi/tonypi}"
-  local want=${1:-main} before unit to voice= mind=provision/files/codex-live.config.toml
+  local want=${1:-main} before unit to voice= well=0 mind=provision/files/codex-live.config.toml
   before=$(git rev-parse --short HEAD)
 
   if grep -qs tonypi-voice /proc/self/cgroup; then # his own brain runs this, and it would end with the voice below
@@ -57,16 +57,6 @@ PY
   done
   sudo systemctl daemon-reload
   sudo systemctl enable -q tonypi-tonyd tonypi-lab tonypi-dream tonypi-mcp
-
-  to=~/.config/tonypi/codex-live/config.toml # the settings of his deep mind, which he may have changed himself
-  if [[ -f $to ]] && ! cmp -s "$mind" "$to"; then
-    if git show "$before:$mind" | cmp -s - "$to"; then
-      install -m 0600 "$mind" "$to"
-      echo "new: $to"
-    else
-      echo "left alone, somebody changed it here: $to (compare with $mind)"
-    fi
-  fi
   if ! git diff --quiet "$before" HEAD -- provision ":!provision/systemd" ":!$mind"; then
     echo "provision/ has more news than this script installs: git diff $before HEAD -- provision"
   fi
@@ -75,13 +65,22 @@ PY
     voice=on
     sudo systemctl stop tonypi-voice
   fi
+  to=~/.config/tonypi/codex-live/config.toml # the settings of his deep mind, which it reads when the voice starts
+  if [[ -f $to ]] && ! cmp -s "$mind" "$to"; then
+    install -b -m 0600 "$mind" "$to"
+    echo "new: $to (the old one: $to~)"
+  fi
   sudo systemctl restart tonypi-tonyd
   sudo systemctl restart tonypi-lab tonypi-dream tonypi-mcp
   if running tonypi-home; then sudo systemctl restart tonypi-home; fi
   if [[ $voice ]]; then sudo systemctl start tonypi-voice; fi
 
   echo "$before -> $(git rev-parse --short HEAD). To go back: tools/update.sh $before"
-  if [[ -f tools/health.py ]]; then .venv/bin/python tools/health.py --wait 90; fi
+  if [[ -f tools/health.py ]]; then
+    .venv/bin/python tools/health.py --wait 90 || well=1
+    .venv/bin/tony models || true # which model does which job, and what each one lacks
+  fi
+  return $well
 }
 
 main "$@" < /dev/null
