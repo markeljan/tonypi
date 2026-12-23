@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from tonypi import local_models
-from tonypi.companion import CompanionEngine, Hearing, MotionDetector, Percept, Social, judge
+from tonypi.companion import CompanionEngine, Hearing, MotionDetector, Percept, Social, judge, sight
 from tonypi.companion.sight import Motion, bearing
 
 
@@ -42,17 +42,47 @@ def test_background_talk_is_not(text):
 
 
 def test_what_speaks_against_it_can_be_told():
-    assert judge("Sarah, did you take the keys", Social(), 0.0).against == ["talking to Sarah"]
+    assert judge("Sarah, did you take the keys?", Social(), 0.0).against == ["talking to Sarah"]
     assert judge("Teddy, wave", Social(), 0.0).against == []
+    for hesitates in ("The, uh, the red one.", "Moving, no, turning to the left.", "Your, um, your left arm."):
+        assert judge(hesitates, Social(), 0.0).against == []
+
+
+@pytest.mark.parametrize("text", ["Teddy is new here.", "This is Teddy.", "Tony walks on carpets only.", "I like that Teddy.",
+                                  "He can wave with both arms.", "Teddy's knees are still a bit weak."])
+def test_talk_about_him_is_not_talk_to_him(text):
+    """He answered everything that was said about him (2026-12-23)."""
+    talking = Social(addressed_t=90.0)
+    v = judge(text, talking, 100.0)
+    assert v.addressed != "yes" and any("talking about" in why for why in v.against), v.reasons
+
+
+@pytest.mark.parametrize("text", ["Teddy Pie, look at me.", "TeddyPi, sit down.", "Come here Teddy.", "Thanks Teddy.",
+                                  "Okay. Teddy, turn around.", "Teddy, is it raining?", "What do you think Teddy?",
+                                  "Teddy pass me the ball.", "Teddy yes please.", "I want you to turn around.",
+                                  "So, Teddy, where", "Wave, and then bow.", "All right, stand up."])
+def test_called_or_asked_he_is_meant(text):
+    assert judge(text, Social(), 0.0).addressed == "yes", judge(text, Social(), 0.0).reasons
+
+
+@pytest.mark.parametrize("text", ["See, it works.", "My sister called. He is with her.", "Careful, that is hot."])
+def test_these_are_about_nobody_that_could_be_him(text):
+    assert not any("talking" in why for why in judge(text, Social(), 0.0).against)
+
+
+def test_a_sentence_that_breaks_off_is_doubted():
+    talking = Social(addressed_t=75.0)
+    assert judge("We would rather.", talking, 100.0).p > 2 * judge("We would rather", talking, 100.0).p
+    assert judge("Teddy, lift your", talking, 100.0).addressed == "yes" == judge("Wave with both arms", talking, 100.0).addressed
 
 
 def test_context_makes_plain_words_addressed():
     s = Social()
-    assert judge("yes please", s, 100.0).addressed == "no"
+    assert judge("Yes, please.", s, 100.0).addressed == "no"
     s.tony_asked_t = 95.0  # Tony just asked something: the answer needs no name
-    assert judge("yes please", s, 100.0).addressed == "yes"
+    assert judge("Yes, please.", s, 100.0).addressed == "yes"
     s = Social(facing_t=99.0, addressed_t=90.0)  # someone facing Tony, mid-conversation
-    assert judge("what about the red one", s, 100.0).addressed == "yes"
+    assert judge("What about the red one?", s, 100.0).addressed == "yes"
 
 
 def test_stop_and_move_intents():
@@ -91,6 +121,9 @@ def test_onset_offset_and_startle():
     for level in [300] * 50 + [30000, 300] * 10:  # servo clicks: short impulses, no startle
         c.t += 0.02
         events += h.feed(chunk(level))
+    for level, deaf in [(300, False)] * 50 + [(30000, True)] * 50 + [(30000, False)] * 12:  # his arms, while he talked
+        c.t += 0.02
+        events += h.feed(chunk(level), deaf)
     assert "startle" not in events
 
 
@@ -151,8 +184,8 @@ class Fx:
     def reads_along(self):
         return self.reading
 
-    def notice(self, text):
-        self.calls.append(("notice", text))
+    def notice(self, text, aside=False):
+        self.calls.append(("notice by the way" if aside else "notice", text))
 
     def attention(self, v, early=False):
         self.calls.append(("doubt" if early else "attention", v.addressed))
@@ -239,6 +272,20 @@ def test_a_television_does_not_talk_over_him():
     assert e.talked_over("No, not like")
 
 
+def test_people_who_talk_to_each_other_are_no_television():
+    c = Clock()
+    e = CompanionEngine(Fx(), clock=c)
+    for text in "Sarah, did you take the keys?", "Sarah, the car is still open.":
+        for level in *[20] * 300, *[3000] * 50, *[20] * 40:
+            c.t += 0.02
+            e.on_mic(chunk(level))
+        assert e.on_utterance(text).addressed == "no"
+    assert not e.talked_over("No, not like") and e.talked_over("Teddy, not like that")  # they are still at it
+    c.t += 31
+    assert e.talked_over("No, not like")
+    assert e.hearing.ambient_db is None and e.social.ambient_since is None  # and nobody is as loud as the background
+
+
 def test_what_he_answered_was_meant_for_him():
     """The conversation knows it better than the cues. Else one wrong guess makes the next one more likely."""
     c, fx = Clock(), Fx()
@@ -254,15 +301,15 @@ def test_what_he_answered_was_meant_for_him():
         hears(*[level] * 50, *[20] * 40)
         return e.on_utterance(text).addressed
     hears(*[20] * 300)
-    assert says("It is a bit cold in here today") == "no"
+    assert says("It is a bit cold in here today.") == "no"
     assert not e.talked_over("No, not like") and e.hearing.ambient_db
     e.on_answered()
     assert e.talked_over("No, not like") and not e.hearing.ambient_db
     assert "unlatch" not in fx.kinds()  # an answer of his does not, the next words for him do
-    assert says("It was warmer in the other room") == "yes" and "unlatch" in fx.kinds()
+    assert says("It was warmer in the other room.") == "yes" and "unlatch" in fx.kinds()
     c.t += 100  # a while later the same voice still counts for something, and another one does not
-    assert says("I will open the window for a while") == "maybe"
-    assert says("I will open the window for a while", level=300) == "no"
+    assert says("I will open the window for a while.") == "maybe"
+    assert says("I will open the window for a while.", level=300) == "no"
 
 
 def test_engine_startle_pauses_only_a_moving_body():
@@ -299,7 +346,7 @@ def test_talk_does_not_stop_a_move_but_stop_and_a_shout_do():
     assert hears(talk, ["And", "And then", "And then bow."]) == []
     assert hears(talk, ["Stop."]) == [(0.5, True)] == hears(talk, ["Hold on."]) == hears(talk, ["Teddy, wait."])
     assert hears(shout, ["Oh no!"]) == [(0.1, False)]
-    assert hears(talk) == [(1.3, False)]  # a bang, a cry: no words come
+    assert hears(talk) == []  # a laugh, a knock: no words come
     assert hears(talk, ["And then bow."], reading=False) == [(0.1, False)]  # nobody would know the words in time
     assert hears(shout, ["Oh no!"], gets_up=True) == []  # after a fall he does not stay half way up
     assert hears(shout, ["Stop."], gets_up=True) == [(0.5, True)]
@@ -322,7 +369,50 @@ def test_engine_reacts_to_people_with_rate_limited_notices():
     c.t += 20
     e.on_percept(Percept(people=[{"facing": True, "x": 0.5, "distance_m": 1.0, "gesture": "waving"}], t=c.t))
     assert fx.kinds().count("notice") == 2 and "waving" in fx.calls[-1][1]
-    assert judge("what's that", e.social, c.t).addressed == "yes"  # someone facing and waving: plain words count
+    assert judge("What's that?", e.social, c.t).addressed == "yes"  # someone facing and waving: plain words count
+
+
+def test_he_does_not_greet_into_a_conversation_and_his_answer_does_not_make_it_his():
+    c, fx = Clock(), Fx()
+    e = CompanionEngine(fx, clock=c)
+    fx.awake = True
+    e.on_percept(Percept(summary="A desk."))
+    c.t += 400
+    assert e.on_utterance("Teddy is new here.").addressed != "yes" and not e.on_answered()
+    e.on_percept(Percept(people=[{"facing": False, "x": 0.5}], summary="Somebody at a desk."))
+    assert fx.kinds()[-1] == "notice by the way"
+    assert e.on_utterance("Teddy, are you there?").addressed == "yes" and e.on_answered()
+
+
+def test_with_his_face_in_the_rug_it_is_dark_and_no_news():
+    c, fx = Clock(), Fx()
+    e = CompanionEngine(fx, clock=c)
+    dark = Motion(0.9, 0.5, 0.5, dark=True)
+    for state in ({"busy": True}, {"lying": True}):
+        fx.state |= state
+        e.on_motion(dark)
+        fx.state |= dict.fromkeys(state, False)
+    assert fx.calls == []
+    e.on_motion(dark)
+    assert fx.kinds() == ["notice"]
+
+
+def test_people_who_walk_by_are_no_news_and_the_cat_only_once(monkeypatch):
+    c, fx = Clock(), Fx()
+    e = CompanionEngine(fx, clock=c)
+    seen = {"people": [{"facing": False, "x": 0.5, "distance_m": 2.0, "gesture": "none"}], "notable": "nothing",
+            "summary": "Somebody walks past a chair."}
+    monkeypatch.setattr(sight, "ask", lambda *a, **k: seen)
+    for _ in range(10):
+        c.t += 40
+        assert not e.on_percept(sight.look(b""))
+    assert fx.calls == []
+    seen |= {"notable": sight.NOTABLE[0], "summary": "A cat sits on the rug."}
+    told = []
+    for _ in range(20):
+        c.t += 40
+        told.append(e.on_percept(sight.look(b"")))
+    assert told[0] and sum(told) == 2 and fx.calls[-1] == ("notice", "I noticed: an animal is here. A cat sits on the rug.")
 
 
 def test_somebody_who_was_there_all_along_does_not_arrive():

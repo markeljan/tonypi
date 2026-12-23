@@ -47,6 +47,7 @@ QUIET_S = 7  # so long the agent waits at most for more after a single word
 CANNOT = "I can't reach my mind right now."  # he carries the sound of it with him, for when nothing can be reached
 SILENT = "Stay silent. Use it whenever nothing needs saying: the words were not meant for you (a television, people talking " \
          "to each other), or silence is the better answer."
+UNSAID = re.compile(r"\W*skip(_|\s?turn\b|\W*$)", re.I)  # now and then he writes that tool's name and does not call it
 EMOJI = re.compile("[\u2600-\u27bf\u2b00-\u2bff\u200d\ufe0f\U0001f000-\U0001faff]+\\s*")  # the voice leaves them out by itself
 EVENTS = ["conversation_initiation_metadata", "ping", "audio", "interruption", "user_transcript", "agent_response",
           "agent_response_correction", "client_tool_call", "client_error"]
@@ -240,6 +241,8 @@ class ElevenTalk(Talk):
         self.rate = OUT_RATE
         self.last = -1  # the number of the newest answer that he has begun to say
         self.dead = -1  # what was made before this event was talked over
+        self.unsaid = -1  # ... and this one is no answer: he wanted to stay silent
+        self.begins = NEVER  # when the newest answer is to be heard
         self.hush_t = NEVER  # he was interrupted, and the agent does not know it yet ...
         self.fresh = math.inf  # ... but from this number on it answers what he has been told since then
         self.turn_t = NEVER  # when the agent last took somebody's words as finished
@@ -311,17 +314,26 @@ class ElevenTalk(Talk):
         if kind == "user_transcript":
             self.turn_t = time.monotonic()
         if kind == "audio":
-            number = int(ev["event_id"])
-            self.last = max(self.last, number)
-            if number >= self.dead and (number >= self.fresh or time.monotonic() - self.hush_t > HUSH_S):
-                self._signs(ev.get("alignment"))
+            number, letters = int(ev["event_id"]), ev.get("alignment")
+            if number > self.last:
+                self.last, self.begins = number, self.audio.voice_until
+            if number == self.unsaid:
+                pass
+            elif number >= self.dead and (number >= self.fresh or time.monotonic() - self.hush_t > HUSH_S):
+                self._signs(letters)
                 self.audio.speaker.say(base64.b64decode(ev["audio_base_64"]), self.rate)
         elif kind == "ping":
             await self._send(type="pong", event_id=ev["event_id"])
         elif kind == "user_transcript":
             self.heard(ev["user_transcript"])
         elif kind == "agent_response":
-            self.says(EMOJI.sub("", ev["agent_response"]))
+            text = EMOJI.sub("", ev["agent_response"])
+            if UNSAID.match(text):
+                log.info("he stays silent")  # the sound began 0.2 s before the words: an s of it can be heard
+                self.unsaid = self.last
+                self.audio.speaker.cut(self.begins)
+            else:
+                self.says(text)
         elif kind == "agent_response_correction":
             if self.saying:  # else he has noted himself how far he got
                 self.cut_off(EMOJI.sub("", ev["corrected_agent_response"]))
@@ -363,7 +375,7 @@ async def read_along(audio: Audio, words: Callable[[str, bool], None], needed: C
     try:
         async with connect(f"{API.replace('http', 'ws', 1)}/v1/speech-to-text/realtime?{how}",
                            additional_headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]}, open_timeout=5,
-                           ping_interval=5, ping_timeout=5, compression=None) as ws:
+                           ping_interval=2, ping_timeout=2, compression=None) as ws:  # a lost "stop" is soon noticed
             listening = asyncio.create_task(listen())
             try:
                 async for raw in ws:

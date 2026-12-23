@@ -100,6 +100,15 @@ class Body:
     def turn(self, deg: float) -> dict:
         return {"turned_deg": deg, "why": None}
 
+    def look_around(self) -> dict:
+        return {"jpeg": b"", "shows": "the whole room", "why": None}
+
+    def keep_stance(self) -> dict:
+        return {"tilt_deg": 3, "changed": []}
+
+    def forget_stance(self) -> dict:
+        return {}
+
     def close(self) -> None:
         pass
 
@@ -110,6 +119,7 @@ class Brain:
     def __init__(self) -> None:
         self.hub, self.audio = self, Audio()
         self.audio.speaker = StopWatch()
+        self.engine = SimpleNamespace(handled=lambda: False)
         self.last_stop_t = -1e9
         self.now: dict = {}
 
@@ -118,6 +128,9 @@ class Brain:
 
     def on_said(self, text: str) -> None:
         self.now.setdefault("said", []).append(text)
+
+    def on_answered(self) -> None:
+        pass
 
     async def think(self, task: str) -> dict:
         return {"ok": True, "started": True}

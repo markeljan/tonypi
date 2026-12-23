@@ -149,13 +149,13 @@ class Speaker(threading.Thread):
             if np.abs(pcm).max(initial=0) > 300:
                 self._heard_until(len(self.live), len(pcm))
 
-    def cut(self) -> None:
-        """Stop talking."""
+    def cut(self, after: float = NEVER) -> None:
+        """Stop talking, or say only what is to be heard until `after`."""
         with self.lock:
-            self.cuts += 1
-            self.queue.clear()
+            self.cuts += after < time.monotonic()
             self.live.clear()
-            self.until = min(self.until, time.monotonic() + SPEAKER_S)
+            del self.queue[max(0, len(self.queue) - 2 * int(max(0.0, self.until - after) * OUT_RATE)):]
+            self.until = min(self.until, max(after, time.monotonic() + SPEAKER_S))
 
     @property
     def gone(self) -> bool:

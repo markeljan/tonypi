@@ -103,8 +103,8 @@ class FakeEleven:
             m = json.loads(raw)
             if "user_audio_chunk" not in m:
                 self.got.append(m)
-                if m["type"] == "user_message" and m["text"] == self.saying and self.answers:
-                    self.told = m["text"]
+                if m["type"] == "user_message" and m["text"].partition(" <senses>")[0] == self.saying and self.answers:
+                    self.told = self.saying
                     asyncio.create_task(self.answers.pop(0)(self))
                 continue
             x = np.frombuffer(base64.b64decode(m["user_audio_chunk"]), np.int16)
@@ -143,14 +143,18 @@ class FakeEleven:
         if text != self.told:
             await self.send("user_transcript", user_transcript=text)
 
-    async def speaks(self, text: str, seconds: float = 0.2, event_id: int = 0) -> None:
-        """Every answer has a number of its own, higher than the one before."""
+    async def speaks(self, text: str, seconds: float = 0.2, event_id: int = 0, rest_s: float = 0) -> None:
+        """Every answer has a number of its own, higher than the one before. The words come after the first piece of the
+        sound, and then there is more of it."""
         event_id = self.number = event_id or self.number + 1
         ms = seconds * 1000 / len(text)
-        await self.send("audio", audio_base_64=base64.b64encode(pcm(seconds)).decode(), event_id=event_id, alignment={
-            "chars": list(text), "char_start_times_ms": [i * ms for i in range(len(text))],
-            "char_durations_ms": [ms] * len(text)})
+        await self.send("audio", audio_base_64=base64.b64encode(pcm(seconds)).decode(), event_id=event_id,
+                        alignment=None if rest_s else {
+                            "chars": list(text), "char_start_times_ms": [i * ms for i in range(len(text))],
+                            "char_durations_ms": [ms] * len(text)})
         await self.send("agent_response", agent_response=text, event_id=event_id)
+        if rest_s:
+            await self.send("audio", audio_base_64=base64.b64encode(pcm(rest_s)).decode(), event_id=event_id)
 
     async def calls(self, name: str, timeout: float = 5, **args) -> dict:
         """Use one of his tools and wait for its answer."""

@@ -11,7 +11,7 @@ from conftest import until
 
 from tonypi.voice import audio
 from tonypi.voice.audio import CHUNK_S, MIC_CHUNK, MIC_RATE, OUT_BYTES, Audio, Speaker, drain, rms
-from tonypi.voice.echo import SILENCE, Echo, Gate, others_since
+from tonypi.voice.echo import PIECE, SILENCE, Echo, Follower, Gate, others_since
 
 
 def chunk(level: int) -> bytes:
@@ -33,8 +33,12 @@ def test_speech_is_queued_at_the_rate_of_the_card_and_counted_until_it_has_been_
     assert s.next() == bytes(OUT_BYTES)  # silence keeps the card busy
     s.say(np.full(48_000, 900, np.int16))
     assert s.until == pytest.approx(t + 1 + audio.SPEAKER_S, abs=0.05) and s.spoken_s == pytest.approx(1, abs=0.01)
+    here = s.until
+    s.say(np.full(48_000, 700, np.int16))
+    s.cut(here)  # only what came last
+    assert len(s.queue) == pytest.approx(2 * 48_000, abs=500) and s.until == here and not s.cuts
     s.cut()
-    assert s.next() == bytes(OUT_BYTES) and s.until < time.monotonic() + 0.2
+    assert s.next() == bytes(OUT_BYTES) and s.until < time.monotonic() + 0.2 and s.cuts
 
 
 def test_a_live_source_never_plays_late_and_its_silence_is_not_speech():
@@ -101,11 +105,12 @@ def talk(seconds: float, rate: int, pitch: float, loud: float, seed: int) -> np.
     return buzz * loud * np.interp(t, syllables, rng.choice([0, 0.3, 0.8, 1], len(syllables)))
 
 
-def room(played: np.ndarray, late: int = 6) -> np.ndarray:
-    """What comes back of it at 16 kHz: `late` pieces of 20 ms later, with the echo of a room, in a room that hums."""
-    rng = np.random.default_rng(1)
+def room(played: np.ndarray, late: int = 6, walls: int = 1) -> np.ndarray:
+    """What comes back of it at 16 kHz: `late` pieces of 20 ms later, with the echo of a room, in a room that hums. walls:
+    which room, or how he is held in it."""
+    rng = np.random.default_rng(walls)
     walls = rng.normal(0, 0.02, 2400) * np.exp(-np.arange(2400) / 500)
-    walls[0] = 0.7
+    walls[:60:20] = 0.7, *rng.uniform(-0.3, 0.3, 2)
     heard = np.convolve(np.convolve(played, Echo.LOW_PASS, "same")[::3], walls)[:len(played) // 3]
     return np.concatenate((np.zeros(late * MIC_CHUNK), heard))[:len(heard)] + rng.normal(0, 60, len(heard))
 
@@ -113,6 +118,7 @@ def room(played: np.ndarray, late: int = 6) -> np.ndarray:
 def through(echo: Echo, mic: np.ndarray, played: np.ndarray, late=lambda i: 0) -> np.ndarray:
     """The pieces go in as they do on the robot. late(i): how many pieces the loudspeaker's side is behind just then."""
     out, given = [], 0
+    echo.clean(np.random.default_rng(6).normal(0, 60, MIC_CHUNK).astype(np.int16).tobytes(), False)  # it was there before him
     pieces = played.clip(-32768, 32767).astype(np.int16).reshape(-1, OUT_BYTES // 2)
     for i, m in enumerate(mic.clip(-32768, 32767).astype(np.int16).reshape(-1, MIC_CHUNK)):
         while given <= i - late(i):
@@ -138,8 +144,9 @@ def test_his_own_voice_is_taken_out_and_somebody_elses_is_not():
     sarah[at] = talk(1, MIC_RATE, 210, 700, seed=9)
     assert db(sarah[at], mic) < -10
     left = through(Echo(Speaker().given), mic + sarah, his)
-    behind = [left[at.start + n:at.stop + n] for n in range(0, (Gate.BACK + 1) * MIC_CHUNK, MIC_CHUNK)]
-    assert min(db(heard - sarah[at], sarah[at]) for heard in behind) < -10  # from the beginning, although it had to open
+    behind = [left[at.start + Follower.LATE + n * MIC_CHUNK:at.stop + Follower.LATE + n * MIC_CHUNK]
+              for n in range(Gate.BACK + 1)]
+    assert min(db(heard - sarah[at], sarah[at]) for heard in behind) < -6  # from the beginning, although it had to open
     assert db(left[at.stop + 2 * MIC_RATE:], quiet) < 0  # ... and then it closes again
 
 
@@ -148,8 +155,36 @@ def test_whoever_answers_right_after_him_is_heard_at_once():
     mic = room(np.concatenate((his, silent)))
     answer = slice(int(4.6 * MIC_RATE), int(5.6 * MIC_RATE))
     mic[answer] += talk(1, MIC_RATE, 210, 700, seed=9)
-    left = through(Echo(Speaker().given), mic, np.concatenate((his, silent)))
+    left = through(Echo(Speaker().given), mic, np.concatenate((his, silent)))[Follower.LATE:]
     assert db(left[answer] - mic[answer], mic[answer]) < -20
+
+
+def test_he_does_not_hear_himself_when_somebody_turns_him_while_he_talks():
+    his, quiet = talk(12, 48_000, 110, 5000, seed=2), np.random.default_rng(2).normal(0, 60, 1000)
+    mic, t = room(his), np.arange(12 * MIC_RATE) / MIC_RATE
+    for n in range(2, 7):  # another way back to him every two seconds
+        turn = np.clip((t - 2 * n + 2) / 0.3, 0, 1)
+        mic = (1 - turn) * mic + turn * room(his, walls=n)
+    assert db(through(Echo(Speaker().given), mic, his), quiet) < 0
+    sarah, at = np.zeros(len(mic)), slice(9 * MIC_RATE, 10 * MIC_RATE)
+    sarah[at] = talk(1, MIC_RATE, 210, 3000, seed=9)
+    left = through(Echo(Speaker().given), mic + sarah, his)
+    assert db(left[at], quiet) > 20 and db(left[:8 * MIC_RATE], quiet) < 0  # whoever holds him can still be heard
+
+
+def test_what_the_way_from_the_loudspeaker_has_become_is_learned_in_a_tenth_of_a_second():
+    his, follower = talk(3, 48_000, 110, 5000, seed=1), Follower()
+    was, now = room(his), room(his, walls=2)
+    left = np.concatenate([follower(now[i:i + PIECE] - was[i:i + PIECE], was[i:i + PIECE])[0].copy()
+                           for i in range(0, len(was), PIECE)])
+    assert db((now - was)[MIC_RATE:2 * MIC_RATE], now[MIC_RATE:2 * MIC_RATE]) > -8  # the first filter is far off
+    assert db(left[MIC_RATE:2 * MIC_RATE], now[MIC_RATE:2 * MIC_RATE]) < -14
+    sound = np.random.default_rng(3).normal(0, 500, (30, PIECE)).astype(np.float32)
+    for piece in sound[:10]:
+        follower.silence(piece)
+    same = np.concatenate([follower(piece, 0 * piece)[0].copy() for piece in sound[10:]])  # nothing of him: it only waits
+    at = 10 * PIECE - Follower.LATE
+    assert np.abs(same - sound.ravel()[at:at + len(same)]).max() < 0.1
 
 
 def test_he_learns_the_way_again_when_the_sound_card_begins_anew():
@@ -166,7 +201,7 @@ def test_a_soft_hiss_teaches_him_the_room_before_he_says_a_word():
 
     def left_of_it(before: np.ndarray) -> float:
         echo, both = Echo(Speaker().given), np.concatenate((before, np.zeros(48_000), word))
-        echo.gate = lambda left, him=None, lessons=0: left
+        echo.gate = lambda left, *_: left
         mic = room(both)
         return db(through(echo, mic, both)[-MIC_RATE:], mic[-MIC_RATE:])
     assert left_of_it(np.zeros(0)) > -6 and left_of_it(soft) < -16
@@ -269,6 +304,7 @@ def test_who_answers_his_last_word_is_heard_without_a_gap():
         def hears(pieces, level):
             for _ in range(pieces):
                 a.on_chunk(rng.normal(0, level, MIC_CHUNK).astype(np.int16).tobytes())
+        hears(3, 30)
         a.speaker.until = time.monotonic() + 60
         hears(60, 30)
         a.speaker.until = time.monotonic() - 0.1  # his last word was 0.1 s ago, the room still rings

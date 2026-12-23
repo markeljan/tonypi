@@ -37,12 +37,13 @@ camera 1 Hz ─> motion diff ─> (rate-limited) cloud look: people, facing, ges
 or **no** (p < 0.35). It runs deterministically and instantly on every finished utterance, and already on the first
 three words of one that is still being said, so the doubt reaches the voice before it answers.
 
-- **Name:** called by name at the start or end of the utterance is +3.5. Mentioned anywhere is +1.5. Known
-  mishearings (Toni, Tiny, Pony, Ciao; Teddie, Eddie, Ready) count as the name. Teddy and Tony are both his.
+- **Name:** called by name at the start or end of a sentence is +3.5. Mentioned in a question or with a "you" is +1.5.
+  Known mishearings (Toni, Tiny, Pony, Ciao; Teddie, Eddie, Ready) count as the name. Teddy, Teddy Pie and Tony are his.
 - **Conversation:**
   - Answering Tony's question: up to +3.5 for 25 s.
   - Right after Tony spoke: up to +2.5 for 12 s.
   - Ongoing addressed exchange: up to +2.3 for 30 s.
+  - As loud as whoever has talked to him in the last three minutes, give or take 6 dB: +0.7.
   - The owner typed a request in the last minute: +0.8.
 - **Sight:**
   - Someone facing the camera: up to +1.8 for 8 s.
@@ -51,20 +52,29 @@ three words of one that is still being said, so the doubt reaches the voice befo
 - **Touch:** being handled in the last 15 s: +1.
 - **Language:**
   - A robot-verb imperative ("walk", "turn", "wave", "come", …): +2.5.
-  - "Can you turn…": +2.4.
+  - "Can you turn…", "I want you to turn…": +2.4.
   - A question to "you": +1.
   - "you" anywhere: +0.5.
 - **Against:**
   - Another name used as a vocative ("Sarah, …"): −2.5.
-  - A long monologue: −1.5.
+  - Talk about him ("Teddy is new here"), without a "you", a question or something to do: −1.5. About somebody who is only
+    "he": −0.8.
+  - A sentence that nobody finished: −1.5, unless it calls him or tells him to do something. The ears at ElevenLabs write no
+    full stop after it.
+  - A long monologue: −1.5, but not when it says "you" and is as loud as whoever talks to him.
   - A single word: −1.
   - As loud as the habituated background: −1.
   - Background talk for over a minute: −1.
   - Faint speech: −0.5.
 
-The voice hears everything and makes the final call. The engine passes on only its doubt, as a line in the conversation:
+The voice hears everything and makes the final call, and the engine learns from it: when he answers words that it took
+for background talk, or does something about them, they were for him, and what it had concluded from them is taken back
+(`on_answered`; in his first long talk it had doubted 16 of 31 sentences). It passes on only its doubt, as a line in the
+conversation:
 `<attention>… addressed=no (p=0.12: talking to Sarah −2.5, …)</attention>`. A voice with a head of its own then stays
-silent if the words weren't for him. With GPT-Live the note goes to L, which answers `[COMMENTARY]` only, so nothing is
+silent if the words weren't for him. In a test with his real voice's model he answered 106 of 108 sentences that were for
+him, none of 17 that he had been told the doubt about, and still 40 of 100 that were for others. Told to use `skip_turn` he
+often wrote that name down as his answer, and said it aloud; told to call the tool and write no word, never. With GPT-Live the note goes to L, which answers `[COMMENTARY]` only, so nothing is
 spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delegate nothing (2026-10-29).
 
 ## Stop and the latch (safety code, never a model)
@@ -84,15 +94,20 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
   stop counts as ever, and for a "wait", or two words and more that are meant for him, he stops talking too. When whoever
   it is has finished, the conversation is told in words what they said. From the sound, cut out of his own, it did not
   understand one of eight lone "Stop."s: it heard "Small." or nothing, and he told the next story (2026-12-23). Any other
-  single word ("yes") waits until he has finished and is then played to it. His own words, should his ears make them out,
-  are recognised by comparing them with what he is saying. If a television was heard in the last ten minutes, only his
-  name, a stop or a command interrupts him.
+  single word ("yes") waits until he has finished. His own words, should his ears make them out,
+  are recognised by comparing them with what he is saying. If a television was heard in the last ten minutes, or people
+  talked to each other in the last half minute, only his name, a stop or a command interrupts him.
 - **A quick answer.** The microphone stays closed until 0.45 s after his last word, because the room still rings with it.
-  Whoever begins to talk in that time, or just before it, is played to the conversation from the first word
-  (`echo.others_since`: there is clearly more to be heard than he leaves behind). In simulated rooms, of an answer that
-  begins within 0.4 s of his last word 98 % of the words arrive (39 % before), and in 120 sentences that nobody answered
-  he never heard himself. While his arms move their noise could be anybody, so then it is as before. Nor within 30 s of a
-  stop: words from before it must not come after it and lift its latch.
+  Whoever begins to talk in that time, or just before it, the second pair of ears hears all the same, and the conversation
+  is told in words what they said. As sound it brought back the end of his own last sentence, twice in his first long
+  talk, and he answered himself (2026-12-23). With the real voice in a simulated room 94 of 96 such answers arrive whole,
+  single words 32 of 32, and in 32 sentences that nobody answered he never heard himself. What he says to that is heard at
+  once, because every answer has a higher number than the one before (`ElevenTalk.fresh`): of an interruption the agent
+  tells only while it still talks. While his servos run nobody can tell whether somebody else is talking, so there he
+  hears nothing until such a word would have been read: 127 of 128 short answers got an answer back, half of them within
+  0.9 s, all within 1.2 s. Without the second pair of ears whoever it is is played to him from the first word
+  (`echo.others_since`), but not while his arms move, whose noise could be anybody, and not within 30 s of a stop: words
+  from before it must not come after it and lift its latch.
 - **How his voice is taken out:** a filter learns the way from his loudspeaker to his microphone and subtracts it, and a
   gate holds back what it cannot learn. Whenever his sound card is opened he hisses for three seconds, as softly as a
   breath: from that the filter learns the room. From his answers alone it needs about ten, and until then he hears
@@ -100,14 +115,22 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
   than he is, a recogniser made out 95 to 97 % of their words in the first three answers and 85 to 91 % in later ones;
   without the hiss it was 19 % in the first three. Over a long story it was 75 % while the room changed and 69 % beside
   noisy servos, and 4 % with WebRTC's canceller (2026-12-23). A microphone that clips spoils it, so its gain is low, and
-  goes down by another 4 dB should he still be too loud for it. In his own ears it is not measured yet.
+  goes down by another 4 dB should he still be too loud for it.
+- **While somebody holds him**, turns him or puts him down, the way back to his microphone is another one from word to
+  word, and that filter never catches up. In long talks (2026-12-23) he heard himself, broke off his own
+  sentences and answered himself, and a word of his own came back as "Stop". So a second, much smaller filter (`Follower`)
+  learns within a tenth of a second what has changed. In simulated rooms, moved, held or with a hand over his speaker, he
+  heard words of his own in 58 of 72 answers, with it in none of 108 (standing still 4 of 24, now 1 of 36). Of what others
+  say meanwhile 20 to 29 % of the words arrive, before 15 to 18 %, and 80 % as before while he stands still. A stop is
+  one of the words that can get lost then: a shout pauses him all the same. In his own ears it is not measured yet.
 - **Idle:** a stop judged *yes* stops tonyd and latches. A doubtful one goes to the voice like any words, with the note.
 - **Startle:** a shout (≥ 48 dB over the floor, held ≥ 140 ms; servo clicks don't qualify) pauses a moving body. It
   does not latch, and he is told that a sound startled him, not that somebody told him to stop. A sudden sound that is
-  only as loud as talk (≥ 26 dB, from quiet) is mostly somebody who says "and then bow": while the second pair of ears is
-  connected the words decide, and he pauses only when none came within 1.2 s. Without it he pauses at once. Getting up
-  after a fall he does not pause, because half way up he would only fall again; the word "stop" holds him there too.
-  The 48 dB are a guess: every sentence is logged with how loud it was for so long (`companion: heard … 'db': 36`).
+  only as loud as talk (≥ 26 dB, from quiet) is somebody who says "and then bow", a laugh or a knock: it stops nothing
+  while the second pair of ears is connected, for that hears a "stop" (owner, 2026-12-23: "only stop, wait and shouts").
+  Without it he pauses at once. Getting up after a fall he does not pause, because half way up he would only fall again;
+  the word "stop" holds him there too. The 48 dB are a guess: every sentence, and every sound that startled him, is
+  logged with how loud it was for so long (`companion: heard … 'db': 36`).
 - **Held:** a move that starts while Tony is being handled is paused (no latch). Tony is told "I'm being held".
 - **Unlatch:** happens when the owner talks to Tony again. The utterance must be addressed *yes*, come from Tony's own
   mic or local ears or be typed, contain no stop/halt/freeze, and not be the replay of audio held around the stop.
@@ -122,7 +145,9 @@ someone talks. What comes in while Tony talks himself is ignored here.
 
 - **Onset:** 9 dB over the floor for 160 ms. The offset comes after 0.6 s of quiet.
 - **Habituation:** segments judged *no* teach the engine the background level, for example a TV. After that, an
-  onset wakes the voice only if it is 6 dB louder than that background, or if someone is engaged with Tony.
+  onset wakes the voice only if it is 6 dB louder than that background, or if someone is engaged with Tony. Words to
+  somebody else by name and talk about him do not count for it: whoever says them is in the room, and next they may say
+  something to him.
 - **Dishabituation:** speech judged *yes* resets the background.
 - **When it is his turn** the agent at ElevenLabs decides, 0.5 to 0.7 s after a sentence and after most single words.
   After "Stop." and some others it waits up to 7 s for the rest of the sentence. So when the second pair of ears has a
@@ -134,7 +159,9 @@ someone talks. What comes in while Tony talks himself is ignored here.
 
 tonyd feels it (`tonyd/touch.py`): lifted, tilted, turned, a limb moved while the motors are off, set down again. Each
 event wakes the voice, except set-down, and reaches it as a rate-limited `<senses>` line, for example "Someone is
-moving my left arm." `held` in the body's state says that he is in somebody's hands.
+moving my left arm." `held` in the body's state says that he is in somebody's hands. For two minutes after that his arms
+do not talk along and he does not look up by himself (`engine.handled`): somebody may be setting a pose. Asked to stand like
+that from now on he keeps it (the voice's tool `keep_stance`).
 
 What is wrong with his body (`warn`: battery, charger, heat, camera, neck, a fall, his computer went off) he says when
 somebody is there who can help: seen, heard talking to him or felt in the last 150 s, and nobody in the middle of a
@@ -150,7 +177,10 @@ with the last frame.
   is turned one way too often (owner, 2026-12-22).
 - **Over 3 % changed:** a cloud look, at most one every 8 s with Google's model, one a minute through a subscription.
   The model is the `look` job in `mind/models.py`, with a strict JSON schema. It returns the people present (facing,
-  x, distance, gesture), a one-line summary and anything notable.
+  x, distance, a gesture at him), a one-line summary, and whether there is one of four things that he speaks up about: an
+  animal, something that fell over or broke, somebody in danger, something held up to him. The same thing is no news for ten
+  minutes. People who come and go, sit, work or talk are nothing: asked in its own words the model found everybody notable,
+  and he remarked three times in two minutes that somebody walked by.
 - **Somebody arrives:** the voice wakes and gets "Someone is here: …". That is somebody who comes after 5 minutes in
   which a look has shown nobody, or after half an hour without such a look. Whoever is there when the program starts,
   whoever is talking to him, and legs under a desk that move again after a while, are no arrival. Two minutes after he
@@ -159,8 +189,9 @@ with the last frame.
   small checked steps), and ahead again when the conversation is over. He does it once, not while his body is busy, held,
   lying or stopped, and a head that was turned for something else stays where it is (`Hub.look_up`).
 - **Waving, pointing or beckoning:** the voice wakes and gets a notice.
-- **A dark frame:** "Everything went dark".
-- Notices are rate-limited: at least 12 s apart, and 45 s apart for the same kind.
+- **A dark frame:** "Everything went dark", but not while he moves or lies on the floor.
+- Notices are rate-limited: at least 12 s apart, and 45 s apart for the same kind. For half a minute after words that were
+  not for him he only knows about it and says nothing: people are talking to each other. A wave he always answers.
 
 With no model to look, sight is motion only, and he can still `see` when asked.
 
@@ -186,15 +217,14 @@ when the mode isn't off.
 | `TONYPI_VOICE_IDLE_S` | 60 | the same for GPT-Live |
 | `TONYPI_SIGHT_S` | 1.0 | camera motion check interval; 0 turns sight off |
 | `TONYPI_ORIENT` | 0 | head orienting reflex |
-| `TONYPI_STARTLE` | 1 | a shout or a bang pauses a moving body |
+| `TONYPI_STARTLE` | 1 | a shout pauses a moving body |
 | `TONYPI_MODEL_LOOK` | see `mind/models.py` | which models look, best first |
 
 ## Not verified yet
 
-- Nothing here has run on the robot yet. The thresholds are first guesses from the October bench numbers: the mic
-  floor at max gain, IMU tilt noise, 33 ms joint reads.
-- Check the onset and startle levels with `{"op":"record"}` and `status.companion`.
-- Check touch events by picking Tony up while idle.
-- Check that servo noise during walks doesn't trigger startle.
-- The offline agent (`tonypi-agent`, mode `on`) still uses its own "hey Tony" listener. Moving it onto the engine is
-  the next step.
+He has lived with this since 2026-12-23. Hearing, the judgement, stops, touch and what he sees have shown in long talks what
+was wrong with them, and that is cured above. Still open:
+
+- How loud a shout is in his own ears (`companion: heard … 'db'` in his log).
+- Hearing from farther away than two metres.
+- The offline agent (`tonypi-agent`, mode `on`) still uses its own "hey Tony" listener.

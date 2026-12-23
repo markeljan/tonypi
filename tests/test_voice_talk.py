@@ -848,17 +848,34 @@ def test_he_turns_around_to_the_side_where_his_cable_is_longer():
 
 
 def test_on_his_knees_his_arms_come_down_and_he_stays_there():
-    did, state = [], SimpleNamespace(kneeling=True, sitting=False)
+    did, state = [], SimpleNamespace(kneeling=True, sitting=False, lying=False)
     talk = ElevenTalk(Brain(), ROUTE, Account(ROUTE))
     talk.body = SimpleNamespace(now=lambda: state, moves=lambda: [{"name": "bow"}], call_tool=lambda tool, args: (
-        did.append(args["move"]), {"ok": True, "job": len(did), "doing": args["move"]})[1])
+        did.append(args["move"]), {"ok": True, "job": len(did), "doing": args["move"], "takes_about_s": 1.3})[1])
     assert talk._act("arms_down", None, ["bow", "arms_down"]) == {
-        "ok": True, "job": 1, "doing": "letting both arms hang", "finished": False, "then": ["bow", "arms_down"], "now": SAID}
+        "ok": True, "job": 1, "doing": "letting both arms hang", "takes_about_s": 1.3, "finished": False,
+        "then": ["bow", "arms_down"], "now": SAID}
     state.kneeling = False
     talk._act("arms_down", None, [])
     state.sitting = True
     talk._act("arms_down", None, [])
     assert did == ["kneel", "stand", "sit_down"]
+
+
+def test_from_the_floor_he_gets_up_first_and_knows_it():
+    """He said "Up." after two seconds and stood after fifteen (2026-12-23)."""
+    state = SimpleNamespace(kneeling=False, sitting=True, lying=False)
+    talk = ElevenTalk(Brain(), ROUTE, Account(ROUTE))
+    talk.body = SimpleNamespace(now=lambda: state, call_tool=lambda tool, args: {
+        "ok": True, "job": 7, "doing": args["move"], "takes_about_s": 1.3})
+    for state.lying in (False, True):
+        state.sitting = not state.lying
+        got = talk._act("stand", None, [])
+        assert got["doing"] == "getting up from the floor" and "takes_about_s" not in got
+        assert talk._act("bow", None, [])["doing"] == "getting up from the floor, and then bow"
+    assert talk._act("lie_down", None, [])["takes_about_s"] == 1.3  # he lies already
+    state.lying = False
+    assert talk._act("bow", None, [])["doing"] == "bow"
 
 
 def test_he_dreams_up_a_move_and_says_so(house, monkeypatch):
@@ -1140,6 +1157,22 @@ def test_somebody_talks_over_him_and_he_listens(house):
     asyncio.run(run())
 
 
+def test_told_to_stop_in_a_story_he_knows_how_far_he_got(house):
+    async def run():
+        async with house() as h:
+            await tells_a_story(h)
+            await h.somebody_says("Teddy, stop.", lambda e: e.speaks("Stopped."))
+            await soon(lambda: said()[1:] == ["Stopped."])
+            last = " ".join(said()[0].split()[-9:-1])
+            assert h.eleven.got[-1] == {"type": "user_message", "text": "Teddy, stop. <senses>You are quiet now: a word, or none. "
+                                                                        f'The last they heard of you was "{last}".</senses>'}
+            assert not any("You were told to stop" in m.get("text", "") for m in h.eleven.got)
+            assert [e["text"] for e in memory().events(("heard",))][-1] == "Teddy, stop."
+            await h.somebody_says("Go on.", lambda e: e.speaks("The kettle was..."))
+            await soon(lambda: "Go on from there" in h.eleven.got[-1].get("text", ""))  # such a short piece is no story
+    asyncio.run(run())
+
+
 def test_one_word_waits_until_he_has_finished(house):
     async def run():
         async with house() as h:
@@ -1182,6 +1215,26 @@ def test_a_quick_answer_reaches_him_whole(house, words, seconds, before_s, late_
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("words, after_s, in_words", [("Go on.", 0.05, True), ("Why?", 0.3, True),
+                                                      ("Can you wave at me?", 1.2, False)])
+def test_while_his_motors_run_no_scrap_of_a_quick_answer_reaches_him(house, monkeypatch, words, after_s, in_words):
+    """The end of a word makes the agent wait 7 s for the rest of it, whatever it is told meanwhile."""
+    async def run():
+        async with house() as h:
+            await h.somebody_says("Teddy, hello.", lambda e: e.speaks("Shall I wave?", 1.5))
+            audio = h.hub.audio
+            await soon(lambda: h.hub.reading and audio.talking)
+            monkeypatch.setattr(h.hub, "_whirrs", lambda: True)
+            await soon(lambda: time.monotonic() > audio.voice_until + after_s)
+            before = h.eleven.heard_s
+            await h.somebody_says(words, lambda e: e.speaks("Good."), 0.5 if in_words else 1.6)
+            await soon(lambda: said() == ["Shall I wave?", "Good."])
+            told = [m["text"] for m in h.eleven.got if m["type"] == "user_message"]
+            assert told == ([words] if in_words else [])
+            assert h.eleven.heard_s - before < 0.05 if in_words else h.eleven.heard_s - before > 1.4
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("stopped", [False, True])
 def test_without_the_second_pair_of_ears_he_hears_a_quick_answer_from_its_first_word(house, stopped):
     async def run():
@@ -1197,6 +1250,22 @@ def test_without_the_second_pair_of_ears_he_hears_a_quick_answer_from_its_first_
             assert 0.35 < h.eleven.heard_s - before < 0.6 if not stopped else h.eleven.heard_s - before < 0.1
             if not stopped:
                 await soon(lambda: said() == ["Shall I wave?", "Good."])
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("name", ["skip_turn", "`skip_turn`", "Skip turn.", "skip_..."])
+def test_the_name_of_his_silence_is_not_said_aloud(house, name):
+    async def run():
+        async with house() as h:
+            await h.somebody_says("Teddy, hello.", lambda e: e.speaks("Hello.", 0.3))
+            await soon(lambda: said() == ["Hello."])
+            await h.somebody_says("And the yellow one is for Anna.", lambda e: e.speaks(name, 0.5, rest_s=2))
+            await soon(lambda: h.eleven.number == 2)
+            await asyncio.sleep(0.1)
+            assert not h.hub.audio.speaker.queue and not h.hub.live.talk.saying and len(h.played) == 2
+            await h.somebody_says("Teddy, what time is it?", lambda e: e.speaks("Skip the small hand. It is late.", 0.3))
+            await soon(lambda: said()[1:] == ["Skip the small hand. It is late."])
+            assert len(h.played) == 3
     asyncio.run(run())
 
 
@@ -1219,6 +1288,9 @@ def test_which_words_are_his_own():
         assert talk.own_words(text, whole)
     for text, whole in ("And then bow.", False), ("and the clock bow", True), ("Hello.", True), ("Stop.", False):
         assert not talk.own_words(text, whole)
+    assert talk.own_words("And then")
+    talk.audio.voice_until = time.monotonic() - 0.5  # now somebody else can say that, but not what he said last
+    assert not talk.own_words("And then") and talk.own_words("the wall") and talk.own_words("for forty years")
 
 
 @pytest.mark.parametrize("words", ["Sarah, did you take the keys?",  # to somebody else
@@ -1268,7 +1340,7 @@ def test_stop_and_wait_are_heard_while_he_talks(house, word):
             await soon(lambda: h.hub.body_now().latched and not h.hub.audio.speaker.queue)
             assert time.monotonic() - t0 < 0.8 and not said.done()
             await said
-            await soon(lambda: h.eleven.got[-1] == {"type": "user_message", "text": word})  # he does not have to hear it
+            await soon(lambda: h.eleven.got[-1].get("text", "").startswith(f"{word} <senses>You are quiet now"))
             await asyncio.sleep(0.3)
             assert h.hub.body_now().latched
             await h.somebody_says("Teddy, go on with that.")
@@ -1287,7 +1359,7 @@ def test_a_quick_word_after_a_stop_is_told_to_him(house):
                 await e.send("interruption", event_id=2)
                 await e.speaks("Very well.", 1.2, 2)
             await h.somebody_says("Stop.", obeys, 0.8)
-            await soon(lambda: h.eleven.got[-1] == {"type": "user_message", "text": "Stop."})
+            await soon(lambda: h.eleven.got[-1].get("text", "").startswith("Stop. <senses>You are quiet now"))
             await soon(lambda: h.hub.live.talk.saying == "Very well." and time.monotonic() > h.hub.audio.voice_until)
             before = h.eleven.heard_s
             await h.somebody_says("And then bow.", seconds=0.6)

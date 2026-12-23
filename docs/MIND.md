@@ -56,8 +56,8 @@ Whatever takes him longer than a breath answers at once and tells its end when i
 camera up to half a minute), `act`, looking around. So he says "Let me look." while he looks, instead of nothing for 3.7 s.
 The answer says `finished: false`, or some models describe the room before they have seen it.
 
-Asked to look around or to find something, he turns left, right and back, because his neck cannot (`see` with the eye
-`around`, `motion/around.py`, about 25 s). He goes on talking meanwhile, and says where things are once a model with eyes
+Asked to look around or to find something, he turns his head to both sides, or all of himself where his neck may not
+(`see` with the eye `around`, `motion/around.py`, 10 or 25 s). He goes on talking meanwhile, and says where things are once a model with eyes
 has seen the wide picture. "Look at me" is a move of the same kind, `face_human`: he looks, turns by the angle at which he
 sees somebody and looks again, up to half a circle. Turns go by degrees, as many steps as it takes ("turn left by 90
 degrees"). For what is on his left or right he turns there, takes a picture and turns back while the model looks at it (the
@@ -121,7 +121,12 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
 - **Stories to their end.** Whatever he could not say because somebody talked over him is "..." in the conversation's
   history. The model takes that for a way to talk: after three such interruptions it left 10 of 12 stories of its own
   without an end, whatever its instructions said (2026-12-23). So the robot tells it to go on when a story stops like that
-  and nobody is talking.
+  and nobody is talking. Once somebody has talked over him, that goes for a story of three words, too: 5 of 8 later ones
+  broke off, were told to go on 0.7 s after the last sound, and all came to a real end.
+- **Told to stop in a story** he is told in the same line that he is quiet now, and what they last heard of him
+  (`Talk.stopped`). With the word alone he called the `stop` tool, too, 8 of 30 times; told first that his body is still,
+  he talked on or began the story anew, 8 of 60. Like this he did neither in 30, and "go on" took him to where he had
+  been instead of back to the beginning (2026-12-23).
 - **What the prompt leaves out.** The factory's recordings (nobody has written down what they look like), and all but four
   of the lessons about his own servos. He can `recall` those. Moves he dreamed up that differ in one number are one entry,
   `crouch_2cm/3cm/4cm/5cm`: half the words, and "Lift your left foot three centimetres" was right 6 of 6 times.

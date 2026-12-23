@@ -19,6 +19,7 @@ from collections.abc import Callable, Coroutine
 from concurrent.futures import Future, wait
 from functools import partial
 
+from tonypi.companion.sight import MODEST
 from tonypi.core.client import WAYS, BodyClient, BodyError
 from tonypi.home import desk
 from tonypi.mind import models, pictures, soul
@@ -35,7 +36,7 @@ MEMORY_CHARS = 8000  # of memory in the prompt; `recall` finds the rest
 LESSONS = 4  # of what he has learned about himself: the deep half needs all of it, a conversation hardly any
 LOOK_S = 15  # a look may take this long
 CAMERA = "opening the desk camera"  # what he does before a film, in the place of a move
-AROUND = "looking around"  # he turns left, right and back
+AROUND = "looking around"  # his head goes to both sides and back
 FACE, FACING = "face_human", "turning to your human"  # a move for `act`: he turns until he looks at whoever is there
 ARMS_DOWN = "arms_down"  # one more: back into the pose he is in. Asked to stand he would get up from his knees
 MADE_HERE = {FACE, ARMS_DOWN, "get_up"}  # names that the body's own list does not have
@@ -49,6 +50,7 @@ VIDEO_S = 3, 60  # a video through his own eyes: at least and at most
 PAGE = "on your page, under Pictures and clips"  # the lab's dashboard, /desk/
 NOT_YET = f"not taken yet, it will be {PAGE}"  # he has to turn first, or the desk camera to open
 SAID = "If you have already said something about it, end your turn without another word."
+ENOUGH = "A word, or none. What you were telling is over, too, until your human asks you to go on."
 
 _S = {"type": "string"}
 # His own tools. The moves are named in the prompt, not here: they change, and some providers keep a tool as it was
@@ -104,14 +106,14 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
                                         "the end."}}, ("task",), None),
 )}
 SEE = "This is what your {eye} camera shows, {age:.0f} s ago.{side} {question} Answer in one or two plain sentences. Say " \
-      "only what can really be seen, and say so when it cannot be told."
+      "only what can really be seen, and say so when it cannot be told." + MODEST
 SIDE = " You have turned to your {side} for it, so all of this is there."
 FILMED = "You have just taken a video of {seconds} s with the camera in your head. These are three pictures of it, from its " \
-         "beginning, middle and end. {question} Answer in one or two plain sentences. Say only what can really be seen."
-WIDE = "You have just turned left and right to take this one wide picture: {shows}. The scale on top says how far to your " \
-       "left or right a thing is, in degrees from where you look now. {question} Answer in two or three plain sentences and " \
-       "say where things are, like \"about 30 degrees to your left\". Say only what can really be seen, and say so when it " \
-       "cannot be told."
+         "beginning, middle and end. {question} Answer in one or two plain sentences. Say only what can really be seen." + MODEST
+WIDE = "You have just turned your head left and right to take this one wide picture: {shows}. The scale on top says how far " \
+       "to your left or right a thing is, in degrees from where you look now. {question} Answer in two or three plain " \
+       "sentences and say where things are, like \"about 30 degrees to your left\". Say only what can really be seen, and " \
+       "say so when it cannot be told." + MODEST
 BLIND = "nobody could tell you what is on it"
 GO_ON = "<senses>You have stopped in the middle, and nobody talked over you. Go on from there, without a word about it.</senses>"
 GO_ONS = 6  # so often for one story: whatever else he says is over when it is over, and more he would have to make up
@@ -198,6 +200,8 @@ class Talk:
         self.asked_t = NEVER  # when it last got words to answer
         self.saying = ""  # his answer, on its way through the loudspeaker
         self.gone_on = 0  # how often he was told to go on with his story
+        self.last_heard = ""  # the last words of the answer that somebody talked over
+        self.was_cut = False  # somebody has talked over him in this conversation
         self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
         self.to_somebody = False  # what he says or does next answers what somebody said
         self._tasks: set[asyncio.Task] = set()
@@ -299,6 +303,7 @@ class Talk:
     def says(self, text: str) -> None:
         """His answer. It counts as said when it has been heard."""
         self._was_said()
+        self.last_heard = ""
         if text := text.strip():
             self._answers()
             self.saying = text
@@ -314,6 +319,7 @@ class Talk:
         """Somebody talked over him: stop, and only `text` of the answer was heard (None: nobody knows how much)."""
         self.audio.speaker.cut()
         self.hands.end()
+        self.was_cut = self.was_cut or bool(self.saying)
         if text is not None:
             self.saying = text.strip()
             self._was_said()
@@ -323,20 +329,30 @@ class Talk:
         now, began, end = time.monotonic(), self.audio.began_t, self.audio.voice_until
         words = self.saying.split()
         if now < end:
-            words = [*words[:int(len(words) * (now - began) / (end - began))], "..."]
+            words = words[:int(len(words) * (now - began) / (end - began))]
+            self.last_heard = " ".join(words[-8:])
+            words.append("...")
         self.cut_off(" ".join(words))
         self.hush()
 
+    async def stopped(self, word: str) -> None:
+        """He was told to stop while he talked. With the word alone he called `stop` 8 of 30 times and began the story anew
+        when he was asked to go on; told first that his body is still, he talked on, 8 of 60 times. Like this he did
+        neither (0 of 30), and "go on" took him to where he had been (2026-12-23)."""
+        heard = f' The last they heard of you was "{self.last_heard}".' if self.last_heard else ""
+        await self.tell(f"{word} <senses>You are quiet now: a word, or none.{heard}</senses>")
+
     async def _until_heard(self, text: str) -> None:
         """What he was talked over with ends in "..." in its history, and after a few of those the model leaves its own
-        stories like that. No instruction kept it from it."""
+        stories like that, some after three words. No instruction kept it from it."""
         self.hands.begin(text)
         await asyncio.sleep(0.3)  # the sound may come a moment after the words
         while self.audio.talking:
             await asyncio.sleep(0.05)
         if self.saying is text:
             self._was_said()
-            if text.endswith(("...", "…")) and (self.gone_on or len(text.split()) > 10) and self.gone_on < GO_ONS:
+            enough = 0 if self.gone_on else 2 if self.was_cut else 10
+            if text.endswith(("...", "…")) and len(text.split()) > enough and self.gone_on < GO_ONS:
                 await asyncio.sleep(0.2)
                 if not (self.saying or self.hub.talks()):  # nobody asks him what happened then
                     await self.tell(GO_ON)
@@ -380,6 +396,7 @@ class Talk:
                              bool(args.get("after")), bool(args.get("film")))
         if name == "stop":
             self.row = (None, "", [])
+            return {**self.body.call_tool(name, args), "now": ENOUGH}
         question, keep = (str(args.pop("question", "")), args.pop("keep", False)) if name == "see" else ("", False)
         if name == "see" and (film := args.pop("film", None)):
             if args.get("eye") == "desk":
@@ -472,7 +489,13 @@ class Talk:
         if got["ok"]:
             self.jobs.add(got.get("job"))
             self.row = (got.get("job"), move, then)
-            return got | begun(got["doing"] if name == move else "letting both arms hang", then=then)
+            doing = got["doing"] if name == move else "letting both arms hang"
+            if s and (s.lying and not name.startswith("lie_down") or s.sitting and name != "sit_down"):
+                # that takes him 5 to 16 s, and he said "Up." when he had only begun (2026-12-23)
+                got.pop("takes_about_s", None)
+                up = "getting up from the floor"
+                doing = up if name in ("stand", "ready", "get_up") else f"{up}, and then {doing}"
+            return got | begun(doing, then=then)
         return got
 
     def _whole(self, doing: str, then: list[str]) -> int:
@@ -659,7 +682,7 @@ class Talk:
         await self.news(news)
 
     async def _look_around(self, job: int, question: str, keep: bool) -> None:
-        """He turns left, right and back, and somebody with eyes tells him what is on the wide picture."""
+        """His head goes to both sides and back, and somebody with eyes tells him what is on the wide picture."""
         def look(got: dict) -> str:
             try:
                 seen = models.ask(WIDE.format(shows=got["shows"], question=question or "What is there?"), [got["jpeg"]],

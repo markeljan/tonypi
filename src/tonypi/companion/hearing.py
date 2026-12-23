@@ -77,13 +77,18 @@ class Hearing:
     def speaking(self) -> bool:
         return self.segment is not None
 
+    @property
+    def held_db(self) -> float:
+        """How loud it has been all through the last `startle_s`."""
+        return min(self._last)
+
     def feed(self, chunk: bytes | np.ndarray, deaf: bool = False) -> list[str]:
         """deaf: Tony is talking (half duplex, the mic chunk is muted) or it is otherwise not the world: ignored. What was
         being said when he began is over soon after."""
         now = self.clock()
         events: list[str] = []
-        if deaf:  # muted chunks (zeros) or Tony's own voice: neither the floor nor speech
-            self._above = self._loud = self._shout = 0
+        if deaf:  # muted chunks (zeros) or Tony's own voice: neither the floor nor speech, and no quiet before a startle
+            self._above = self._loud = self._shout = self._quiet_before = 0
             self._below += 1
             return self._over(now)
         level = self.rms(chunk)
@@ -118,7 +123,7 @@ class Hearing:
             if db >= self.onset_db:
                 seg.n += 1
                 seg.mean_db += (db - seg.mean_db) / seg.n
-                seg.peak_db, seg.held_db = max(seg.peak_db, db), max(seg.held_db, min(self._last))
+                seg.peak_db, seg.held_db = max(seg.peak_db, db), max(seg.held_db, self.held_db)
             events += self._over(now)
         if self._loud == self._last.maxlen and self._quiet_before >= 10:
             events.append("startle")

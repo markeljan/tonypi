@@ -498,8 +498,8 @@ class LiveBrain(Codex):
 
     def on_answered(self) -> None:
         """He answers what somebody said, or does what it asks for: it was meant for him."""
-        self.hub.engine.on_answered()
-        self.convo.was_to_me()
+        if self.hub.engine.on_answered():
+            self.convo.was_to_me()
 
     def on_said(self, text: str) -> None:
         self.last_lines.append(text)
@@ -515,6 +515,9 @@ class LiveBrain(Codex):
         if STOP_WORDS.match(text):  # better stop once too often
             return any(STOP_WORDS.match(line) for line in lines)
         words, texts = text.split(), {text}
+        if len(words) < 3 and time.monotonic() > self.audio.voice_until:
+            # "No." or "And then?" is somewhere in every tenth of his sentences, but now he can only hear the end of the last
+            lines = [" ".join(line.split()[-6:]) for line in lines[-1:]]
         if len(words) > 2 and not whole and not re.search(r"\w[.!?]$", text):  # the last may be half a word
             texts.add(" ".join(words[:-1]))
         return any(part_of(t, line) for t in texts for line in lines)
@@ -751,15 +754,17 @@ class LiveBrain(Codex):
                 return f"it matches what Tony just said ({line[:60]!r}): his own voice"
         return ""
 
-    async def interrupt_all(self, body_only: bool = False) -> None:
+    async def interrupt_all(self, body_only: bool = False, knows: bool = False) -> None:
         """The stop reflex: interrupt L's turn, body tasks and the autonomy session (tonyd was already stopped and
-        latched); autonomy keeps the body still for a while (Autonomy.on_stop)."""
+        latched); autonomy keeps the body still for a while (Autonomy.on_stop). knows: the voice is told about it with the
+        word itself (`Talk.stopped`)."""
         if self.autonomy is not None:
             asyncio.create_task(self.autonomy.on_stop())
         told = self.hub.last_stop_latched  # else his body was only startled, or somebody has him in their hands
-        if self.talk:
+        if self.talk and not knows:
             await self.tell_voice("<senses>" + (
-                "You were told to stop, and your body is still. As soon as your human asks for a move, it moves again." if told else
+                "You were told to stop, and your body is still. As soon as your human asks for a move, it moves again."
+                if told else
                 "Your body broke off what it did: a sudden loud sound startled it, or somebody has you in their hands. "
                 "Nobody told you to stop.") + "</senses>", answer=False)
         if self.l_turn:
@@ -934,12 +939,12 @@ class LiveBrain(Codex):
 
     # ---- the companion engine: what the senses noticed, and who speech was for ---------------------------
 
-    async def notice(self, text: str) -> None:
+    async def notice(self, text: str, aside: bool = False) -> None:
         """Something the senses noticed (someone arrived, waved, picked him up). He reacts as a companion would, or not
-        at all."""
+        at all. aside: he is only to know it. The same when people talk on and on."""
         msg = f"<senses>{text}</senses>"
         if self.own_head and await self.hub.wake("the senses noticed something", hold=False) and self.talk:
-            return await self.tell_voice(msg, answer=True)
+            return await self.tell_voice(msg, answer=not aside and await self.hub.pause())
         now = time.monotonic()
         if not self.up or now - self._notice_t < NOTICE_MIN_GAP_S and not self.l_turn:
             return
@@ -958,7 +963,7 @@ class LiveBrain(Codex):
         if self.talk:
             if early:
                 await self.tell_voice("<senses>The words you hear now are probably not for you: "
-                                      f"{', '.join(verdict.against)}.</senses>", answer=False)
+                                      f"{', '.join(verdict.against)}. Then call `skip_turn`.</senses>", answer=False)
             return
         if early or not self.up or verdict.addressed == "yes" or verdict.stop or not verdict.text:
             return

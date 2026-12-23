@@ -112,6 +112,7 @@ class Hub:
         self.answering = ""  # the last words he got to answer
         self.word_over, self.word_over_t = [], NEVER  # somebody said a word while he talked
         self.read_t = 0.0  # when the second pair of ears had the first word of what is being said, 0: nothing is
+        self.opened_t = NEVER  # when his own were opened later than usual
         self.over: list[str] = []  # somebody talks over him: what they have said so far, pause by pause
         self._word_alone: asyncio.TimerHandle | None = None
         self.looks_up = False  # at whoever talks to him
@@ -159,7 +160,7 @@ class Hub:
         s = self.body_now()
         pan = s.head[0] if s else 0.0
         return {"busy": bool(s and s.busy), "latched": bool(s and s.latched), "body_work": self.live.body_work_active(),
-                "head_pan": 0.0 if math.isnan(pan) else pan,
+                "lying": bool(s and s.lying), "head_pan": 0.0 if math.isnan(pan) else pan,
                 "gets_up": bool(s and (s.move == "get_up" or self.fell and s.tilt > UPRIGHT_DEG))}
 
     def reads_along(self) -> bool:
@@ -185,7 +186,7 @@ class Hub:
         self.last_stop_t, self.last_stop_latched = time.monotonic(), latch
         log.warning("stop (%s): stopping tonyd directly%s", why, " with a latch" if latch else "")
         self._tonyd("stop", lambda c: c.stop(latch=latch))
-        asyncio.create_task(self.live.interrupt_all(body_only=True))  # no brain may carry on moving
+        asyncio.create_task(self.live.interrupt_all(body_only=True, knows=latch and bool(self.over)))  # no brain moves on
 
     def unlatch(self, why: str) -> None:
         """The owner asked him for something again after a stop: moving is allowed again (the engine decides)."""
@@ -205,7 +206,7 @@ class Hub:
         """Every 20 ms: the engine's ears. Muted chunks and his own voice are not the world."""
         audio, now = self.audio, time.monotonic()
         self.engine.on_mic(chunk, deaf=audio.talking or not any(chunk[:64]))
-        if not audio.talking or self.over or not (talk := self.live.talk):
+        if not audio.talking or self.over or not self.live.talk:
             return
         audio.whirrs = self._whirrs()
         if now < audio.voice_until or audio.let_in_t > audio.began_t:
@@ -221,6 +222,13 @@ class Hub:
                 # as long as no pause was read, the word can be the first of a sentence, or is still being read
                 self._word_alone = asyncio.get_running_loop().call_later(PAUSED_S if len(self.over) > 1 else SILENT_S,
                                                                          self._pass_on, now)
+            elif audio.whirrs:
+                # Nobody can hear whether somebody else is talking. If they are, the end of a word would reach him, and he waits
+                # 7 s for the rest of it, whatever he is told (3 of 8 short answers got nothing back, 2026-12-23). So he
+                # hears nothing before that word would have been read.
+                self.over, audio.shut = [""], True
+                self._word_alone = asyncio.get_running_loop().call_later(
+                    audio.voice_until + ECHO_TAIL_S + READ_LATE_S - now, self._pass_on, now)
             return
         since = 0 if stopped else audio.others_s()  # what was said before a stop must not come after it
         if ago < 1:
@@ -239,10 +247,12 @@ class Hub:
         if self.over:
             self.over[-1] = text
         elif self.live.talk and audio.let_in_t < audio.began_t:
-            open_t, talks = audio.speaker.until + ECHO_TAIL_S, self.engine.hearing.segment or self.engine.hearing.last
+            open_t, whirrs = max(audio.speaker.until + ECHO_TAIL_S, self.opened_t), self._whirrs()
+            talks = None if whirrs else self.engine.hearing.segment or self.engine.hearing.last
+            missed_s = SILENT_S if short and not whirrs else LITTLE_S
             if audio.talking:
                 self._over_him(text, paused)
-            elif first_t - open_t < (SILENT_S if short else LITTLE_S) and not (talks and talks.start > open_t + 0.1):
+            elif first_t - open_t < missed_s and not (talks and talks.start > open_t + 0.1):
                 self.over, audio.shut = [text], True  # it was begun before the microphone was open again
         self.engine.on_partial(text)
         if self._word_alone:
@@ -272,8 +282,10 @@ class Hub:
         if self.engine.hearing.speaking and not self._whirrs() and time.monotonic() - since < SILENT_S:
             self._word_alone = asyncio.get_running_loop().call_later(0.1, self._pass_on, since)
             return
-        text, self.over, now = " ".join(filter(None, self.over)), [], time.monotonic()
-        self.audio.shut, self.audio.let_in_t = False, now  # from now on he hears for himself again
+        text, now = " ".join(filter(None, self.over)), time.monotonic()
+        self.audio.shut, self.opened_t = False, now  # from now on he hears for himself again
+        if text or not self._whirrs():
+            self.audio.let_in_t = now
         if not text:
             if (talks := self.engine.hearing.segment) and not self._whirrs():  # somebody has begun just now
                 self.let_in(now - talks.start + 0.2)
@@ -281,7 +293,9 @@ class Hub:
             log.info("somebody talked over him: %r", text)
             talk.hush()
             talk.heard(text)
-            talk.go(talk.tell(text))
+            stop = len(text.split()) < 5 and (STOP_WORDS.match(text) or WAIT_WORDS.match(text))
+            talk.go(talk.stopped(text) if stop else talk.tell(text))
+        self.over = []
 
     def _whirrs(self) -> bool:
         """His servos are at work, which sounds like somebody talking."""
@@ -359,12 +373,12 @@ class Hub:
         self.say(f"Switching to {SWITCH_LABEL[target]}.")
         asyncio.get_running_loop().call_later(3.0, switch.request_switch, target)  # let it say so first
 
-    def notice(self, text: str = "") -> None:
+    def notice(self, text: str = "", aside: bool = False) -> None:
         """What he notices, for the voice. What is wrong with him goes along once somebody is there who can help."""
         if self.engine.someone_near(HERE_S):
             text, self.untold = " ".join([text, *self.untold.values()]).strip(), {}
         if text:
-            asyncio.create_task(self.live.notice(text))
+            asyncio.create_task(self.live.notice(text, aside))
 
     def attention(self, verdict: Verdict, early: bool = False) -> None:
         asyncio.create_task(self.live.attention(verdict, early))
@@ -379,11 +393,12 @@ class Hub:
         """Is anybody in the middle of a sentence, he or somebody else?"""
         return self.audio.talking or self.audio.replaying or self.engine.hearing.speaking
 
-    async def pause(self, longest: float = 8.0) -> None:
-        """Wait until nobody is in the middle of a sentence."""
+    async def pause(self, longest: float = 8.0) -> bool:
+        """Wait until nobody is in the middle of a sentence. False: they talk on and on."""
         end = time.monotonic() + longest
         while time.monotonic() < end and self.talks():
             await asyncio.sleep(0.05)
+        return not self.talks()
 
     async def say_when_up(self, text: str) -> bool:
         """For a voice that can only speak in a conversation: start one, and say it there."""
@@ -599,7 +614,8 @@ class Hub:
             return time.monotonic() - needed_t < EARS_STAY_S
 
         def ready(yes: bool) -> None:
-            self.reading = yes  # as long as it does, the engine lets words decide whether he goes on moving
+            # as long as it does, the engine lets words decide whether he goes on moving
+            self.reading, self.read_t = yes, 0.0
 
         while not models.missing("eleven"):
             await asyncio.sleep(BODY_POLL_S)

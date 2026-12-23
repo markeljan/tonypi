@@ -30,7 +30,7 @@ class Percept:
     """What a look saw."""
     people: list[dict] = field(default_factory=list)  # {"facing": bool, "x": 0..1, "distance_m": float|None, "gesture": str}
     summary: str = ""
-    notable: str = ""  # something a companion would react to ("" = nothing)
+    notable: str = ""  # one of NOTABLE ("" = nothing)
     t: float = 0.0
     head_pan: float = 0.0
 
@@ -74,6 +74,9 @@ class MotionDetector:
         return Motion(frac, cx, cy, dark, bright)
 
 
+# What he speaks up about without being asked. In words of its own the model found everybody notable who walked through the
+# room, and he remarked on them three times in two minutes (2026-12-23).
+NOTABLE = ("an animal is here", "something fell over or broke", "somebody is in danger", "somebody holds something up to me")
 LOOK_SCHEMA = {
     "type": "object",
     "properties": {
@@ -83,24 +86,27 @@ LOOK_SCHEMA = {
                 "facing": {"type": "boolean", "description": "looking at the camera / towards the robot"},
                 "x": {"type": "number", "description": "horizontal centre in the image, 0 left .. 1 right"},
                 "distance_m": {"type": ["number", "null"]},
-                "gesture": {"type": "string", "description": "none, waving, pointing, beckoning, talking, ..."},
+                "gesture": {"type": "string", "enum": ["none", "waving", "pointing", "beckoning"],
+                            "description": "at the robot, not at somebody else"},
             },
             "required": ["facing", "x", "distance_m", "gesture"], "additionalProperties": False}},
         "summary": {"type": "string", "description": "one short sentence: what the robot sees"},
-        "notable": {"type": "string", "description": "something a pet or companion would react to, else ''"},
+        "notable": {"type": "string", "enum": ["nothing", *NOTABLE],
+                    "description": "nothing, when people only come, go, sit, work or talk"},
     },
     "required": ["people", "summary", "notable"], "additionalProperties": False,
 }
+MODEST = " If somebody is not fully dressed, say no more than that somebody is there."
 LOOK_PROMPT = ("You are the eyes of Tony, a small humanoid robot that lives on the floor with its owner. This is its "
                "head camera now{why}. List the people you see (are they facing the robot, where, how far, any "
-               "gesture at it), say in one short sentence what you see, and name anything a companion animal would "
-               "react to (someone arriving, waving, calling it over, a pet, something falling); '' if nothing.")
+               "gesture at it), say in one short sentence what you see, and whether there is something that a companion "
+               "animal would call out about. Mostly there is nothing." + MODEST)
 
 
 def look(jpeg: bytes, why: str = "") -> Percept:
     """What is there? Blocks for a few seconds; raises when no model can be reached."""
     d = ask(LOOK_PROMPT.format(why=f" ({why})" if why else ""), [jpeg], LOOK_SCHEMA, job="look", timeout=20)
-    return Percept(d["people"], d["summary"], d["notable"], time.monotonic())
+    return Percept(d["people"], d["summary"], d["notable"] if d["notable"] in NOTABLE else "", time.monotonic())
 
 
 def bearing(head_pan: float, x: float) -> float:

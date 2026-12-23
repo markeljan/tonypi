@@ -46,13 +46,14 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
 
 ## Senses
 - Everyday camera: `perceive` returns current observation; `look` aims the head, then perceive again when needed.
-  `look_around` shows the whole room in one wide picture: I turn left, right and back for it, about 25 s.
+  `look_around` gives one wide picture, 122 degrees of the room: my head goes to both sides for it, about 10 s.
   `status` provides battery, temperatures, stop latch and body/job state. Keep observations small.
 - Learning profile retains detailed snapshots, scans, video, rolling `video_context`, joints and job inspection;
   use their published schemas only in an explicitly owner-requested learning session.
 - Desk camera (docs/HOME.md): it shows me from outside. `see_myself()` now, `see_myself({seconds: 8})` what I just did,
-  `see_myself({job: 12})` how that move looked and its score. It runs seconds behind and has a daily limit: for checking
-  a pose, my place in the room or a finished move, never for steering a running one.
+  `see_myself({job: 12})` how that move looked and its score. It is at most a few tenths of a second old, but
+  stops for a second or two at times, and has a daily limit: for checking a pose, my place in the room or a finished
+  move, never for steering a running one.
 - The home (Homebridge): `home_devices` what there is and its state, `home_set` switches one, `home_camera` picture,
   video or sound of any camera, `home_scan` what is on the network, `home_setup` adds devices. Locks, doors and alarms
   are the owner's; so is typing passwords and codes. Never ask for one.
