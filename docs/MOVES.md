@@ -385,15 +385,18 @@ Everything else on this page still has to be tried on him. In this order, the ge
    degrees may mean that his weight is up to 2 cm too far in front. With `--write` when it says so. Then a pose that
    balances with both feet on the floor: does the ankle answer the right way?
 2. `step_left` and `step_right`, then `step_in_place`, one or two at a time. The desk camera says how many cm are free
-   each way, and the tool lets him go only so far.
+   each way, and the tool lets him go only so far. After each it tells where he sees himself on the carpet. Does that
+   agree with the desk camera's numbers before and after? It has never been tried on his real carpet.
 3. `lie_down`, `stand`, `lie_down_front`, `stand`, and a few seconds of rest each time he lies: both get-ups without a
    fall, and his accelerometer measures its zero point. After that `kneel`, `wave`, `stand`, and `sit_down`, `stand`.
 4. `tools/measure_body.py`, one minute: does he stay up with the motors off, standing and resting? How stiff do the
    servos hold? (`knee_bends`: joint error against load at three depths.)
-5. The other gestures and the poses. Then turning: `turn_left:3 turn_right:3` a few times, with `tonypi-home where` before
-   and after. How far does it carry him off? In the simulator nothing on average, but 5 cm one way or the other in a
-   single turn. Then `tools/look_around.py --watch` and walking. The kicks and the crane last.
+5. The other gestures and the poses. Then turning: `turn_left:3 turn_right:3` a few times. How far does it carry him off?
+   In the simulator nothing on average, but 5 cm one way or the other in a single turn. Then `tools/look_around.py
+   --watch` and walking. The kicks and the crane last.
 6. The original moves that end on his feet in simulation.
 
 All three tools keep the whole course of every move (`tools/tape.py`: joints told and measured, balance, what the simulator
-beside him expected) in `~/.local/share/tonypi/trials/<time>/`, so the simulator can be compared with him afterwards.
+beside him expected) in `~/.local/share/tonypi/trials/<time>/`, so the simulator can be compared with him afterwards. In
+its `moves.jsonl`, steps and turns also have how far they took him: as reckoned from the simulator (`went_cm`), as he sees
+it on the carpet (`placed`), and as the desk camera sees it (`before`, `after`).

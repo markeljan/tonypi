@@ -20,7 +20,8 @@ class Tape:
     def __enter__(self) -> Tape:
         self.body, self.events = np.zeros(0, BODY_DTYPE), []
         self._feed, self._over, self._from = BodyFeed(), threading.Event(), time.monotonic()
-        self._sub = bus.subscribe("moving", "compared", "fell", "recovered", "stopped", "warn", on_event=self._heard)
+        self._sub = bus.subscribe("moving", "compared", "placed", "fell", "recovered", "stopped", "warn",
+                                  on_event=self._heard)
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
         return self

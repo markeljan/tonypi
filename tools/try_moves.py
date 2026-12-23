@@ -16,7 +16,8 @@ somewhere it has to say that he may go that way and so far, before one that take
 of it on every side, and the round ends when he is no longer well inside his place.
 
 Results in ~/.local/share/tonypi/trials/<time>/: moves.jsonl, one line per move, with what the simulator beside him had
-expected (`compared`, while tonypi-lab runs), and the whole course of each move (tools/tape.py).
+expected (`compared`, while tonypi-lab runs) and how far it took him, as he reckons it (`went_cm`), as he sees it on the
+carpet (`placed`) and as the desk camera sees it (`before`, `after`); and the whole course of each move (tools/tape.py).
 """
 
 from __future__ import annotations
@@ -46,7 +47,8 @@ FLOOR = {"lie_down": (15, 35, 29), "lie_down_front": (60, 10, 36), "push_ups": (
          "sit_down": (15, 36, 29)}  # cm ahead, behind and to each side until he stands again (docs/MOVES.md)
 SPARE_CM = 5  # of floor beyond where his steps take him
 KEEP = ("id", "state", "error", "seconds", "max_tilt_deg", "end_tilt_deg", "lying_after", "yaw_deg", "hottest_after",
-        "battery_mv", "t_start", "t_end")
+        "battery_mv", "t_start", "t_end", "went_cm")
+STANDS = ("place", "may_go", "free_cm", "room", "box", "seen")  # what is kept of a look from the desk
 SIMULATED = json.loads((REPO_DATA_DIR / "original_moves.json").read_text())
 
 
@@ -105,18 +107,18 @@ def needs(name: str, count: int = 1) -> dict[str, int]:
     return {side: cm for side, cm in zip(("forward", "back", "left", "right"), (ahead, behind, aside, aside)) if cm}
 
 
-def may_go(name: str, count: int = 1) -> bool:
-    """ValueError when the desk camera sees no room for it. True when it was asked and sees him well inside his place."""
+def may_go(name: str, count: int = 1) -> dict | None:
+    """ValueError when the desk camera sees no room for it. What it saw, or None when it need not be asked."""
     if not name.startswith(GOES) and name not in FLOOR:
-        return False
+        return None
     at = desk.where()
     if not at["may_walk"]:
         raise ValueError(f"not now: {at['why_not']}")
     if name.startswith(GOES) and (way := WAY.get(name, "turn")) not in at["may_go"]:  # a chair, a cable at his foot
         raise ValueError(f"no steps that way now: he may go {' and '.join(at['may_go']) or 'nowhere'}")
-    if short := [f"{side} {too_little}" for side, cm in needs(name, count).items() if (too_little := _short(at, side, cm))]:
+    if short := [f"{side} {why}" for side, cm in needs(name, count).items() if (why := _short(at, side, cm))]:
         raise ValueError(f"not enough floor around him: {', '.join(short)}")
-    return True
+    return at
 
 
 def _short(at: dict, side: str, cm: int) -> str | None:
@@ -146,17 +148,31 @@ def looked(job: dict) -> dict | None:
     return view
 
 
-def out_of_place(name: str, view: dict | None) -> str | None:
-    """Why the round ends after this move: he is no longer well inside his place, or he took steps and nobody saw it."""
-    place = (view or {}).get("place")
+def out_of_place(name: str, view: dict | None) -> tuple[str | None, dict | None]:
+    """Why the round ends after this move: he is no longer well inside his place, or he took steps and nobody saw it.
+    And where the desk camera sees him after steps."""
+    at, place = None, (view or {}).get("place")
     if name.startswith(GOES):
         try:
-            place = desk.where()["place"]
+            at = desk.where()
         except desk.HomeError as e:
-            return f"nobody sees where he is after his steps ({e})"
+            return f"nobody sees where he is after his steps ({e})", None
+        place = at["place"]
     if place in ("edge", "off") or name.startswith(GOES) and place != "on":
-        return f"he is not well inside his place ({place})"
-    return None
+        return f"he is not well inside his place ({place})", at
+    return None, at
+
+
+def on_the_carpet(at: dict | None) -> str:
+    """Where he stands, seen from where his cables were laid out. at: the event `placed`, None if none came."""
+    if at is None:
+        return "  he does not recognize the carpet"
+    return (f"  he sees on the carpet that he stands {at['ahead_cm']:+} cm ahead, {at['left_cm']:+} to the left, "
+            f"turned {at['turned_deg']:+}. He was {at['off_cm']} cm off ({at['points']} points say so)")
+
+
+def kept(at: dict | None) -> dict | None:
+    return at and {k: at[k] for k in STANDS if k in at}
 
 
 def main() -> int:
@@ -181,14 +197,16 @@ def main() -> int:
     with robot_lock(), (folder / "moves.jsonl").open("a") as f, watch:
         for n, name in enumerate(names):
             name, _, count = name.partition(":")
-            seen = gone = None
+            seen = gone = before = placed = None
             try:
                 ready(tonyd)
-                if args.watch and may_go(name, int(count or 1)):
+                if args.watch and (before := may_go(name, int(count or 1))):
                     tonyd.call("tether", seen=True)  # all is well with his cables: no more doubt about where he is
                 with Tape() as tape:
                     job = play(tonyd, name, int(count or 1), set() if args.original else set(own), saved)
                     seen = tape.wait("compared", 4, job=job["id"])
+                    if name.startswith(GOES):  # then he looks at it (tonyd/place.py)
+                        placed = tape.wait("placed", 2, job=job["id"])
                 tape.save(folder / f"{n + 1:03}-{name}.npz")
             except Over as e:
                 why = str(e)
@@ -196,15 +214,18 @@ def main() -> int:
             except (TonydError, ValueError, desk.HomeError) as e:
                 job = {"state": "refused", "error": str(e)}
             row = {"move": name, "simulated": SIMULATED.get(name) if args.original else None}
-            row |= {k: job.get(k) for k in KEEP} | {"compared": seen, "desk": None}
+            row |= {k: job.get(k) for k in KEEP} | {"compared": seen, "placed": placed, "desk": None}
             row["ok"] = row["state"] == "done" and bool(row["lying_after"]) == ends_lying(name)
             print(f"{n + 1}/{len(names)} {name:28} {row['state']:9} tilt {row['max_tilt_deg']} turn {row['yaw_deg']}"
                   f"{'' if seen is None else expected(seen)}"
                   f"{'' if row['ok'] else '  FELL' if row['lying_after'] else '  NO'}"
                   f"{'  ' + row['error'] if row['error'] else ''}", flush=True)
+            if name.startswith(GOES) and "id" in job:
+                print(on_the_carpet(placed), flush=True)
             if args.watch and "id" in job:
                 row["desk"] = looked(job)
-                gone = out_of_place(name, row["desk"])
+                gone, after = out_of_place(name, row["desk"])
+                row |= {"before": kept(before), "after": kept(after)}
             rows.append(row)
             f.write(json.dumps(row) + "\n")
             f.flush()

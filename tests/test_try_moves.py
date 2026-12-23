@@ -33,20 +33,20 @@ def test_a_verdict_without_a_picture_is_no_reason_to_stop(camera, capsys):
     camera["verdict"] = {"did_it": "unclear", "score": None, "no_verdict": "the camera sent no picture for 2.6 s"}
     view = try_moves.looked({"id": 3})
     assert "sent no picture for 2.6 s" in capsys.readouterr().out
-    assert try_moves.out_of_place("wave_left", view) is None
+    assert try_moves.out_of_place("wave_left", view) == (None, None)
 
 
 def test_after_steps_he_has_to_be_seen_on_his_place(camera):
     good = {"did_it": "yes", "score": 90, "seen": "He steps.", "fix": "", "place": "on"}
     camera["where"] = {"place": "on"}
-    assert try_moves.out_of_place("step_left", good) is None
+    assert try_moves.out_of_place("step_left", good) == (None, {"place": "on"})
     for place in "edge", "off", "unclear":
         camera["where"] = {"place": place}
-        assert place in try_moves.out_of_place("step_left", good)
+        assert place in try_moves.out_of_place("step_left", good)[0]
     camera["where"] = try_moves.desk.HomeError("no_picture", "nothing came")
-    assert "nothing came" in try_moves.out_of_place("walk_backward", good)
-    assert try_moves.out_of_place("bow", good) is None  # not asked: he stayed where he was
-    assert "edge" in try_moves.out_of_place("bow", good | {"place": "edge"})
+    assert "nothing came" in try_moves.out_of_place("walk_backward", good)[0]
+    assert try_moves.out_of_place("bow", good) == (None, None)  # not asked: he stayed where he was
+    assert "edge" in try_moves.out_of_place("bow", good | {"place": "edge"})[0]
 
 
 def test_he_only_goes_where_the_camera_sees_a_way(camera):
@@ -67,7 +67,7 @@ def test_he_only_goes_where_the_camera_sees_a_way(camera):
 def test_down_to_the_floor_only_where_there_is_enough_of_it(camera):
     """On that picture a box stood 22 cm to his right: his arm would have hit it as he lay down."""
     free, room = {"forward": 50, "back": 40, "left": 55, "right": 22}, {"right": "little"}
-    camera["where"] = {"may_walk": True, "why_not": "", "may_go": ["left"], "place": "on", "room": room, "free_cm": free}
+    camera["where"] = {"may_walk": True, "why_not": "", "may_go": ["left"], "room": room, "free_cm": free}
     assert try_moves.may_go("kneel")
     for name, cm in (("lie_down", 29), ("push_ups", 31), ("sit_down", 29)):
         with pytest.raises(ValueError, match=f"floor around him: right 22 of {cm} cm$"):
@@ -79,6 +79,12 @@ def test_down_to_the_floor_only_where_there_is_enough_of_it(camera):
     room["back"], free["left"] = "cable", None
     with pytest.raises(ValueError, match="back a cable, left unclear"):
         try_moves.may_go("sit_down")
+
+
+def test_it_tells_where_he_sees_himself_on_the_carpet():
+    placed = {"ahead_cm": -6.7, "left_cm": 4.0, "turned_deg": 38.0, "off_cm": 0.7, "points": 92, "job": 3}
+    assert "-6.7 cm ahead, +4.0 to the left, turned +38.0. He was 0.7 cm off" in try_moves.on_the_carpet(placed)
+    assert "does not recognize" in try_moves.on_the_carpet(None)
 
 
 def test_it_knows_which_moves_leave_him_lying():
