@@ -454,8 +454,10 @@ def test_a_servo_is_told_only_what_is_new():
     assert told(400, 500, 510) == [(400, {1: 500, 2: 510})]
     assert told(50, 500, 520) == [(50, {2: 520})]  # joint 1 holds on by itself
     assert told(900, 500, 520) == []  # a pause
-    at[2] = 520 - FAR_COUNTS - 1  # that frame got lost, or something is in the way
-    assert told(900, 500, 520) == [(900, {2: 520})]
+    at[2] = 520 - FAR_COUNTS - 1
+    assert told(900, 500, 520) == []  # it is still on its way
+    motor._due[2] -= 1.0  # and now it should have been there long ago: that frame got lost, or something is in the way
+    assert told(900, 500, 520) == [(49, {2: 520})]  # at a good pace, however long the pause is
     at[2] = 520
     motor.halt()  # the servos now hold where they were stopped
     motor.ready()
@@ -464,6 +466,28 @@ def test_a_servo_is_told_only_what_is_new():
     assert told(400, 500, 520) == [(400, {1: 500})]
     motor.limp()
     assert told(400, 500, 520) == [(400, {1: 500, 2: 520})]
+
+
+def test_a_slow_joint_is_not_a_caught_one():
+    from tonypi.tonyd.motor import CAUGHT_READINGS, CAUGHT_S, Motor
+
+    let_go, raw, raw_t = [], {8: 500}, {8: 0.0}
+    board = SimpleNamespace(move=lambda ms, pos: None, stop=lambda ids: None, torque=lambda ids, on: let_go.append(ids))
+    motor = Motor(board, SimpleNamespace(raw=raw, raw_t=raw_t, moving=False))
+    assert motor.send(20, {8: 900})
+    late = motor._due[8] + CAUGHT_S + 0.01
+
+    def readings(*counts):
+        for c in counts:
+            raw[8], raw_t[8] = c, max(raw_t[8], late) + 0.05
+            motor._free(raw_t[8])
+
+    readings(*range(600, 700, 10))  # an arm lifts a load: far behind, but it comes closer
+    assert not let_go
+    readings(*[700] * CAUGHT_READINGS)
+    assert not let_go  # the first of them was still closer than the one before
+    readings(700)
+    assert let_go == [[8]]
 
 
 @pytest.mark.parametrize("age", [0.4, None])
