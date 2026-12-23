@@ -376,8 +376,9 @@ Everything else on this page still has to be tried on him. In this order, the ge
    fall, and his accelerometer measures its zero point. After that `kneel`, `wave`, `stand`, and `sit_down`, `stand`.
 4. `tools/measure_body.py`, one minute: does he stay up with the motors off, standing and resting? How stiff do the
    servos hold? (`knee_bends`: joint error against load at three depths.)
-5. The other gestures and the poses, then turning and `tools/look_around.py --watch`, then walking. The kicks and the
-   crane last.
+5. The other gestures and the poses. Then turning: `turn_left:3 turn_right:3` a few times, with `tonypi-home where` before
+   and after. How far does it carry him off? In the simulator 2 to 5 cm back for three counts to the left, depending on
+   the floor, and his reckoning takes 2. Then `tools/look_around.py --watch` and walking. The kicks and the crane last.
 6. The original moves that end on his feet in simulation.
 
 All three tools keep the whole course of every move (`tools/tape.py`: joints told and measured, balance, what the simulator

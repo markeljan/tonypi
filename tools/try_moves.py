@@ -95,9 +95,10 @@ def expected(compared: dict) -> str:
     return f"  (simulator: {e['tilt_deg']} and {e['turn_deg']}, surprise {compared['surprise']})"
 
 
-def may_go(name: str) -> None:
+def may_go(name: str) -> bool:
+    """ValueError when the desk camera sees no room for it. True when it was asked and sees him well inside his place."""
     if not name.startswith(GOES) and name not in FLOOR:
-        return
+        return False
     at = desk.where()
     if not at["may_walk"]:
         raise ValueError(f"not now: {at['why_not']}")
@@ -105,6 +106,7 @@ def may_go(name: str) -> None:
         raise ValueError(f"not enough floor around him: {', '.join(taken)}")
     if name.startswith(GOES) and (way := WAY.get(name, "turn")) not in at["may_go"]:  # a chair, a cable at his foot
         raise ValueError(f"no steps that way now: he may go {' and '.join(at['may_go']) or 'nowhere'}")
+    return True
 
 
 def ends_lying(name: str) -> bool:
@@ -165,8 +167,8 @@ def main() -> int:
             seen = gone = None
             try:
                 ready(tonyd)
-                if args.watch:
-                    may_go(name)
+                if args.watch and may_go(name):
+                    tonyd.call("tether", seen=True)  # all is well with his cables: no more doubt about where he is
                 with Tape() as tape:
                     job = play(tonyd, name, int(count or 1), set() if args.original else set(own), saved)
                     seen = tape.wait("compared", 4, job=job["id"])
