@@ -96,8 +96,9 @@ def body_facts(physics: Physics, model) -> dict:
     ids = lambda kind, names: [mj.mj_name2id(model, kind, n) for n in names]  # noqa: E731
     joints = ids(mj.mjtObj.mjOBJ_JOINT, [JOINTS[s].sim for s in SIDS])
     sensors = {model.sensor(i).name: int(model.sensor_adr[i]) for i in range(model.nsensor)}
-    head = ids(mj.mjtObj.mjOBJ_ACTUATOR, ["head_pan", "head_tilt"])
+    head, cal = ids(mj.mjtObj.mjOBJ_ACTUATOR, ["head_pan", "head_tilt"]), Calibration()
     return {
+        "counts": [[cal.to_deg(s, 0), cal.to_deg(s, 1) - cal.to_deg(s, 0)] for s in SIDS],
         "joints": [JOINTS[s].name for s in SIDS], "act": ids(mj.mjtObj.mjOBJ_ACTUATOR, [JOINTS[s].sim for s in SIDS]),
         "qadr": [int(model.jnt_qposadr[j]) for j in joints], "dadr": [int(model.jnt_dofadr[j]) for j in joints],
         "head": head, "torso": ids(mj.mjtObj.mjOBJ_BODY, ["torso"])[0], "floor": ids(mj.mjtObj.mjOBJ_GEOM, ["floor"])[0],

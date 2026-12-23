@@ -15,6 +15,10 @@ const clip = (x, limit) => Math.max(-limit, Math.min(limit, x));
 const round = (x) => { const r = Math.round(x); return Math.abs(x % 1) === 0.5 && r % 2 ? r - 1 : r; };  // as Python rounds
 const smooth = (x) => 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, x)));
 
+// The nearest pose (degrees) that his servos can be told: they take whole counts. counts: the angle of every joint at its
+// servo's count 0, and what one count adds.
+export const whole = (pose, counts) => pose.map((v, j) => counts[j][0] + counts[j][1] * round((v - counts[j][0]) / counts[j][1]));
+
 // ---- keyframes ----------------------------------------------------------------------------------------------------
 
 export function eased(from, to, ms, curve) {
@@ -562,7 +566,7 @@ export class Tony {
       if (walk.done) return null;
       steer(walk);
       const pose = walk.step(feel, steps * this.dt);
-      return { end: this.n + steps, pose: this.body.joints.map((j) => pose[j]) };
+      return { end: this.n + steps, pose: whole(this.body.joints.map((j) => pose[j]), this.body.counts) };
     } };
   }
 

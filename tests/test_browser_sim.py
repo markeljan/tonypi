@@ -37,6 +37,7 @@ BALANCES = """
   const he = new page.Balanced(numbers, frames, leg);
   return senses.map((s) => [he.step(s, dt), he.done]);
 }"""
+TOLD = "({ counts, poses }) => poses.map((pose) => page.whole(pose, counts))"
 POSTURES = """
 ({ names, limits, seen }) => seen.map(([up, joints]) => Object.create(page.Tony.prototype, {
   senses: { value: { up, gyro: [0, 0, 0] } }, joints: { value: names.map((n) => joints[n]) },
@@ -84,6 +85,14 @@ def test_the_page_steps_as_he_does():
         assert walk.done or "turn" in asked, asked
         for i, (here, page) in enumerate(zip(mine, poses, strict=True)):
             assert page == pytest.approx(here, abs=1e-6), f"{asked}, frame {i}"
+
+
+def test_the_page_tells_his_servos_whole_counts():
+    cal, rng = Calibration(), random.Random(2)
+    poses = [[rng.uniform(-90, 90) for _ in SIDS] for _ in range(50)]
+    counts = [[cal.to_deg(s, 0), cal.to_deg(s, 1) - cal.to_deg(s, 0)] for s in SIDS]
+    for pose, page in zip(poses, _in_the_page(TOLD, {"counts": counts, "poses": poses}), strict=True):
+        assert page == pytest.approx([cal.to_deg(s, cal.to_pulse(s, v)) for s, v in zip(SIDS, pose)], abs=1e-6)
 
 
 def test_the_page_feels_as_he_does():
