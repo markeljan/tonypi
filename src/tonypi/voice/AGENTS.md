@@ -14,8 +14,8 @@ is speech for), `docs/GPT_LIVE.md` (the ChatGPT voice).
   cannot wait for that.
 - `live.py`: the deep half: Codex thread L, the `tony_*` tools, background workers, the autonomy host. `think` in a fast
   voice ends up here. `autonomy.py` is the scheduler for my own goals.
-- `audio.py`: microphone, speaker, my own voice taken out of what I hear while I talk, the replay of what was said before
-  a voice was up or while I talked. `client.py`: the voice.sock client.
+- `audio.py`: microphone, speaker, the replay of what was said before a voice was up or while I talked. `echo.py` takes my
+  own voice out of what I hear while I talk. `client.py`: the voice.sock client.
 - `hands.py`: my arms while I talk: small gestures without a model, and the ones with a meaning, which my own voice
   writes into its words as a sign ("👋 Goodnight.") and does not say. My body plays them only when it has nothing else to
   do. `TONYPI_HANDS=0` turns them off.

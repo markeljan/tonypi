@@ -329,6 +329,7 @@ def house(tony, monkeypatch):
     monkeypatch.setattr(service.Audio, "_read_mic", lambda self: asyncio.sleep(0))
     monkeypatch.setattr("tonypi.voice.audio.Speaker.open", staticmethod(
         lambda: subprocess.Popen([sys.executable, "-c", SOUND_CARD], stdin=subprocess.PIPE)))
+    monkeypatch.setattr("tonypi.voice.echo.Filter.KNOWS", 0)  # he has heard himself before
 
     class House:
         def __init__(self) -> None:

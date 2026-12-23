@@ -79,13 +79,16 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
   Safety wins over attention. For 3 s after a pause without a latch (below) he counts as moving: the word may come a
   moment after the shout.
 - **While he talks** his own voice fills his microphone: on the robot it is 54 dB over the quiet room. So the
-  conversation gets silence, and only the second pair of ears hears on, with his voice taken out as far as WebRTC's echo
-  canceller can (`audio.Echo`). A stop counts as ever. For two words or more that are meant for him he stops talking,
-  and the conversation is played what was said from its first word. A single word ("yes") waits until he has finished.
-  His own words, should his ears make them out, are recognised by comparing them with what he is saying. If a
-  television was heard in the last ten minutes, only his name, a stop or a command interrupts him.
-- What is much quieter than he is goes with his voice: of test sentences 15 to 30 dB over the quiet room none was
-  understood (2026-12-23). How loud one has to be is not measured yet. A hand on him still pauses a move that starts.
+  conversation gets silence, and only the second pair of ears hears on, with his voice taken out (`voice/echo.py`). A
+  stop counts as ever. For two words or more that are meant for him he stops talking, and the conversation is played what
+  was said from its first word. A single word ("yes") waits until he has finished. His own words, should his ears make
+  them out, are recognised by comparing them with what he is saying. If a television was heard in the last ten minutes,
+  only his name, a stop or a command interrupts him.
+- **How his voice is taken out:** a filter learns the way from his loudspeaker to his microphone and subtracts it, and a
+  gate holds back what it cannot learn. In a simulated room with six test voices talking over his story, 15 to 25 dB
+  quieter than he is, a recogniser made out 84 to 92 % of their words, 75 % while the room changed and 69 % beside
+  noisy servos; with WebRTC's canceller it was 4 % (2026-12-23). A microphone that clips spoils it, so its gain goes down
+  by 4 dB when he is too loud for it. In his own ears it is not measured yet.
 - **Idle:** a stop judged *yes* stops tonyd and latches. A doubtful one goes to the voice like any words, with the note.
 - **Startle:** a sudden shout (≥ 26 dB over the floor from quiet, held ≥ 140 ms; servo clicks don't qualify) pauses
   a moving body. It does not latch.

@@ -9,7 +9,8 @@ import pytest
 from conftest import until
 
 from tonypi.voice import audio
-from tonypi.voice.audio import MIC_CHUNK, MIC_RATE, OUT_BYTES, Audio, Echo, Speaker, rms
+from tonypi.voice.audio import MIC_CHUNK, MIC_RATE, OUT_BYTES, Audio, Speaker, rms
+from tonypi.voice.echo import SILENCE, Echo, Gate
 
 
 def chunk(level: int) -> bytes:
@@ -125,18 +126,62 @@ def db(x: np.ndarray, than: np.ndarray) -> float:
 
 
 def test_his_own_voice_is_taken_out_and_somebody_elses_is_not():
-    his, later = talk(6, 48_000, 110, 5000, seed=1), slice(MIC_RATE, None)
-    mic, quiet = room(his), np.random.default_rng(2).normal(0, 60, 1000)
-    assert db(mic[later], quiet) > 25  # he is far louder than the room
-    assert db(through(Echo(Speaker().given), mic, his)[later], quiet) < 3
+    his, quiet = talk(10, 48_000, 110, 5000, seed=1), np.random.default_rng(2).normal(0, 60, 1000)
+    mic = room(his)
+    assert db(mic, quiet) > 25  # he is far louder than the room
+    assert db(through(Echo(Speaker().given), mic, his), quiet) < 0  # not even his first word ever comes through
     # the two sides are hardly ever punctual, and one of them stands still now and then
-    left = through(Echo(Speaker().given), mic, his, lambda i: i % 3 if i < 100 else 1 + i % 2)
-    assert db(left[later], quiet) < 3
+    assert db(through(Echo(Speaker().given), mic, his, lambda i: i % 3 if i < 100 else 1 + i % 2), quiet) < 0
 
-    sarah, then = np.zeros(len(mic)), slice(3 * MIC_RATE, 4 * MIC_RATE)
-    sarah[then] = talk(1, MIC_RATE, 210, 3200, seed=9)
+    sarah, at = np.zeros(len(mic)), slice(6 * MIC_RATE, 7 * MIC_RATE)
+    sarah[at] = talk(1, MIC_RATE, 210, 700, seed=9)
+    assert db(sarah[at], mic) < -10
     left = through(Echo(Speaker().given), mic + sarah, his)
-    assert db(left[then], sarah[then]) > -6
+    behind = [left[at.start + n:at.stop + n] for n in range(0, (Gate.BACK + 1) * MIC_CHUNK, MIC_CHUNK)]
+    assert min(db(heard - sarah[at], sarah[at]) for heard in behind) < -10  # from the beginning, although it had to open
+    assert db(left[at.stop + 2 * MIC_RATE:], quiet) < 0  # ... and then it closes again
+
+
+def test_whoever_answers_right_after_him_is_heard_at_once():
+    his, silent = talk(4, 48_000, 110, 5000, seed=1), np.zeros(2 * 48_000)
+    mic = room(np.concatenate((his, silent)))
+    answer = slice(int(4.6 * MIC_RATE), int(5.6 * MIC_RATE))
+    mic[answer] += talk(1, MIC_RATE, 210, 700, seed=9)
+    left = through(Echo(Speaker().given), mic, np.concatenate((his, silent)))
+    assert db(left[answer] - mic[answer], mic[answer]) < -20
+
+
+def test_he_learns_the_way_again_when_the_sound_card_begins_anew():
+    his, quiet = talk(12, 48_000, 110, 5000, seed=1), np.random.default_rng(2).normal(0, 60, 1000)
+    early, late = room(his, late=5), room(his, late=9)
+    echo, half = Echo(Speaker().given), 6 * MIC_RATE
+    left = through(echo, np.concatenate((early[:half], late[half:])), his)
+    assert echo.filter.lessons < 300 and db(left[-3 * MIC_RATE:], quiet) < 0
+
+
+def test_a_microphone_that_he_is_too_loud_for_is_turned_down(monkeypatch):
+    gains = []
+    monkeypatch.setattr(audio, "mic_gain", lambda db: gains.append(db) or True)
+
+    async def run():
+        a = Audio()
+        a.louder = 5.0
+        for _ in range(20):
+            a.on_chunk(chunk(32_767))  # a bang in the room is not his voice
+        a.speaker.until = time.monotonic() + 60
+        for _ in range(9):
+            a.on_chunk(chunk(-32_768))
+        await asyncio.sleep(0.05)
+        assert not gains
+        a.on_chunk(chunk(32_767))
+        await asyncio.to_thread(until, lambda: a.clipped == 0)
+        assert gains == [audio.MIC_DB - 4] and a.mic_db == gains[0] and a.louder == pytest.approx(5.0 * 10 ** 0.2)
+        monkeypatch.setattr(audio, "mic_gain", lambda db: gains.append(db))  # another card: it cannot be
+        for _ in range(30):
+            a.on_chunk(chunk(32_767))
+        await asyncio.to_thread(until, lambda: len(gains) == 2)
+        assert a.mic_db == gains[0] and a.louder == pytest.approx(5.0 * 10 ** 0.2)
+    asyncio.run(run())
 
 
 def test_the_two_sides_find_each_other_again():
@@ -149,7 +194,7 @@ def test_the_two_sides_find_each_other_again():
         echo.clean(bytes(MIC_CHUNK * 2), False)
     assert len(speaker.given) in (Echo.LAG, Echo.LAG - 1)
     speaker.given.clear()  # aplay stood still
-    assert echo._beside() == audio.SILENCE
+    assert echo._beside() == SILENCE
     for n in range(10):
         speaker.given.append(bytes([n]) * OUT_BYTES)
         echo._beside()

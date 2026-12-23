@@ -28,6 +28,8 @@ import time
 
 import numpy as np
 
+from .echo import CLIPPED, Echo
+
 log = logging.getLogger("tonypi.voice")
 
 NEVER = -1e9  # on the monotonic clock, where 0.0 is "just now" right after a boot
@@ -40,8 +42,9 @@ CHUNK_S = 0.02
 SILENCE = bytes(OUT_BYTES)
 SPEAKER_S = 0.13  # from `say` to the air: aplay's 100 ms buffer and what waits in the pipe
 # At its full gain his own voice, a hand's breadth away, clips the microphone (18 % of the samples, 2026-12-23), and what is
-# clipped cannot be taken out. So it runs at MIC_DB, and what is left without his voice is made as loud as at MIC_DB_MAX.
-MIC_DB, MIC_DB_MAX = 17, 31
+# clipped cannot be taken out. So it runs at MIC_DB, or lower should he still be too loud for it, and what is left without
+# his voice is made as loud as at MIC_DB_MAX.
+MIC_DB, MIC_DB_MAX, MIC_DB_STEP = 17, 31, 4
 STALL_S = 1.5  # aplay has read nothing for this long: the USB device hangs
 STREAM_BEHIND_S = 2.0  # a live source never plays later than this
 # Half duplex: the microphone stays muted this long after his last word has left the speaker. Too short and he hears the
@@ -87,42 +90,6 @@ def resample(x: np.ndarray, src: int, dst: int) -> np.ndarray:
         return x
     n = int(round(len(x) * dst / src))
     return np.interp(np.linspace(0, len(x) - 1, n), np.arange(len(x)), x.astype(np.float32)).astype(np.int16)
-
-
-class Echo:
-    """The microphone without his own voice: WebRTC's echo canceller, which has to know what the loudspeaker plays."""
-
-    LAG = 3  # pieces of 20 ms that wait here, so that neither side has to be punctual
-    LOW_PASS = np.sinc(np.arange(-24, 25) / 3) * np.hamming(49) / 3  # from 48 to 16 kHz
-
-    def __init__(self, given: collections.deque[bytes]) -> None:
-        from pywebrtc_audio import AudioProcessor
-
-        self.given = given  # what the loudspeaker was given, 20 ms a piece
-        self.canceller = AudioProcessor(sample_rate=MIC_RATE, echo_cancellation=True)
-        self._before = np.zeros(48, np.int16)
-        self._dry, self._fewest, self._n = True, 99, 0
-
-    def clean(self, chunk: bytes, needed: bool) -> bytes:
-        """The next 20 ms. needed: he talks, or did a moment ago."""
-        far = np.concatenate((self._before, np.frombuffer(self._beside(), np.int16)))
-        self._before = far[-48:]
-        if not needed:
-            return chunk
-        far = np.convolve(far, self.LOW_PASS, "valid")[::3].clip(-32768, 32767).astype(np.int16)
-        return self.canceller.process(np.frombuffer(chunk, np.int16), far).tobytes()
-
-    def _beside(self) -> bytes:
-        """The piece for the loudspeaker that belongs beside this one from the microphone. Both run on the clock of the
-        same sound card: this only has to be put right after one of them has stood still."""
-        waiting, self._n = len(self.given), self._n + 1
-        self._fewest = min(self._fewest, waiting)
-        if self._n % 50 == 0:
-            for _ in range(self._fewest - self.LAG):
-                self.given.popleft()
-            waiting, self._fewest = len(self.given), 99
-        self._dry = waiting < self.LAG if self._dry else not waiting
-        return SILENCE if self._dry else self.given.popleft()
 
 
 class Speaker(threading.Thread):
@@ -245,7 +212,8 @@ class Audio:
         self.mic_q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
         self.mic_listeners: list = []  # callables that get every chunk, silence while he talks
         self.open_listeners: list = []  # ... and what is left without his voice while he talks
-        self.louder = 1.0  # what the microphone's own gain is short of
+        self.mic_db, self.louder = MIC_DB, 1.0  # the microphone's own gain, and what it is short of
+        self.clipped = 0  # pieces in which he was too loud for it
         self.inject = bytearray()  # tests: takes the place of the microphone; while he talks it is added to it
         self.mic_chunks = self.sent_chunks = 0
         self.ring: collections.deque[bytes] = collections.deque(maxlen=PREROLL_CHUNKS)  # for the next hold
@@ -279,12 +247,19 @@ class Audio:
     # ---- the microphone ------------------------------------------------------------------------------------------
 
     async def _open_mic(self) -> None:
-        self.louder = 10 ** ((MIC_DB_MAX - MIC_DB) / 20) if await asyncio.to_thread(mic_gain, MIC_DB) else 1.0
+        self.louder = 10 ** ((MIC_DB_MAX - self.mic_db) / 20) if await asyncio.to_thread(mic_gain, self.mic_db) else 1.0
         self.rec = await asyncio.create_subprocess_exec(
             "arecord", "-q", "-D", ALSA_DEV, "-f", "S16_LE", "-r", str(MIC_RATE), "-c", "1", "-t", "raw",
             "--buffer-time=200000", "--period-time=20000",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         asyncio.create_task(drain(self.rec.stderr, "arecord"))
+
+    async def _turn_down(self) -> None:
+        db = self.mic_db - MIC_DB_STEP
+        if await asyncio.to_thread(mic_gain, db):
+            log.info("he is too loud for his microphone: its gain goes from %d to %d dB", self.mic_db, db)
+            self.mic_db, self.clipped, self.louder = db, 0, self.louder * 10 ** (MIC_DB_STEP / 20)
+            self.echo.filter.way *= 10 ** (-MIC_DB_STEP / 20)
 
     async def _read_mic(self) -> None:
         """Never ends: when arecord does (device busy, USB hiccup) it is started again."""
@@ -309,6 +284,10 @@ class Audio:
             said, self.inject[:] = bytes(self.inject[:len(buf)]).ljust(len(buf), b"\0"), self.inject[len(buf):]
             said = louder(said, 1 / self.louder)
             buf = mix(buf, said) if self.talking else said
+        if self.talking and np.abs(np.frombuffer(buf, np.int16).astype(np.int32)).max() >= CLIPPED:
+            self.clipped += 1
+            if self.clipped == 10 and self.mic_db > MIC_DB_STEP:
+                asyncio.create_task(self._turn_down())
         buf = clear = louder(self.echo.clean(buf, time.monotonic() < self.speaker.until + ECHO_GONE_S), self.louder)
         if talking := self.talking:
             self.began_t = self.began_t if self._talked else time.monotonic()
