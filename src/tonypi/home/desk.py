@@ -86,8 +86,9 @@ def watching(why: str, seconds: float = 900, wait_s: float = 45) -> Iterator[Non
 
 
 def where(wait_s: float = 45) -> dict:
-    """Where Tony is now (judge.where): {"may_walk": True, "why_not": "", "may_go": ["left", "turn"], "room": {"forward":
-    "unclear", ...}, "place": "on", ...}. It takes some seconds; ask before and after he walks."""
+    """Where Tony is now (judge.where): {"may_walk": True, "why_not": "", "may_go": ["left", "turn"], "free_cm": {"forward":
+    8, ...}, "room": {"forward": "little", ...}, "place": "on", ...}. It takes some seconds; ask before and after he
+    walks."""
     return get("where", wait=wait_s, timeout=wait_s + 120).json()
 
 

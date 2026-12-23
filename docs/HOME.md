@@ -88,15 +88,17 @@ He may walk only where the camera sees him: on his place, `place` in the setting
 
 ```json
 {"may_walk": true, "why_not": "", "may_go": ["left"], "into_view": [], "place": "on", "whole": true,
- "room": {"forward": "unclear", "right": "cable", "back": "cable", "left": "plenty"}, "pose": "standing",
- "faces": "camera", "cables": "free", "somebody": "nobody", "box": [354, 468, 536, 988], "seen": "..."}
+ "free_cm": {"forward": 1, "right": 22, "back": 46, "left": 55}, "pose": "standing", "faces": "near",
+ "room": {"forward": "none", "right": "cable", "back": "cable", "left": "plenty"}, "cables": "free",
+ "somebody": "nobody", "box": [354, 468, 536, 988], "seen": "..."}
 ```
 
 `may_walk` is about him (on his place, whole in the picture, standing, his cables loose, nobody within reach), `may_go`
 about the ways: a step only where it says so, and a turn on the spot only when it says "turn" (no cable near his feet).
-`room` is the free floor in his own directions (none, little, plenty, unclear, or `cable` where one lies beside his feet),
-and `into_view` the free ways that bring him back into the picture when its edge cuts him off: then one or two steps that
-way, and another look. A look takes some seconds, so it belongs before and after walking, never into it.
+`free_cm` is how far the free floor goes on in his own directions, whichever way he is turned, and `room` the same in a
+word: none, little (less than the five steps he takes at once), plenty (30 cm and more), unclear, or `cable` where one lies
+beside his feet. `into_view` are the free ways that bring him back into the picture when its edge cuts him off: then one or
+two steps that way, and another look. A look takes some seconds, so it belongs before and after walking, never into it.
 
 ## Devices
 

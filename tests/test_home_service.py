@@ -247,13 +247,14 @@ def test_the_score_comes_from_the_minds_models(monkeypatch):
     models.ask = lambda *a, **kw: (_ for _ in ()).throw(models.NoModel("every route is down"))
     with pytest.raises(judge.NoVerdict, match="every route is down"):
         judge.ask_model("prompt", [b"jpeg"], moves.VERDICT)
-    for schema in (moves.VERDICT, judge.WHERE, judge.WHERE["properties"]["space"]):
+    for schema in (moves.VERDICT, judge.WHERE, judge.WHERE["properties"]["floor_cm"]):
         assert set(schema["required"]) == set(schema["properties"])  # OpenAI's strict schemas want all
 
 
-SEEN = {"visible": True, "whole": True, "box": [400, 500, 600, 800], "pose": "standing", "faces": "camera", "place": "on",
-        "space": {"left": "none", "right": "plenty", "near": "little", "far": "plenty"}, "cables": "free",
-        "cable_at": [], "somebody": "in the picture", "seen": "He stands on the carpet."}
+FLOOR = {"near": 12, "near_left": 20, "left": 3, "far_left": 8, "far": 90, "far_right": 75, "right": 45, "near_right": -1}
+SEEN = {"visible": True, "whole": True, "box": [400, 500, 600, 800], "pose": "standing", "faces": "near", "place": "on",
+        "floor_cm": FLOOR, "cables": "free", "cable_at": [], "somebody": "in the picture",
+        "seen": "He stands on the carpet."}
 
 
 def test_where_he_is_and_whether_he_may_walk(home):
@@ -264,19 +265,24 @@ def test_where_he_is_and_whether_he_may_walk(home):
     assert home.scorer.him == SEEN["box"]
     assert here["may_walk"] and here["why_not"] == "" and here["seen"] == SEEN["seen"] and here["taken"] > 1e9
     assert here["room"] == {"forward": "little", "right": "none", "back": "plenty", "left": "plenty"}
+    assert here["free_cm"] == {"forward": 12, "right": 3, "back": 90, "left": 45}
     assert here["may_go"] == ["forward", "back", "left", "turn"]
     cable = judge.where(b"", "", lambda *_: {**SEEN, "cable_at": ["right"]})  # on the picture's right: his left
     assert cable["may_walk"] and cable["room"]["left"] == "cable" and cable["may_go"] == ["forward", "back"]
     assert "the blue rug" in asked[0][0] and asked[0][1:] == (1, judge.WHERE)
-    away = judge.where(b"", "", lambda *_: {**SEEN, "faces": "away"})["room"]
-    assert away == {"forward": "plenty", "right": "plenty", "back": "little", "left": "none"}
-    aside = judge.where(b"", "", lambda *_: {**SEEN, "faces": "left"})["room"]
-    assert aside == {"forward": "none", "right": "plenty", "back": "plenty", "left": "little"}
+    for faces, forward, right, back, left in (("far", 90, 45, 12, 3), ("left", 3, 90, 45, 12),
+                                              ("near_left", 20, 8, 75, None), ("unclear",) + (None,) * 4):
+        found = judge.where(b"", "", lambda *_, faces=faces: {**SEEN, "faces": faces})
+        assert found["free_cm"] == ({} if faces == "unclear" else
+                                    {"forward": forward, "right": right, "back": back, "left": left})
+    slanted = judge.where(b"", "", lambda *_: {**SEEN, "faces": "near_left"})
+    assert slanted["room"]["left"] == "unclear" and slanted["may_go"] == ["forward", "right", "back", "turn"]
     assert here["into_view"] == []
-    for box, faces, ways in (([120, 770, 340, 1000], "camera", ["back"]),
-                             ([0, 700, 200, 995], "away", ["forward", "right"]),
-                             ([800, 300, 1000, 900], "camera", []), ([800, 300, 1000, 900], "away", []),
-                             ([0, 0, 200, 200], "unclear", []), ([], "camera", [])):
+    for box, faces, ways in (([120, 770, 340, 1000], "near", ["back"]),
+                             ([0, 700, 200, 995], "far", ["forward", "right"]),
+                             ([800, 300, 1000, 900], "near", []), ([800, 300, 1000, 900], "far", []),
+                             ([120, 770, 340, 1000], "near_left", ["right", "back"]),  # both lead away from the camera
+                             ([0, 0, 200, 200], "unclear", []), ([], "near", [])):
         assert judge.where(b"", "", lambda *_, c={"box": box, "faces": faces}: {**SEEN, **c})["into_view"] == ways
     blocked = judge.where(b"", "", lambda *_: {**SEEN, "box": [0, 700, 200, 995], "cable_at": ["far"]})
     assert blocked["into_view"] == ["left"] and "back" not in blocked["may_go"]  # out of sight, but not over a cable
