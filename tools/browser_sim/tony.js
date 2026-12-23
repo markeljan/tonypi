@@ -95,6 +95,15 @@ const unit = (v) => { const n = Math.hypot(...v); return v.map((x) => x / n); };
 // How he leans forward and to the left (degrees), and how fast (degrees/s).
 const felt = ({ up, gyro }) => [Math.atan2(up[2], -up[0]) / RAD, Math.atan2(up[1], -up[0]) / RAD, -gyro[1], gyro[2]];
 
+// How far the torso leans forward and to the left while the sole of that leg is flat on the floor.
+const lean = (pose, leg) => {
+  const hip = pose[`${leg}_hip_roll`] * RAD, ankle = pose[`${leg}_ankle_roll`] * RAD;
+  const bend = (pose[`${leg}_hip_pitch`] + pose[`${leg}_knee`] + pose[`${leg}_ankle_pitch`]) * RAD;
+  const x = Math.sin(ankle), y = -Math.cos(ankle) * Math.sin(bend), z = Math.cos(ankle) * Math.cos(bend);
+  const side = x * Math.cos(hip) + z * Math.sin(hip), up = z * Math.cos(hip) - x * Math.sin(hip);
+  return [Math.atan2(y, up) / RAD, Math.atan2(-side, up) / RAD];
+};
+
 // A pose on one leg, or the end of a get-up: the frames of a move, [ms, joint name -> degrees], the first with 0 ms, and on
 // top of them the ankles he stands on take off what he leans away from the pose. leg: "left", "right" or "both".
 export class Balanced {
@@ -115,17 +124,8 @@ export class Balanced {
     return out;
   }
 
-  // How far the torso leans forward and to the left while the sole of that leg is flat on the floor.
-  lean(pose, leg) {
-    const hip = pose[`${leg}_hip_roll`] * RAD, ankle = pose[`${leg}_ankle_roll`] * RAD;
-    const bend = (pose[`${leg}_hip_pitch`] + pose[`${leg}_knee`] + pose[`${leg}_ankle_pitch`]) * RAD;
-    const x = Math.sin(ankle), y = -Math.cos(ankle) * Math.sin(bend), z = Math.cos(ankle) * Math.cos(bend);
-    const side = x * Math.cos(hip) + z * Math.sin(hip), up = z * Math.cos(hip) - x * Math.sin(hip);
-    return [Math.atan2(y, up) / RAD, Math.atan2(-side, up) / RAD];
-  }
-
   step(senses, dt) {
-    const g = this.g, { legs } = this, [pitch, roll, ...rate] = felt(senses), wants = legs.map((leg) => this.lean(this.pose(), leg));
+    const g = this.g, { legs } = this, [pitch, roll, ...rate] = felt(senses), wants = legs.map((leg) => lean(this.pose(), leg));
     const off = [pitch, roll].map((x, i) => x - wants.reduce((sum, w) => sum + w[i], 0) / legs.length);
     const near = Math.max(0, Math.min(1, (g.FAR - Math.hypot(...off)) / (g.FAR - g.NEAR)));  // too far off: he falls
     this.held = this.held.map((h, i) => clip(h + near * g.PER_DEG_S * off[i] * dt, g.MOST));
@@ -413,6 +413,11 @@ export class Tony {
   get place() { return [this.data.qpos[0], this.data.qpos[1]]; }
   get joints() { return this.body.qadr.map((k, i) => (this.data.qpos[k] - this.offsets[i]) / RAD); }
   get busy() { return this.state !== "standing" && this.state !== "resting"; }
+  named(pose) { return Object.fromEntries(this.body.joints.map((j, i) => [j, pose[i]])); }
+  get onHisFeet() {  // upright, or bent by nothing but his own pose, as in the middle of a bow
+    const [forward, left] = felt(this.senses), flat = ([a, b]) => Math.hypot(forward - a, left - b) <= UPRIGHT;
+    return this.tilt <= UPRIGHT || this.tilt <= GUARD_TILT && ["left", "right"].some((leg) => flat(lean(this.named(this.joints), leg)));
+  }
 
   // ---- what he is asked -------------------------------------------------------------------------------------------
 
@@ -421,7 +426,7 @@ export class Tony {
     const row = this.moves.get(name);
     this.again = null;
     this.wish = { name, count };
-    if (this.pulled || this.tilt > UPRIGHT) {
+    if (this.pulled || !this.onHisFeet) {
       if (row.to === "up" || row.to === "floor") this.wish = null;
       if (this.state === "standing" || this.state === "resting" || this.state === "moving") this.down();
       return;
@@ -462,9 +467,9 @@ export class Tony {
   }
 
   balanced(row) {
-    const named = (pose) => Object.fromEntries(this.body.joints.map((j, i) => [j, pose[i]])), { from = 0 } = row;
+    const { from = 0 } = row;
     const start = from ? row.keys[from - 1][2] : this.standing, list = [[0, start], ...frames(row.keys.slice(from), start)];
-    return new Balanced(this.facts.balance, list.map(([ms, pose]) => [ms, named(pose)]), row.balance);
+    return new Balanced(this.facts.balance, list.map(([ms, pose]) => [ms, this.named(pose)]), row.balance);
   }
 
   // Whether a move may begin where his joints are: one that names them all, when his legs are in the stand or in its first
@@ -523,7 +528,7 @@ export class Tony {
 
   // Walks to a point on the floor (metres): turns towards it first, then keeps his nose on it.
   goTo(x, y) {
-    if (this.tilt > UPRIGHT || this.pulled) return;
+    if (!this.onHisFeet || this.pulled) return;
     const course = () => {
       const [px, py] = this.place, dx = x - px, dy = y - py, far = Math.hypot(dx, dy);
       const off = ((Math.atan2(dx, -dy) / RAD - this.senses.heading + 540) % 360 + 360) % 360 - 180;
@@ -540,7 +545,7 @@ export class Tony {
 
   // Steered from outside: wish() says { forward, side, turn } for now, or nothing to stop.
   drive(wish) {
-    if (this.tilt > UPRIGHT || this.pulled) return;
+    if (!this.onHisFeet || this.pulled) return;
     const steer = (walk) => { const w = wish(); if (w) walk.steer(w); else walk.finish(); };
     this.start({ name: "drive", count: 1 }, { queue: [() => this.toStand(), () => this.steered(new Walk(this.facts.walk, { turn: 0 }), steer)] });
   }
@@ -671,7 +676,8 @@ export class Tony {
   }
 
   down() {  // he is on the floor, or leaning on something
-    if (this.state !== "down" && this.state !== "checking") { this.tries = 0; this.on("falls", this.doing); }
+    const meant = this.state === "lying" || this.moves.get(this.doing?.name)?.to === "floor";
+    if (this.state !== "down" && this.state !== "checking") { this.tries = 0; if (!meant) this.on("falls", this.doing); }
     this.motors(false); this.told = null;
     this.state = "down"; this.program = null; this.queue = []; this.stillFor = 0;
   }

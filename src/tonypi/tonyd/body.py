@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ from typing import Callable
 from tonypi import config
 from tonypi.hal.board import Board
 from tonypi.hal.proto import BusCmd
+from tonypi.motion.balance import LEGS, felt, lean
 from tonypi.motion.library import Motion
 from tonypi.motion.recovery import TRIES
 from tonypi.tonyd.motor import IDS, Motor
@@ -83,6 +85,8 @@ class Body:
         self.motor.on_caught = self._caught
         self.book = MoveBook(self.studio, self.joints)
         self.cancelled = threading.Event()
+        self.overtaken = False  # by a newer job; while he gets up that one waits until he stands
+        self.rising = False
         self.abort_reason: str | None = None  # which guard ended the last motion
         self.report = Report()
         self.notify: Callable[..., None] = lambda topic, **data: None  # tonyd puts these on the bus
@@ -116,6 +120,16 @@ class Body:
 
     def lying(self) -> bool:
         return (self.senses.tilt or 0) > LYING_DEG
+
+    def on_his_feet(self) -> bool:
+        """Upright, or bent by nothing but his own pose, as in the middle of a bow: a foot is flat on the floor."""
+        s = self.senses
+        if s.tilt is None or s.tilt > EVERYDAY_TILT:
+            return False
+        if s.tilt <= UPRIGHT_DEG:
+            return True
+        pose = self.book.degrees(s.positions())
+        return None not in pose.values() and any(math.dist(felt(s)[:2], lean(pose, leg)) <= UPRIGHT_DEG for leg in LEGS["both"])
 
     def temps(self, ids=IDS) -> dict[int, int | None]:
         return self.senses.temps(ids)
@@ -179,6 +193,7 @@ class Body:
 
     def begin(self) -> None:
         """A new job may move. Only its worker calls this, never a recovery."""
+        self.overtaken = False
         self.cancelled.clear()
         self.motor.caught = {}
         self.motor.ready()
@@ -191,9 +206,12 @@ class Body:
         self.zero = self.senses.heading, list(self.senses.rot)
 
     def cancel(self) -> None:
-        """End the job, a newer one takes over: the servos finish the frame they are in or follow the new move."""
-        self.cancelled.set()
-        self.motor.halt(freeze=False)
+        """End the job, a newer one takes over: the servos finish the frame they are in or follow the new move. Only a
+        get-up is played to its end: half way up nothing else can begin."""
+        self.overtaken = True
+        if not self.rising:
+            self.cancelled.set()
+            self.motor.halt(freeze=False)
 
     def stop(self) -> None:
         """Stand still, now."""
@@ -305,14 +323,16 @@ class Body:
             say("I'm already lying down.")
             return True
         recovered = False
-        propped = UPRIGHT_DEG < (s.tilt or 0) and s.still_for() > PROPPED_S and not self.in_hands()
-        if self.lying() or propped:
+        if not self.on_his_feet():
+            if not self.lying():  # leaning somewhere in between: on his own arm perhaps, or in somebody's hands
+                if self.in_hands():
+                    raise ValueError("I can't begin while somebody is holding me")
+                if not self._wait_still(PROPPED_S):
+                    return False
             if not self.recover(say):
                 return False
-            recovered = self.report.got_up_first = True
+            recovered = self.report.got_up_first = bool(self.report.rose)
             self.count_from_here()
-        elif s.tilt is None or s.tilt > UPRIGHT_DEG:
-            raise ValueError("library motion requires an upright standing start (tilt <=20 degrees)")
         self.asleep = False
         guard = None if to_floor else EVERYDAY_TILT
         for move in moves:
@@ -335,7 +355,17 @@ class Body:
         return not self.cancelled.is_set()
 
     def recover(self, say: Say) -> bool:
-        """From the floor to standing with verified get-ups, each chosen from how he lies now. True when he stands."""
+        """From the floor to standing with verified get-ups, each chosen from how he lies now. True when he stands. A
+        newer job waits for that, a stop does not."""
+        self.rising = True
+        try:
+            return self._recover(say)
+        finally:
+            self.rising = False
+            if self.overtaken:
+                self.cancelled.set()
+
+    def _recover(self, say: Say) -> bool:
         for attempt in range(TRIES):  # all within the one recovery a job may use
             if not self._wait_still():
                 return False
@@ -345,9 +375,9 @@ class Body:
                 raise ValueError("unknown orientation; cannot select get-up")
             if tilt <= UPRIGHT_DEG:
                 return True
-            if attempt == 0:
-                self.notify("fell", tilt=round(tilt, 1), up=[round(x, 2) for x in self.senses.up])
             names = self.book.recovery(self._lying_state(attempt))
+            if names and attempt == 0:
+                self.notify("fell", tilt=round(tilt, 1), up=[round(x, 2) for x in self.senses.up])
             if not names and tilt <= LYING_DEG:  # sagged against his own joint stops, not lying: straighten up
                 names = ["stand"]
             if not names:
@@ -358,7 +388,7 @@ class Body:
                     return False
             if not self._sleep(0.4):  # the balance estimate follows the last pose within this time
                 return False
-            if (self.senses.tilt or 180) <= UPRIGHT_DEG:
+            if self.senses.tilt is not None and self.senses.tilt <= UPRIGHT_DEG:
                 self.report.rose += names
                 self.notify("recovered", tries=attempt + 1, moves=names)
                 return True

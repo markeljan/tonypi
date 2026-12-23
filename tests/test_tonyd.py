@@ -216,6 +216,20 @@ def test_asked_to_stand_he_gets_up_from_the_floor(start):
         assert c.state()["tilt_deg"] < 10
 
 
+@needs_model
+def test_something_new_half_way_up_or_deep_in_a_bow():
+    """He gets up first, and out of a bow he goes straight on. Before, he refused both and stayed bent as he was."""
+    with simulated("--start", "on_back") as (_, c):
+        until(lambda: c.state()["lying"])
+        up = c.call("act", move="get_up")["job"]
+        until(lambda: 30 < c.state()["tilt_deg"] < 60, 20)
+        bow = c.call("act", move="bow")["job"]
+        until(lambda: (now := c.state())["job"] and now["job"]["id"] == bow["id"] and now["tilt_deg"] > 24, 20)
+        wave = c.call("act", move="wave", wait=True, timeout=30)["job"]
+        assert [c.job(up["id"])["state"], c.job(bow["id"])["state"], wave["state"]] == ["done", "cancelled", "done"], wave
+        assert not wave["params"]["got_up_first"] and not wave["params"]["recoveries"] and c.state()["tilt_deg"] < 10
+
+
 def test_torque_left_on_by_somebody_is_switched_off(tony, monkeypatch):
     monkeypatch.setattr(server, "WATCH_S", 0.3)
     tony.puppet.servos.on[7] = True

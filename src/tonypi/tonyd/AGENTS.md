@@ -15,10 +15,12 @@ body samples, camera frames and events are in shared memory (docs/CORE.md). Acti
 - Falling: when the tilt is heading past the guard the move is given up and the servos let go. One recovery per
   everyday job (up to four tries of the get-up that fits how he lies), then the interrupted part once more. Never after a
   cancellation, a latch, heat, an empty battery or while somebody moves him. Still and leaning 20 to 60 degrees counts as
-  lying, unless somebody holds him. Raw learning jobs have the opt-in `guard_tilt_deg` and no recovery.
-- After a fall outside a job he gets up by himself, twice in ten minutes at most (`TONYPI_SELF_RIGHT=0` turns this off):
-  only after a fast fall with a hit that ends within 3 s, never in somebody's hands, and never after any `stop` or `torque`
-  request until somebody asks for a move (`stay_down`). Every other request overtakes it. When he can't, `warn` says why.
+  lying, unless his own pose bends him that far on a flat foot (a bow) or somebody holds him. Raw learning jobs have the
+  opt-in `guard_tilt_deg` and no recovery.
+- The newest request takes over at once, only from a get-up it does not: half way up nothing else can begin (`Body.recover`).
+- After a fall outside a job he gets up by himself, five times in ten minutes at most (`TONYPI_SELF_RIGHT=0` turns this
+  off): only after a fast fall with a hit that ends within 3 s, never in somebody's hands, and never after any `stop` or
+  `torque` request until somebody asks for a move (`stay_down`). When he can't, `warn` says why.
 - A failed job always carries its reason in `error`.
 - Everyday moves come from `data/moves` and the owner's library, only with a `verified` digest of exactly this content
   (`movebook.py`), and begin in the stand. What he made up himself comes through the Motion Lab as a `play` job.
