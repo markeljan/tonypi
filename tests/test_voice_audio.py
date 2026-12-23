@@ -9,7 +9,7 @@ import pytest
 from conftest import until
 
 from tonypi.voice import audio
-from tonypi.voice.audio import MIC_CHUNK, OUT_BYTES, Audio, Speaker
+from tonypi.voice.audio import MIC_CHUNK, MIC_RATE, OUT_BYTES, Audio, Echo, Speaker, rms
 
 
 def chunk(level: int) -> bytes:
@@ -87,6 +87,93 @@ def test_he_does_not_hear_himself():
         a.speaker.until -= 10
         a.on_chunk(chunk(9))
         assert [level(b) for b in heard] == [7, 0, 9] and [level(await a.next_chunk()) for _ in range(3)] == [7, 0, 9]
+    asyncio.run(run())
+
+
+def talk(seconds: float, rate: int, pitch: float, loud: float, seed: int) -> np.ndarray:
+    """Something like speech: a buzz whose pitch wanders, in syllables."""
+    rng, t = np.random.default_rng(seed), np.arange(int(seconds * rate)) / rate
+    syllables = np.arange(0, seconds + 0.2, 0.15)
+    turn = 2 * np.pi * np.cumsum(np.interp(t, syllables, pitch * rng.uniform(0.8, 1.25, len(syllables)))) / rate
+    buzz = sum(np.sin(k * turn + k) / k for k in range(1, 25))
+    return buzz * loud * np.interp(t, syllables, rng.choice([0, 0.3, 0.8, 1], len(syllables)))
+
+
+def room(played: np.ndarray, late: int = 6) -> np.ndarray:
+    """What comes back of it at 16 kHz: `late` pieces of 20 ms later, with the echo of a room, in a room that hums."""
+    rng = np.random.default_rng(1)
+    walls = rng.normal(0, 0.02, 2400) * np.exp(-np.arange(2400) / 500)
+    walls[0] = 0.7
+    heard = np.convolve(np.convolve(played, Echo.LOW_PASS, "same")[::3], walls)[:len(played) // 3]
+    return np.concatenate((np.zeros(late * MIC_CHUNK), heard))[:len(heard)] + rng.normal(0, 60, len(heard))
+
+
+def through(echo: Echo, mic: np.ndarray, played: np.ndarray, late=lambda i: 0) -> np.ndarray:
+    """The pieces go in as they do on the robot. late(i): how many pieces the loudspeaker's side is behind just then."""
+    out, given = [], 0
+    pieces = played.clip(-32768, 32767).astype(np.int16).reshape(-1, OUT_BYTES // 2)
+    for i, m in enumerate(mic.clip(-32768, 32767).astype(np.int16).reshape(-1, MIC_CHUNK)):
+        while given <= i - late(i):
+            echo.given.append(pieces[given].tobytes())
+            given += 1
+        out.append(np.frombuffer(echo.clean(m.tobytes(), True), np.int16))
+    return np.concatenate(out).astype(float)
+
+
+def db(x: np.ndarray, than: np.ndarray) -> float:
+    return 10 * np.log10(np.mean(x ** 2) / np.mean(than ** 2))
+
+
+def test_his_own_voice_is_taken_out_and_somebody_elses_is_not():
+    his, later = talk(6, 48_000, 110, 5000, seed=1), slice(MIC_RATE, None)
+    mic, quiet = room(his), np.random.default_rng(2).normal(0, 60, 1000)
+    assert db(mic[later], quiet) > 25  # he is far louder than the room
+    assert db(through(Echo(Speaker().given), mic, his)[later], quiet) < 3
+    # the two sides are hardly ever punctual, and one of them stands still now and then
+    left = through(Echo(Speaker().given), mic, his, lambda i: i % 3 if i < 100 else 1 + i % 2)
+    assert db(left[later], quiet) < 3
+
+    sarah, then = np.zeros(len(mic)), slice(3 * MIC_RATE, 4 * MIC_RATE)
+    sarah[then] = talk(1, MIC_RATE, 210, 3200, seed=9)
+    left = through(Echo(Speaker().given), mic + sarah, his)
+    assert db(left[then], sarah[then]) > -6
+
+
+def test_the_two_sides_find_each_other_again():
+    speaker, echo = Speaker(), None
+    for n in range(40):  # the loudspeaker is open long before the microphone
+        speaker.given.append(bytes([n]) * OUT_BYTES)
+    echo = Echo(speaker.given)
+    for n in range(40, 100):
+        speaker.given.append(bytes([n]) * OUT_BYTES)
+        echo.clean(bytes(MIC_CHUNK * 2), False)
+    assert len(speaker.given) in (Echo.LAG, Echo.LAG - 1)
+    speaker.given.clear()  # aplay stood still
+    assert echo._beside() == audio.SILENCE
+    for n in range(10):
+        speaker.given.append(bytes([n]) * OUT_BYTES)
+        echo._beside()
+    assert len(speaker.given) in (Echo.LAG, Echo.LAG - 1)
+
+
+def test_who_talks_over_him_is_heard_from_the_first_word():
+    async def run():
+        a, open_mic = Audio(), []
+        a.open_listeners.append(open_mic.append)
+        rng = np.random.default_rng(3)
+        a.speaker.until = time.monotonic() + 60  # he talks and talks
+        a.on_chunk(chunk(0))
+        assert a.began_t > time.monotonic() - 1
+        for i in range(60):  # one second, the second half of it with somebody else in it
+            a.on_chunk(rng.normal(0, 3000 if i >= 30 else 60, MIC_CHUNK).astype(np.int16).tobytes())
+        assert not any(any(a.mic_q.get_nowait()) for _ in range(a.mic_q.qsize())) and not any(map(any, a.ring))
+        assert rms(open_mic[-1]) > 1000 and rms(open_mic[20]) < 100
+        a.let_in(1.0, speed=50)
+        a.on_chunk(rng.normal(0, 3000, MIC_CHUNK).astype(np.int16).tobytes())  # and goes on
+        assert a.talking and a.replaying and a.let_in_t > a.began_t
+        got = [rms(await a.next_chunk()) for _ in range(41)]  # the last 0.2 s before the words, and the words
+        assert sum(x > 1000 for x in got) == 31 and got[-1] > 1000
+        assert not any(any(b) for b in a.ring)  # nobody else hears himself
     asyncio.run(run())
 
 

@@ -58,8 +58,11 @@ class FakeEleven:
             return httpx2.Response(422, text="no such model")
         if m := re.fullmatch(r"/v1/convai/(agents|tools)(/create)?", path):
             kind = self.agents if m[1] == "agents" else self.tools
-            if r.method == "GET":
-                return httpx2.Response(200, json={"agents": [{"agent_id": i, "name": a["name"]} for i, a in kind.items()]})
+            if r.method == "GET":  # one a page, the newest first; a search finds nothing, like the real one
+                rows = [] if "search" in r.url.params else [{"agent_id": i, "name": a["name"]} for i, a in kind.items()][::-1]
+                n = int(r.url.params.get("cursor", 0))
+                return httpx2.Response(200, json={"agents": rows[n:n + 1], "has_more": n + 1 < len(rows),
+                                                  "next_cursor": str(n + 1)})
             key = f"{m[1]}_{len(kind) + 1}"
             kind[key] = body
             return httpx2.Response(200, json={"agent_id": key, "id": key})

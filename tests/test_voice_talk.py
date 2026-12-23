@@ -1,8 +1,10 @@
 """Voices with a head of their own: ElevenLabs against a pretend one, Google's against a pretend client, and the whole
 service from the microphone to the (simulated) body."""
 import asyncio
+import base64
 import json
 import subprocess
+import sys
 import time
 from types import SimpleNamespace
 
@@ -23,10 +25,16 @@ from tonypi.voice.gemini_live import GeminiTalk
 from tonypi.voice.talk import TOOLS, moves_text
 
 ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
+PCM = base64.b64encode(pcm(0.2)).decode()
+SOUND_CARD = """import sys, time
+t = time.monotonic()
+while sys.stdin.buffer.read(1920):
+    t = max(t + 0.02, time.monotonic() - 0.1)
+    time.sleep(max(0, t - time.monotonic()))"""
 
 
-def chunk(level: int) -> bytes:
-    return np.full(MIC_CHUNK, level, np.int16).tobytes()
+def chunk(level: int, noise=np.random.default_rng(0)) -> bytes:
+    return (noise.choice([-1, 1], MIC_CHUNK) * level).astype(np.int16).tobytes()
 
 
 async def soon(cond, timeout: float = 3.0):
@@ -77,8 +85,9 @@ def test_the_agent_is_made_once_kept_up_to_date_and_found_again():
             assert await a.agent() == agent and head() == [ROUTE.model, "none", "standard"]  # and back again
             assert len(e.agents) == 1 and len(e.tools) == len(TOOLS)
 
-            a.file.unlink()  # a robot that has forgotten it
-            assert await a.agent() == agent and len(e.agents) == 1 and len(e.tools) == len(TOOLS)
+            a.file.unlink()  # a robot that has forgotten it, and the owner has other agents
+            e.agents["strategist"] = {"name": "Strategist"}
+            assert await a.agent() == agent and len(e.agents) == 2 and len(e.tools) == len(TOOLS)
 
             e.agents.clear(), e.tools.clear()  # somebody tidied up the workspace
             assert (await a.address()).startswith("ws://") and len(e.agents) == 1 and len(e.tools) == len(TOOLS)
@@ -308,7 +317,7 @@ def house(tony, monkeypatch):
     monkeypatch.setattr(service.Audio, "_open_mic", lambda self: asyncio.sleep(0))
     monkeypatch.setattr(service.Audio, "_read_mic", lambda self: asyncio.sleep(0))
     monkeypatch.setattr("tonypi.voice.audio.Speaker.open", staticmethod(
-        lambda: subprocess.Popen(["sh", "-c", "exec cat > /dev/null"], stdin=subprocess.PIPE)))
+        lambda: subprocess.Popen([sys.executable, "-c", SOUND_CARD], stdin=subprocess.PIPE)))
 
     class House:
         def __init__(self) -> None:
@@ -417,6 +426,76 @@ def test_stop_does_not_wait_for_a_model_and_a_new_request_lifts_it(house):
             h.hub.engine.stop_t -= 40  # long after the first words were replayed
             await h.eleven.hears("Teddy, wave again.")
             assert (await h.eleven.calls("act", move="wave"))["result"]["ok"]
+    asyncio.run(run())
+
+
+def said() -> list[str]:
+    return [e["text"] for e in memory().events(("said",))]
+
+
+async def tells_a_story(h, seconds: float = 8.0) -> str:
+    """He is in the middle of a long sentence, and nobody answers him any more."""
+    story = "I would like to tell you a very long story about a kettle and a bear"
+    await h.somebody_says("Teddy, hello.", lambda e: e.speaks(story, seconds))
+    await soon(lambda: h.hub.live.talk and h.hub.live.talk.saying and h.hub.audio.talking)
+    await soon(lambda: h.eleven.ears)
+    await asyncio.sleep(1.2)
+    assert h.hub.audio.talking and h.hub.audio.speaker.queue and h.eleven.heard_s < 1
+    return story
+
+
+def test_somebody_talks_over_him_and_he_listens(house):
+    async def run():
+        async with house() as h:
+            story = await tells_a_story(h)
+            before, t0 = h.eleven.heard_s, time.monotonic()
+            question = asyncio.create_task(h.somebody_says("Teddy, what time is it?", lambda e: e.speaks("Late."), 1.5))
+            await soon(lambda: not h.hub.audio.speaker.queue)
+            assert time.monotonic() - t0 < 1.2 and not question.done()  # two words are enough
+            await h.eleven.send("audio", audio_base_64=PCM, event_id=1)  # of the story, still on its way
+            await soon(lambda: said()[1:] == ["Late."])
+            assert h.eleven.heard_s - before > 1.3  # from the first word on
+            assert said()[0].endswith("...") and story.startswith(said()[0][:-4]) and len(said()[0]) < 40
+            assert len(h.played) == 2  # the story, and "Late."
+    asyncio.run(run())
+
+
+def test_one_word_waits_until_he_has_finished(house):
+    async def run():
+        async with house() as h:
+            story = await tells_a_story(h, 2.2)
+            before = h.eleven.heard_s
+            await h.somebody_says("Yes.", lambda e: e.speaks("Good."))
+            assert h.hub.audio.speaker.queue and h.eleven.heard_s == before
+            await soon(lambda: said() == [story, "Good."])  # he was not interrupted
+            assert 0.3 < h.eleven.heard_s - before < 1
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("words", ["Sarah, did you take the keys?",  # to somebody else
+                                   "tell you a fairy long story"])  # himself, as his own ears make it out
+def test_what_does_not_interrupt_him(house, words):
+    async def run():
+        async with house() as h:
+            await tells_a_story(h, 5)
+            h.hub.engine.social = type(h.hub.engine.social)()
+            before = h.eleven.heard_s
+            await h.somebody_says(words, seconds=1.8)
+            await asyncio.sleep(0.5)
+            assert h.hub.audio.speaker.queue and h.eleven.heard_s == before and not h.hub.audio.replaying
+    asyncio.run(run())
+
+
+def test_stop_is_heard_while_he_talks(house):
+    async def run():
+        async with house() as h:
+            await tells_a_story(h)
+            await asyncio.to_thread(h.tony.c.call, "act", move="wave", count=5)
+            await soon(lambda: h.hub.body_now().busy)
+            t0, word = time.monotonic(), asyncio.create_task(h.somebody_says("Stop.", seconds=0.8))
+            await soon(lambda: h.hub.body_now().latched and not h.hub.audio.speaker.queue)
+            assert time.monotonic() - t0 < 0.8 and not word.done()
+            await word
     asyncio.run(run())
 
 

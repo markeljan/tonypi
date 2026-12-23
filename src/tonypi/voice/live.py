@@ -20,6 +20,7 @@ Docs: docs/MIND.md, docs/BRAIN.md.
 from __future__ import annotations
 
 import asyncio
+import collections
 import difflib
 import hashlib
 import json
@@ -31,6 +32,7 @@ import time
 from pathlib import Path
 
 from tonypi.brain import live_dir
+from tonypi.companion.attention import STOP_WORDS
 from tonypi.core import bus
 from tonypi.mind import models, soul
 from tonypi.mind.loop import describe
@@ -240,9 +242,20 @@ PHONE_ECHO_S, PHONE_WAIT_S = 8.0, 2.5
 PHONE_SELF_TAIL_S, PHONE_SELF_RECENT_S = 3.0, 20.0
 
 
+OWN_WORDS_S = 3.0  # his own words may still be made out by his ears this long after he has said them
+
+
 def _words(text: str) -> list[str]:
     """Lowercase words without the wake word, for echo matching."""
     return [w for w in re.findall(r"[a-z0-9']+", (text or "").lower()) if w not in ("teddy", "tony", "hey", "toni")]
+
+
+def part_of(text: str, line: str) -> bool:
+    """Is `text` a piece of `line`, give or take what speech recognition makes of it?"""
+    a, b = (re.findall(r"[a-z0-9']+", t.lower()) for t in (text, line))
+    n, close = len(a), 0.85 if len(text) > 4 else 1.0
+    return any(difflib.SequenceMatcher(None, " ".join(a), " ".join(b[i:i + n])).ratio() >= close
+               for i in range(max(1, len(b) - n + 1)))
 
 
 class LiveBrain(Codex):
@@ -259,6 +272,7 @@ class LiveBrain(Codex):
         self.last_input_t = time.monotonic()  # last request from anyone (a fresh start counts: no instant autonomy)
         self._account: eleven.Account | None = None
         self._mouth = asyncio.Lock()  # one exact sentence at a time
+        self.last_lines: collections.deque[str] = collections.deque(maxlen=3)  # what he said last
         self._new_life()
 
     def _new_life(self) -> None:
@@ -464,8 +478,19 @@ class LiveBrain(Codex):
         self.convo.add("user", text, to_me=verdict is None or verdict.addressed != "no")
 
     def on_said(self, text: str) -> None:
+        self.last_lines.append(text)
         self.convo.add("assistant", text)
         self.hub.engine.on_tony_spoke(text)  # a reply right after this is probably for him
+
+    def own_words(self, text: str) -> bool:
+        """Is this himself, as his own ears hear him? His voice is taken out of what they get, but not always all of it."""
+        if time.monotonic() > self.audio.voice_until + OWN_WORDS_S:
+            return False
+        lines = [*self.last_lines, *([self.talk.saying] if self.talk and self.talk.saying else [])]
+        if STOP_WORDS.match(text):  # better stop once too often
+            return any(STOP_WORDS.match(line) for line in lines)
+        texts = {text, " ".join(words[:-1]) if len(words := text.split()) > 2 else text}  # the last may be half a word
+        return any(part_of(t, line) for t in texts for line in lines)
 
     async def think(self, task: str) -> dict:
         """Its `think` tool. L takes it from here, and what L finds is spoken when it comes."""

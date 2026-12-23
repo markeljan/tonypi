@@ -26,7 +26,7 @@ from websockets.asyncio.client import connect
 from tonypi.brain import live_dir
 from tonypi.mind import soul
 from tonypi.mind.models import Route
-from tonypi.voice.audio import MIC_RATE, Audio, Speaker
+from tonypi.voice.audio import MIC_RATE, NEVER, Audio, Speaker
 from tonypi.voice.talk import TOOLS, Talk
 
 log = logging.getLogger("tonypi.voice.eleven")
@@ -38,6 +38,7 @@ EARS = "scribe_v3_live"
 BACKUPS = ("gemini-helium", "deepseek-v41-flash-1214")  # one of them thinks when the voice's own model is silent for 2 s
 OUT_RATE = 24_000
 ADDRESS_S = 600  # the address of a conversation can be used for 15 minutes
+HUSH_S = 3  # so long after he was interrupted the rest of what he wanted to say may still be coming in
 CANNOT = "I can't reach my mind right now."  # he carries the sound of it with him, for when nothing can be reached
 SILENT = "Stay silent. Use it whenever nothing needs saying: the words were not meant for you (a television, people talking " \
          "to each other), or silence is the better answer."
@@ -158,10 +159,14 @@ class Account:
         return agent, tools
 
     async def _find(self) -> tuple[str, dict[str, str]]:
-        """An agent and tools made from here before, by a robot that has forgotten it."""
-        rows = (await self._call("GET", "/v1/convai/agents", params={"search": NAME, "page_size": 30}))["agents"]
-        if not (agent := next((a["agent_id"] for a in rows if a["name"] == NAME), "")):
-            return "", {}
+        """An agent and tools made from here before, by a robot that has forgotten it: the newest of that name. ElevenLabs'
+        own search by name does not find it (2026-12-23)."""
+        ask = {"page_size": 100, "archived": "false", "sort_by": "created_at", "sort_direction": "desc"}
+        page = await self._call("GET", "/v1/convai/agents", params=ask)
+        while not (agent := next((a["agent_id"] for a in page["agents"] if a["name"] == NAME), "")):
+            if not page.get("has_more"):
+                return "", {}
+            page = await self._call("GET", "/v1/convai/agents", params={**ask, "cursor": page["next_cursor"]})
         prompt = (await self._call("GET", f"/v1/convai/agents/{agent}"))["conversation_config"]["agent"]["prompt"]
         tools = {}
         for tool_id in prompt.get("tool_ids") or []:
@@ -196,7 +201,10 @@ class Account:
 
     async def speak(self, text: str, speaker: Speaker) -> None:
         """Exactly these words, in his voice, with or without a conversation."""
+        cuts = speaker.cuts
         async for pcm in self._speech(text):
+            if speaker.cuts != cuts:  # somebody talked over him
+                return
             speaker.say(pcm, OUT_RATE)
 
     async def _speech(self, text: str) -> AsyncIterator[bytes]:
@@ -219,6 +227,7 @@ class ElevenTalk(Talk):
         self.ws = None
         self.rate = OUT_RATE
         self.dead = -1  # what was made up to this event was talked over
+        self.hush_t = NEVER  # he was interrupted, and the agent does not know it yet
 
     async def _open(self, prompt: str) -> None:
         self.ws = await connect(await self.account.address(), open_timeout=5, ping_interval=10, ping_timeout=10,
@@ -248,9 +257,19 @@ class ElevenTalk(Talk):
                          is_error=not result["ok"])
 
     async def say(self, text: str) -> None:
-        await self.account.speak(text, self.audio.speaker)
-        self.says(text)
+        self._was_said()
+        self.saying = text  # known before it is heard, or he might take it for somebody else's words
+        try:
+            await self.account.speak(text, self.audio.speaker)
+        except BaseException:
+            self.saying = ""
+            raise
+        self.go(self._until_heard(text))
         await self._tell(f"<said>You just said aloud: {text}</said>", answer=False)
+
+    def interrupted(self) -> None:
+        super().interrupted()
+        self.hush_t = time.monotonic()
 
     async def _read(self) -> None:
         async for raw in self.ws:
@@ -260,8 +279,10 @@ class ElevenTalk(Talk):
     async def _on(self, m: dict) -> None:
         kind = m.get("type")
         ev = next((v for k, v in m.items() if k != "type" and isinstance(v, dict)), {})
+        if kind in ("interruption", "user_transcript"):  # it has noticed
+            self.hush_t = NEVER
         if kind == "audio":
-            if int(ev["event_id"]) > self.dead:
+            if int(ev["event_id"]) > self.dead and time.monotonic() - self.hush_t > HUSH_S:
                 self.audio.speaker.say(base64.b64decode(ev["audio_base_64"]), self.rate)
         elif kind == "ping":
             await self._send(type="pong", event_id=ev["event_id"])
@@ -270,7 +291,8 @@ class ElevenTalk(Talk):
         elif kind == "agent_response":
             self.says(ev["agent_response"])
         elif kind == "agent_response_correction":
-            self.cut_off(ev["corrected_agent_response"])
+            if self.saying:  # else he has noted himself how far he got
+                self.cut_off(ev["corrected_agent_response"])
         elif kind == "interruption":
             self.dead = int(ev["event_id"])
             self.cut_off()
@@ -281,12 +303,12 @@ class ElevenTalk(Talk):
 
 
 async def read_along(audio: Audio, words: Callable[[str], None], needed: Callable[[], bool]) -> None:
-    """Tell `words` what somebody has said so far, again and again while they talk; every pause of 0.3 s begins a new
-    utterance. Ends when it is not `needed` any more, and raises when ElevenLabs does."""
+    """Tell `words` what somebody has said so far, again and again while they talk, also while he does; every pause of
+    0.3 s begins a new utterance. Ends when it is not `needed` any more, and raises when ElevenLabs does."""
     mic: asyncio.Queue[bytes] = asyncio.Queue()
-    for chunk in list(audio.ring)[-25:]:  # what is being said just now, while the connection opens
+    for chunk in list(audio.open_ring)[-25:]:  # what is being said just now, while the connection opens
         mic.put_nowait(chunk)
-    audio.mic_listeners.append(mic.put_nowait)
+    audio.open_listeners.append(mic.put_nowait)
     how = urlencode({"model_id": EARS, "audio_format": f"pcm_{MIC_RATE}", "language_code": "en",
                      "commit_strategy": "vad", "vad_silence_threshold_secs": 0.3})
 
@@ -313,4 +335,4 @@ async def read_along(audio: Audio, words: Callable[[str], None], needed: Callabl
                 listening.cancel()
                 await asyncio.gather(listening, return_exceptions=True)
     finally:
-        audio.mic_listeners.remove(mic.put_nowait)
+        audio.open_listeners.remove(mic.put_nowait)

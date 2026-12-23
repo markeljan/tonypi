@@ -179,7 +179,7 @@ for u in tonypi-brain@.service tonypi-switch@.service; do
 done
 systemctl daemon-reload
 for b in tony tonypi-chat; do ln -sf "$REPO/.venv/bin/$b" /usr/local/bin/$b; done
-# USB mic gain to max (default ~82%): the robot's mic is weak at a distance
+# USB mic gain to max (default ~82%): the robot's mic is weak at a distance (tonypi-voice sets its own: voice/audio.py)
 amixer -c 0 -q cset name='Mic Capture Volume' 496 && alsactl store || log "  could not set mic gain"
 log "homebridge and tonypi-home (the desk camera and the home's devices)"
 "$REPO/provision/homebridge.sh" || log "  not finished (network?); re-run: sudo $REPO/provision/homebridge.sh"

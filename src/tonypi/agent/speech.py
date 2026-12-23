@@ -20,6 +20,8 @@ from typing import Callable
 
 import numpy as np
 
+from tonypi.voice.audio import MIC_DB_MAX, mic_gain
+
 log = logging.getLogger(__name__)
 
 MODELS = Path("/home/pi/models")
@@ -385,6 +387,7 @@ class Listener:
 
     def _loop(self) -> None:
         chunk = int(0.1 * RATE)
+        mic_gain(MIC_DB_MAX)  # tonypi-voice turns it down
         while self._running:
             self._proc = subprocess.Popen(
                 ["arecord", "-q", "-D", ALSA_DEV, "-f", "S16_LE", "-r", str(RATE), "-c", "1", "-t", "raw"],

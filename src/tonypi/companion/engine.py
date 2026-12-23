@@ -162,6 +162,12 @@ class CompanionEngine:
                 self.early_doubt_t = self.clock()
                 self.fx.attention(v, early=True)
 
+    def talked_over(self, text: str) -> bool:
+        """Somebody talks while Tony does: to him, as far as the first words tell? A television does not."""
+        self.social.tony_spoke_t = self.clock()  # he is at it
+        v = judge(text, self.social, self.clock(), ambient_db=self.hearing.ambient_db)
+        return v.addressed == "yes" or not v.against
+
     def on_utterance(self, text: str, source: str = "mic", replayed_stop: bool = False) -> Verdict:
         """One finished utterance. source: mic (the voice session), local_asr, phone_mic, typed.
         replayed_stop: these words are the held mic replayed around a stop already handled (don't unlatch)."""

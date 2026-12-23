@@ -190,6 +190,14 @@ class Talk:
             self.saying = text.strip()
             self._was_said()
 
+    def interrupted(self) -> None:
+        """The second pair of ears noticed that somebody talks over him: he stops. The clock says how far he got."""
+        now, began, end = time.monotonic(), self.audio.began_t, self.audio.voice_until
+        words = self.saying.split()
+        if now < end:
+            words = [*words[:int(len(words) * (now - began) / (end - began))], "..."]
+        self.cut_off(" ".join(words))
+
     async def _until_heard(self, text: str) -> None:
         await asyncio.sleep(0.3)  # the sound may come a moment after the words
         while self.audio.talking:
