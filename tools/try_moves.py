@@ -98,12 +98,31 @@ def may_go(name: str) -> None:
 
 
 def looked(job: dict) -> dict | None:
-    """What the desk camera saw of it. None when it was looking away or the picture froze."""
+    """What the desk camera saw of it. None when it was looking away."""
     try:
-        return desk.verdict(job["id"])
+        view = desk.verdict(job["id"])
     except desk.HomeError as e:
         print(f"  desk camera: {e}", flush=True)
         return None
+    if view.get("no_verdict"):  # the picture froze, or nothing in it moved like he did
+        said = f"no opinion, {view['no_verdict']}"
+    else:
+        said = f"{view['did_it']} {view['score']}, {view['seen']} {view['fix']}"
+    print(f"  desk camera: {said.rstrip()}", flush=True)
+    return view
+
+
+def out_of_place(name: str, view: dict | None) -> str | None:
+    """Why the round ends after this move: he is no longer well inside his place, or he took steps and nobody saw it."""
+    place = (view or {}).get("place")
+    if name.startswith(GOES):
+        try:
+            place = desk.where()["place"]
+        except desk.HomeError as e:
+            return f"nobody sees where he is after his steps ({e})"
+    if place in ("edge", "off") or name.startswith(GOES) and place != "on":
+        return f"he is not well inside his place ({place})"
+    return None
 
 
 def main() -> int:
@@ -127,7 +146,7 @@ def main() -> int:
     with robot_lock(), (folder / "moves.jsonl").open("a") as f, watch:
         for n, name in enumerate(names):
             name, _, count = name.partition(":")
-            seen = view = None
+            seen = gone = None
             try:
                 ready(tonyd)
                 if args.watch:
@@ -139,26 +158,24 @@ def main() -> int:
             except Over as e:
                 why = str(e)
                 break
-            except (TonydError, ValueError) as e:
+            except (TonydError, ValueError, desk.HomeError) as e:
                 job = {"state": "refused", "error": str(e)}
             row = {"move": name, "simulated": SIMULATED.get(name) if args.original else None}
-            if args.watch and "id" in job:
-                view = looked(job)
-            row |= {k: job.get(k) for k in KEEP} | {"compared": seen, "desk": view}
+            row |= {k: job.get(k) for k in KEEP} | {"compared": seen, "desk": None}
             row["ok"] = row["state"] == "done" and bool(row["lying_after"]) == name.startswith("lie_down")
-            rows.append(row)
-            f.write(json.dumps(row) + "\n")
-            f.flush()
             print(f"{n + 1}/{len(names)} {name:28} {row['state']:9} tilt {row['max_tilt_deg']} turn {row['yaw_deg']}"
                   f"{'' if seen is None else expected(seen)}"
                   f"{'' if row['ok'] else '  FELL' if row['lying_after'] else '  NO'}"
                   f"{'  ' + row['error'] if row['error'] else ''}", flush=True)
-            if view:
-                said = f"{view['did_it']} {view['score']}, {view['seen']} {view['fix']}"
-                print(f"  desk camera: {said.rstrip()}", flush=True)
-                if view["place"] in ("edge", "off"):
-                    why = f"he is at the edge of his place ({view['place']})"
-                    break
+            if args.watch and "id" in job:
+                row["desk"] = looked(job)
+                gone = out_of_place(name, row["desk"])
+            rows.append(row)
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+            if gone:
+                why = gone
+                break
     good = sum(r["ok"] for r in rows)
     print(f"{good} of {len(rows)} worked, {len(names) - len(rows)} not tried ({why}). {folder}")
     return 0

@@ -6,21 +6,21 @@
    "ms": 1000,
    "pose": {
     "left_hip_roll": -0.5,
-    "left_hip_pitch": -9.1,
-    "left_knee": 54.0,
-    "left_ankle_pitch": -39.9,
+    "left_hip_pitch": -8.5,
+    "left_knee": 53.6,
+    "left_ankle_pitch": -40.1,
     "left_ankle_roll": 0.5,
     "right_hip_roll": -0.1,
-    "right_hip_pitch": -9.1,
-    "right_knee": 54.0,
-    "right_ankle_pitch": -39.9,
+    "right_hip_pitch": -8.5,
+    "right_knee": 53.6,
+    "right_ankle_pitch": -40.1,
     "right_ankle_roll": 0.1,
-    "left_shoulder_pitch": 10.0,
-    "right_shoulder_pitch": 10.0,
-    "left_shoulder_roll": 48.0,
-    "right_shoulder_roll": -48.0,
-    "left_elbow": -75.0,
-    "right_elbow": 75.0
+    "left_shoulder_pitch": 20.0,
+    "right_shoulder_pitch": 20.0,
+    "left_shoulder_roll": 60.0,
+    "right_shoulder_roll": -60.0,
+    "left_elbow": -93.0,
+    "right_elbow": 93.0
    },
    "hold_ms": 2000
   },
@@ -50,7 +50,7 @@
   "pose"
  ],
  "verified": {
-  "digest": "525861d1a328db52fc91",
+  "digest": "7c0f87aeb44e3052f3df",
   "worlds": 64,
   "passed": 60,
   "tilt_deg": 10.9,

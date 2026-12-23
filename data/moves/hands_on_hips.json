@@ -3,18 +3,18 @@
  "description": "put both hands on the hips and stand there for a moment",
  "keyframes": [
   {
-   "ms": 800,
+   "ms": 900,
    "pose": {
-    "left_shoulder_pitch": 10.0,
-    "left_shoulder_roll": 48.0,
-    "left_elbow": -75.0,
+    "left_shoulder_pitch": 20.0,
+    "left_shoulder_roll": 60.0,
+    "left_elbow": -93.0,
     "left_hip_roll": -0.2,
-    "left_hip_pitch": -13.4,
-    "left_knee": 45.8,
-    "left_ankle_pitch": -32.4,
+    "left_hip_pitch": -13.6,
+    "left_knee": 45.9,
+    "left_ankle_pitch": -32.3,
     "left_ankle_roll": 0.2
    },
-   "hold_ms": 1200
+   "hold_ms": 1300
   },
   {
    "ms": 900,
@@ -35,9 +35,9 @@
  ],
  "symmetric": true,
  "verified": {
-  "digest": "2f5cf54e9b4850c0d7ae",
+  "digest": "8a8b2905542aa700efcf",
   "worlds": 64,
-  "passed": 60,
+  "passed": 61,
   "tilt_deg": 10.9,
   "t": "2026-12-23"
  }

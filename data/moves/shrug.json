@@ -1,23 +1,23 @@
 {
  "name": "shrug",
- "description": "lift both arms a little and drop them, meaning who knows",
+ "description": "lift both forearms with the hands turned up and drop them, meaning who knows",
  "keyframes": [
   {
-   "ms": 480,
+   "ms": 700,
    "pose": {
-    "left_shoulder_pitch": -5.0,
-    "left_shoulder_roll": 38.0,
-    "left_elbow": 40.0,
+    "left_shoulder_pitch": -15.0,
+    "left_shoulder_roll": 18.0,
+    "left_elbow": 100.0,
     "left_hip_roll": -0.2,
-    "left_hip_pitch": -13.4,
-    "left_knee": 45.8,
-    "left_ankle_pitch": -32.4,
+    "left_hip_pitch": -2.3,
+    "left_knee": 19.6,
+    "left_ankle_pitch": -17.3,
     "left_ankle_roll": 0.2
    },
-   "hold_ms": 450
+   "hold_ms": 550
   },
   {
-   "ms": 500,
+   "ms": 760,
    "pose": {
     "left_shoulder_pitch": 4.0,
     "left_shoulder_roll": 10.0,
@@ -36,7 +36,7 @@
  ],
  "symmetric": true,
  "verified": {
-  "digest": "985601293c6a390b109d",
+  "digest": "228a995bee0aacca2fac",
   "worlds": 64,
   "passed": 60,
   "tilt_deg": 10.9,
