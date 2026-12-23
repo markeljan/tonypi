@@ -132,7 +132,7 @@ def look_around(body: BodyClient, stops: Sequence[float] = STOPS,
     out, turning = Around(), Turning(body, may_turn)
     try:
         try:
-            turning.act("stand")  # every picture from the same height
+            turning.act("ready")  # every picture from the same height
             for stop in stops:
                 turning.to(stop)
                 out.views.append(turning.view())

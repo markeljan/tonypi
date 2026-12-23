@@ -132,7 +132,8 @@ def test_belief_moves_towards_the_world_he_is_in(tmp_path):
     assert now["moves_seen"] == 12 and abs(now["friction"]["believes"] - true) < 0.1
     assert now["friction"]["give_or_take"] < guess["give_or_take"] and set(FIELDS) < set(now)
     old = json.loads((tmp_path / "worlds.json").read_text())  # a file that does not know yet that a floor can be soft
-    old["fields"], old["rows"] = old["fields"][:-1], [row[:-1] for row in old["rows"]]
+    at = old["fields"].index("soft")
+    old["fields"], old["rows"] = [f for f in old["fields"] if f != "soft"], [row[:at] + row[at + 1:] for row in old["rows"]]
     (tmp_path / "old.json").write_text(json.dumps(old))
     then = Belief(tmp_path / "old.json").summary()
     assert then["friction"] == now["friction"] and then["soft"]["believes"] == pytest.approx(FIELDS["soft"][0], abs=0.03)

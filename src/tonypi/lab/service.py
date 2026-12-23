@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 OTHER_WORLDS, HOLDS_UP = 12, 0.75  # a move has to pass in this share of a dozen likely worlds too
 LONGEST_S = 120  # of somebody's frames
+READY_S = 5.0  # he stays ready for a move so long while it is tried in the simulator
 MEASURED = ("max_tilt_deg", "end_tilt_deg", "min_support_margin_mm", "ground_contacts", "self_collisions",
             "torque_saturation_s", "saturated_joint", "peak_joint_speed_dps", "end_tracking_error_deg", "displacement_m",
             "yaw_deg", "sim_seconds")
@@ -156,7 +157,8 @@ class Lab:
                 raise LabError("an explicit start pose needs all 16 joints")
             return pose, None, "given"
         if start in (None, "auto", "current"):
-            real = self.body() if self.robot.available and self.robot.ping() else None
+            there = self.robot.available and self.robot.ping()
+            real = self.body() if there and not (start != "current" and self._in_stance()) else None
             if real is not None:
                 return real["held"], real["up"], "measured body pose"
             if start == "current":
@@ -383,6 +385,10 @@ class Lab:
         return {"simulation": sim, "executed": sim["passed"], **more,
                 **({} if sim["passed"] else {"reason": "simulation failed; the body did not move"})}
 
+    def _in_stance(self) -> bool:
+        """He stands in a pose of his own (tonyd/stance.py). Moves are made for bent knees, so he gets ready first."""
+        return self.robot.available and self.robot.state(fresh=True).get("in_stance", False)
+
     def _from_here(self, run, move=None, name: str | None = None, render: bool = False) -> dict:
         """Simulate from the pose he has now, and `run` the report if it passes. He gets up for it first, as for any other
         move. A second time when he did not stay as he was: 1.5 s after a move his motors let go, and his arms sink."""
@@ -392,6 +398,8 @@ class Lab:
             if up["state"] != "done":
                 raise RobotError(f"Tony did not get up ({up.get('error') or up['state']})")
         for again in (True, False):
+            if self._in_stance():
+                self.robot.act("ready", label="lab", hold_s=READY_S)
             sim = self.simulate(move, name, start="current", render=render)
             if not sim["passed"]:
                 return self._answer(sim)

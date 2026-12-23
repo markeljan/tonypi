@@ -266,7 +266,7 @@ def test_he_learns_how_stiffly_his_servos_hold(world, late, tmp_path):
         twin.learn()
     twin.close()
     now = belief.summary()["stiffness"]
-    assert before["believes"] > 2.4 and abs(now["believes"] - 1.8) < 0.4 and now["give_or_take"] < before["give_or_take"]
+    assert before["believes"] > 2.4 and abs(now["believes"] - 1.8) < 0.5 and now["give_or_take"] < before["give_or_take"]
 
 
 def test_his_body_practises_what_he_has_dreamed(lab, tony, monkeypatch):

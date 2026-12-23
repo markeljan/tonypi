@@ -149,6 +149,17 @@ class BodyClient:
         self.moves()
         return self._asides
 
+    def keep_stance(self) -> dict:
+        """He stands from now on as somebody's hands have put him, whenever he has nothing to do. Nothing moves for it, and
+        a stop is not in its way. When only gestures of his own moved him since, it is the pose before them. Answers
+        within half a second: {"tilt_deg", "since": when he stood like that, "changed": {"joint", "deg"}, the biggest
+        difference to how he stood until now}. BodyError: why not like this."""
+        return self.tonyd.call("stance", timeout=5)["stance"]
+
+    def forget_stance(self) -> dict:
+        """Back to the stance he had before that, or to bent knees: {"now": which}."""
+        return self.tonyd.call("stance", timeout=5, forget=True)["stance"]
+
     def stop(self, latch: bool = False) -> None:
         """Stand still now. latch: and refuse to move until `unlatch` (the human said stop)."""
         self.tonyd.stop(latch=latch)

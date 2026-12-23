@@ -10,12 +10,14 @@ lines (`client.TonydClient`, or `core.client.BodyClient` for a brain):
 
 everyday:  act {move, count, wait}, moves, stop {latch}, unlatch, state, head {pan_deg, tilt_deg, ms}, relax, job {id},
            snapshot, scan, burst, tether {on, max_steps, reset, seen}, ping, subscribe, aside {move} (a gesture
-           while he talks); execute and catalog are the older names of act and moves
+           while he talks), stance {forget} (he stands as he stands now from now on, when he has nothing to do);
+           execute and catalog are the older names of act and moves
 learning:  run, play, pose, torque, joints, skills, motions, motion_get/save/delete, skill_save/delete, calibration,
            servo_calibration, servo_calibrate
 
 One body job runs at a time and the newest preempts. What stays here whatever a brain does: stop and its latch, the
-guards in body.py, torque off whenever idle, getting up after a fall, and warnings (battery, heat, camera, neck).
+guards in body.py, his stance and then torque off whenever idle, getting up after a fall, and warnings (battery, heat,
+camera, neck).
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ import os
 import queue
 import signal
 import socket
+import statistics
 import struct
 import subprocess
 import sys
@@ -46,15 +49,16 @@ from tonypi.core.paths import robot_lock, run_dir, user_dir
 from tonypi.motion import neck
 from tonypi.motion.balance import LEGS
 from tonypi.tonyd import sock_path
-from tonypi.tonyd.body import LOW_BATTERY_MV, LYING_DEG, RAW, UPRIGHT_DEG, Body
+from tonypi.tonyd.body import JOINT_NAMES, LOW_BATTERY_MV, LYING_DEG, PROPPED_S, RAW, UPRIGHT_DEG, Body
 from tonypi.tonyd.camera import Camera
 from tonypi.tonyd.head import GESTURES, SAYS, Head
 from tonypi.tonyd.leash import Leash, Step, older
 from tonypi.tonyd.look import Look
 from tonypi.tonyd.motor import IDS
-from tonypi.tonyd.movebook import MAX_COUNT
+from tonypi.tonyd.movebook import ARMS, MAX_COUNT, READY
 from tonypi.tonyd.place import Places
 from tonypi.tonyd.pulse import Now, Pulse
+from tonypi.tonyd.stance import HANDS, Pose, Shown
 from tonypi.tonyd.studio import parse_frames
 from tonypi.tonyd.touch import Touch
 
@@ -75,6 +79,11 @@ NO_EYE_S = 1.0  # as long as there is no picture he tries again this often
 SELF_RIGHT = os.environ.get("TONYPI_SELF_RIGHT", "1") == "1"  # get up after a fall that happened outside a job
 REFLEX = "reflex"  # the label of that job
 REST_AFTER_FALL_S = 3.0  # a fall is over this soon; when he comes to rest later, somebody has picked him up
+LIMP_S = 0.5  # and a joint that was let go has found its place
+STILL_S, READS = 0.3, 5  # his stance is read this often, and only when nothing moves
+DEG_PER_COUNT = 0.24
+TIPPED_S = 20  # he fell this soon after he took his stance: it does not carry him here
+TIPPED_AGAIN_S = 600
 
 
 @dataclass
@@ -107,6 +116,7 @@ class Job:
     everyday: bool = False  # verified library moves with bounded recovery
     aside: bool = field(default=False, repr=False)  # a gesture by the way (Tonyd.aside): nobody is told about it
     in_hands: bool = field(default=False, repr=False)  # somebody was handling him when it was asked for
+    in_stance: bool = field(default=False, repr=False)  # his legs carry him in his stance, or are on their way there
     step: Step = field(default=Step(), repr=False)  # how far one count takes him
     frames: list | None = field(default=None, repr=False)  # a brain's own keyframes ("_play")
     finished: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -120,7 +130,7 @@ class Job:
     def move(self) -> str:
         """What he calls it: a move from the Motion Lab goes by the name it has there ("lab:hello")."""
         lab, _, name = (self.label or "").partition(":")
-        return name if self.frames is not None and lab == "lab" and name else self.skill
+        return name if self.frames is not None and lab == "lab" and name else "stand" if self.skill == READY else self.skill
 
 
 class Tonyd:
@@ -144,6 +154,10 @@ class Tonyd:
         self.leash = Leash(body.studio.user_dir / "tether.json", self.run_dir / "leash.json")
         self.places, self.eye, self.looked = Places(self.leash), Eye("head"), -1e9
         self.torque_maybe_on = True
+        self.limp_t = 0.0  # since then
+        self.unsettled = False  # he did something, and stands as he ended it
+        self.shown = Shown()
+        self.tipped_t = -1e9  # when he last fell out of his stance by himself
         self.stay_down = False  # after a stop, or motors switched off by hand: he gets up only when asked for a move
         self.hold_s = 0.0  # the last job asked to hold its pose this long
         now = time.monotonic()
@@ -375,6 +389,7 @@ class Tonyd:
                         self._finish(job, "cancelled")
                         continue
                     self.current = job
+                    self._leaves(job)
                     body.begin()
                 state, error = "failed", None
                 try:
@@ -394,6 +409,9 @@ class Tonyd:
                 self.hold_s, self.current = job.hold_s, None
                 self.last_end = time.monotonic()
                 self.torque_maybe_on = True
+                self.unsettled = state == "done" and job.skill != "stand" and (job.everyday or job.move != job.skill)
+                if job.in_stance and (body.report.recoveries or body.abort_reason == "tilt"):
+                    self._tipped()
 
     def _play(self, job: Job) -> str:
         body, s = self.body, self.body.senses
@@ -604,13 +622,85 @@ class Tonyd:
 
     def _idle_torque(self, now: float) -> None:
         # idle = torque off, whatever pose it ended in (Tony carries no load and holds the pose limp)
-        if self.torque_maybe_on and self._idle_for(now) and self.body_lock.acquire(blocking=False):
+        if not self._idle_for(now) or self.unsettled and self._settles():
+            return
+        if not self.torque_maybe_on:
+            if now - self.limp_t > LIMP_S and None not in (raw := self.body.senses.raw).values():
+                self.shown.rests(raw)
+        elif self.body_lock.acquire(blocking=False):
             try:
                 if not self._busy():
                     self.body.relax()
-                    self.torque_maybe_on = False
+                    self.torque_maybe_on, self.limp_t = False, now
             finally:
                 self.body_lock.release()
+
+    # ---- his stance (stance.py) -------------------------------------------------------------------------------------
+
+    def _settles(self) -> bool:
+        """Before his motors go off he takes his stance: once after everything he did, by the way (no job, no event), and
+        only out of a pose that he takes by himself. Not after a stop, in somebody's hands, or while somebody works with
+        him."""
+        body, book, generation = self.body, self.body.book, self.generation
+        if book.stance.raw and self.head.state()["head_moving"]:  # it checks whether the picture moves as it should
+            return True
+        self.unsettled = False
+        if (not book.stance.raw or self.stop_latched or self.stay_down or self.touch.held or body.asleep or reserved()
+                or body.posture() != "standing"):
+            return False
+        try:
+            if book.came_to_rest():
+                self.submit("stand", everyday=True, since=generation, aside=True)
+                return True
+        except ValueError as e:  # something else was asked for, or a servo does not answer
+            log.info("not into my stance: %s", e)
+        return False
+
+    def _tipped(self) -> None:
+        """He fell out of his stance by himself. Twice, and it does not carry him here: another floor, or other shoes."""
+        now, before = time.monotonic(), self.tipped_t
+        self.tipped_t = now
+        if now - before < TIPPED_AGAIN_S and self.body.book.stance.drop("he fell over twice"):
+            self.emit("warn", text="I fell over twice in the pose I was shown for standing. I'll keep my knees bent until "
+                                   "somebody shows me a new one.", kind="stance")
+
+    def _leaves(self, job: Job) -> None:
+        """He begins to move. After a gesture by the way, out of standing limp, the pose before it still counts."""
+        s, book, limp = self.body.senses, self.body.book, not self.body.motor.goals
+        job.in_stance = bool(book.stance.raw) and (job.skill == "stand" or book.is_aside(job.skill) and book.in_stance())
+        if not job.aside:
+            self.shown.begins(None)
+        elif limp and None not in s.raw.values():
+            self.shown.begins(Pose(dict(s.raw), round(s.tilt or 0, 1), round(time.time(), 1)))
+
+    def keep_stance(self) -> dict:
+        """From now on this is how he stands when he has nothing to do. Nothing moves for it, so no stop is in its way.
+        ValueError: not like this."""
+        body, s, book = self.body, self.body.senses, self.body.book
+        if self.doing or not self.queue.empty():
+            raise ValueError("I'm still moving. Tell me again when I stand still")
+        if (how := body.posture()) != "standing":
+            raise ValueError(f"I can only keep a pose in which I stand on my feet, and now I'm {how or 'not sure how I am'}")
+        reads = [s.positions(max_age=0) for _ in range(READS)]
+        if any(None in r.values() for r in reads):
+            raise ValueError("not all of my joints answer. Tell me again in a moment")
+        if s.still_for() < STILL_S or any(max(r[i] for r in reads) - min(r[i] for r in reads) > HANDS for i in IDS):
+            raise ValueError("somebody is moving me. Hold me still or let go of me, and tell me again")
+        now = Pose({i: round(statistics.median(r[i] for r in reads)) for i in IDS}, round(s.tilt, 1), round(time.time(), 1))
+        pose, before = self.shown.meant(now), book.rests()
+        most = max((i for i in IDS if i not in ARMS), key=lambda i: abs(pose.raw[i] - before[i]))
+        book.stance.take(pose)
+        self.unsettled = pose is not now
+        log.info("his stance from now on: %s", pose)
+        return {"tilt_deg": pose.tilt_deg, "since": pose.t,
+                "changed": {"joint": JOINT_NAMES[most], "deg": round(abs(pose.raw[most] - before[most]) * DEG_PER_COUNT)}}
+
+    def forget_stance(self) -> dict:
+        """Back to the stance he had before, or to bent knees."""
+        if not self.body.book.stance.drop("not wanted any more"):
+            raise ValueError("nobody has shown me how to stand, so there is nothing to forget")
+        self.unsettled = True
+        return {"now": "the one before" if self.body.book.stance.raw else "bent knees"}
 
     def _feel(self, now: float) -> None:
         s, busy = self.body.senses, self._busy()
@@ -632,13 +722,16 @@ class Tonyd:
             self.publish("mode", mode=mode, idle_s=round(idle, 1))
 
     def _fallen(self, now: float, busy: bool) -> None:
-        """A fall outside a job: he tipped over fast, hit the floor and lies still. Laid down by hand is slower and
-        softer, and hands that pick him up keep him moving. He gets up by himself, five times in ten minutes at most, and
-        never after a stop: then he waits until somebody asks for a move."""
+        """A fall outside a job: he tipped over fast, hit the floor and lies still, or leans on something. Laid down by
+        hand is slower and softer, and hands that pick him up keep him moving. He gets up by himself, five times in ten
+        minutes at most, and never after a stop: then he waits until somebody asks for a move."""
         s = self.body.senses
-        if (busy or self.touch.held or self.body.asleep or (s.tilt or 0) < LYING_DEG or s.still_for() < 1.0
-                or self.fall_rate < 120 or self.fall_hit < 1.6 or s.still_since - self.upright_t > REST_AFTER_FALL_S):
+        if (busy or self.touch.held or self.body.asleep or (s.tilt or 0) < UPRIGHT_DEG or s.still_for() < PROPPED_S
+                or self.fall_rate < 120 or self.fall_hit < 1.6 or s.still_since - self.upright_t > REST_AFTER_FALL_S
+                or self.body.on_his_feet()):
             return
+        if self.latest and self.latest.skill == "stand" and self.upright_t - self.last_end < TIPPED_S:
+            self._tipped()
         self._body_says("fell", tilt=round(s.tilt), up=[round(x, 2) for x in s.up])
         with self.command_lock:
             may, generation = SELF_RIGHT and not self.stay_down and not self.stop_latched, self.generation
@@ -716,12 +809,12 @@ class Tonyd:
     def state(self) -> dict:
         """Everything at once, from the last readings (temperatures at most a few seconds old, the rest much newer)."""
         b, s, cur = self.body, self.body.senses, self.doing
-        now, tilt, raw, trend = time.monotonic(), s.tilt, s.tilt_raw, self.pulse.per_hour
+        now, tilt, raw, trend, posture = time.monotonic(), s.tilt, s.tilt_raw, self.pulse.per_hour, b.posture()
         return {
             "busy": cur is not None or not self.queue.empty(), "job": cur.public() if cur else None,
             "tilt_deg": None if tilt is None else round(tilt, 1), "tilt_raw_deg": None if raw is None else round(raw, 1),
-            "heading_deg": self.heading(), "posture": b.posture(), "lying": b.lying(), "asleep": b.asleep,
-            "held": self.touch.held,
+            "heading_deg": self.heading(), "posture": posture, "lying": b.lying(), "asleep": b.asleep,
+            "held": self.touch.held, "in_stance": posture == "standing" and b.book.in_stance(),
             "battery_mv": b.board.battery_mv, "battery_per_hour": trend and round(trend, 2),  # volts; None: not known yet
             "imu_age_s": None if s.t is None else round(now - s.t, 2),
             "torque_on": sum(bool(v) for v in s.torque.values()), "temps": dict(s.temp),
@@ -748,7 +841,7 @@ class Tonyd:
                 reply({"job": {"skill": name, "state": "running"}})
             return
         self._job(self.submit(name, msg.get("count", 1), label=msg.get("label"), trace=bool(msg.get("trace")),
-                              everyday=True), msg, reply)
+                              hold_s=msg.get("hold_s", 0), everyday=True), msg, reply)
 
     def _job(self, job: Job, msg: dict, reply) -> None:
         if not msg.get("wait"):
@@ -793,6 +886,9 @@ class Tonyd:
 
     def _op_aside(self, msg):
         return {"ms": self.aside(str(msg.get("move") or ""))}
+
+    def _op_stance(self, msg):
+        return {"stance": self.forget_stance() if msg.get("forget") else self.keep_stance()}
 
     def _op_ping(self, msg):
         return {"pong": True}

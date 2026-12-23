@@ -130,12 +130,12 @@ def main() -> int:
     folder.mkdir(parents=True)
     try:
         with robot_lock():
-            stand = act(tonyd, "stand", folder)[-1]
+            stand = act(tonyd, "ready", folder)[-1]
             out |= {"battery_mv": int(stand.battery_mv), "stand": lean(stand.up), "stand_limp": limp(cal)}
             stops = pauses(act(tonyd, "knee_bends", folder), cal)
             act(tonyd, "rest", folder)
             out["rest_limp"] = limp(cal)
-            act(tonyd, "stand", folder)
+            act(tonyd, "ready", folder)
     except (Over, TonydError) as e:
         out["ended"] = str(e)
     else:

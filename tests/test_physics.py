@@ -89,6 +89,20 @@ def test_measures_see_a_fall_and_worlds_differ():
     assert bad["ground_contacts"].any() and bad["max_tilt_deg"].max() > 45  # toes down on both feet: he goes over
 
 
+def test_his_weight_further_in_front():
+    """All of him together, not only the torso, and nothing else changes. He faces -y."""
+    import mujoco as mj
+
+    from tonypi.lab.physics import Variant
+
+    middle = []
+    for ahead in (0.0, 15.0):
+        m = P.variant(Variant(ahead=ahead, mass=1.1))
+        P.place(d := mj.MjData(m), np.zeros(16), model=m)
+        middle.append(1000 * d.subtree_com[0])
+    assert np.allclose(middle[1] - middle[0], [0, -15, 0], atol=0.01)
+
+
 def test_on_a_carpet_he_sinks_in_and_tips_further_when_his_weight_moves():
     """On his carpet the balance sensor turned three times as far as the joints when he straightened up (2026-12-22)."""
     import mujoco as mj

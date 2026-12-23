@@ -244,12 +244,13 @@ class Lab:
         return known
 
     def _do(self, skill: str, count: int = 1, timeout: float = 90, **kw) -> dict:
-        """One skill to the end: a move of the library the everyday way, anything else raw."""
+        """One skill to the end: a move of the library the everyday way, anything else raw. Whatever is measured begins
+        with bent knees, also when he stands in another way when he has nothing to do (tonyd/stance.py)."""
         known = self._skills()
         name = "stand" if skill == "settle" else skill
         if known.get(name, {}).get("ok") or (skill == "get_up" and known.get("get_up_back", {}).get("ok")):
             kw = {k: v for k, v in kw.items() if k in ("label", "trace")}
-            return self.tonyd.act(name, count, timeout=timeout, **kw)
+            return self.tonyd.act("ready" if name == "stand" else name, count, timeout=timeout, **kw)
         return self.tonyd.run(skill, count, timeout=timeout, **kw)
 
     def _get_up(self) -> dict:

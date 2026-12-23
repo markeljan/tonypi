@@ -48,6 +48,7 @@ class Variant:
     soft: float = 0.0  # how deep the soles sink into the floor when he stands, mm. A carpet: 0.5 to 1.4, Tony's 0.9
     slope: tuple[float, float] = (0.0, 0.0)  # floor slope in degrees, to the left and backward
     offsets: tuple[float, ...] = (0.0,) * 16  # true joint angle minus what we think it is, degrees (servo id order)
+    ahead: float = 0.0  # mm that all of his weight together sits further in front than the model's
 
 
 def lean(spec):
@@ -184,7 +185,8 @@ class Physics:
             m.actuator_biasprm[self.act, 2] *= math.sqrt(v.stiffness)
         if v.strength != 1:
             m.actuator_forcerange[self.act] *= v.strength
-        if v.mass != 1:
+        if v.mass != 1 or v.ahead:
+            m.body_ipos[self.torso, 1] -= v.ahead / 1000 * m.body_mass.sum() / m.body_mass[self.torso]  # he faces -y
             m.body_mass[:] *= v.mass
             m.body_inertia[:] *= v.mass
             self.mj.mj_setConst(m, self.mj.MjData(m))

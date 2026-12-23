@@ -88,7 +88,7 @@ def play(tonyd: TonydClient, name: str, count: int, own: set[str], saved: set[st
         return tonyd.call("act", timeout=125, move=name, count=count, wait=True, wait_s=120, label="try")["job"]
     if name in saved:
         return tonyd.run(name, count, guard_tilt_deg=GUARD_DEG, label="try")
-    tonyd.call("act", timeout=35, move="stand", wait=True, wait_s=30, label="try")  # they start from a stand
+    tonyd.call("act", timeout=35, move="ready", wait=True, wait_s=30, label="try")  # they start from a stand
     frames = [{"ms": f.ms, "pos": f.pos} for f in load(name).frames]
     to_the_floor = SIMULATED.get(name, {}).get("tilt_deg", 0) > GUARD_DEG - 10  # push-ups and the like
     return tonyd.play(frames, guard_tilt_deg=None if to_the_floor else GUARD_DEG, hold_s=0.5, label=f"try {name}")

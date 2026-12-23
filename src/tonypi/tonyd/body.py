@@ -26,7 +26,7 @@ from tonypi.motion.balance import LEGS, felt, lean
 from tonypi.motion.library import Motion
 from tonypi.motion.recovery import TRIES, posture
 from tonypi.tonyd.motor import IDS, Motor
-from tonypi.tonyd.movebook import Later, MoveBook, Steered
+from tonypi.tonyd.movebook import READY, Later, MoveBook, Steered
 from tonypi.tonyd.senses import Senses
 from tonypi.tonyd.studio import Studio, parse_frames
 
@@ -394,7 +394,7 @@ class Body:
             if names and attempt == 0 and tilt > UPRIGHT_DEG:  # not from his knees
                 self.notify("fell", tilt=round(tilt, 1), up=[round(x, 2) for x in self.senses.up])
             if not names and tilt <= LYING_DEG:  # sagged against his own joint stops, not lying: straighten up
-                names = ["stand"]
+                names = [READY]
             if not names:
                 raise ValueError("no get-up fits how he lies")
             log.info("get up, try %d: %s", attempt + 1, names)
@@ -438,7 +438,7 @@ class Body:
             return self.sleep(say)
         self.asleep = False  # any body move re-enables torque; getting up first is the brain's call
         if action == "settle":
-            return self.posture() in ALREADY or self._motions(self.book.resolve("stand"), say)
+            return self.posture() in ALREADY or self._motions(self.book.resolve(READY), say)
         names = []
         for n in self.studio.skills()[action]["motions"]:
             names += [n[1:]] * count if n.startswith("*") else [n]

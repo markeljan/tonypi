@@ -8,6 +8,10 @@ else is ever played in its place.
 it watches where he leans while it runs) or `Later`, one of these that is made from where the joints are when its turn
 comes: after a get-up he is somewhere else than when he was asked.
 
+`ready` is the stand with bent knees in which every checked move begins and ends (data/moves/stand.json). `stand` is how he
+stands around: the same, unless somebody has shown him a stance (stance.py). In that a gesture of the arms leaves his legs
+alone, and for everything else he gets ready first.
+
 What was read is kept until its file changes, so a command does not wait for the disk.
 """
 
@@ -24,13 +28,16 @@ from tonypi.motion.library import REPO_DATA_DIR, Frame, Motion
 from tonypi.motion.recovery import recovery
 from tonypi.tonyd.leash import Step
 from tonypi.tonyd.motor import IDS
+from tonypi.tonyd.stance import Stance
 
 log = logging.getLogger(__name__)
 SHIPPED = REPO_DATA_DIR / "moves"
 MAX_COUNT = 5
 ARMS = (6, 7, 8, 14, 15, 16)
-SOON_MS = 100  # that close to a pose is in it
+READY = "ready"
+SOON_MS, THERE_MS = 100, 40  # that close to the stand, and to his stance, is in it
 LEGS_DEG = 10  # and so are legs that are off by less: his weight bends them a few degrees
+PACE, GENTLY = 16, 25  # ms per degree into the stand and into his stance; the arms are twice as fast
 
 
 @dataclass
@@ -47,6 +54,11 @@ class Later:
     name: str
     make: Callable[[], Motion | Steered]
     duration_ms: int = 0
+
+
+def near(a: dict[int, float], b: dict[int, float]) -> bool:
+    """The legs are in the same pose, wherever the arms are."""
+    return max(abs(a[i] - b[i]) for i in a if i not in ARMS) <= LEGS_DEG
 
 
 def stamp(*paths: Path) -> tuple:
@@ -77,9 +89,11 @@ class MoveBook:
                  kneels: Callable[[], bool] = lambda: False) -> None:
         self.studio, self._joints, self._kneels = studio, joints, kneels
         self.own = (studio.user_dir / "moves", shipped)
+        self.stance = Stance(studio.user_dir / "stance.json")
 
     def _own(self, name: str) -> Path | None:
         """The file of a move (lab/moves.py says what it can hold)."""
+        name = "stand" if name == READY else name
         if name.replace("_", "").isalnum():
             for folder in self.own:
                 if read_move(path := folder / f"{name}.json"):
@@ -123,16 +137,21 @@ class MoveBook:
 
         name, now = row["move"]["name"], self._now()
         here = self._from_here(row["move"], now)
-        which = self._moved_by(name)
+        which, legs = self._moved_by(name)
         first = [] if here else self._to_stand(which).frames
         c, frames = self._frames(row["move"], now if here else standing())
-        frames = [Frame(f.ms, {i: p for i, p in f.pos.items() if i in which}) for f in frames[:steering(c)[0]]]
-        return Motion(name, first + frames)
+        return Motion(name, [Frame(f.ms, {i: p for i, p in f.pos.items() if i in which} | legs)
+                             for f in first + frames[:steering(c)[0]]])
 
-    def _moved_by(self, name: str) -> tuple[int, ...]:
-        """The joints a move is played with: all, but on his knees a gesture of the arms leaves his legs as they are,
-        and so does "stand", which ends one early."""
-        return ARMS if self._kneels() and (name == "stand" or self.is_aside(name)) else IDS
+    def _moved_by(self, name: str) -> tuple[tuple[int, ...], dict[int, int]]:
+        """The joints a move is played with, and what the others hold meanwhile. All of them, but a gesture of the arms
+        leaves his legs as they are in his stance, where they hold it, and on his knees, where they carry nothing. So
+        does "stand" there, which ends one early."""
+        if self._kneels():
+            return (ARMS, {}) if name == "stand" or self.is_aside(name) else (IDS, {})
+        if self.is_aside(name) and self.in_stance():
+            return ARMS, {i: p for i, p in self._counts(self._stance()).items() if i not in ARMS}
+        return IDS, {}
 
     def _frames(self, move: dict, start: dict[int, float]) -> tuple[dict, list[Frame]]:
         """The compiled move from that pose, and its servo frames. ValueError when he cannot play it like that."""
@@ -167,7 +186,6 @@ class MoveBook:
         if not from_anywhere(move) or move.get("balance") or self._kneels():
             return False
         stand, first = standing(), full_pose(move)
-        near = lambda a, b: max(abs(a[i] - b[i]) for i in now if i not in ARMS) <= LEGS_DEG  # noqa: E731
         return near(now, stand) or near(now, first) or len(move["keyframes"]) == 1 and near(first, stand)
 
     def _counts(self, pose: dict) -> dict[int, int]:
@@ -186,11 +204,60 @@ class MoveBook:
         """Into the pose walks and moves begin in (these joints of it), at the pace of the checked `stand` move, the
         arms twice as fast. No frames when he is close: his weight bends the joints a few degrees, and the next frame
         makes up for that."""
-        from tonypi.lab.moves import eased, standing
+        from tonypi.lab.moves import standing
 
         now, goal = ({i: deg for i, deg in pose.items() if i in which} for pose in (self._now(), standing()))
-        ms = max(abs(goal[i] - now[i]) * (8 if i in ARMS else 16) for i in goal)
-        return Motion("stand", [Frame(t, self._counts(pose)) for t, pose in eased(now, goal, round(ms))] if ms > SOON_MS else [])
+        return Motion("stand", self._way(now, goal, PACE))
+
+    def _way(self, now: dict[int, float], goal: dict[int, float], pace: float, soon_ms: float = SOON_MS) -> list[Frame]:
+        from tonypi.lab.moves import eased
+
+        ms = max(abs(goal[i] - now[i]) * (pace / 2 if i in ARMS else pace) for i in goal)
+        return [Frame(t, self._counts(pose)) for t, pose in eased(now, goal, round(ms))] if ms > soon_ms else []
+
+    # ---- his stance -------------------------------------------------------------------------------------------------
+
+    def rests(self) -> dict[int, int]:
+        """The servo counts he stands in when he has nothing to do."""
+        from tonypi.lab.moves import standing
+
+        trim = self.studio.calibration()["trim"]
+        return self.stance.raw or {i: p + trim.get(i, 0) for i, p in self._counts(standing()).items()}
+
+    def _stance(self) -> dict[int, float] | None:
+        return self.stance.raw and self._angles(self.stance.raw)
+
+    def _angles(self, raw: dict[int, int]) -> dict[int, float]:
+        cal = self._calibration()
+        return {i: cal.to_deg(i, v) for i, v in raw.items()}
+
+    def in_stance(self) -> bool:
+        return self._stands_like(self._stance())
+
+    def in_stand(self) -> bool:
+        """Ready for any move, with bent knees."""
+        from tonypi.lab.moves import standing
+
+        return self._stands_like(standing())
+
+    def came_to_rest(self) -> bool:
+        """In a pose that he takes by himself when he is done: the stand, or a stance of his, an earlier one too."""
+        return self.in_stand() or any(self._stands_like(self._angles(raw)) for raw in self.stance.every())
+
+    def _stands_like(self, pose: dict[int, float] | None) -> bool:
+        try:
+            return pose is not None and near(self._now(), pose)
+        except ValueError:  # a servo does not answer
+            return False
+
+    def _to_stance(self) -> Motion:
+        """Gently into his stance: straight from the stand, and from elsewhere by way of it. His legs were shown to stand
+        like that with all of him at rest, so his arms come along."""
+        from tonypi.lab.moves import standing
+
+        now, goal = self._now(), self._stance()
+        first = [] if near(now, goal) or near(now, standing()) else self._to_stand().frames
+        return Motion("stand", first + self._way(standing() if first else now, goal, GENTLY, THERE_MS))
 
     def _steered(self, name: str, count: int) -> Steered:
         from tonypi.motion import gait
@@ -241,6 +308,9 @@ class MoveBook:
             raise ValueError(f"I don't know a move called {name!r}")
         if not self._checked(path):
             raise ValueError(f"{name} has changed since it was checked, or never was: tonypi-lab check --write {path}")
+        if name == "stand" and self.stance.raw:  # on his knees only his arms come down
+            row = read_move(path)
+            return [Later(name, lambda: self._compile(row) if self._kneels() else self._to_stance(), 1000)]
         return self._segments(path, count)
 
     def _segments(self, path: Path, count: int) -> list[Motion | Later]:
@@ -261,9 +331,11 @@ class MoveBook:
 
     def takes_ms(self, name: str) -> int:
         """How long a move takes from where he is now, standing up first included."""
+        if name == "stand" and self.stance.raw and not self._kneels():
+            return self._to_stance().duration_ms
         ms, move = sum(m.duration_ms for m in self.resolve(name)), self._row(name).get("move")
         if move is not None and not self._from_here(move, self._now()):
-            ms += self._to_stand(self._moved_by(name)).duration_ms
+            ms += self._to_stand(self._moved_by(name)[0]).duration_ms
         return ms
 
     def ends(self, name: str) -> str:

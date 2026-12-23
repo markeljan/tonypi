@@ -106,8 +106,8 @@ class RobotLink:
     def moves(self) -> list[dict]:
         return self.client.call("moves")["moves"]
 
-    def act(self, name: str, count: int = 1, label: str = "live page") -> dict:
-        return self.client.act(name, count, label=label)
+    def act(self, name: str, count: int = 1, label: str = "live page", hold_s: float = 0.0) -> dict:
+        return self.client.act(name, count, label=label, hold_s=hold_s)
 
     def run_skill(self, name: str, count: int = 1, wait: bool = True) -> dict:
         return self.client.call("execute", timeout=185 if wait else 10, skill=name, count=count, wait=wait,

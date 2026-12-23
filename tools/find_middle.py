@@ -168,7 +168,7 @@ def main() -> int:
     seen, tipped, likely = [], np.zeros((len(AHEAD_MM), len(SOFT_MM), 0)), np.exp(-before() / 2)
     try:
         ready(tonyd)
-        tonyd.call("act", timeout=35, move="stand", wait=True, wait_s=30, label="find middle")
+        tonyd.call("act", timeout=35, move="ready", wait=True, wait_s=30, label="find middle")
         for deg in ROCKS:
             pose = seen[0]["is"] if seen else np.array([standing()[s] for s in SIDS])
             ready(tonyd)

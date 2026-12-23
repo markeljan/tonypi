@@ -18,31 +18,38 @@ from .physics import SIDS, Variant
 # his servos hold (stiffness 1 = 12 N m/rad) comes from four recorded get-ups of the real Tony, played again in here.
 FIELDS = {"friction": (0.95, 0.2), "mass": (1.02, 0.04), "strength": (0.9, 0.07), "stiffness": (2.7, 0.5),
           "lean": (0.0, 1.5), "roll": (0.0, 1.0),  # degrees both ankles are off, forward and sideways
-          "soft": (0.7, 0.35)}  # mm he sinks in: 0 is a board, and on his carpet it was 0.9 (2026-12-22)
-LOW = np.array([0.4, 0.9, 0.7, 1.0, -5, -4, 0.0])
-HIGH = np.array([1.5, 1.2, 1.1, 4.4, 5, 4, 1.4])
+          "soft": (0.7, 0.35),  # mm he sinks in: 0 is a board, and on his carpet it was 0.9 (2026-12-22)
+          "ahead": (0.0, 8.0)}  # mm his weight is further in front than the model's: the battery, cables, his head
+LOW = np.array([0.4, 0.9, 0.7, 1.0, -5, -4, 0.0, -25])
+HIGH = np.array([1.5, 1.2, 1.1, 4.4, 5, 4, 1.4, 25])
 KEEPS = 0.98  # from move to move a property keeps so much of its distance from the typical one: floors change, batteries
 # run down, and what his moves do not show slowly becomes a guess again
 JOINT_ERROR_DEG = 1.2  # each joint, different every time (play in the gears, a rough zero)
 SLOPE_DEG = 1.5  # the floor under him
 
 
+def _dice(n: int, rng) -> np.ndarray:
+    """A normal random number for every property of n worlds. What came to FIELDS after the first seven has numbers of its
+    own: with it a seed still gives the worlds that it gave before."""
+    return np.hstack([rng.standard_normal((n, 7)), rng.spawn(1)[0].standard_normal((n, len(FIELDS) - 7))])
+
+
 def prior(n: int, rng) -> np.ndarray:
     """[n, len(FIELDS)] worlds as he would guess them knowing nothing."""
     typical, spread = np.array(list(FIELDS.values())).T
-    return np.clip(typical + spread * rng.standard_normal((n, len(FIELDS))), LOW, HIGH)
+    return np.clip(typical + spread * _dice(n, rng), LOW, HIGH)
 
 
 def variant(row, rng=None) -> Variant:
     """One world. With rng also what changes from moment to moment: the slope and the error of each joint."""
-    friction, mass, strength, stiffness, lean, roll, soft = (float(v) for v in row)
+    friction, mass, strength, stiffness, lean, roll, soft, ahead = (float(v) for v in row)
     off = dict.fromkeys(SIDS, 0.0) if rng is None else dict(zip(SIDS, rng.normal(0, JOINT_ERROR_DEG, 16)))
     for sid in (2, 10):
         off[sid] += lean
     for sid in (1, 9):
         off[sid] += roll
     slope = (0.0, 0.0) if rng is None else tuple(rng.normal(0, SLOPE_DEG, 2))
-    return Variant(friction, mass, strength, stiffness, soft, slope, tuple(off[s] for s in SIDS))
+    return Variant(friction, mass, strength, stiffness, soft, slope, tuple(off[s] for s in SIDS), ahead)
 
 
 def sample(n: int, seed: int = 0) -> list[Variant]:
@@ -102,7 +109,7 @@ class Belief:
         if 1 / (self.weights ** 2).sum() < n / 2:  # few are left: more of the likely ones
             self.rows, self.weights = self.rows[self._draw(n, self.rng)], np.full(n, 1 / n)
         typical, spread = np.array(list(FIELDS.values())).T
-        moved = math.sqrt(1 - KEEPS ** 2) * spread * self.rng.standard_normal(self.rows.shape)
+        moved = math.sqrt(1 - KEEPS ** 2) * spread * _dice(n, self.rng)
         self.rows = np.clip(typical + KEEPS * (self.rows - typical) + moved, LOW, HIGH)
         self.save()
 

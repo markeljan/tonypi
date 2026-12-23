@@ -108,7 +108,7 @@ class Practice(threading.Thread):
             time.sleep(0.2)
 
     def _stand(self) -> None:
-        self.lab.robot.act("stand", label="practice")  # from the floor too
+        self.lab.robot.act("ready", label="practice")  # from the floor too
 
     def _rest(self) -> str | None:
         """Until he is cool enough, and on his feet. Returns what ended the round meanwhile."""
