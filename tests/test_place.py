@@ -127,15 +127,14 @@ def test_he_looks_once_he_stands_still_after_a_step(tony, carpet):
     placed = bus.subscribe("placed")
     eye, d = EyeWriter("head", 640, 480), tony.d
     tony.c.call("tether", reset=True)
-    until(lambda: not tony.c.state()["tether"]["looking"])  # no picture yet, so no camera
-    d.leash.reset()
+    until(lambda: not tony.c.state()["tether"]["looking"])  # no picture yet: he doesn't wait for one
     picture = carpet.seen(HERE)[0]
 
     def look():
         eye.write(picture, meta={"head_deg": {"pan": 0.0, "tilt": 0.0}})
-        return not d.places.due
+        return d.places.known and not d.places.due
 
-    until(look, 5, 0.05)
+    until(look, 5, 0.05)  # but looks when it comes
     assert len(d.places.known) == 1 and placed.get(timeout=0.1) is None  # that is the place he knows
     tony.c.run("walk_forward", 2)
     assert tony.c.state()["tether"]["looking"] and tony.c.state()["tether"]["ahead_cm"] == 10

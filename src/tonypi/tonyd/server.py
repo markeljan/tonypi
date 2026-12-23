@@ -71,6 +71,7 @@ TRACE_HZ, KEEP_TRACES = 50, 300
 RESTING_S = 300  # nothing happened this long: "resting", the time to dream and tidy up
 LOOK_STILL_S = 0.3  # still for so long after a step he looks where he stands
 LOOK_EVERY_S = 600  # and now and then, because the light changes
+NO_EYE_S = 1.0  # as long as there is no picture he tries again this often
 SELF_RIGHT = os.environ.get("TONYPI_SELF_RIGHT", "1") == "1"  # get up after a fall that happened outside a job
 REFLEX = "reflex"  # the label of that job
 REST_AFTER_FALL_S = 3.0  # a fall is over this soon; when he comes to rest later, somebody has picked him up
@@ -656,8 +657,8 @@ class Tonyd:
         if (not (late or self.places.due) or self._busy() or self.touch.held or self.posture != "standing"
                 or s.still_for() < LOOK_STILL_S):
             return
-        if (frame := self.eye.latest()) is None:  # no camera
-            self.looked = now
+        if (frame := self.eye.latest()) is None:  # no camera, or not yet
+            self.looked = now - LOOK_EVERY_S + NO_EYE_S
             self.places.blind()
             return
         stood = frame.age() < LOOK_STILL_S / 2 and not frame.meta.get("head_moving") and s.attitude_at(frame.mono)
