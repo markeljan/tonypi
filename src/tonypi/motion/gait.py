@@ -108,22 +108,24 @@ class Gait:
 # really has (docs/MOVES.md). There the ankles do the balancing, and most of it against how fast he tips (pitch_d). More
 # than this held him even better, but not if his servos answered 25 ms later than we think.
 # Forward, back, sideways and curves ...
-WALK = Gait(period=0.9, height=197.0, out=48.0, ahead=-2.0, lean=5.9, lean_speed=8.0, sway=22.0, sway_lead=-0.05,
+WALK = Gait(period=0.9, height=197.0, out=48.0, ahead=20.5, lean=5.9, lean_speed=8.0, sway=22.0, sway_lead=-0.05,
             dwell=1.49, lift=12.0, swing=0.37, hip_out=2.6, ankle_out=-1.5, arms=12.0, turn_wide=3.0, roll_p=0.2,
             roll_d=0.03, pitch_p=0.08, pitch_d=0.03, ankle_share=4.0, upright=0.5, max_turn=8.0, slip=0.66,
-            back_slip=0.56, side_slip=0.78, turn_slip=0.2, creep=6.0, side_wide=10.0, level=2.0, level_share=1.0,
-            level_rate=0.5, side_level=2.0)
+            back_slip=0.56, side_slip=0.78, turn_slip=0.2, creep=0.0, side_wide=10.0, level=0.7, level_share=1.0,
+            level_rate=0.5, level_at=3.5, side_level=2.0)
 # ... and turning on the spot: slower steps with more time on both feet, because that is when he turns. The sway and the
 # ankles bring him further over the standing foot than in a walk: a foot that still drags when it swings back turns him
 # back too.
-SPIN = Gait(period=1.19, height=194.0, out=48.0, ahead=-5.0, lean=7.0, lean_speed=-2.5, sway=22.0, sway_lead=-0.035,
+SPIN = Gait(period=1.19, height=194.0, out=48.0, ahead=17.5, lean=7.0, lean_speed=-2.5, sway=22.0, sway_lead=-0.035,
             dwell=1.62, lift=18.0, swing=0.34, hip_out=3.4, ankle_out=-4.5, arms=12.0, turn_wide=5.0, roll_p=0.38,
             roll_d=0.045, pitch_p=0.08, pitch_d=0.035, ankle_share=4.0, max_turn=15.0, slip=0.83, back_slip=0.87,
-            side_slip=0.55, turn_slip=0.34, creep=8.0, side_wide=10.0, level=2.0, level_share=1.0,
-            level_rate=0.3, level_at=6.7, side_level=2.0)
-# Both feet flat, the centre of mass over the middle of the soles (it is 9 mm behind it in Hiwonder's stand). The knees
-# and the arms are where Hiwonder has them: Tony has stood like that for hours with his motors off.
-STAND = Gait(height=213.0, ahead=-13.0, out=50.0, lean=0.0)
+            side_slip=0.55, turn_slip=0.34, creep=3.0, side_wide=10.0, level=0.7, level_share=1.0,
+            level_rate=0.3, level_at=5.0, side_level=2.0)
+# Both feet flat, his weight over the middle of the soles. His hips are 7 mm further back than in Hiwonder's stand,
+# because his joints give way forward under load: like this the moves that begin here forgive 14 mm to either side. The
+# stand before was made for the weight in the CAD (body_model.FRONT_MM), with the hips 2.5 cm further forward: from
+# there he fell on his face in five of six turns.
+STAND = Gait(height=213.0, ahead=12.5, out=50.0, lean=0.0)
 
 STAND_ARMS = {"left_shoulder_pitch": 4.0, "right_shoulder_pitch": 4.0, "left_shoulder_roll": 10.0,
               "right_shoulder_roll": -10.0, "left_elbow": -8.0, "right_elbow": 8.0}

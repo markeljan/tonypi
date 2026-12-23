@@ -10,9 +10,9 @@
     "left_shoulder_roll": 10.0,
     "left_elbow": -8.0,
     "left_hip_roll": -0.2,
-    "left_hip_pitch": -13.4,
-    "left_knee": 45.8,
-    "left_ankle_pitch": -32.4,
+    "left_hip_pitch": -28.3,
+    "left_knee": 48.6,
+    "left_ankle_pitch": -20.2,
     "left_ankle_roll": 0.2
    },
    "hold_ms": 1500
@@ -25,9 +25,9 @@
     "left_shoulder_roll": 17.0,
     "left_elbow": -18.0,
     "left_hip_roll": 0.1,
-    "left_hip_pitch": -40.3,
-    "left_knee": 95.1,
-    "left_ankle_pitch": -54.9,
+    "left_hip_pitch": -58.0,
+    "left_knee": 93.7,
+    "left_ankle_pitch": -35.8,
     "left_ankle_roll": -0.1
    },
    "hold_ms": 2000
@@ -38,9 +38,9 @@
    "pose": {
     "left_shoulder_pitch": -4.0,
     "left_hip_roll": 0.0,
-    "left_hip_pitch": -48.3,
-    "left_knee": 113.7,
-    "left_ankle_pitch": -65.4,
+    "left_hip_pitch": -70.0,
+    "left_knee": 111.8,
+    "left_ankle_pitch": -41.8,
     "left_ankle_roll": -0.0
    },
    "hold_ms": 2000
@@ -51,9 +51,9 @@
    "pose": {
     "left_shoulder_pitch": -11.5,
     "left_hip_roll": -0.0,
-    "left_hip_pitch": -54.3,
-    "left_knee": 130.3,
-    "left_ankle_pitch": -76.0,
+    "left_hip_pitch": -82.4,
+    "left_knee": 127.9,
+    "left_ankle_pitch": -45.5,
     "left_ankle_roll": 0.0
    },
    "hold_ms": 2000
@@ -64,9 +64,9 @@
    "pose": {
     "left_shoulder_pitch": -4.0,
     "left_hip_roll": 0.0,
-    "left_hip_pitch": -48.3,
-    "left_knee": 113.7,
-    "left_ankle_pitch": -65.4,
+    "left_hip_pitch": -70.0,
+    "left_knee": 111.8,
+    "left_ankle_pitch": -41.8,
     "left_ankle_roll": -0.0
    },
    "hold_ms": 2000
@@ -77,9 +77,9 @@
    "pose": {
     "left_shoulder_pitch": 3.5,
     "left_hip_roll": 0.1,
-    "left_hip_pitch": -40.3,
-    "left_knee": 95.1,
-    "left_ankle_pitch": -54.9,
+    "left_hip_pitch": -58.0,
+    "left_knee": 93.7,
+    "left_ankle_pitch": -35.8,
     "left_ankle_roll": -0.1
    },
    "hold_ms": 2000
@@ -92,9 +92,9 @@
     "left_shoulder_roll": 10.0,
     "left_elbow": -8.0,
     "left_hip_roll": -0.2,
-    "left_hip_pitch": -13.4,
-    "left_knee": 45.8,
-    "left_ankle_pitch": -32.4,
+    "left_hip_pitch": -28.3,
+    "left_knee": 48.6,
+    "left_ankle_pitch": -20.2,
     "left_ankle_roll": 0.2
    },
    "hold_ms": 2000
@@ -105,10 +105,10 @@
   "legs"
  ],
  "verified": {
-  "digest": "f390bb1f77b99b9452aa",
+  "digest": "243e604e46489efdd444",
   "worlds": 64,
   "passed": 59,
-  "tilt_deg": 11.3,
+  "tilt_deg": 12.3,
   "t": "2026-12-23"
  }
 }

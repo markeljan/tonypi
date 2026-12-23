@@ -66,15 +66,16 @@ def test_he_only_goes_where_the_camera_sees_a_way(camera):
 
 def test_down_to_the_floor_only_where_there_is_enough_of_it(camera):
     """On that picture a box stood 22 cm to his right: his arm would have hit it as he lay down."""
-    free, room = {"forward": 50, "back": 40, "left": 55, "right": 22}, {"right": "little"}
+    free, room = {"forward": 50, "back": 45, "left": 55, "right": 22}, {"right": "little"}
     camera["where"] = {"may_walk": True, "why_not": "", "may_go": ["left"], "room": room, "free_cm": free}
     assert try_moves.may_go("kneel")
-    for name, cm in (("lie_down", 29), ("push_ups", 31), ("sit_down", 29)):
+    for name in ("lie_down", "push_ups", "sit_down"):
+        cm = try_moves.FLOOR[name][2]
         with pytest.raises(ValueError, match=f"floor around him: right 22 of {cm} cm$"):
             try_moves.may_go(name)
     free["right"] = 60
     assert try_moves.may_go("push_ups") and try_moves.may_go("lie_down")
-    with pytest.raises(ValueError, match="forward 50 of 60 cm"):
+    with pytest.raises(ValueError, match="forward 50 of 61 cm"):
         try_moves.may_go("lie_down_front")
     room["back"], free["left"] = "cable", None
     with pytest.raises(ValueError, match="back a cable, left unclear"):

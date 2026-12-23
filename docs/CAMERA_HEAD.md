@@ -21,8 +21,8 @@ The head servos have no sensor, and the pan servo ran to one side and stuck ther
   side; the servo has not been replaced). Tilt works.
 - Every look goes in small steps (`motion/neck.py`). After each step the camera tells how far the view really turned.
   The head never stays far to one side; more than 20 degrees to the side is a job for the body (`turn_body_deg`).
-- Somebody who carries him, or stands up in front of him, changes the view like a servo that shoots off. That is how
-  his sound tilt servo came to be locked on 2026-12-23. So he starts only while the view holds still. After a step that
+- Somebody who carries him, or stands up in front of him, changes the view like a servo that shoots off. That is probably
+  how his sound tilt servo came to be locked on 2026-12-23. So he starts only while the view holds still. After a step that
   looks wrong the head goes back; when the old view does not return, a small step the other way shows whether the head
   still follows. If not, or if it shoots off twice, that axis is locked until the owner clears it.
 - A new look, a stop or the latch overrules a look at once. `looked` on the bus tells how it went.

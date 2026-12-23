@@ -117,9 +117,9 @@
    "pose": {
     "left_ankle_roll": 0,
     "left_hip_roll": 0,
-    "left_ankle_pitch": -24.6,
-    "left_knee": 45.0,
-    "left_hip_pitch": -16.5,
+    "left_ankle_pitch": -19.1,
+    "left_knee": 44.7,
+    "left_hip_pitch": -21.6,
     "left_elbow": -10.3,
     "left_shoulder_roll": 9.7,
     "left_shoulder_pitch": 6.6
@@ -132,17 +132,17 @@
     "left_shoulder_roll": 10.0,
     "left_elbow": -8.0,
     "left_hip_roll": -0.2,
-    "left_hip_pitch": -13.4,
-    "left_knee": 45.8,
-    "left_ankle_pitch": -32.4,
+    "left_hip_pitch": -28.3,
+    "left_knee": 48.6,
+    "left_ankle_pitch": -20.2,
     "left_ankle_roll": 0.2
    }
   }
  ],
  "verified": {
-  "digest": "9c494eabbd8f5f1a00fa",
-  "worlds": 61,
-  "passed": 61,
+  "digest": "a5d4f52b83408973f7c0",
+  "worlds": 63,
+  "passed": 63,
   "t": "2026-12-23"
  }
 }

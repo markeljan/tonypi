@@ -43,8 +43,8 @@ from tonypi.tonyd.studio import USER_DIR
 REST_C, COOL_C, EMPTY_MV, GUARD_DEG = 65, 58, 11_000, 40
 GOES = ("walk_", "step_left", "step_right", "turn_")
 WAY = {"walk_forward": "forward", "walk_backward": "back", "step_left": "left", "step_right": "right"}
-FLOOR = {"lie_down": (15, 35, 29), "lie_down_front": (60, 10, 36), "push_ups": (47, 12, 31), "kneel": (29, 26, 22),
-         "sit_down": (15, 36, 29)}  # cm ahead, behind and to each side until he stands again (docs/MOVES.md)
+FLOOR = {"lie_down": (16, 35, 30), "lie_down_front": (61, 11, 36), "push_ups": (45, 17, 31), "kneel": (37, 15, 17),
+         "sit_down": (17, 43, 32)}  # cm ahead, behind and to each side until he stands again (docs/MOVES.md)
 SPARE_CM = 5  # of floor beyond where his steps take him
 KEEP = ("id", "state", "error", "seconds", "max_tilt_deg", "end_tilt_deg", "lying_after", "yaw_deg", "hottest_after",
         "battery_mv", "t_start", "t_end", "went_cm")

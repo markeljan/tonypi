@@ -70,7 +70,8 @@ def test_with_straight_knees_he_sees_the_same_carpet_from_higher_up(carpet):
     before, (picture, up) = floor(*carpet.seen(HERE)), carpet.seen(there, lean=-5.0, joints=STRAIGHT)
     got, points = between(before, floor(picture, up, joints=STRAIGHT), 20.0)
     assert near(got, there, cm=1.0) and points > 60
-    assert seen_from(up, joints=STRAIGHT) - seen_from((-1, 0, 0)) == pytest.approx((-0.025, 0.0, 0.012), abs=0.003)
+    # in the stand his hips are as far back as with straight knees, only 12 mm lower
+    assert seen_from(up, joints=STRAIGHT) - seen_from((-1, 0, 0)) == pytest.approx((0.0, 0.0, 0.012), abs=0.003)
 
 
 def test_where_his_lens_is_fits_the_model():

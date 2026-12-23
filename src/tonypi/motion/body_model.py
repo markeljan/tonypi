@@ -20,7 +20,11 @@ lab/calibration.py; that was the largest error of all.
    touches the floor with a pad at each corner and one in the middle. A plate alone touches with its corners only, and on
    a soft floor MuJoCo loses the raised ones; a carpet carries the whole of it (`lab/physics.py`, `Variant.soft`).
 4. Hands. Tony has fixed hands, no servos 17 and 18, and they end 11 mm earlier.
-5. Weight. The battery sits in the middle; in the pinned model it is 15 mm to the left.
+5. Weight. The battery sits in the middle; in the pinned model it is 15 mm to the left. And his whole weight is
+   `FRONT_MM` further in front than in the CAD. That is not the weight of a part but what he does: on his carpet he
+   stood leaning 3 degrees forward with his joints at 1, and of six turns to the left five ended on his face
+   (2026-12-23). In here he does the same with 15 to 25 mm and not with less than 10. Hiwonder's own moves say it more
+   exactly. They were made on a real robot, and with 15 mm they hold in 96 of 100 tries, with none in 79, with 27 in 80.
 """
 
 from __future__ import annotations
@@ -41,6 +45,8 @@ RANGE_DEG: dict[str, tuple[float, float] | dict[str, tuple[float, float]]] = {
 }
 # The foot plate in mm from the axis of the ankle.
 SOLE = {"out": 60.0, "in": 27.0, "back": 50.0, "front": 59.0}
+FRONT_MM = 15.0  # his weight is so much further in front than the CAD says
+INSIDE = ("battery", "raspberry_pi5", "expansion_board", "fasteners", "structure")  # in the torso: 0.39 of his 1.69 kg
 HAND_SHORTER, FINGERTIP = 0.011, 0.005  # m: how much shorter than the CAD, and the radius of what touches the floor
 FLOOR_ONLY = 2  # contact bit shared by the floor and what only touches the floor: the outlines and the pads
 NOT_THE_FLOOR = 4  # ... and by all parts of the body, so that a foot plate still bumps into the other leg
@@ -100,8 +106,11 @@ def load_spec(path: Path | str):
     for actuator in spec.actuators:
         if actuator.name in ranges:
             actuator.ctrlrange = ranges[actuator.name]
-    battery = spec.geom("torso_battery")
+    battery, inside = spec.geom("torso_battery"), [spec.geom(f"torso_{part}") for part in INSIDE]
     battery.pos = [0.0, *battery.pos[1:]]
+    further = FRONT_MM / 1000 * sum(spec.compile().body_mass) / sum(g.mass for g in inside)
+    for g in inside:
+        g.pos = [g.pos[0], g.pos[1] - further, g.pos[2]]  # he faces -y
     for side, sign in (("l", 1), ("r", -1)):
         if (servo := spec.geom(f"{side}_gripper_servo")) is not None:
             servo.mass = 1e-4

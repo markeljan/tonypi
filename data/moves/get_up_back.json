@@ -106,9 +106,9 @@
    "pose": {
     "left_ankle_roll": 0,
     "left_hip_roll": 0,
-    "left_ankle_pitch": -24.6,
-    "left_knee": 45.0,
-    "left_hip_pitch": -16.5,
+    "left_ankle_pitch": -19.1,
+    "left_knee": 44.7,
+    "left_hip_pitch": -21.6,
     "left_elbow": -10.3,
     "left_shoulder_roll": 9.7,
     "left_shoulder_pitch": 6.6
@@ -121,9 +121,9 @@
     "left_shoulder_roll": 10.0,
     "left_elbow": -8.0,
     "left_hip_roll": -0.2,
-    "left_hip_pitch": -13.4,
-    "left_knee": 45.8,
-    "left_ankle_pitch": -32.4,
+    "left_hip_pitch": -28.3,
+    "left_knee": 48.6,
+    "left_ankle_pitch": -20.2,
     "left_ankle_roll": 0.2
    }
   }
@@ -141,7 +141,7 @@
  ],
  "author": "movement thread, from Hiwonder's MIT licensed TonyPi action groups",
  "verified": {
-  "digest": "5e395627da15be7878ac",
+  "digest": "e33da61475f25f3a232f",
   "worlds": 64,
   "passed": 64,
   "up_after_tries": [
@@ -150,8 +150,8 @@
    64,
    64
   ],
-  "tries": 32,
-  "tries_that_worked": 32,
+  "tries": 22,
+  "tries_that_worked": 22,
   "t": "2026-12-23"
  }
 }

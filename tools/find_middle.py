@@ -6,8 +6,8 @@ hips where they belong.
     uv run python tools/find_middle.py --forget    # take the correction back
 
 Something heavy in front, a cable that pulls, a joint that is a little off: each brings his weight closer to the edge of
-his soles, in every move he makes. In the simulator his moves do not mind a centimetre. With one and a half every fifth
-kick, turn and cheer ends on the floor.
+his soles, in every move he makes. In the simulator his moves do not mind a centimetre. With one and a half every third
+turn ends on the floor. That is, away from where the simulator's body has his weight (motion/body_model.py, `FRONT_MM`).
 
 A carpet gives way under his soles. While his weight is near the middle they tip by 0.2 degrees for every degree that he
 leans, and near an edge by 0.6. So he stops at a few angles, and the simulator says with which weight, on which carpet,
@@ -43,8 +43,8 @@ from tonypi.tonyd.studio import USER_DIR
 
 ROCKS = (2, 3.5, 5, 6.5, 8)  # degrees at both ankles, back and then forward
 MS_PER_DEG, STOP_MS, TILT_DEG = 200, 1700, 12  # the lab says no when he would lean further than this
-AHEAD_MM, SOFT_MM = np.arange(-15, 28, 3.0), (0.3, 0.5, 0.7, 0.9, 1.1, 1.3)  # what may be: weight, carpet
-AHEAD, SOFT, ALWAYS_DEG = (3, 9), (0.85, 0.3), 1.4  # before he felt anything: typical, spread; floor and sensor
+AHEAD_MM, SOFT_MM = np.arange(-21, 22, 3.0), (0.3, 0.5, 0.7, 0.9, 1.1, 1.3)  # what may be: weight, carpet
+AHEAD, SOFT, ALWAYS_DEG = (0, 8), (0.85, 0.3), 1.4  # before he felt anything: typical, spread; floor and sensor
 FELT_DEG = 0.2  # so well are the sensor and six joints known at a stop
 LEANS_DEG, RISK = 9.0, 0.03  # a step is safe when he leans less than this in all but so few of the worlds that fit
 UNLIKELY = 1e-4  # worlds with a smaller share are not looked at again

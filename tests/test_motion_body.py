@@ -84,6 +84,31 @@ def test_what_the_corrections_change():
 
 
 @needs_model
+def test_he_stands_with_his_weight_over_the_middle_of_his_soles():
+    import mujoco as mj
+
+    from tonypi.lab.joints import JOINTS
+    from tonypi.motion import gait
+
+    model = body_model.load_model(PATH)
+    data, sole = mj.MjData(model), body_model.SOLE
+
+    def ahead(pose):
+        """Of the middle of his soles in mm, with flat soles."""
+        mj.mj_resetData(model, data)
+        for joint in JOINTS.values():
+            data.joint(joint.sim).qpos[0] = math.radians(pose[joint.sid])
+        mj.mj_forward(model, data)
+        foot = data.body("l_ankle_roll")
+        at = foot.xmat.reshape(3, 3).T @ (data.subtree_com[1] - foot.xpos)
+        return -1000 * at[1] - (sole["front"] - sole["back"]) / 2
+
+    assert abs(ahead({j.sid: gait.stand()[j.name] for j in JOINTS.values()})) < 3
+    hiwonder = dict(zip(range(1, 17), _original("stand")[-1][1]))
+    assert abs(ahead(hiwonder)) < 4  # they had it there, too; with the CAD's weight it was 13 mm behind
+
+
+@needs_model
 @pytest.mark.parametrize("name,up", [("stand_up_front", "face_down"), ("stand_up_back", "on_back")])
 def test_hiwonders_get_ups_work_as_on_the_real_tony(name, up):
     """They got the real Tony up in 21 of 22 tries. With the pinned model and its zeros the second one never did."""
