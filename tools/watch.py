@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Watch what Tony is doing, live: every Codex thread of the live brain (L, autonomy sessions, background tasks,
-their subagents) and his journal, one line per step.
+"""Watch what Tony is doing, live: every Codex thread of the deep brain (L, autonomy sessions, background tasks,
+their subagents) and what goes into his memory, one line per step.
 
     uv run python tools/watch.py            # follow from now, with the last 10 minutes as backlog
     uv run python tools/watch.py --since 60 --full
 
 Lines: `HH:MM:SS who  kind  text`. who = L (the brain behind the voice), auto (an autonomy session), task (a background
-task), …/sub (a subagent of it). kinds: think (reasoning summary), tool (calls in one step), say (a message: L's
-[FINAL] lines are spoken), done (turn finished), journal.
+task), …/sub (a subagent of it), memory (what he heard, said, saw, felt and did). kinds: think (reasoning summary),
+tool (calls in one step), say (a message: L's [FINAL] lines are spoken), done (turn finished); for the memory its own.
 """
 
 from __future__ import annotations
@@ -17,13 +17,14 @@ import json
 import re
 import subprocess
 import time
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
+from tonypi.brain import live_dir
+from tonypi.mind.memory import memory
+
 SESSIONS = Path.home() / ".config/tonypi/codex-live/sessions"
-LIVE = Path.home() / ".local/share/tonypi/live"
-BRAIN = Path.home() / ".local/share/tonypi/brain"
-COLORS = {"L": "36", "auto": "35", "task": "33", "journal": "32"}
+COLORS = {"L": "36", "auto": "35", "task": "33", "memory": "32"}
 TOOL_RE = re.compile(r"tools\.(?:mcp__(\w+?)__)?(\w+)\(")
 CMD_RE = re.compile(r"cmd\s*:\s*[\"'`]([^\"'`]{0,160})")
 
@@ -40,6 +41,7 @@ class Follower:
         self.pos: dict[Path, int] = {}
         self.who: dict[str, str] = {}  # thread id -> label
         self.auto, self.auto_t = set(), 0.0
+        self.seen = 0  # the last event of his memory that was printed
         self.batch: list[tuple[str, str, str, str]] = []  # one poll's lines, printed in time order
 
     def label(self, meta: dict) -> str:
@@ -49,7 +51,7 @@ class Follower:
         if time.time() - self.auto_t > 20:
             self.auto, self.auto_t = autonomy_ids(), time.time()
         try:
-            l_thread = json.loads((LIVE / "state.json").read_text()).get("thread")
+            l_thread = json.loads((live_dir() / "state.json").read_text()).get("thread")
         except (OSError, ValueError):
             l_thread = None
         parent = meta.get("forked_from_id") or meta.get("parent_thread_id")
@@ -146,20 +148,13 @@ class Follower:
             for line in lines:
                 self.step(path, line, who)
 
-    def poll_journal(self, since: float) -> None:
-        path = BRAIN / "journal" / f"{date.today():%Y-%m-%d}.md"
-        if not path.exists():
+    def poll_memory(self, since: float) -> None:
+        if not memory().path.exists():
             return
-        first = path not in self.pos
-        lines = path.read_text().splitlines()
-        start = self.pos.get(path, 0)
-        if first:
-            cutoff = datetime.fromtimestamp(since).strftime("%H:%M")
-            start = next((i for i, l in enumerate(lines) if l.startswith("- ") and l[2:7] >= cutoff), len(lines))
-        for l in lines[start:]:
-            if l.startswith("- "):
-                self.out(l[2:7] + ":00", "journal", "", l[8:])
-        self.pos[path] = len(lines)
+        for e in memory().events(since=since, n=500):
+            if (n := int(e["id"][1:])) > self.seen:
+                self.seen = n
+                self.out(f"{datetime.fromtimestamp(e['t']):%H:%M:%S}", "memory", e["kind"], e["text"])
 
 
 def main() -> None:
@@ -172,7 +167,7 @@ def main() -> None:
     f = Follower(a.full, not a.no_color)
     since = time.time() - a.since * 60
     while True:
-        f.poll_journal(since)
+        f.poll_memory(since)
         f.poll(since)
         f.flush()
         if a.once:

@@ -1,0 +1,315 @@
+"""The microphone and the loudspeaker: one arecord and one aplay for the whole service.
+
+In: 16 kHz mono in 20 ms chunks, all the time. Every chunk goes to the listeners (the companion engine) and to a ring of
+the last 2 s, and on to the voice session through `next_chunk()`. While a session starts the microphone is held; the held
+words are then replayed into it faster than they were said, so "Teddy, wave" arrives whole although he was asleep.
+
+Out: 48 kHz mono, from a thread of its own at the pace of the sound card, so a busy event loop never chops up his words.
+`say` queues speech that is made faster than it is spoken, `stream` follows a live source and stays close behind it,
+`cut` makes him stop talking.
+
+There is no echo cancellation: while he talks, and until the room is quiet again, the microphone gives silence.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import fcntl
+import logging
+import os
+import struct
+import subprocess
+import termios
+import threading
+import time
+
+import numpy as np
+
+log = logging.getLogger("tonypi.voice")
+
+NEVER = -1e9  # on the monotonic clock, where 0.0 is "just now" right after a boot
+# the USB "PnP Audio Device" by name: plugged in after boot it is card 2 (card 0 = HDMI), 2026-12-09
+ALSA_DEV = os.environ.get("TONYPI_ALSA", "plughw:CARD=Device,DEV=0")
+MIC_RATE, OUT_RATE = 16_000, 48_000
+MIC_CHUNK = 320  # samples in 20 ms
+OUT_BYTES = OUT_RATE // 50 * 2  # 20 ms
+CHUNK_S = 0.02
+SILENCE = bytes(OUT_BYTES)
+SPEAKER_S = 0.13  # from `say` to the air: aplay's 100 ms buffer and what waits in the pipe
+STALL_S = 1.5  # aplay has read nothing for this long: the USB device hangs
+STREAM_BEHIND_S = 2.0  # a live source never plays later than this
+# Half duplex: the microphone stays muted this long after his last word has left the speaker. Too short and he hears the
+# end of his own "Yes" and answers it, on and on (2026-10-30, with buffers three times as long).
+ECHO_TAIL_S = float(os.environ.get("TONYPI_ECHO_TAIL_S", "0.45"))
+DUPLEX = os.environ.get("TONYPI_VOICE_DUPLEX", "0") == "1"  # 1: the microphone stays open while he talks
+PREROLL_CHUNKS = 100  # 2 s from before the first word was noticed
+HOLD_MAX_CHUNKS = 1500  # 30 s
+# In a replay, silences over 0.2 s are skipped. A chunk is silent below max(QUIET_RMS, QUIET_FACTOR x the noise floor of
+# the held audio (its 20th percentile)): the mic runs at full gain and its floor is far above digital silence.
+QUIET_RMS, QUIET_FACTOR = 100.0, 1.6
+
+
+def rms(chunk: bytes) -> float:
+    x = np.frombuffer(chunk, np.int16).astype(np.float32)
+    return float(np.sqrt(np.mean(x * x))) if len(x) else 0.0
+
+
+def resample(x: np.ndarray, src: int, dst: int) -> np.ndarray:
+    if src == dst or not len(x):
+        return x
+    n = int(round(len(x) * dst / src))
+    return np.interp(np.linspace(0, len(x) - 1, n), np.arange(len(x)), x.astype(np.float32)).astype(np.int16)
+
+
+class Speaker(threading.Thread):
+    """aplay, kept running and never more than its short buffer ahead. When it hangs or dies it is started again and what
+    was waiting is dropped: words that could not be heard in time must not come minutes later."""
+
+    def __init__(self) -> None:
+        super().__init__(name="speaker", daemon=True)
+        self.lock = threading.Lock()
+        self.queue = bytearray()
+        self.live = bytearray()
+        self.until = NEVER  # when his last word leaves the speaker
+        self.spoken_s = 0.0
+        self.starts = 0
+        self.failures = 0  # openings in a row that led to nothing
+        self._last = 0  # the last sample of the 24 kHz speech before this piece
+
+    # ---- what to play --------------------------------------------------------------------------------------------
+
+    def say(self, pcm: bytes | np.ndarray, rate: int = OUT_RATE) -> None:
+        """More of his speech, after what is still waiting."""
+        x = np.frombuffer(pcm, np.int16) if isinstance(pcm, (bytes, bytearray)) else pcm
+        if not len(x):
+            return
+        if rate * 2 == OUT_RATE:  # the usual case: twice the samples, joined smoothly to the piece before
+            out = np.empty(2 * len(x), np.int16)
+            out[1::2] = x
+            out[0::2] = (np.concatenate(([self._last], x[:-1])).astype(np.int32) + x) >> 1
+            self._last = int(x[-1])
+            x = out
+        x = resample(x, rate, OUT_RATE) if rate not in (OUT_RATE, OUT_RATE // 2) else x
+        with self.lock:
+            self.queue += x.astype(np.int16).tobytes()
+            self._heard_until(len(self.queue), len(x))
+
+    def stream(self, pcm: np.ndarray) -> None:
+        """A live source at 48 kHz that never stops, silence included (WebRTC)."""
+        with self.lock:
+            self.live += pcm.tobytes()
+            del self.live[:max(0, len(self.live) - int(STREAM_BEHIND_S * OUT_RATE) * 2)]
+            if np.abs(pcm).max(initial=0) > 300:
+                self._heard_until(len(self.live), len(pcm))
+
+    def cut(self) -> None:
+        """Stop talking."""
+        with self.lock:
+            self.queue.clear()
+            self.live.clear()
+            self.until = min(self.until, time.monotonic() + SPEAKER_S)
+
+    @property
+    def gone(self) -> bool:
+        """Is there no sound card that plays? It is tried again every second."""
+        return self.failures > 1
+
+    def _heard_until(self, waiting: int, samples: int) -> None:
+        self.until = time.monotonic() + waiting / 2 / OUT_RATE + SPEAKER_S
+        self.spoken_s += samples / OUT_RATE
+
+    def next(self) -> bytes:
+        """The next 20 ms."""
+        with self.lock:
+            a, b = bytes(self.queue[:OUT_BYTES]), bytes(self.live[:OUT_BYTES])
+            del self.queue[:OUT_BYTES], self.live[:OUT_BYTES]
+        if not a or not b:
+            return (a or b).ljust(OUT_BYTES, b"\0") if a or b else SILENCE
+        a, b = (np.frombuffer(x.ljust(OUT_BYTES, b"\0"), np.int16).astype(np.int32) for x in (a, b))
+        return np.clip(a + b, -32768, 32767).astype(np.int16).tobytes()
+
+    # ---- the sound card ------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def open() -> subprocess.Popen:
+        return subprocess.Popen(["aplay", "-q", "-D", ALSA_DEV, "-f", "S16_LE", "-r", str(OUT_RATE), "-c", "1", "-t",
+                                 "raw", "--buffer-time=100000", "--period-time=20000"], stdin=subprocess.PIPE)
+
+    def run(self) -> None:
+        while True:
+            self.failures += 1
+            try:
+                proc = self.open()
+            except OSError as e:
+                log.warning("no speaker: %s", e)
+                time.sleep(1.0)
+                continue
+            self.starts += 1
+            log.warning("speaker stopped (%s); opening it again", self._feed(proc))
+            proc.kill()
+            proc.wait()
+            self.cut()
+            time.sleep(1.0)
+
+    def _feed(self, proc: subprocess.Popen) -> str:
+        """Hand over the next 20 ms whenever aplay has taken the last ones. Returns what went wrong."""
+        fd, taken_t, given = proc.stdin.fileno(), time.monotonic(), False
+        while (code := proc.poll()) is None:
+            try:
+                if struct.unpack("i", fcntl.ioctl(fd, termios.FIONREAD, bytes(4)))[0] < OUT_BYTES:
+                    if given:
+                        self.failures = 0
+                    os.write(fd, self.next())
+                    given = True
+                    taken_t = time.monotonic()
+                elif time.monotonic() - taken_t > STALL_S:
+                    return "it hangs"
+                else:
+                    time.sleep(0.005)
+            except OSError as e:
+                return str(e)
+        return f"aplay exit {code}"
+
+
+class Audio:
+    def __init__(self) -> None:
+        self.speaker = Speaker()
+        self.mic_q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
+        self.mic_listeners: list = []  # callables that get every chunk
+        self.inject = bytearray()  # tests: takes the place of the microphone
+        self.mic_chunks = self.sent_chunks = 0
+        self.ring: collections.deque[bytes] = collections.deque(maxlen=PREROLL_CHUNKS)
+        self.hold: collections.deque[bytes] | None = None  # the microphone since shortly before he was woken
+        self.hold_released = False  # ... and the session is ready for it
+        self.replay_done_t = NEVER  # when a replay last caught up with the live microphone
+        self.replay = {"held": 0, "sent": 0, "skipped": 0, "t0": 0.0}  # the last one, for the log and status
+        self._quiet_run, self._quiet_rms = 0, QUIET_RMS
+        self._lead, self._speed = 0, 1.5
+
+    async def start(self) -> None:
+        self.speaker.start()
+        await self._open_mic()
+        asyncio.create_task(self._read_mic())
+
+    # ---- his own voice -------------------------------------------------------------------------------------------
+
+    @property
+    def voice_until(self) -> float:
+        return self.speaker.until
+
+    @property
+    def talking(self) -> bool:
+        """He talks, or the room still rings with it: what the microphone picks up now is himself."""
+        return time.monotonic() < self.speaker.until + ECHO_TAIL_S
+
+    # ---- the microphone ------------------------------------------------------------------------------------------
+
+    async def _open_mic(self) -> None:
+        self.rec = await asyncio.create_subprocess_exec(
+            "arecord", "-q", "-D", ALSA_DEV, "-f", "S16_LE", "-r", str(MIC_RATE), "-c", "1", "-t", "raw",
+            "--buffer-time=200000", "--period-time=20000",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        asyncio.create_task(drain(self.rec.stderr, "arecord"))
+
+    async def _read_mic(self) -> None:
+        """Never ends: when arecord does (device busy, USB hiccup) it is started again."""
+        while True:
+            try:
+                buf = await self.rec.stdout.readexactly(MIC_CHUNK * 2)
+            except (asyncio.IncompleteReadError, OSError) as e:
+                log.warning("mic stopped (%s, arecord exit %s); opening it again", type(e).__name__, self.rec.returncode)
+                while True:
+                    await asyncio.sleep(0.5)
+                    try:
+                        await self._open_mic()
+                        break
+                    except OSError as e2:
+                        log.warning("no microphone: %s", e2)
+                continue
+            self.on_chunk(buf)
+
+    def on_chunk(self, buf: bytes) -> None:
+        self.mic_chunks += 1
+        if self.inject:
+            buf, self.inject[:] = bytes(self.inject[:len(buf)]).ljust(len(buf), b"\0"), self.inject[len(buf):]
+        elif self.talking and not DUPLEX:
+            buf = bytes(len(buf))
+        for f in self.mic_listeners:
+            try:
+                f(buf)
+            except Exception:
+                log.exception("mic listener")
+        self.ring.append(buf)
+        if self.hold is not None:
+            self.hold.append(buf)
+            if self.hold_released:
+                return  # the session reads the hold until it has caught up
+            buf = bytes(len(buf))  # it is not ready: what it would hear now is replayed later
+        if self.mic_q.full():
+            self.mic_q.get_nowait()
+        self.mic_q.put_nowait(buf)
+
+    # ---- holding it while a session starts -----------------------------------------------------------------------
+
+    def start_hold(self) -> None:
+        """Keep the last 2 s and everything from now on for the session that is starting. A hold that a session left
+        behind unfinished is old: start over."""
+        if self.hold is None or self.hold_released:
+            self.hold = collections.deque(self.ring, maxlen=HOLD_MAX_CHUNKS)
+            self.hold_released, self._quiet_run = False, 0
+
+    @property
+    def replaying(self) -> bool:
+        """Held audio is still on its way into the session; someone's words may be in it."""
+        return self.hold is not None
+
+    def release_hold(self, lead: int = 0, speed: float = 1.5) -> None:
+        """The session is ready: replay the held audio into it `speed` times as fast, after `lead` silent chunks."""
+        if self.hold is None:
+            return
+        self.hold_released, self._lead, self._speed = True, lead, speed
+        if self.hold:
+            self._quiet_rms = max(QUIET_RMS, QUIET_FACTOR * float(np.percentile([rms(b) for b in self.hold], 20)))
+        self.replay = {"held": len(self.hold), "sent": 0, "skipped": 0, "t0": time.monotonic(),
+                       "quiet_rms": round(self._quiet_rms)}
+        while not self.mic_q.empty():  # the silence from while it started
+            self.mic_q.get_nowait()
+        # The session is usually waiting in mic_q.get() already, and from now on the microphone feeds the hold: without
+        # this one chunk that wait never ends and he is deaf (2026-10-30).
+        self.mic_q.put_nowait(bytes(MIC_CHUNK * 2))
+
+    def drop_hold(self) -> None:
+        self.hold, self.hold_released = None, False
+
+    async def next_chunk(self) -> bytes:
+        """The next 20 ms for the voice session: held audio first, then live."""
+        self.sent_chunks += 1
+        while self.hold is not None and self.hold_released:
+            if self._lead > 0:
+                self._lead -= 1
+                await asyncio.sleep(CHUNK_S)
+                return bytes(MIC_CHUNK * 2)
+            if not self.hold:
+                r = self.replay
+                log.info("replay caught up: %.1f s held, %.1f s sent, %.1f s silence skipped, in %.1f s (quiet < %s)",
+                         r["held"] * CHUNK_S, r["sent"] * CHUNK_S, r["skipped"] * CHUNK_S,
+                         time.monotonic() - r["t0"], r.get("quiet_rms"))
+                self.replay_done_t = time.monotonic()
+                self.drop_hold()
+                break
+            buf = self.hold.popleft()
+            self._quiet_run = self._quiet_run + 1 if rms(buf) < self._quiet_rms else 0
+            if self._quiet_run > 10:
+                self.replay["skipped"] += 1
+                continue
+            self.replay["sent"] += 1
+            await asyncio.sleep(CHUNK_S / self._speed)
+            return buf
+        return await self.mic_q.get()
+
+
+async def drain(stream, name: str) -> None:
+    """Log what a child process complains about; unread, its pipe would fill up and stall it."""
+    async for line in stream:
+        log.warning("%s: %s", name, line.decode(errors="replace").strip())

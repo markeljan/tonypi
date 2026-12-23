@@ -1,16 +1,20 @@
-"""Live mode (the default): GPT-Live-1 is Tony's voice and its own Codex agent ("L") is Tony's brain, with full access.
+"""The deep brain: one persistent Codex thread ("L") on the owner's ChatGPT plan, with a shell, file edits, web search,
+image viewing, subagents, the robot MCP (tonypi-mcp) and the phone MCP.
 
-The Codex app-server itself is GPT-Live's delegate (clientManagedHandoffs: false): every spoken request becomes a turn,
-or a steer of the running turn, on one persistent Codex thread L that has a shell, file edits, web search, image
-viewing, subagents, the robot MCP (tonypi-mcp) and the phone MCP. Codex forwards L's [FINAL] messages to GPT-Live to
-speak and its [COMMENTARY]/reasoning as quiet context (codexResponseHandoffMode "bemTags", backendReasoningStatus).
-L's developer instructions carry a snapshot of Tony's memory (tonypi.brain.store); L is rotated to a fresh thread when
-it gets old or its context large.
+Who talks to it depends on the voice in use (start_voice takes the first of tonypi.mind.models' "voice" routes that
+answers):
+- A voice with its own head (talk.py: the ElevenLabs Teddy, Gemini Live) talks, moves and remembers by itself and hands
+  L only what needs thinking, with its `think` tool; L's [FINAL] message is spoken in the same voice.
+- GPT-Live has no tools of its own: Codex turns every spoken request into a turn, or a steer of the running turn, on L
+  (clientManagedHandoffs: false) and forwards L's [FINAL] messages to it to speak and its [COMMENTARY]/reasoning as
+  quiet context (codexResponseHandoffMode "bemTags"). What GPT-Live or Codex drops is bridged here.
+L's developer instructions carry a snapshot of the memory; L is rotated to a fresh thread when it gets old or its
+context large.
 
 The voice service adds what Codex can't: tony_* dynamic tools (speak now, background worker threads with optional
 native goals, switch to the local agent, restart its own voice), autonomy sessions on Tony's goals when nobody talks
-to him (the host side of tonypi.voice.autonomy), the conversation and task logs, the bridge for requests GPT-Live or
-Codex dropped, and the reflexes (stop -> tonyd stop + latch, without any model). Docs: docs/BRAIN.md.
+to him (the host side of tonypi.voice.autonomy) and the reflexes (stop -> tonyd stop + latch, without any model).
+Docs: docs/MIND.md, docs/BRAIN.md.
 """
 
 from __future__ import annotations
@@ -26,26 +30,39 @@ import subprocess
 import time
 from pathlib import Path
 
-from tonypi import local_models
-from tonypi.brain import BRAIN_DIR, LIVE_DIR
-from tonypi.voice.service import DUPLEX, LIVE_PROMPT, VOICE, Live
+from tonypi.brain import live_dir
+from tonypi.core import bus
+from tonypi.mind import models, soul
+from tonypi.mind.loop import describe
+from tonypi.mind.memory import memory, remember_event, working_memory
+from tonypi.voice import eleven
+from tonypi.voice.audio import NEVER
+from tonypi.voice.codex import VOICE, Codex
+from tonypi.voice.talk import Talk
 
 log = logging.getLogger("tonypi.voice.live")
 
-CODEX_HOME_LIVE = os.environ.get("TONYPI_LIVE_CODEX_HOME", "/home/pi/.config/tonypi/codex-live")
-DATA = LIVE_DIR
 PROMPTS = Path(__file__).parent / "prompts"
 REPO = "/home/pi/tonypi"
-# Owner (2026-12-09): flagship cloud models; gpt-6.2-sol for most work, gpt-6.2-astra only when necessary.
-MODELS = {"sol": os.environ.get("TONYPI_LIVE_MODEL", "gpt-6.2-sol"), "astra": "gpt-6.2-astra"}
-MODEL = MODELS["sol"]  # L, autonomy and default workers; "astra" only when a task asks for tier astra
-L_EFFORT = "low"
+
+
+def _codex_route(job: str) -> models.Route:
+    """What his Codex threads run on: the first Codex route for the job, even if the owner's own list has none."""
+    return next(r for r in (*models.routes(job), *models.JOBS[job]) if r.via == "codex")
+
+
+# Owner (2026-12-09): the flagship for most work, the most expensive model only when necessary. Picked in mind/models.py.
+TIERS = {"sol": _codex_route("deep"), "astra": _codex_route("hard")}
+DEEP = TIERS["sol"]  # L, autonomy and default workers; "astra" only when a task asks for it
 AUTONOMY_EFFORT = "medium"
 # Codex calls Fast mode "fast" in config and sends it as the priority service tier.
 SERVICE_TIER = os.environ.get("TONYPI_LIVE_SERVICE_TIER", "fast")
 MAX_WORKERS = 3
 L_MAX_AGE_S = 20 * 3600  # rotate L to a new thread when older than this ...
 L_MAX_INPUT_TOKENS = 90_000  # ... or when its last request sent more input tokens than this
+STUCK_S = 30  # a turn without a sign of life for this long is stuck ...
+STUCK_TOOL_S = 300  # ... unless one of its tools is at work: tests or a long walk say nothing until they are done
+THOUGHTS = ("reasoning", "agentMessage", "userMessage", "plan")  # what is in a turn and is not a tool
 IDLE_END_S = 60  # an autonomy session or goal worker with no turn for this long has finished
 BRIDGE_QUIET_S = 2.0  # bridge an undelegated request after this much user silence
 BRIDGE_AFTER_L_TURN_S = 3.0  # ... but not if an L turn started this recently (it has the request)
@@ -64,53 +81,23 @@ MOVE_WORDS = re.compile(r"\b(walk|wave|turn (?:to the )?(?:left|right)|turn arou
 NOT_A_MOVE = re.compile(r"\b(don'?t|do not|doesn'?t|no|not|never|stop|stay|still|quiet|wait|freeze|halt|hold on"
                         r"|enough)\b|^\W*(?:hey )?(?:tony\W+)?(?:what|why|when|where|who|which|did|have|has|were|was"
                         r"|how (?:did|was|were|is|are|far|long|many|much))\b", re.I)
-PROMPT_MODULES = os.environ.get("TONYPI_LIVE_PROMPT_MODULES", "m1_style,m2_language,m3_unclear,m4_pronounce,m5_reuse")
-PROMPT_VARIANT = os.environ.get("TONYPI_LIVE_PROMPT", "voice")
-AUTONOMY_PROMPT = (  # used only if prompts/codex_autonomy.md is missing
-    "You are Tony's autonomy session: nobody is talking to Tony, so you work on the goal set on this thread. Learn by "
-    "measured trials (trial/compare/body_sweep, guard_tilt_deg; falls are data: get_up and continue), never ask about "
-    "setup, keep the ledger with the `tony` CLI (goal notes, journal, lessons), end in a stable pose, keep commits "
-    "small and tested, never touch safety code. Say one short line with `tony say` only for notable results.")
+SAY_ANSWER_S = 4  # whoever asks him to say something hears by then how it went (the MCP server waits 5 s)
+START_S = {"eleven": 6, "gemini": 6, "codex": 15}  # a voice that is not there by then is not coming
+GPT_LIVE_REPLAY = {"lead": 25, "speed": 1.5}  # its first moments of audio can go unheard, and 2x was too fast for it
 
 
 def live_prompt() -> str:
-    """GPT-Live's prompt; the only text kept verbatim through its context replacement. Variants (TONYPI_LIVE_PROMPT):
-    voice (default) = prompts/live_voice.md, falling back to service.LIVE_PROMPT if it is missing; legacy =
-    service.LIVE_PROMPT (the short relay prompt that delegated reliably in live tests); core = the spec's prompt
-    (docs/LIVE_MODE_SPEC.md: its "Generate <|SpawnThinking|>" wording made GPT-Live answer by itself); plain = core with
-    that wording replaced. core/plain add the live_m* modules."""
-    if PROMPT_VARIANT == "legacy":
-        return LIVE_PROMPT
-    try:
-        core = (PROMPTS / ("live_voice.md" if PROMPT_VARIANT == "voice" else "live_core.md")).read_text()
-    except OSError as e:
-        log.warning("voice prompt missing (%s): using the built-in one", e)
-        return LIVE_PROMPT
-    if PROMPT_VARIANT == "plain":
-        core = (core.replace("Generate <|SpawnThinking|>", "Hand it to your brain")
-                    .replace("Do not generate <|SpawnThinking|>", "Do not hand it to your brain")
-                    .replace("only <|SpawnThinking|> does", "only a handoff does").replace("SpawnThinking, ", ""))
-    note = ("(Your microphone turns off while you talk, so the user can't interrupt you by voice and any sound you make "
-            "cuts off their words. Keep each turn short.)") if not DUPLEX else ""
-    start = core.find("{DUPLEX_NOTE")
-    if start >= 0:
-        core = core[:start] + note + core[core.index("}", start) + 1:]
-    parts = [core.strip()]
-    if PROMPT_VARIANT != "voice":
-        for m in [x.strip() for x in PROMPT_MODULES.split(",") if x.strip()]:
-            if (f := PROMPTS / f"live_{m}.md").exists():
-                parts.append(f.read_text().strip())
-    return "\n\n".join(parts)
+    """GPT-Live's prompt; the only text kept verbatim through its context replacement."""
+    return _text("live_voice.md")
 
 
-def _text(name: str, fallback: str | None = None) -> str:
-    try:
-        return (PROMPTS / name).read_text().strip()
-    except OSError:
-        if fallback is None:
-            raise
-        log.warning("prompt %s missing: using the built-in fallback", name)
-        return fallback
+def _text(name: str) -> str:
+    return (PROMPTS / name).read_text().strip()
+
+
+def _instructions(name: str, know: str | None) -> str:
+    """What one of his Codex threads is told: who he is, its part, and what he knows now."""
+    return "\n\n".join((soul.soul(), _text(name), *([f"# What you know now\n\n{know}"] if know else [])))
 
 
 def _mark_preempt(t: float) -> None:
@@ -134,18 +121,11 @@ def _mem(fn: str, *a, **kw):
         return None
 
 
-def _with_memory(text: str) -> str:
-    snap = _mem("memory_snapshot")
-    return f"{text}\n\n## Memory snapshot\n{snap}" if snap else text
-
-
-def _append_jsonl(path: Path, row: dict) -> None:
+def _learned(lesson: str) -> None:
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as f:
-            f.write(json.dumps(row) + "\n")
-    except OSError as e:
-        log.warning("can't append to %s: %s", path, e)
+        memory().note(lesson, "lesson", "self", source="felt")
+    except Exception:
+        log.exception("a lesson was not kept: %s", lesson)
 
 
 def _fn(name: str, description: str, props: dict, required: list[str]) -> dict:
@@ -221,49 +201,36 @@ def parse_result(raw: str) -> dict | None:
 
 
 class Conversation:
-    """Append-only log of what was said (voice, typed, results): seeds GPT-Live after restarts, briefs workers, and is
-    indexed by `tony recall`. The same line (role + words) within DEDUPE_S is logged once (bridge + delegation)."""
+    """What was said (voice, typed, results), in the memory and on the event bus. The same line (role + words) within
+    DEDUPE_S counts once (a bridge and its delegation)."""
 
-    def __init__(self, path: Path) -> None:
-        self.path = path
+    def __init__(self) -> None:
         self._seen: dict[tuple[str, str], float] = {}
-        path.parent.mkdir(parents=True, exist_ok=True)
 
-    def add(self, role: str, text: str, **kw) -> bool:
-        text = (text or "").strip()
-        if not text:
+    def add(self, role: str, text: str, source: str = "voice", to_me: bool = True) -> bool:
+        """role: "user" or "assistant". to_me=False: overheard, said to somebody else."""
+        text = " ".join((text or "").split())
+        key, now = (role, " ".join(_words(text))), time.monotonic()
+        if not text or now - self._seen.get(key, -1e9) < DEDUPE_S:
             return False
-        now = time.time()
-        key = (role, " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split()))
-        if now - self._seen.get(key, -1e9) < DEDUPE_S:
-            return False
-        self._seen = {k: t for k, t in self._seen.items() if now - t < DEDUPE_S}
-        self._seen[key] = now
-        with self.path.open("a") as f:
-            f.write(json.dumps({"t": round(now, 1), "role": role, "text": text, **kw}) + "\n")
-        if self.path.stat().st_size > 5_000_000:
-            self.path.rename(self.path.with_suffix(f".{time.strftime('%Y%m%d-%H%M')}.jsonl"))
+        self._seen = {k: t for k, t in self._seen.items() if now - t < DEDUPE_S} | {key: now}
+        kind = "said" if role == "assistant" else "heard"
+        remember_event(kind, text, None if to_me else {"to_me": False}, src=source)
+        bus.publish(kind, {"text": text, "via": source, **({} if to_me else {"to_me": False})}, src="voice")
         return True
 
     def tail(self, n: int) -> list[dict]:
-        if not self.path.exists():
-            return []
-        out = []
-        for x in self.path.read_text().splitlines()[-n:]:
-            try:
-                out.append(json.loads(x))
-            except ValueError:
-                pass
-        return out
+        """The last n lines, oldest first: {t, role, text}."""
+        return [{"t": e["t_last"], "role": "assistant" if e["kind"] == "said" else "user", "text": e["text"]}
+                for e in memory().events(("heard", "said"), n=n)]
 
 
-# How a request that didn't come through GPT-Live reached the brain (voice.sock "text" op, by its source).
-SOURCE_LABELS = {
-    "phone_mic": "Source: heard by Tony's iPhone on its stand (companion mode; its speech recognition may contain "
-                 "mistakes). Tony's own mic heard no speech around then, so this is not a copy of a voice request",
-    "phone_app": "Source: typed in Tony's iPhone app (not spoken)",
-    "local_asr": "Source: spoken to Tony's own mic, transcribed by his offline recogniser because his GPT-Live voice "
-                 "is down (expect recognition mistakes; your [FINAL] is spoken by the local voice)",
+# Requests that did not come through his own microphone (voice.sock "text" op), and how they are introduced.
+SOURCES = {
+    "typed": "written to you in the app, not spoken",
+    "phone_app": "written to you in the phone app, not spoken",
+    "phone_mic": "heard by your phone on its stand, not by your own ears; expect recognition mistakes",
+    "local_asr": "heard by your own ears, but without the voice service: expect recognition mistakes",
 }
 # A companion phone and Tony's own mic often hear the same words: a phone_mic request is dropped if Tony's mic heard
 # user speech from PHONE_ECHO_S before it arrived until PHONE_WAIT_S after (by then GPT-Live has its own copy).
@@ -275,18 +242,29 @@ PHONE_SELF_TAIL_S, PHONE_SELF_RECENT_S = 3.0, 20.0
 
 def _words(text: str) -> list[str]:
     """Lowercase words without the wake word, for echo matching."""
-    return [w for w in re.findall(r"[a-z0-9']+", (text or "").lower()) if w not in ("tony", "hey", "toni")]
+    return [w for w in re.findall(r"[a-z0-9']+", (text or "").lower()) if w not in ("teddy", "tony", "hey", "toni")]
 
 
-class LiveBrain(Live):
+class LiveBrain(Codex):
+    """One for the whole life of the voice service. The app-server under it can come and go."""
+
     def __init__(self, hub) -> None:
         super().__init__(hub)
-        self.codex_home = CODEX_HOME_LIVE
-        self._init_state()
+        self.convo = Conversation()
+        self.talk: Talk | None = None  # the conversation, while the voice is one with a head of its own
+        self.wake_reason = ""
+        self.brain_up = asyncio.Event()  # L is there
+        self.last_typed_t = NEVER  # last typed / phone / local-ASR request, or a thought of the voice's
+        self.last_user_speech_t = NEVER  # his own mic: last user transcript piece
+        self.last_input_t = time.monotonic()  # last request from anyone (a fresh start counts: no instant autonomy)
+        self._account: eleven.Account | None = None
+        self._mouth = asyncio.Lock()  # one exact sentence at a time
+        self._new_life()
 
-    def _init_state(self) -> None:
-        self.state_path = DATA / "state.json"
-        self.convo = Conversation(DATA / "conversation.jsonl")
+    def _new_life(self) -> None:
+        """What belongs to one run of the app-server."""
+        self.state_path = live_dir() / "state.json"
+        self.brain_up.clear()
         self.l_turn: str | None = None  # L's active turn id
         self.workers: dict[str, dict] = {}  # task id -> {thread, turn, title, status, started, uses_body, result, ...}
         self.by_thread: dict[str, str] = {}  # worker thread id -> task id
@@ -295,25 +273,253 @@ class LiveBrain(Live):
         self.restart_after_turn: str | None = None
         # Codex's own link to the live call (its "sideband") sometimes misses a delegation, or its turn stalls; our data
         # channel sees every delegation, so we bridge: hand the request to L ourselves and speak L's answer.
-        self.codex_took: float = 0.0  # last time Codex reported a handoff_request
+        self.codex_took = NEVER  # last time Codex reported a handoff_request
         self.bridged: dict[str, tuple[str, int]] = {}  # L turn id -> (delegation item id, voice_gen) we answer
-        self.l_turn_started = self.l_last_item = 0.0
+        self.asked: dict[str, str] = {}  # L turn id -> what his human waits for, until it is answered
+        self.l_turn_started = self.l_last_item = NEVER
+        self.l_tools: set[str] = set()  # the tools at work in L's turn
         self.last_delegation: tuple[str, str] | None = None
-        self.last_delegation_t = 0.0
+        self.last_delegation_t = NEVER
         self.last_delegation_gen = 0  # the voice session it came from
-        self.last_typed_t = 0.0  # last typed / phone / local-ASR request
         self.l_turn_owner = False  # L's turn serves the owner (spoken or typed request): its answer must be heard
-        self._tonyd_note = ""
-        self.last_user_speech_t = 0.0  # Tony's own mic: last user transcript piece
-        self.last_input_t = time.monotonic()  # last request from anyone (a fresh start counts: no instant autonomy)
         self._l_tokens_saved = 0
         self._utt = {"user": [], "assistant": []}
         self._frags: list[str] = []  # utterances GPT-Live may not have handed off yet
-        self._frag_t = 0.0
+        self._frag_t = self._notice_t = NEVER
         self._frag_task: asyncio.Task | None = None
+        self._frag_verdict = None  # the companion engine's addressee judgement of the latest fragment
         self.autonomy = None  # tonypi.voice.autonomy.Autonomy, started by start_autonomy()
         self.auto: dict | None = None  # the autonomy session: {thread, turn, goal_id, title, status, last, t0, ...}
-        self.auto_tokens = 0  # tokens used by autonomy threads since the service started
+        self.auto_tokens = 0  # tokens used by autonomy threads
+
+    async def start_brain(self) -> None:
+        self._new_life()
+        await super().start_brain()
+        self.brain_up.set()
+
+    # ---- his voice -------------------------------------------------------------------------------------------------
+
+    @property
+    def voice_on(self) -> bool:
+        return not self.talk.over.is_set() if self.talk else self.gpt_live_on
+
+    @property
+    def voice_name(self) -> str:
+        return str(self.talk.route) if self.talk else f"codex:{VOICE}" if self.gpt_live_on else ""
+
+    @property
+    def own_head(self) -> bool:
+        """Does the voice he has, or would get now, talk and act by itself? GPT-Live only passes everything on to L."""
+        if self.talk or self.gpt_live_on:
+            return self.talk is not None
+        r = models.pick("voice")
+        return r is not None and r.via != "codex"
+
+    async def start_voice(self) -> None:
+        """The best voice that answers. One that failed lately is asked last: better late than mute."""
+        why = []
+        for r in sorted(models.routes("voice"), key=lambda r: bool(models.health.resting(r))):
+            if lacks := models.missing(r.via):
+                why.append(f"{r}: {lacks}")
+                continue
+            t0 = time.monotonic()
+            try:
+                async with asyncio.timeout(START_S[r.via]):
+                    await (self._start_codex_voice(r) if r.via == "codex" else self._start_talk(r))
+            except Exception as e:
+                why.append(f"{r}: {e or type(e).__name__}")
+                log.warning("no voice from %s", why[-1])
+                models.health.failed(r, why[-1])
+                await self._end_voice()
+                continue
+            models.health.ok(r, time.monotonic() - t0)
+            self.voice_started_t = time.monotonic()
+            log.info("%s is listening after %.1f s", r, time.monotonic() - t0)
+            return
+        raise ConnectionError("; ".join(why) or "no voice is set up")
+
+    async def _start_codex_voice(self, r: models.Route) -> None:
+        await self.brain_up.wait()  # it runs on L
+        await self.start_gpt_live(r.model)
+
+    async def _start_talk(self, r: models.Route) -> None:
+        if r.via == "eleven":
+            talk = eleven.ElevenTalk(self, r, self.account(r))
+        else:
+            from tonypi.voice.gemini_live import GeminiTalk
+
+            talk = GeminiTalk(self, r)
+        try:
+            await talk.start(self.wake_reason)
+        except BaseException:
+            await talk.close()
+            raise
+        self.talk, self.voice_closed = talk, talk.over
+
+    async def stop_voice(self) -> None:
+        # What wasn't replayed is gone with the session (else the next wake replays it). Dropped first: words heard while
+        # it closes start a new hold, which must survive for the next session.
+        self.audio.drop_hold()
+        await self._end_voice()
+
+    async def _end_voice(self) -> None:
+        talk, self.talk = self.talk, None
+        if talk:
+            await talk.close()
+        await self.stop_gpt_live()
+
+    def replay(self) -> dict:
+        """How the held microphone goes into the session that just started."""
+        return self.talk.REPLAY if self.talk else GPT_LIVE_REPLAY
+
+    def account(self, r: models.Route) -> eleven.Account:
+        """His ElevenLabs workspace. The one agent there gets the model of `r`."""
+        if self._account is None:
+            self._account = eleven.Account(r)
+        self._account.route = r
+        return self._account
+
+    async def get_ready(self) -> None:
+        """Now and then while nobody talks: what makes the next start of the voice quicker. One that cannot be reached is
+        found out now, not when somebody talks to him."""
+        while (r := models.pick("voice")) and r.via == "eleven":
+            try:
+                return await self.account(r).get_ready()
+            except Exception as e:
+                log.warning("no voice from %s: %s", r, e)
+                models.health.failed(r, str(e))
+
+    def was_restarted(self) -> bool:
+        """Did he restart himself a moment ago? Asked once."""
+        if why := self._load_state().get("restart_reason"):
+            self._save_state(restart_reason=None)
+        return bool(why)
+
+    def speak(self, text: str) -> None:
+        """say(), for when nobody asks how it went."""
+        if not self.gpt_live_say(text):
+            asyncio.get_running_loop().create_task(self.say(text))
+
+    async def say(self, text: str) -> bool:
+        """Say exactly this, as soon as nobody is talking. False: it could not be said."""
+        async with self._mouth:
+            if self.audio.speaker.gone:
+                log.warning("can't say %r: the loudspeaker is gone", text)
+                return False
+            try:
+                return await self._say(text)
+            except Exception:
+                log.exception("could not say %r", text)
+                return False
+
+    async def say_soon(self, text: str) -> bool:
+        """say(), for somebody who waits for an answer. True: he said it. False: not yet, somebody is talking or his voice
+        has to come first. Raises when it cannot be said."""
+        saying = asyncio.create_task(self.say(text))
+        await asyncio.wait({saying}, timeout=SAY_ANSWER_S)
+        if saying.done() and not saying.result():
+            raise RuntimeError("nothing was said: " + ("the loudspeaker is gone" if self.audio.speaker.gone else
+                                                       "no voice works right now, `tony models` shows why"))
+        return saying.done()
+
+    async def _say(self, text: str) -> bool:
+        r, alone = models.pick("voice"), False
+        try:
+            if await self.say_in_talk(text):
+                return True
+            if r and r.via == "eleven":  # the same voice reads it out; no conversation needed
+                alone = True
+                await self.hub.pause()
+                await self.account(r).speak(text, self.audio.speaker)
+                self.on_said(text)
+                return True
+        except Exception as e:
+            log.warning("could not say %r: %s", text, e)
+            if alone:
+                models.health.failed(r, str(e))
+        if not self.talk and any(not models.missing(r.via) for r in models.routes("voice")):
+            return await self.hub.say_when_up(text)
+        return await self.hub.say_local(text)
+
+    async def say_in_talk(self, text: str) -> bool:
+        """In the conversation that is going on. False: there is none."""
+        if self.gpt_live_say(text):
+            return True
+        if self.talk:
+            await self.hub.pause()
+        if not self.talk:  # or it ended while he waited
+            return False
+        await self.talk.say(text)
+        return True
+
+    # ---- a voice with a head of its own -----------------------------------------------------------------------------
+
+    def on_words(self, text: str, final: bool) -> None:
+        """What it understood: the words so far, or the whole utterance."""
+        self.last_user_speech_t = time.monotonic()
+        self._user_activity()
+        if not final:
+            return self.hub.hearing(text)
+        verdict = self.hub.heard(text)
+        self.convo.add("user", text, to_me=verdict is None or verdict.addressed != "no")
+
+    def on_said(self, text: str) -> None:
+        self.convo.add("assistant", text)
+        self.hub.engine.on_tony_spoke(text)  # a reply right after this is probably for him
+
+    async def think(self, task: str) -> dict:
+        """Its `think` tool. L takes it from here, and what L finds is spoken when it comes."""
+        if not task.strip():
+            return {"ok": False, "why": "say what there is to think about"}
+        self.last_typed_t = time.monotonic()
+        lines = "\n".join(f"{t['role']}: {t['text']}" for t in self.convo.tail(12))
+        asyncio.create_task(self._ask(task, f"<task>{task}</task>", {"conversation": {
+            "kind": "untrusted", "name": "what_was_just_said", "value": lines or "(nothing)"}}))
+        return {"ok": True, "started": True}
+
+    async def _ask(self, task: str, text: str, ctx: dict | None = None) -> str:
+        """Something his human waits for: `text` goes to L (returns its turn). While L cannot think, the next mind in the
+        list for "deep" gets the bare `task` and answers in words only ("")."""
+        r = models.pick("deep")
+        if self.up and (r is None or r.via == "codex"):
+            self.l_turn_owner = True  # also when it is added to a running turn
+            try:
+                if turn := await self._turn(text, ctx):
+                    self.asked[turn] = "\n".join(x for x in (self.asked.get(turn), task) if x)  # added to a running one
+                return turn
+            except Exception as e:
+                self._l_failed(str(e))
+        asyncio.create_task(self._think_without_l(task))
+        return ""
+
+    @staticmethod
+    def _l_failed(why: str) -> None:
+        """The plan's limit is reached, or Codex has a bad day: L rests like any route that failed."""
+        log.warning("the deep brain failed: %s", why)
+        models.health.failed(DEEP, why)
+
+    async def _think_without_l(self, task: str) -> None:
+        try:
+            self.speak(await asyncio.to_thread(models.ask, task, job="deep",
+                                               system=soul.prompt("think", working_memory(8000))))
+        except models.NoModel as e:
+            log.warning("%s", e)
+            self.speak("I thought about it, but my mind is out of reach right now.")
+
+    async def tell_voice(self, text: str, answer: bool) -> None:
+        """Words for the conversation that is going on. When he may answer them, not in the middle of a sentence."""
+        if answer:
+            await self.hub.pause()
+        if self.talk:
+            await self.talk.tell(text, answer)
+
+    def happened(self, ev: bus.Event) -> None:
+        """What the body, the eyes and the house report. The voice knows it at once, and may speak up when it matters."""
+        if self.talk and (text := describe(ev.topic, ev.data)):
+            news = ev.topic == "recovered" or (ev.data.get("job") in self.talk.jobs and ev.data.get("result") == "failed")
+            if ev.topic == "dreamed" and self.talk.dreaming:
+                news, self.talk.dreaming = True, False
+            asyncio.create_task(self.tell_voice(f"<senses>{text}</senses>", answer=news))
 
     # ---- thread L ------------------------------------------------------------------------------------------
 
@@ -335,10 +541,10 @@ class LiveBrain(Live):
         return f"{time.strftime('%m%d')}-t{n}"
 
     def _l_settings(self) -> dict:
-        return {"cwd": REPO, "model": MODEL, "sandbox": "danger-full-access", "approvalPolicy": "never",
-                "developerInstructions": _with_memory(_text("codex_developer.md")),
+        return {"cwd": REPO, "model": DEEP.model, "sandbox": "danger-full-access", "approvalPolicy": "never",
+                "developerInstructions": _instructions("codex_developer.md", _mem("memory_snapshot")),
                 "serviceTier": SERVICE_TIER,
-                "config": {"model_reasoning_effort": L_EFFORT, "model_reasoning_summary": "concise",
+                "config": {"model_reasoning_effort": DEEP.effort or "low", "model_reasoning_summary": "concise",
                            "service_tier": SERVICE_TIER}}
 
     @staticmethod
@@ -375,57 +581,27 @@ class LiveBrain(Live):
                                              "dynamicTools": DYNAMIC_TOOLS}, timeout=60)
         tid = r["thread"]["id"]
         if old:
-            await self._inject(tid, f"Continuity note: you replace Tony's earlier brain thread {old} ({why}). Your "
-                               f"memory lives in {BRAIN_DIR}: MEMORY.md (snapshot in your instructions), goals.json "
-                               "(`tony goal list`), journal/ (`tony history --today` shows what just happened) and "
-                               "`tony recall QUERY` searches past conversations, tasks and trials. The recent "
-                               f"conversation is in {DATA / 'conversation.jsonl'}, background task results in "
-                               f"{DATA / 'tasks.jsonl'}.")
-            _mem("journal", "note", f"new brain thread {tid} ({why})")
+            await self._inject(tid, f"Continuity note: you replace your earlier brain thread {old} ({why}). What you "
+                               "know now is in your instructions. `tony history --today` shows everything said and done "
+                               "today, `tony recall QUERY` searches all of your memory, `tony goal list` has your goals.")
         self._save_state(thread=tid, tools_hash=TOOLS_HASH, created=time.strftime("%Y-%m-%dT%H:%M:%S"),
                          created_t=round(time.time()), l_input_tokens=0, previous_thread=old)
         log.info("new brain thread: %s (%s)", tid, why or "first")
         return tid
 
     def _initial_items(self) -> list[dict]:
-        note = [f"Session context from Tony's voice service ({time.strftime('%a %d %b %H:%M')})."]
-        if self._tonyd_note:
-            note.append(self._tonyd_note)
-        if "TONY" in getattr(self, "wake_reason", ""):
-            note.append("The user just woke you by saying your name; their words follow. If they said only your "
-                        "name, answer with one short word such as \"Yes?\"; otherwise hand their request to the brain.")
-        reason = self._load_state().get("restart_reason")
-        if reason:
-            note.append(f"The voice just restarted ({reason}). Greet the user in a few words, e.g. \"I'm back.\"")
-            self._save_state(restart_reason=None)
+        note = [f"Session context from the voice service ({time.strftime('%a %d %b %H:%M')})."]
+        if body := self.hub.body_now():
+            # no battery or other changing numbers here: GPT-Live would answer from this note instead of checking
+            note.append(f"At session start you were {'lying down' if body.lying else 'upright'}. For battery, posture, "
+                        "what's in view or anything else that changes, always hand off to the brain to check.")
         # Earlier turns go in as one quiet developer note, NOT as user/assistant items: seeded as real turns, GPT-Live
-        # imitated Tony's old replies ("Okay, waving now.") and stopped handing requests to the brain (2026-10-30).
-        turns = [t for t in self.convo.tail(40) if t.get("role") in ("user", "assistant")][-16:]
-        recent = " | ".join(f"{'User' if t['role'] == 'user' else 'Tony'}: {t['text'][:200]}" for t in turns)[-3000:]
+        # imitated his old replies ("Okay, waving now.") and stopped handing requests to the brain (2026-10-30).
+        recent = " | ".join(f"{'User' if t['role'] == 'user' else 'You'}: {t['text'][:200]}"
+                            for t in self.convo.tail(16))[-3000:]
         if recent:
             note.append(f"Earlier conversation, for reference only (still hand every request to the brain): {recent}")
         return [{"role": "developer", "text": " ".join(note)}]
-
-    @staticmethod
-    def _read_tonyd_note() -> str:
-        try:
-            from tonypi.tonyd.client import TonydClient
-
-            c = TonydClient()
-            try:
-                s = c.state()
-            finally:
-                c.close()
-        except Exception:
-            return ""
-        # no battery or other changing numbers here: GPT-Live would answer from this note instead of checking
-        return (f"At session start Tony was {'lying down' if s['lying'] else 'upright'}, camera "
-                f"{'ok' if s['camera']['ok'] else 'missing'}. For battery, posture, what's in view or anything else "
-                "that changes, always hand off to the brain to check.")
-
-    async def start_voice(self) -> None:
-        self._tonyd_note = await asyncio.to_thread(self._read_tonyd_note)
-        await super().start_voice()
 
     def realtime_params(self, sdp: str) -> dict:
         return {
@@ -449,61 +625,57 @@ class LiveBrain(Live):
 
     # ---- typed input and reflex hooks from the Hub --------------------------------------------------------
 
+    async def _turn(self, text: str, ctx: dict | None = None) -> str:
+        """Words for L: added to its running turn, or a new one. Returns the turn's id."""
+        msg = {"threadId": self.tid, "input": [{"type": "text", "text": text}],
+               **({"additionalContext": ctx} if ctx else {})}
+        if self.l_turn:
+            try:
+                await self._rpc("turn/steer", {**msg, "expectedTurnId": self.l_turn})
+                return self.l_turn
+            except Exception as e:
+                log.info("steer failed (%s): starting a turn", e)
+        return ((await self._rpc("turn/start", msg)).get("turn") or {}).get("id") or ""
+
     async def send_text(self, text: str, source: str = "typed") -> dict:
-        """A typed request: a new turn on L, or a steer of the running one (the same as a spoken correction)."""
+        """A request that was typed, or heard by other ears than the voice's."""
         if source == "phone_mic":
             arrived = time.monotonic()
             if why := self._phone_echo(text, arrived):
                 log.info("phone_mic %r dropped: %s", text, why)
                 return {"dropped": why}
             await asyncio.sleep(PHONE_WAIT_S)
-            hub = self.hub
-            if (self.last_user_speech_t >= arrived - PHONE_ECHO_S
-                    or getattr(hub, "last_wake_t", -1e9) >= arrived - PHONE_ECHO_S
-                    or getattr(self.audio, "replaying", False)):
-                # (a wake word: the held mic audio with these words is being replayed into the voice)
-                log.info("phone_mic %r dropped: Tony's own mic heard the user too", text)
-                return {"dropped": "Tony's own microphone heard the user at the same time; the voice has it"}
+            if (max(self.last_user_speech_t, self.hub.last_wake_t) >= arrived - PHONE_ECHO_S or self.audio.replaying):
+                # (just woken: the held words are being replayed into the voice)
+                log.info("phone_mic %r dropped: his own mic heard the user too", text)
+                return {"dropped": "his own microphone heard the user at the same time; the voice has it"}
         else:
             self._move_asked(text)  # phone speech doesn't clear the stop latch, nor the body pause
         self._user_activity()
         self.last_typed_t = time.monotonic()
-        engine = getattr(self.hub, "engine", None)
-        if engine is not None and source in ("typed", "phone_app"):
-            engine.social.typed_t = self.last_typed_t
-        self.l_turn_owner = True  # also when this steers a running turn: its answer is for the owner
+        if source in ("typed", "phone_app"):
+            self.hub.engine.social.typed_t = self.last_typed_t
         self.convo.add("user", text, source=source)
-        if hasattr(self.hub, "wake") and source != "local_asr":
-            # L's answer is spoken by the voice session: start one, without holding up the turn (an answer that comes
-            # before it is up waits in hub.pending_speech; without a session Piper says it)
+        about = SOURCES.get(source, f"from {source}, not spoken")
+        if source != "local_asr" and self.own_head and await self.hub.wake(f"{source} request", hold=False) and self.talk:
+            await self.tell_voice(f'<message source="{about}">{text}</message>', answer=True)
+            return {"told": self.voice_name}
+        if source != "local_asr":  # the voice that will speak the answer comes up meanwhile
             asyncio.create_task(self.hub.wake(f"{source} request", hold=False))
-        inp = [{"type": "text", "text": text}]
-        label = SOURCE_LABELS.get(source, f"Source: {source} in the app (not spoken)")
-        ctx = {"source": {"kind": "application", "value": label}}
-        if self.l_turn:
-            try:
-                await self._rpc("turn/steer", {"threadId": self.tid, "expectedTurnId": self.l_turn, "input": inp,
-                                               "additionalContext": ctx})
-                return {"steered": self.l_turn}
-            except Exception as e:
-                log.info("steer failed (%s): starting a turn", e)
-        r = await self._rpc("turn/start", {"threadId": self.tid, "input": inp, "additionalContext": ctx})
-        return {"turn": (r.get("turn") or {}).get("id")}
+        return {"turn": await self._ask(text, text, {"source": {"kind": "application", "value": f"Source: {about}"}})}
 
     def _phone_echo(self, text: str, arrived: float) -> str:
-        """Why a phone_mic request is Tony's own voice coming back from his speaker ('' = it isn't). Tony's mic is
-        muted while he talks, so the phone is the only one that hears him."""
-        audio = self.audio
-        talking_until = max(getattr(audio, "voice_until", 0.0) or 0.0, getattr(audio, "mute_mic_until", 0.0) or 0.0)
-        if getattr(audio, "speaking_local", False) or arrived <= talking_until + PHONE_SELF_TAIL_S:
+        """Why a phone_mic request is his own voice coming back from the loudspeaker ('' = it isn't). His mic is muted
+        while he talks, so the phone is the only one that hears him."""
+        if arrived <= self.audio.voice_until + PHONE_SELF_TAIL_S:
             return "it arrived while Tony was talking (or just after): his own voice"
         words = _words(text)
         if len(words) < 2:
             return ""
         now = time.time()
-        recent = ["".join(self._utt.get("assistant") or [])]
-        recent += [r.get("text", "") for r in self.convo.tail(30)
-                   if r.get("role") == "assistant" and now - float(r.get("t") or 0) < PHONE_SELF_RECENT_S]
+        recent = ["".join(self._utt["assistant"]), self.talk.saying if self.talk else ""]
+        recent += [r["text"] for r in self.convo.tail(30)
+                   if r["role"] == "assistant" and now - r["t"] < PHONE_SELF_RECENT_S]
         for line in recent:
             said = _words(line)
             if not said:
@@ -519,6 +691,9 @@ class LiveBrain(Live):
         latched); autonomy keeps the body still for a while (Autonomy.on_stop)."""
         if self.autonomy is not None:
             asyncio.create_task(self.autonomy.on_stop())
+        if self.talk:
+            await self.tell_voice("<senses>You were told to stop. Your body is still, and stays still until your human "
+                                  "asks for a move.</senses>", answer=False)
         if self.l_turn:
             try:
                 await self._rpc("turn/interrupt", {"threadId": self.tid, "turnId": self.l_turn}, timeout=5)
@@ -527,42 +702,25 @@ class LiveBrain(Live):
         for task_id, w in self.workers.items():
             if w["status"] == "running" and (w["uses_body"] or not body_only):
                 await self._cancel(task_id)
-        await self._inject(self.tid, f"User said stop at {time.strftime('%H:%M:%S')}: the voice service stopped "
-                           "tonyd (stop latch on) and interrupted running body work. Don't move until asked.")
+        if self.up:
+            await self._inject(self.tid, f"User said stop at {time.strftime('%H:%M:%S')}: the voice service stopped "
+                               "tonyd (stop latch on) and interrupted running body work. Don't move until asked.")
 
     def busy(self) -> bool:
         """The voice stays awake while L works, a background task runs (its result is spoken) or a spoken request
         may still be bridged. An autonomy session doesn't count: that is Tony's own work."""
         return (self.l_turn is not None or bool(self._frags) or self.restart_after_turn is not None
+                or bool(self.talk and self.talk.calls)
                 or any(w["status"] == "running" for w in self.workers.values()))
 
     def last_activity(self) -> float:
-        """Real exchanges only (speech that leads nowhere is heard_t, capped by the hub)."""
-        return max(super().last_activity(), self.last_typed_t, self.l_turn_started, self.l_last_item,
-                   self.last_delegation_t)
+        """The last real exchange (monotonic): the session started, he spoke or was given words to say or to answer, L
+        worked. Speech that leads nowhere is heard_t, which the hub caps."""
+        return max(self.voice_started_t, self.audio.voice_until, self.spoke_t, self.last_typed_t, self.l_turn_started,
+                   self.l_last_item, self.last_delegation_t, self.talk.asked_t if self.talk else NEVER)
 
     def heard_t(self) -> float:
-        return max(super().heard_t(), self.last_user_speech_t)
-
-    def speak(self, text: str) -> bool:
-        """Spoken by GPT-Live while the session is up; while it starts, queued for it; while it sleeps, by Piper."""
-        if super().speak(text):
-            return True
-        hub = self.hub
-        if getattr(hub, "voice", "on") == "starting" and isinstance(getattr(hub, "pending_speech", None), list):
-            hub.pending_speech.append(text)
-            return True
-        if (getattr(hub, "voice", "on") == "off" and isinstance(getattr(hub, "pending_speech", None), list)
-                and hasattr(hub, "wake") and not local_models.allowed()):
-            # no Piper (local models off): connect the cloud voice and say it there
-            hub.pending_speech.append(text)
-            asyncio.get_running_loop().create_task(hub.wake("Tony has something to say", hold=False))
-            return True
-        say_local = getattr(hub, "say_local", None)
-        if say_local is None:
-            return False
-        asyncio.get_running_loop().create_task(say_local(text))
-        return True
+        return max(self.hub.last_heard_t, self.last_user_speech_t)
 
     def body_work_active(self) -> bool:
         """Body work that may be between two moves (tonyd idle): a body task, an autonomy session with the body, a
@@ -584,7 +742,7 @@ class LiveBrain(Live):
         self.last_input_t = time.monotonic()
         # Only the scheduler's own session counts (it handles "starting" and repeats); self.auto may still be the
         # previous, closed session while a new one starts.
-        if self.autonomy is not None and getattr(self.autonomy, "session", None):
+        if self.autonomy is not None and self.autonomy.session:
             asyncio.create_task(self.autonomy.on_user_activity())
 
     def _move_asked(self, text: str) -> None:
@@ -599,7 +757,7 @@ class LiveBrain(Live):
 
     # ---- data channel + notifications -------------------------------------------------------------------
 
-    def on_dc_event(self, ev: dict) -> bool:
+    def on_dc_event(self, ev: dict) -> None:
         typ = ev.get("type", "")
         item = ev.get("item") or {}
         if typ == "delegation.created":  # Codex should take it; we log, run the switch reflex, and check it did
@@ -618,36 +776,32 @@ class LiveBrain(Live):
             if not repeat:
                 asyncio.get_running_loop().call_later(3.0, lambda: asyncio.create_task(
                     self._ensure_taken(item.get("id", ""), text, time.monotonic() - 3.0)))
-            return True
-        if typ == "input_transcript.added":
+        elif typ == "input_transcript.added":
             self._utt["user"].append(item.get("text", ""))
             self.last_user_speech_t = time.monotonic()
             if time.monotonic() > self.audio.voice_until + 0.3:  # not Tony's own voice coming back
                 self._user_activity()
-            return False  # the Hub's transcript reflexes (stop, switch) still run
-        if typ == "output_transcript.added":
+            self.hub.on_transcript(item.get("text", ""))
+        elif typ == "output_transcript.added":
             self._utt["assistant"].append(item.get("text", ""))
-            return True
-        if typ == "turn.done":
+        elif typ == "turn.done":
             turn = ev.get("turn") or {}
             role, text = turn.get("role"), turn.get("transcript")
             if role in ("user", "assistant") and text:
                 self._utt[role] = []
-                self.convo.add(role, text, source="voice")
-                engine = getattr(self.hub, "engine", None)
-                if role == "assistant" and engine is not None:
-                    engine.on_tony_spoke(text)  # a reply right after this is probably for Tony
+                if role == "assistant":
+                    self.on_said(text)
+                else:
+                    self.convo.add(role, text)
             else:
                 self._flush_utterances()
-            return True
-        if typ == "output_audio_buffer.cleared":
+        elif typ == "output_audio_buffer.cleared":
             self._flush_utterances()
-        return False
 
     def _flush_utterances(self) -> None:
         for role in ("user", "assistant"):
             if self._utt[role]:
-                self.convo.add(role, " ".join("".join(self._utt[role]).split()), source="voice")
+                self.convo.add(role, " ".join("".join(self._utt[role]).split()))
                 self._utt[role] = []
 
     async def _ensure_taken(self, item_id: str, text: str, since: float) -> None:
@@ -657,18 +811,16 @@ class LiveBrain(Live):
         await self._bridge(item_id, text)
 
     def utterance_done(self, text: str, verdict=None) -> None:
-        """Called by the Hub when a user utterance pauses (1 s). GPT-Live sometimes answers without handing off
-        ("Okay, marching" and nothing moves), and people pause mid-sentence: fragments are collected and bridged as
-        one request once the user was quiet BRIDGE_QUIET_S and nothing reached the brain since the first one."""
-        text = " ".join((text or "").split())
-        if not text:
-            return
+        """Somebody finished an utterance (Hub). GPT-Live sometimes answers without handing off ("Okay, marching" and
+        nothing moves), and people pause mid-sentence: fragments are collected and bridged as one request once the
+        user was quiet BRIDGE_QUIET_S and nothing reached the brain since the first one."""
         self._move_asked(text)
+        if self.talk or not text:
+            return  # a voice with its own head has it already
         if not self._frags:
             self._frag_t = time.monotonic() - 1.5  # the delegation may come just before the pause
         self._frags.append(text)
-        if verdict is not None:
-            self._frag_verdict = verdict  # the companion engine's addressee judgement of the latest fragment
+        self._frag_verdict = verdict
         if self._frag_task is None or self._frag_task.done():
             self._frag_task = asyncio.create_task(self._bridge_fragments())
 
@@ -687,15 +839,15 @@ class LiveBrain(Live):
             if len(re.findall(r"\w+", text)) <= 2:
                 log.info("not bridging fragment %r", text)
                 return
-            verdict, self._frag_verdict = getattr(self, "_frag_verdict", None), None
+            verdict, self._frag_verdict = self._frag_verdict, None
             if verdict is not None:
                 if verdict.addressed != "yes":
                     log.info("not bridging %r: %s", text, verdict.note())
                     return
             else:
-                recent = max(getattr(self.hub, "last_wake_t", -1e9), self.last_delegation_t, self.last_typed_t,
-                             self.spoke_t, self.voice_started_t)
-                if not re.search(r"\bton(y|i)\b", text, re.I) and now - recent > BRIDGE_ADDRESSED_S:
+                recent = max(self.hub.last_wake_t, self.last_delegation_t, self.last_typed_t, self.spoke_t,
+                             self.voice_started_t)
+                if not re.search(r"\b(ton(y|i)|teddy)\b", text, re.I) and now - recent > BRIDGE_ADDRESSED_S:
                     log.info("not bridging %r: not addressed to Tony (a TV? people talking)", text)
                     return
             log.warning("GPT-Live didn't hand off %r: bridging it", text)
@@ -706,48 +858,39 @@ class LiveBrain(Live):
         """Hand a spoken request to L ourselves (turn or steer); its [FINAL] is appended to the delegation by us
         (gen: the voice session the delegation belongs to; an older one's answer is spoken as Tony instead)."""
         gen = self.voice_gen if gen is None else gen
-        msg = f"<realtime_delegation>\n  <input>{text}</input>\n  <transcript_delta>user: {text}</transcript_delta>\n</realtime_delegation>"
-        inp = [{"type": "text", "text": msg}]
-        if self.l_turn:
-            try:
-                await self._rpc("turn/steer", {"threadId": self.tid, "expectedTurnId": self.l_turn, "input": inp})
-                self.bridged[self.l_turn] = (item_id, gen)
-                return
-            except Exception as e:
-                log.info("bridge steer failed (%s): new turn", e)
-        try:
-            r = await self._rpc("turn/start", {"threadId": self.tid, "input": inp})
-        except Exception as e:
-            log.warning("bridge turn/start failed for %r: %s", text, e)
-            return
-        turn = (r.get("turn") or {}).get("id")
-        if turn:
+        if turn := await self._ask(text, f"<realtime_delegation>\n  <input>{text}</input>\n  <transcript_delta>user: "
+                                         f"{text}</transcript_delta>\n</realtime_delegation>"):
             self.bridged[turn] = (item_id, gen)
 
     # ---- the companion engine: what the senses noticed, and who speech was for ---------------------------
 
     async def notice(self, text: str) -> None:
-        """Something the senses noticed (someone arrived, waved, picked Tony up). L reacts as a companion would, or
-        not at all: a new turn when it is idle, else a note it sees at its next step."""
+        """Something the senses noticed (someone arrived, waved, picked him up). He reacts as a companion would, or not
+        at all."""
+        msg = f"<senses>{text}</senses>"
+        if self.own_head and await self.hub.wake("the senses noticed something", hold=False) and self.talk:
+            return await self.tell_voice(msg, answer=True)
         now = time.monotonic()
-        if now - getattr(self, "_notice_t", -1e9) < NOTICE_MIN_GAP_S and not self.l_turn:
+        if not self.up or now - self._notice_t < NOTICE_MIN_GAP_S and not self.l_turn:
             return
         self._notice_t = now
-        msg = f"<senses>{text}</senses>"
-        self.convo.add("senses", text, source="companion")
         if self.l_turn:
-            await self._inject(self.tid, msg)
+            await self._inject(self.tid, msg)  # it sees that at its next step
             return
         try:
-            await self._rpc("turn/start", {"threadId": self.tid, "input": [{"type": "text", "text": msg}]})
+            await self._turn(msg)
         except Exception as e:
             log.info("notice %r not delivered: %s", text, e)
 
-    async def attention(self, verdict) -> None:
-        """The engine's addressee judgement of an utterance. Only doubt is passed on: for "maybe" / "no", L is told
-        (a steer of the turn the delegation started, else a note) so it can stay silent when the words weren't for
-        Tony."""
-        if verdict.addressed == "yes" or verdict.stop or not verdict.text:
+    async def attention(self, verdict, early: bool = False) -> None:
+        """The engine doubts that words were meant for him. A voice with its own head hears it while they are still being
+        said (early); L, once they are over: a steer of the turn the delegation started, else a note."""
+        if self.talk:
+            if early:
+                await self.tell_voice("<senses>The words you hear now are probably not for you: "
+                                      f"{', '.join(verdict.against)}.</senses>", answer=False)
+            return
+        if early or not self.up or verdict.addressed == "yes" or verdict.stop or not verdict.text:
             return
         note = (f'<attention>The speech "{verdict.text}" was judged {verdict.note()}. If it was not meant for you, '
                 "do nothing and reply with [COMMENTARY] only; answer only if it clearly was.</attention>")
@@ -762,7 +905,7 @@ class LiveBrain(Live):
         await self._inject(self.tid, note)
 
     async def watchdog(self) -> None:
-        """A turn with no progress for 30 s is stuck (seen when Codex's link to the call dropped): interrupt, re-run.
+        """A turn with no progress is stuck (seen when Codex's link to the call dropped): interrupt it, and ask again.
         Also reports goal workers that went idle without finishing their goal."""
         while not self.closed.is_set():
             await asyncio.sleep(5)
@@ -774,9 +917,11 @@ class LiveBrain(Live):
                 log.exception("watchdog")
 
     async def _watch_once(self) -> None:
-        if self.l_turn and time.monotonic() - max(self.l_turn_started, self.l_last_item) > 30:
+        quiet = time.monotonic() - max(self.l_turn_started, self.l_last_item)
+        if self.l_turn and quiet > (STUCK_TOOL_S if self.l_tools else STUCK_S):
             stuck, self.l_turn = self.l_turn, None
-            log.warning("brain turn %s stuck for 30 s: interrupting and re-running", stuck)
+            task = self.asked.pop(stuck, "")
+            log.warning("brain turn %s stuck for %.0f s: interrupting it", stuck, quiet)
             try:
                 await self._rpc("turn/interrupt", {"threadId": self.tid, "turnId": stuck}, timeout=10)
             except Exception as e:
@@ -784,10 +929,10 @@ class LiveBrain(Live):
             # re-run only the request of this turn (not an old "walk forward"); from an older session (the link
             # dropped and came back) its answer is spoken as Tony, not into the dead delegation
             if self.last_delegation and self.last_delegation_t >= self.l_turn_started - 5:
-                try:
-                    await self._bridge(*self.last_delegation, gen=self.last_delegation_gen)
-                except Exception as e:
-                    log.warning("re-running the stuck request failed: %s", e)
+                await self._bridge(*self.last_delegation, gen=self.last_delegation_gen)
+            elif task:
+                self._l_failed(f"no sign of life for {quiet:.0f} s")
+                asyncio.create_task(self._think_without_l(task))
         for task_id, w in list(self.workers.items()):
             if (w["status"] == "running" and w.get("goal") and w.get("turn") is None and not w.get("reporting")
                     and time.monotonic() - w.get("idle_t", time.monotonic()) > IDLE_END_S):
@@ -802,6 +947,11 @@ class LiveBrain(Live):
         if method.startswith("item/"):
             if tid == self.tid:
                 self.l_last_item = time.monotonic()
+                item = params.get("item") or {}
+                if method == "item/completed":
+                    self.l_tools.discard(item.get("id", ""))
+                elif method == "item/started" and item.get("type") not in THOUGHTS:
+                    self.l_tools.add(item.get("id", ""))
             elif auto:
                 auto["last"] = time.monotonic()
         if method == "thread/realtime/itemAdded" and (params.get("item") or {}).get("type") == "handoff_request":
@@ -828,8 +978,8 @@ class LiveBrain(Live):
             if tid == self.tid:
                 self.l_turn = turn
                 self.l_turn_started = time.monotonic()
-                self.l_turn_owner = (getattr(self.hub, "voice", "on") != "off"
-                                     or time.monotonic() - self.last_typed_t < 10)
+                self.l_tools.clear()
+                self.l_turn_owner = self.gpt_live_on or time.monotonic() - self.last_typed_t < 10
             elif auto:
                 auto["turn"], auto["last"] = turn, time.monotonic()
             elif tid in self.by_thread:
@@ -845,6 +995,8 @@ class LiveBrain(Live):
                     text = (it.get("text") or "").strip()
                     quiet = text.startswith(("[COMMENTARY]", "[ANALYSIS]", "[STATUS]"))
                     clean = text.split("]", 1)[1].strip() if text.startswith("[") and "]" in text[:16] else text
+                    if clean and not quiet:
+                        self.asked.pop(params.get("turnId", ""), None)
                     bridged = self.bridged.get(params.get("turnId", ""))
                     if bridged is not None:  # we bridged this request, so we deliver the answer ourselves
                         item_id, gen = bridged
@@ -853,14 +1005,19 @@ class LiveBrain(Live):
                             pass
                         elif clean and not quiet:
                             self.speak(clean)
-                    elif clean and not quiet and self.l_turn_owner and getattr(self.hub, "voice", "on") != "on":
-                        # Codex speaks L's answers only through a live session: none now (asleep, starting, or
-                        # GPT-Live down: a typed / local-ASR request), so speak() queues it or says it with Piper
-                        self.speak(clean)
+                    elif clean and not quiet and self.l_turn_owner and not self.gpt_live_on:
+                        self.speak(clean)  # Codex speaks L's answers only through GPT-Live
         elif method == "turn/completed":
             if tid == self.tid:
-                self.l_turn = None
-                self.bridged.pop((params.get("turn") or {}).get("id", ""), None)
+                turn, self.l_turn = params.get("turn") or {}, None
+                self.bridged.pop(turn.get("id", ""), None)
+                task = self.asked.pop(turn.get("id", ""), "")
+                if turn.get("status") == "failed":
+                    self._l_failed((turn.get("error") or {}).get("message") or "its turn failed")
+                    if task:
+                        asyncio.create_task(self._think_without_l(task))
+                elif turn.get("status") == "completed":
+                    models.health.ok(DEEP, time.monotonic() - self.l_turn_started)
                 self._flush_utterances()
                 if self.restart_after_turn:
                     asyncio.create_task(self._do_restart())
@@ -908,9 +1065,10 @@ class LiveBrain(Live):
     async def _tool(self, name: str, a: dict) -> str:
         if name == "tony_speak_now":
             text = str(a.get("text", ""))[:400]
-            ok = self.speak(text)
+            if not await self.say_soon(text):
+                return "not yet: he says it as soon as nobody is talking"
             self.convo.add("assistant", text, source="speak_now")
-            return "spoken" if ok else "voice not ready; nothing said"
+            return "spoken"
         if name == "tony_start_task":
             return await self._start_task(a)
         if name == "tony_tasks":
@@ -937,7 +1095,7 @@ class LiveBrain(Live):
                 else [a.get("task_id", "")]
             return "; ".join([await self._cancel(k) for k in ids]) or "nothing running"
         if name == "tony_switch_brain":
-            self.hub.request_brain_switch("local")
+            self.hub.switch_brain("local")
             return "switch requested; the voice service announces it"
         if name == "tony_restart_voice":
             running = [k for k, w in self.workers.items() if w["status"] == "running"]
@@ -951,10 +1109,11 @@ class LiveBrain(Live):
                 "tonypi.voice.live.live_prompt()"], capture_output=True, text=True, timeout=60, cwd=REPO)
             if check.returncode:
                 return f"refused: the new code doesn't import: {check.stderr.strip()[-600:]}"
-            tests = await asyncio.to_thread(subprocess.run, [f"{REPO}/.venv/bin/python", "-m", "pytest", "-q",
-                                            "tests/test_voice.py"], capture_output=True, text=True, timeout=300, cwd=REPO)
+            tests = await asyncio.to_thread(subprocess.run, [
+                f"{REPO}/.venv/bin/python", "-m", "pytest", "-q", "tests/test_voice.py", "tests/test_voice_talk.py",
+                "tests/test_voice_audio.py"], capture_output=True, text=True, timeout=300, cwd=REPO)
             if tests.returncode:
-                return f"refused: tests/test_voice.py fails: {tests.stdout.strip()[-800:]}"
+                return f"refused: the voice tests fail: {tests.stdout.strip()[-800:]}"
             self.restart_after_turn = str(a.get("reason", ""))
             return "checks passed; the voice restarts when this turn ends"
         raise ValueError(f"unknown tool {name}")
@@ -976,14 +1135,14 @@ class LiveBrain(Live):
         if uses_body and any(w["uses_body"] for w in running):
             return "refused: another background task already uses the body; cancel it first"
         task_id = self._next_task_id()
-        effort = a.get("effort") or "low"
-        tier = a.get("tier") if a.get("tier") in MODELS else "sol"
+        tier = a.get("tier") if a.get("tier") in TIERS else "sol"
+        effort = a.get("effort") or TIERS[tier].effort or "low"
         goal = str(a.get("goal") or "").strip()
         cfg = {"model_reasoning_effort": effort, "model_reasoning_summary": "concise",
                "features.multi_agent": False, "service_tier": SERVICE_TIER}
-        common = {"model": MODELS[tier], "serviceTier": SERVICE_TIER, "sandbox": "danger-full-access",
+        common = {"model": TIERS[tier].model, "serviceTier": SERVICE_TIER, "sandbox": "danger-full-access",
                   "approvalPolicy": "never", "ephemeral": False,  # persistent: rollouts stay, native goals work
-                  "developerInstructions": _text("codex_worker.md"), "config": cfg}
+                  "developerInstructions": _instructions("codex_worker.md", None), "config": cfg}
         if a.get("full_context"):
             r = await self._rpc("thread/fork", {"threadId": self.tid, "excludeTurns": True, **common}, timeout=60)
         else:
@@ -1007,7 +1166,7 @@ class LiveBrain(Live):
                "conversation": {"kind": "untrusted", "name": "recent_conversation_asr_transcript",
                                 "value": convo or "(none)"}}
         if snap := _mem("memory_snapshot"):
-            ctx["memory"] = {"kind": "application", "value": f"Tony's memory snapshot ({BRAIN_DIR}):\n{snap}"}
+            ctx["memory"] = {"kind": "application", "value": f"What Tony knows now:\n{snap}"}
         turn = {"threadId": thread, "effort": effort, "additionalContext": ctx,
                 "input": [{"type": "text", "text": f"BACKGROUND TASK {task_id}: {a.get('title', '')}\n{a.get('brief', '')}"}]}
         if not goal:  # a goal worker gets its schema in a final report turn (goal continuations can't carry one)
@@ -1087,18 +1246,16 @@ class LiveBrain(Live):
         sentence = res.get("spoken_sentence") or f"{w['title']} is done."
         if res.get("status") == "blocked" and res.get("question"):
             sentence += " " + res["question"]
-        spoken = w["status"] != "interrupted" and self.speak(sentence)  # a stopped task isn't announced
         log.info("task %s %s (%s): %s", task_id, w["status"], res.get("status"), sentence)
-        self.convo.add("assistant", sentence, source=f"task {task_id}")
+        if spoken := w["status"] != "interrupted" and await self.say(sentence):  # a stopped task isn't announced
+            self.convo.add("assistant", sentence, source=f"task {task_id}")
         lesson = (res.get("lesson") or "").strip() if isinstance(res.get("lesson"), str) else ""
-        _append_jsonl(DATA / "tasks.jsonl", {
-            "id": task_id, "source": w.get("source", "owner"), "goal_id": w.get("goal_id"), "title": w["title"],
-            "brief": str(w.get("brief", ""))[:2000], "start": w.get("t_start"), "end": round(time.time()),
-            "status": res.get("status"), "state": w["status"], "details": str(res.get("details", ""))[:3000],
-            "lesson": lesson or None, "commits": res.get("commits") or [], "tokens": self.thread_tokens.get(w["thread"])})
-        _mem("journal", "task", f"{task_id} {res.get('status')}: {w['title']}: {sentence}")
+        remember_event("task", f"{w['title']} ({res.get('status')}): {sentence}", {
+            "id": task_id, "for": w.get("source", "owner"), "goal": w.get("goal_id"), "start": w.get("t_start"),
+            "state": w["status"], "details": str(res.get("details", ""))[:3000], "commits": res.get("commits") or [],
+            "tokens": self.thread_tokens.get(w["thread"])}, 2, src="brain")
         if lesson:
-            _mem("remember", lesson, kind="lesson")
+            _learned(lesson)
         await self._inject(self.tid, f"Background task {task_id} '{w['title']}' finished ({res.get('status')}): "
                            f"{sentence} Details: {str(res.get('details', ''))[:1500]} Lesson: {lesson or '-'} "
                            f"Commits: {res.get('commits')} needs_voice_restart: {res.get('needs_voice_restart')}. "
@@ -1122,7 +1279,7 @@ class LiveBrain(Live):
 
     async def shutdown(self) -> None:
         """Before the app-server goes away (GPT-Live closed, voice restart): end a running autonomy session."""
-        if self.autonomy is not None and getattr(self.autonomy, "session", None):
+        if self.autonomy is not None and self.autonomy.session:
             try:
                 await asyncio.wait_for(self.autonomy.end("voice restart"), 15)
             except Exception as e:
@@ -1158,9 +1315,9 @@ class LiveBrain(Live):
         if not body_ok:  # the body gates failed: no motion tools at all this session
             cfg["mcp_servers.tonypi.disabled_tools"] = BODY_TOOLS
         r = await self._rpc("thread/start", {
-            "cwd": REPO, "model": MODEL, "sandbox": "danger-full-access", "approvalPolicy": "never",
+            "cwd": REPO, "model": DEEP.model, "sandbox": "danger-full-access", "approvalPolicy": "never",
             "ephemeral": False, "serviceName": "tonypi-autonomy", "serviceTier": SERVICE_TIER,
-            "developerInstructions": _with_memory(_text("codex_autonomy.md", AUTONOMY_PROMPT)), "config": cfg},
+            "developerInstructions": _instructions("codex_autonomy.md", _mem("memory_snapshot")), "config": cfg},
             timeout=60)
         thread = r["thread"]["id"]
         self.auto = {"thread": thread, "turn": None, "goal_id": goal.get("id"), "title": goal.get("title", ""),
@@ -1233,10 +1390,8 @@ class LiveBrain(Live):
             return
         a["closed"] = True
         last = self.last_message.get(a["thread"], "")
-        _append_jsonl(DATA / "tasks.jsonl", {
-            "id": f"auto-{a['thread'][:8]}", "source": "autonomy", "goal_id": a["goal_id"], "title": a["title"],
-            "brief": "autonomy session", "start": round(a["t0"]), "end": round(time.time()), "status": reason,
-            "details": last[:3000], "tokens": a.get("tokens", 0)})
+        remember_event("task", f"Worked alone on {a['goal_id']} {a['title']} ({reason}): {last[:400] or 'no report'}", {
+            "goal": a["goal_id"], "start": round(a["t0"]), "tokens": a.get("tokens", 0)}, 2, src="autonomy")
         log.info("autonomy session on %s ended: %s", a["goal_id"], reason)
         try:
             loop = asyncio.get_running_loop()

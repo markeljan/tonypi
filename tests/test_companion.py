@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from tonypi import local_models
-from tonypi.companion import CompanionEngine, HandlingDetector, Hearing, MotionDetector, Percept, Social, judge
+from tonypi.companion import CompanionEngine, Hearing, MotionDetector, Percept, Social, judge
 from tonypi.companion.sight import Motion, bearing
 
 
@@ -25,7 +25,8 @@ def chunk(level):
 # ---- attention ------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("text", ["Tony, wave", "hey Tony what time is it", "walk forward", "can you turn left?",
-                                  "Tony stop"])
+                                  "Tony stop", "Teddy, are you there", "Good night, Teddy", "Eddie, what are you doing",
+                                  "Teddy stop"])
 def test_speech_for_tony_is_addressed(text):
     assert judge(text, Social(), 0.0).addressed == "yes", judge(text, Social(), 0.0).reasons
 
@@ -36,6 +37,11 @@ def test_speech_for_tony_is_addressed(text):
                                   "indoors until the weather clears later this week"])
 def test_background_talk_is_not(text):
     assert judge(text, Social(), 0.0).addressed == "no", judge(text, Social(), 0.0).reasons
+
+
+def test_what_speaks_against_it_can_be_told():
+    assert judge("Sarah, did you take the keys", Social(), 0.0).against == ["talking to Sarah"]
+    assert judge("Teddy, wave", Social(), 0.0).against == []
 
 
 def test_context_makes_plain_words_addressed():
@@ -98,39 +104,6 @@ def test_habituation_and_muted_chunks():
     assert h.salient()
 
 
-# ---- touch ----------------------------------------------------------------------------------------------------
-
-def st(tilt=90.0, raw=None, heading=0.0, busy=False):
-    return {"tilt_deg": tilt, "tilt_raw_deg": tilt if raw is None else raw, "heading_deg": heading, "busy": busy}
-
-
-def test_handling_is_felt_only_while_tony_is_still():
-    c = Clock()
-    d = HandlingDetector(clock=c)
-    kinds = []
-
-    def feed(s, joints=None):
-        c.t += 0.2
-        kinds.extend(e.kind for e in d.feed(s, joints))
-    for _ in range(5):
-        feed(st())
-    for _ in range(5):
-        feed(st(raw=110))  # lifted: accelerometer leaves the fused tilt
-    for _ in range(15):
-        feed(st())  # put down, still for 2 s
-    assert kinds == ["lifted", "set_down"]
-    kinds.clear()
-    for _ in range(5):
-        feed(st(busy=True, raw=130, heading=40))  # his own walk: nothing
-    for _ in range(15):
-        feed(st(heading=40))
-    assert kinds == []
-    for _ in range(3):
-        feed(st(heading=40), {1: 500, 6: 500})
-    feed(st(heading=40), {1: 500, 6: 620})  # someone bends the left elbow
-    assert kinds == ["limb_moved"]
-
-
 # ---- sight ----------------------------------------------------------------------------------------------------
 
 def test_motion_detector():
@@ -169,8 +142,8 @@ class Fx:
     def notice(self, text):
         self.calls.append(("notice", text))
 
-    def attention(self, v):
-        self.calls.append(("attention", v.addressed))
+    def attention(self, v, early=False):
+        self.calls.append(("doubt" if early else "attention", v.addressed))
 
     def look_at(self, pan):
         self.calls.append(("look", round(pan)))
@@ -197,6 +170,48 @@ def test_engine_stops_moving_body_on_partial_and_idle_only_when_meant():
     assert ("stop", True) in fx.calls
 
 
+def test_engine_hears_the_stop_that_follows_a_shout():
+    """The shout only paused him, and he is still already when the word is known: it latches all the same."""
+    c, fx = Clock(), Fx()
+    e = CompanionEngine(fx, clock=c)
+    fx.state["busy"] = True
+    for level in [300] * 50 + [30000] * 12:
+        c.t += 0.02
+        e.on_mic(chunk(level))
+    fx.state["busy"] = False
+    e.on_partial("Stop")
+    c.t += 0.6
+    e.on_utterance("Stop!")
+    assert [x for x in fx.calls if x[0] == "stop"] == [("stop", False), ("stop", True)]
+
+
+def test_engine_does_not_wait_for_the_end_of_an_utterance_that_nobody_reports():
+    """The second pair of ears heard "stop", the conversation made nothing of it. The next request still counts."""
+    c, fx = Clock(), Fx()
+    e = CompanionEngine(fx, clock=c)
+    fx.state["busy"] = True
+    e.on_partial("Stop")
+    fx.state.update(busy=False, latched=True)
+    c.t += 10
+    e.on_utterance("Teddy, wave.")
+    assert fx.kinds() == ["stop", "unlatch", "attention"]
+
+
+def test_engine_doubts_words_for_somebody_else_while_they_are_said():
+    c, fx = Clock(), Fx()
+    e = CompanionEngine(fx, clock=c)
+    for so_far in ("Sarah,", "Sarah, did", "Sarah, did you", "Sarah, did you take"):
+        e.on_partial(so_far)
+    assert fx.kinds() == ["doubt"]  # once
+    e.on_utterance("Sarah, did you take the keys?")
+    e.on_partial("Teddy, did you take")
+    assert fx.kinds() == ["doubt", "attention"]
+    e.on_partial("Sarah, look at this")  # words that no conversation hears: nobody reports their end
+    c.t += 10
+    e.on_partial("Sarah, look at that")
+    assert fx.kinds() == ["doubt", "attention", "doubt", "doubt"]
+
+
 def test_engine_startle_pauses_only_a_moving_body():
     c, fx = Clock(), Fx()
     e = CompanionEngine(fx, clock=c)
@@ -211,13 +226,15 @@ def test_engine_startle_pauses_only_a_moving_body():
     assert ("stop", False) in fx.calls
 
 
-def test_engine_reacts_to_people_and_handling_with_rate_limited_notices():
+def test_engine_reacts_to_people_with_rate_limited_notices():
     c, fx = Clock(), Fx()
-    e = CompanionEngine(fx, clock=c)
+    e = CompanionEngine(fx, clock=c, orient=True)
+    assert not e.someone_near(900)
     e.on_percept(Percept(people=[{"facing": True, "x": 0.9, "distance_m": 1.5, "gesture": "none"}],
                          summary="A man is standing by the couch.", t=c.t))
     assert ("wake", "someone arrived") in fx.calls and fx.kinds().count("notice") == 1
     assert ("look", -24) in fx.calls  # head turns toward him
+    assert e.someone_near(900)
     c.t += 2
     e.on_percept(Percept(people=[{"facing": True, "x": 0.5, "distance_m": 1.0, "gesture": "waving"}], t=c.t))
     assert fx.kinds().count("notice") == 1  # too soon after the last notice
@@ -225,18 +242,33 @@ def test_engine_reacts_to_people_and_handling_with_rate_limited_notices():
     e.on_percept(Percept(people=[{"facing": True, "x": 0.5, "distance_m": 1.0, "gesture": "waving"}], t=c.t))
     assert fx.kinds().count("notice") == 2 and "waving" in fx.calls[-1][1]
     assert judge("what's that", e.social, c.t).addressed == "yes"  # someone facing and waving: plain words count
-    for s in [st()] * 15 + [st(raw=110)] * 3:
-        c.t += 0.2
-        e.on_body_state(s)
-    assert any(k == "notice" and "picked me up" in t for k, t in [x for x in fx.calls if len(x) == 2])
-    fx.state["busy"] = True
-    e.on_body_state(st(busy=True))  # a move starts while he is held: paused, no latch
-    assert ("stop", False) in fx.calls
 
 
-def test_engine_orients_to_motion_and_asks_for_a_look():
+def test_engine_tells_what_tonyd_feels_and_lets_no_move_start_in_somebodys_hands():
     c, fx = Clock(), Fx()
     e = CompanionEngine(fx, clock=c)
+    assert e.on_felt("lifted", "Someone picked me up or is shaking me.")
+    assert fx.calls == [("wake", "touched: lifted"), ("notice", "Someone picked me up or is shaking me.")]
+    fx.calls = []
+    c.t += 1
+    assert not e.on_felt("set_down", "Someone put me down.")  # too soon after the last notice
+
+    e.on_body(busy=False, held=True)
+    c.t += 0.1
+    e.on_body(busy=True, held=False)  # tonyd forgets the hands the moment a move starts
+    assert fx.calls == [("stop", False)]  # paused, no latch
+    fx.calls = []
+    c.t += 5
+    e.on_body(busy=False, held=False)
+    e.on_body(busy=True, held=False)
+    assert fx.calls == []
+
+
+def test_engine_orients_to_motion_only_when_allowed_and_asks_for_a_look():
+    c, fx = Clock(), Fx()
+    still = CompanionEngine(Fx(), clock=c)
+    assert still.on_motion(Motion(0.2, 0.1, 0.5)) and not still.fx.calls  # the neck stays where it is by default
+    e = CompanionEngine(fx, clock=c, orient=True)
     assert e.on_motion(Motion(0.01, 0.5, 0.5)) is None
     assert e.on_motion(Motion(0.2, 0.1, 0.5)) and ("look", 24) in fx.calls
     assert e.on_motion(Motion(0.2, 0.1, 0.5)) is None  # a look just happened
@@ -273,12 +305,16 @@ def test_local_models_mode(tmp_path, monkeypatch):
 
 # ---- the brain side -------------------------------------------------------------------------------------------
 
-def test_brain_gets_doubt_and_notices(tmp_path, monkeypatch):
+def test_codex_gets_doubt_and_notices(monkeypatch):
+    """GPT-Live has no head of its own: Codex behind it hears who words were for and what the senses noticed."""
+    from types import SimpleNamespace
+
+    from tonypi.mind import models
     from tonypi.voice import live
 
-    monkeypatch.setattr(live, "DATA", tmp_path)
-    hub = type("Hub", (), {"audio": type("A", (), {"voice_until": 0.0})()})()
-    brain = live.LiveBrain(hub)
+    monkeypatch.setenv("TONYPI_MODEL_VOICE", "codex:gpt-live-1.2")
+    monkeypatch.setattr(models, "health", models._Health())
+    brain = live.LiveBrain(SimpleNamespace(audio=SimpleNamespace(voice_until=0.0)))
     brain.tid, calls = "L", []
 
     async def rpc(method, params=None, timeout=None):
@@ -287,8 +323,11 @@ def test_brain_gets_doubt_and_notices(tmp_path, monkeypatch):
     brain._rpc = rpc
 
     async def run():
+        brain.brain_up.set()
         await brain.attention(judge("Tony, wave", Social(), 0.0))
         assert calls == []  # sure it was for Tony: nothing to add
+        await brain.attention(judge("the quarterly numbers were", Social(), 0.0), early=True)
+        assert calls == []  # Codex starts only when they are over
         await brain.attention(judge("the quarterly numbers were fine", Social(), 0.0))
         assert calls[-1][0] == "thread/inject_items" and "addressed=no" in json.dumps(calls[-1][1])
         brain.l_turn = "t9"

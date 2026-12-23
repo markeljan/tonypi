@@ -1,0 +1,215 @@
+"""The always-on part of the mind, the memory tools, the soul and the import of the old files. No model, no robot."""
+
+import asyncio
+import json
+import subprocess
+import time
+from datetime import datetime
+
+import pytest
+
+from tonypi.brain import store
+from tonypi.core import bus
+from tonypi.mind import legacy, soul, tools
+from tonypi.mind.loop import Mind, describe
+from tonypi.mind.memory import memory
+from tonypi.mind.models import NoModel
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("TONYPI_BRAIN_DIR", str(tmp_path / "brain"))
+    monkeypatch.setenv("TONYPI_LIVE_DIR", str(tmp_path / "live"))
+    monkeypatch.setenv("TONYPI_RUN_DIR", str(tmp_path / "run"))
+    (tmp_path / "live").mkdir()
+    (tmp_path / "brain" / "journal").mkdir(parents=True)
+    return tmp_path
+
+
+def wait(ready, seconds=3.0):
+    end = time.monotonic() + seconds
+    while not ready() and time.monotonic() < end:
+        time.sleep(0.01)
+    assert ready()
+
+
+# ---- the loop -------------------------------------------------------------------------------------------------------
+
+def test_body_events_become_sentences():
+    assert describe("moved", {"move": "walk_forward", "result": "done", "t_start": 10, "t_end": 14.2,
+                              "max_tilt_deg": 8.4, "turn_deg": -12}) == (
+        "walk forward: done (4.2 s, leaned up to 8 degrees, turned -12 degrees)")
+    assert describe("moved", {"move": "wave", "result": "failed", "error": "too hot"}) == "wave: failed. too hot"
+    assert describe("fell", {"move": "walk_forward", "tilt_deg": 70}) == "Fell over during walk forward"
+    assert describe("recovered", {"tries": 2}) == "Got up again after 2 tries"
+    assert describe("felt.lifted", {"text": "Somebody picked me up."}) == "Somebody picked me up."
+    assert describe("home.motion", {"device": "x"}) == ""
+
+
+def test_what_the_bus_reports_is_remembered():
+    mind = Mind(lambda text: True, asker=None)
+    mind.start()
+    wait(lambda: list((bus.run_dir() / "bus").glob("*")))
+    bus.publish("felt.lifted", {"text": "Somebody picked me up."}, src="tonyd")
+    bus.publish("moved", {"move": "wave", "result": "failed", "error": "too hot", "job": 7}, src="tonyd")
+    bus.publish("home.nothing", {"device": "lamp"}, src="home")
+    wait(lambda: len(memory().events()) == 2)
+    mind.close()
+    lifted, wave = memory().events()
+    assert lifted["kind"] == "felt" and lifted["src"] == "felt.lifted" and lifted["weight"] == 1
+    assert wave["weight"] == 2 and wave["data"] == {"job": 7}
+
+
+def test_reads_after_the_conversation_and_not_during_it():
+    calls = []
+    mind = Mind(lambda text: True, asker=lambda *a, **k: calls.append(k["job"]) or {"notes": [], "ended": [], "confirmed": []})
+    now = time.time()
+    memory().put("slept", str(now))
+    mind.step(now)
+    assert not calls and mind.work is None  # nothing to read
+    memory().event("heard", "my bike has a flat tyre", t=now)
+    mind.step(now + 20)
+    assert mind.work is None  # still talking
+    mind.step(now + 50)
+    mind.work.join(5)
+    assert calls == ["note"] and memory().backlog()[0] == 0
+
+
+def test_no_model_means_later():
+    def down(*a, **k):
+        raise NoModel("everything is down")
+
+    mind = Mind(lambda text: True, asker=down)
+    now = time.time()
+    memory().put("slept", str(now))
+    memory().event("heard", "hello there", t=now - 100)
+    mind.step(now)
+    mind.work.join(5)
+    assert memory().backlog()[0] == 1 and mind.not_before > now + 200
+    done = mind.work
+    mind.step(now + 60)
+    assert mind.work is done  # not tried again yet
+
+
+def test_sleeps_at_night_when_it_is_quiet():
+    mind = Mind(lambda text: True)
+    night = datetime(2031, 3, 4, 3, 0).timestamp()
+    assert not mind.sleepy(night)  # nothing ever happened
+    memory().event("heard", "goodnight", t=night - 4 * 3600, noted=True)
+    assert mind.sleepy(night) and not mind.sleepy(night - 3.9 * 3600)
+    memory().put("slept", str(night - 20 * 3600))
+    assert mind.sleepy(night) and not mind.sleepy(night + 9 * 3600)
+    assert mind.sleepy(night + 12 * 3600)  # switched off at night: sleep when it is quiet
+    memory().put("slept", str(night - 3600))
+    assert not mind.sleepy(night)
+    memory().put("slept", "0")
+    memory().event("heard", "are you awake?", t=night - 60)
+    assert not mind.sleepy(night)
+
+
+def test_reminders_wait_for_someone_to_hear_them():
+    said, there = [], [False]
+    mind = Mind(lambda text: said.append(text) or there[0])
+    now = time.time()
+    memory().note("Take the bread out of the oven.", "promise", due=now - 1, say="The bread. Now.")
+    memory().note("Call the dentist.", "promise", due=now + 500)
+    mind.remind(now)
+    assert said == ["The bread. Now."] and len(memory().due(now)) == 1
+    there[0] = True
+    mind.remind(now + 10)
+    assert not memory().due(now + 10) and len(memory().due(now + 501)) == 1
+    there[0] = False
+    mind.remind(now + 600)
+    assert not store.inbox_list()
+    mind.remind(now + 500 + 3601)  # an hour late: said when they are back
+    assert store.inbox_list()[0].endswith("Call the dentist.") and not memory().due(now + 9999)
+
+
+# ---- tools ----------------------------------------------------------------------------------------------------------
+
+def test_memory_tools():
+    assert tools.call("recall", {"query": "sister"}).startswith("Nothing.")
+    memory().event("heard", "remember that my sister Kayleigh lives in Bath")
+    assert tools.call("remember", {"text": "Their sister Kayleigh lives in Bath.", "about": "Kayleigh"}) == "Noted."
+    n = memory().notes()[0]
+    assert n["source"] == "owner" and n["evidence"] == [1]
+    assert "Kayleigh lives in Bath" in tools.call("recall", {"query": "Where does Cayley live?"})
+    assert tools.call("remember", {"text": "Their sister Kayleigh lives in York.", "about": "Kayleigh", "changes": "n1"}
+                      ) == "Noted."
+    assert [x["text"] for x in memory().notes()] == ["Their sister Kayleigh lives in York."]
+    assert "in the past" in tools.call("remember", {"text": "tea", "remind_at": "2020-01-01T10:00"})
+    assert tools.call("remember", {"text": "tea", "remind_at": "soon"}).startswith("Not noted")
+    assert tools.call("remember", {}).startswith("That did not work")
+    assert tools.call("forget", {"what": "Kayleigh"}).startswith("Deleted for good: 2 notes and 1 things")
+    assert tools.call("forget", {"what": "Kayleigh"}) == "There was nothing about that to forget."
+
+
+def test_forgetting_a_lot_asks_first():
+    for i in range(40):
+        memory().event("heard", f"the garden needs {i} litres of water")
+    said = tools.call("forget", {"what": "garden"})
+    assert "40 memories match" in said and memory().stats()["events"] == 40
+    tools.call("forget", {"what": "garden", "sure": True})
+    assert memory().stats()["events"] == 0
+
+
+def test_tools_on_the_mcp_server():
+    MCPServer = pytest.importorskip("mcp.server.mcpserver").MCPServer
+    mcp = MCPServer("t")
+    tools.register(mcp)
+    listed = {t.name: t for t in asyncio.run(mcp.list_tools())}
+    assert set(listed) == {"recall", "remember", "forget"}
+    assert set(listed["remember"].input_schema["properties"]) == set(tools.TOOLS["remember"].properties)
+
+
+# ---- soul -----------------------------------------------------------------------------------------------------------
+
+def test_soul_comes_first(tmp_path, monkeypatch):
+    p = soul.prompt("voice", "## Now\nIt is late.", "")
+    assert p.startswith("# Soul") and "# Speaking aloud" in p and p.endswith("It is late.")
+    (tmp_path / "me.md").write_text("You are a lamp.")
+    monkeypatch.setenv("TONYPI_SOUL", str(tmp_path / "me.md"))
+    assert soul.prompt("voice").startswith("You are a lamp.")
+
+
+# ---- the old files --------------------------------------------------------------------------------------------------
+
+def _old_files(home):
+    now = time.time()
+    rows = [{"t": now - 40 * 86400, "role": "user", "text": "My cat is called Zoë"},
+            {"t": now - 3600, "role": "assistant", "text": "I waved."}, {"t": now - 3500, "role": "event", "text": "up"}]
+    (home / "live/conversation.jsonl").write_text("\n".join(map(json.dumps, rows)) + "\n{broken\n")
+    (home / "live/tasks.jsonl").write_text(json.dumps({"id": "t1", "title": "Measure the gait", "status": "done",
+                                                       "end": now - 7200, "lesson": "Short steps."}) + "\n")
+    (home / "brain/journal/2026-11-02.md").write_text(
+        "# Journal\n\n- 10:15 [fall] fell on the rug\n- 10:16 [talk] twice\n- 10:20 [note] Zoë sat on me\n")
+    (home / "brain/MEMORY.md").write_text(
+        "# Memory\n\n## Who I am\n- I am Tony\n\n## Owner\n- Ada. Hates filler.\n- Ask him only for irreversible actions\n\n"
+        "## Home\n- Not mapped yet (goal g5).\n- The kitchen is left of the desk.\n\n## Recent\n- 11-03 09:00 Zoë bites cables\n")
+
+
+def test_old_files_are_read_once(home):
+    _old_files(home)
+    assert legacy.import_old() == 9  # 3 lines of talk, 1 task, 2 journal lines, 3 facts
+    m = memory()
+    assert sorted(e["kind"] for e in m.events()) == ["fell", "heard", "note", "note", "said", "task"]
+    assert [e["t"] for e in m.events()] == sorted(e["t"] for e in m.events())
+    assert {n["text"] for n in m.notes()} == {"Ada. Hates filler.", "The kitchen is left of the desk.", "Zoë bites cables"}
+    assert [e["text"] for e in m.unnoted()] == ["I waved."]  # old enough is read already
+    assert "Measure the gait. done. Short steps." in [e["text"] for e in m.events(("task",))]
+    assert legacy.import_old() == 0
+
+
+def test_forgetting_reaches_the_old_files(home):
+    _old_files(home)
+    brain = home / "brain"
+    for cmd in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
+        subprocess.run(["git", *cmd], cwd=brain, check=True)
+    (brain / "history.sqlite").write_text("index")
+    legacy.import_old()
+    said = tools.call("forget", {"what": "Zoë"})
+    assert said.startswith("Deleted for good: 1 notes and 2 things") and "providers" in said
+    left = "".join(p.read_text() for p in home.rglob("*") if p.is_file() and p.suffix in (".jsonl", ".md"))
+    assert "Zo" not in left and "fell on the rug" in left and "I waved." in left
+    assert not (brain / ".git").exists() and not (brain / "history.sqlite").exists()
+    assert "Zo" not in (brain / "memory.sqlite").read_bytes().decode("latin1")

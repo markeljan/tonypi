@@ -1,14 +1,21 @@
-"""Voice service + live brain without audio, Codex, tonyd or the brain store (fakes only)."""
+"""The voice service and the deep brain behind GPT-Live, without audio, Codex, tonyd or the brain store (fakes only).
+Voices with a head of their own: test_voice_talk.py. Microphone and speaker: test_voice_audio.py."""
 import asyncio
 import json
-import os
+import logging
 import re
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from tonypi.voice import live, service
+from tonypi.companion.attention import STOP_WORDS, Social
+from tonypi.core import bus
+from tonypi.mind import models
+from tonypi.mind.memory import memory
+from tonypi.voice import codex, live, service
+from tonypi.voice.audio import MIC_CHUNK, NEVER, Audio
 
 
 class FakeStore:
@@ -39,18 +46,43 @@ class FakeAutonomy:
         self.calls.append("stop")
 
 
+class FakeHub:
+    """The voice service as the brain sees it."""
+
+    def __init__(self):
+        self.audio, self.voice = Audio(), "off"
+        self.engine = SimpleNamespace(social=Social(), on_tony_spoke=lambda text: None)
+        self.last_wake_t = self.last_heard_t = NEVER
+        self.switch_brain, self.on_transcript, self.on_live_delegation = (lambda text: None,) * 3
+        self.body_now = lambda: None
+        self.woke, self.when_up = [], []
+
+    async def wake(self, why, hold=True):
+        self.woke.append((why, hold))
+        return False
+
+    async def say_when_up(self, text):
+        self.when_up.append(text)
+        return True
+
+
+@pytest.fixture(autouse=True)
+def gpt_live(monkeypatch):
+    """These tests are about GPT-Live, whatever voices this machine has keys for."""
+    monkeypatch.setenv("TONYPI_MODEL_VOICE", "codex:gpt-live-1.2")
+    monkeypatch.setattr(models, "health", models._Health())
+    monkeypatch.setattr(models, "missing", lambda via: "")
+
+
 @pytest.fixture
-def mk(tmp_path, monkeypatch):
+def mk(monkeypatch):
     """make a LiveBrain whose Codex RPCs, speech and memory are recorded."""
-    monkeypatch.setattr(live, "DATA", tmp_path)
     store = FakeStore()
     monkeypatch.setattr(live, "_brain_store", lambda: store)
+    monkeypatch.setattr(models, "ask", lambda task, job="ask", system="": f"Without Codex: {task} ({job})")
 
     def make(results=None):
-        hub = type("Hub", (), {"audio": type("A", (), {"voice_until": 0.0})(), "switched": [],
-                               "on_live_delegation": lambda self, t: None,
-                               "request_brain_switch": lambda self, t: self.switched.append(t)})()
-        brain = live.LiveBrain(hub)
+        brain = live.LiveBrain(FakeHub())
         brain.tid, brain.calls, brain.spoken, brain.store = "L", [], [], store
 
         async def rpc(method, params=None, timeout=None):
@@ -61,7 +93,11 @@ def mk(tmp_path, monkeypatch):
                 return {"thread": {"id": f"thread{len(brain.calls)}"}}
             return {"turn": {"id": f"turn{len(brain.calls)}"}}
         brain._rpc = rpc
-        brain.speak = lambda text: brain.spoken.append(text) or True
+
+        async def say(text):
+            brain.spoken.append(text)
+            return True
+        brain.say, brain.speak = say, brain.spoken.append
         brain.append = lambda item, text, speak=True: brain.spoken.append(text) or True
         return brain
     return make
@@ -71,21 +107,15 @@ def methods(brain):
     return [m for m, _ in brain.calls]
 
 
-def test_realtime_sessions_disable_automatic_acknowledgement_filler(monkeypatch):
-    for cls in (service.Live, live.LiveBrain):
-        session = object.__new__(cls)
-        session.tid = "test-thread"
-        if cls is live.LiveBrain:
-            monkeypatch.setattr(cls, "_initial_items", lambda self: [])
-        params = session.realtime_params("test-sdp")
-        assert params["delegationAckFiller"] is False
-        assert params["clientManagedHandoffs"] is (cls is service.Live)
-        assert params["prompt"]
+def test_gpt_live_hands_everything_to_the_brain_without_filler(mk):
+    params = mk().realtime_params("test-sdp")
+    assert params["clientManagedHandoffs"] is False and params["delegationAckFiller"] is False
+    assert params["prompt"] and params["transport"]["sdp"] == "test-sdp" and params["threadId"] == "L"
 
 
 def test_realtime_reader_distinguishes_requested_closure_from_errors(caplog):
     async def run(method, params):
-        session = service.Live(type("Hub", (), {"audio": None})())
+        session = codex.Codex(FakeHub())
         stream = asyncio.StreamReader()
         stream.feed_data((json.dumps({"method": method, "params": params}) + "\n").encode())
         stream.feed_eof()
@@ -94,8 +124,7 @@ def test_realtime_reader_distinguishes_requested_closure_from_errors(caplog):
         assert session.voice_closed.is_set()
         assert session.closed.is_set()
 
-    import logging
-    caplog.set_level(logging.INFO, logger=service.log.name)
+    caplog.set_level(logging.INFO, logger=codex.log.name)
     asyncio.run(run("thread/realtime/closed", {"reason": "requested"}))
     assert caplog.records[-1].levelno == logging.INFO
     asyncio.run(run("thread/realtime/closed", {"reason": "disconnected"}))
@@ -104,8 +133,22 @@ def test_realtime_reader_distinguishes_requested_closure_from_errors(caplog):
     assert caplog.records[-1].levelno == logging.WARNING
 
 
-def test_live_mode_is_the_default():
-    assert service.VOICE_MODE == os.environ.get("TONYPI_VOICE_MODE", "live")
+def _body(monkeypatch, hub):
+    """A body the test sets by hand, and what the service asks of tonyd."""
+    body = SimpleNamespace(busy=False, latched=False, held=False, lying=False, head=(0.0, 0.0), asked=[])
+
+    class Tonyd:
+        def stop(self, latch=False):
+            body.asked.append(("stop", latch))
+
+        def unlatch(self):
+            body.asked.append(("unlatch",))
+
+        def close(self):
+            pass
+    monkeypatch.setattr(service, "TonydClient", Tonyd)
+    hub.body_now = lambda: body
+    return body
 
 
 def test_switch_to_local_starts_the_agent_and_switch_to_live_only_acks(monkeypatch):
@@ -115,58 +158,104 @@ def test_switch_to_local_starts_the_agent_and_switch_to_live_only_acks(monkeypat
     monkeypatch.setattr(service.switch, "request_switch", switched.append)
 
     async def run():
-        hub = service.Hub(live_enabled=False)
-        hub._speak_or_append = lambda item, text: said.append(text)
-        hub.on_request("Ciao, switch to the pie", None)  # retired harnesses are not targets any more
+        hub = service.Hub()
+        hub.say = said.append
+        hub.heard("Ciao, switch to the pie")  # retired harnesses are not targets any more
         hub.on_live_delegation("switch to live")
-        hub.last_switch_t = -1e9
-        hub.on_live_delegation("switch to local please")
+        hub.last_switch_t = NEVER
+        assert hub.heard("switch to local please") is None  # words for the service, not for him
+        hub.on_live_delegation("switch to local please")  # the same words, once more
         await asyncio.sleep(3.2)
     asyncio.run(run())
     assert switched == ["local"]
-    assert said[1:] == ["I'm already in live mode.", "Switching to the local agent."]
-    assert "offline" in said[0]
+    assert said == ["I am already here.", "Switching to the local agent."]
 
 
 def test_stop_is_an_engine_intent_not_a_keyword_override(monkeypatch):
     """No model in the stop path: a stop at the start of an utterance stops a moving body on the words so far; while
     nothing moves, a stop meant for Tony stops (and latches) once the utterance ends; background talk doesn't."""
-    stopped = []
-    import tonypi.tonyd.client as tc
-
-    monkeypatch.setattr(tc.TonydClient, "__init__", lambda self, *a, **k: None)
-    monkeypatch.setattr(tc.TonydClient, "close", lambda self: None)
-    monkeypatch.setattr(tc.TonydClient, "stop", lambda self, latch=False: stopped.append(latch))
-
     async def run():
-        hub = service.Hub(live_enabled=False)
-        hub.body_state = {"busy": True}
+        hub = service.Hub()
+        body = _body(monkeypatch, hub)
+        body.busy = True
         hub.on_transcript(" Stop")  # moving: stopped on the partial transcript
-        await asyncio.sleep(0.1)
-        assert stopped == [service._is_live_brain_mode()]  # live mode latches
-        hub.utt_timer.cancel()
+        await asyncio.sleep(0.05)
+        assert body.asked == [("stop", True)]
+        hub._pause_timer.cancel()
         hub._utterance_done()  # the same utterance ending doesn't stop twice
-        await asyncio.sleep(0.1)
-        assert len(stopped) == 1
-        hub.body_state = {"busy": False}
-        hub.engine.stop_t = hub.last_stop_t = -1e9
-        hub.on_request("hey Sarah, stop it, you're blocking the TV, and then let us talk about something else entirely", None)
-        await asyncio.sleep(0.1)
-        assert len(stopped) == 1  # idle, and talking to someone else: not a stop for Tony
-        hub.on_request("Tony, stop", None)  # local ears: meant for Tony
-        await asyncio.sleep(0.1)
-        assert len(stopped) == 2
+        await asyncio.sleep(0.05)
+        assert len(body.asked) == 1
+        body.busy = False
+        hub.engine.stop_t = hub.last_stop_t = NEVER
+        hub.heard("hey Sarah, stop it, you're blocking the TV, and then let us talk about something else entirely")
+        await asyncio.sleep(0.05)
+        assert len(body.asked) == 1  # idle, and talking to someone else: not a stop for Tony
+        hub.heard_locally("Tony, stop")  # local ears: meant for Tony
+        await asyncio.sleep(0.05)
+        assert body.asked[1:] == [("stop", True)]
     asyncio.run(run())
 
-def test_socket_ops_without_relay():
+
+def test_the_replay_of_a_stop_does_not_stop_again(monkeypatch):
     async def run():
-        hub = service.Hub(live_enabled=False)
-        assert await hub.handle({"op": "ping"}, None) == {"pong": True}
-        st = await hub.handle({"op": "status"}, None)
-        assert st["voice_mode"] == service.VOICE_MODE and "attached" not in st
+        hub = service.Hub()
+        stops, body = [], _body(monkeypatch, hub)
+        hub.stop_body = lambda why, latch: stops.append(why)
+        body.busy = True
+
+        def says(text):
+            hub.on_transcript(text)
+            hub._pause_timer.cancel()
+            hub._utterance_done()
+        says("Stop.")
+        assert len(stops) == 1
+        says("Stop.")  # the replayed words, 0.5 s later: the engine already stopped
+        assert len(stops) == 1
+        hub.engine.stop_t -= 3.0
+        says("Stop!")  # said again later: stops again
+        assert len(stops) == 2
+    asyncio.run(run())
+
+
+def test_a_pause_does_not_hold_back_the_stop_that_latches(monkeypatch):
+    async def run():
+        hub = service.Hub()
+        body = _body(monkeypatch, hub)
+        for why, latch in (("startled", False), ("held", False), ("heard 'Stop'", True), ("heard 'Stop.'", True)):
+            hub.stop_body(why, latch)
+            await asyncio.sleep(0.05)
+        assert body.asked == [("stop", False), ("stop", True)]
+    asyncio.run(run())
+
+
+def test_nothing_but_the_owner_asking_again_lifts_the_latch(monkeypatch):
+    async def run():
+        hub = service.Hub()
+        body = _body(monkeypatch, hub)
+        body.latched = True
+        hub.heard("please stop that")  # a stop word: still latched
+        hub.last_stop_t = hub.engine.stop_t = NEVER
+        hub.heard("the weather is nice today")  # not for him
+        hub.unlatch("he said: don't stop now")  # whatever the engine makes of it, a stop word never unlatches
+        await asyncio.sleep(0.05)
+        assert ("unlatch",) not in body.asked
+        hub.heard("Teddy, walk forward")
+        hub.wait_unlatched()  # what `act` does before a move
+        assert body.asked[-1] == ("unlatch",)
+    asyncio.run(run())
+
+
+def test_the_socket():
+    async def run():
+        hub = service.Hub()
+        assert await hub.handle({"op": "ping"}) == {"pong": True}
+        st = await hub.handle({"op": "status"})
+        assert (st["mode"], st["session"], st["voice"], st["deep_brain"]) == ("live", "off", "", False)
+        assert json.dumps(st)
+        assert "voice" in [j["job"] for j in (await hub.handle({"op": "models"}))["jobs"]]
         for op in ("attach", "reply", "ask"):
             with pytest.raises(ValueError):
-                await hub.handle({"op": op}, None)
+                await hub.handle({"op": op})
     asyncio.run(run())
 
 
@@ -184,15 +273,15 @@ def test_phone_mic_requests_are_dropped_when_tonys_own_mic_heard_the_user(mk, mo
         brain.last_user_speech_t = time.monotonic() - 60.0  # only the phone heard it
         assert (await brain.send_text("tony wave", "phone_mic"))["turn"]
         method, params = brain.calls[-1]
-        assert method == "turn/start" and "iPhone" in params["additionalContext"]["source"]["value"]
+        assert method == "turn/start" and "phone" in params["additionalContext"]["source"]["value"]
 
         brain.l_turn = "T1"  # a running turn is steered, with the same label
-        assert await brain.send_text("the other arm", "phone_mic") == {"steered": "T1"}
+        assert await brain.send_text("the other arm", "phone_mic") == {"turn": "T1"}
         method, params = brain.calls[-1]
-        assert method == "turn/steer" and "iPhone" in params["additionalContext"]["source"]["value"]
+        assert method == "turn/steer" and "phone" in params["additionalContext"]["source"]["value"]
     asyncio.run(go())
-    rows = [json.loads(x) for x in (live.DATA / "conversation.jsonl").read_text().splitlines()]
-    assert [r["source"] for r in rows] == ["phone_mic", "phone_mic"]
+    assert [(e["kind"], e["src"], e["text"]) for e in memory().events()] == [
+        ("heard", "phone_mic", "tony wave"), ("heard", "phone_mic", "the other arm")]
 
 
 def test_fragments_are_merged_into_one_bridged_request(mk, monkeypatch):
@@ -240,12 +329,18 @@ def test_speech_not_addressed_to_tony_is_not_bridged(mk, monkeypatch):
     assert [m for m, _ in brain.calls] == ["turn/start"]
 
 
-def test_conversation_log_dedupes_repeats(tmp_path):
-    c = live.Conversation(tmp_path / "c.jsonl")
-    assert c.add("user", "Hey, are you there?")
-    assert not c.add("user", "hey are you there")  # bridge + delegation of the same words
-    assert c.add("assistant", "Hey, are you there?")
-    assert len(c.tail(10)) == 2
+def test_what_is_said_goes_to_the_memory_and_the_bus_once():
+    c = live.Conversation()
+    with bus.subscribe("heard", "said") as heard:
+        assert c.add("user", "Hey, are you there?")
+        assert not c.add("user", "hey are you there", source="bridge")  # a bridge and a delegation of the same words
+        assert c.add("assistant", "Hey, are you there?")
+        assert c.add("user", "Pass me the salt.", to_me=False)
+        got = [heard.get(1) for _ in range(3)]
+    assert [(r["role"], r["text"]) for r in c.tail(10)] == [
+        ("user", "Hey, are you there?"), ("assistant", "Hey, are you there?"), ("user", "Pass me the salt.")]
+    assert [(e.topic, e.data.get("to_me", True)) for e in got] == [("heard", True), ("said", True), ("heard", False)]
+    assert memory().events()[-1]["data"] == {"to_me": False}
 
 
 def test_task_ids_survive_restarts(mk):
@@ -271,10 +366,10 @@ def test_worker_result_is_spoken_once_logged_and_remembered(mk):
         await brain._worker_done("1030-t1", {})  # a second report changes nothing
     asyncio.run(go())
     assert brain.spoken == ["Walking is 20 percent faster."]
-    row = json.loads((live.DATA / "tasks.jsonl").read_text())
-    assert row["id"] == "1030-t1" and row["goal_id"] == "g3" and row["lesson"] and row["tokens"] == 1234
-    names = [c[0] for c in brain.store.calls]
-    assert "journal" in names and ("remember", ("Shorter steps fall less.",), {"kind": "lesson"}) in brain.store.calls
+    task = memory().events(("task",))[-1]
+    assert task["text"] == "Tune walk (done): Walking is 20 percent faster." and task["data"]["details"] == "5 trials each"
+    assert (task["data"]["id"], task["data"]["goal"], task["data"]["tokens"]) == ("1030-t1", "g3", 1234)
+    assert [n["text"] for n in memory().notes(("lesson",))] == ["Shorter steps fall less."]
     inject = [p for m, p in brain.calls if m == "thread/inject_items"][-1]
     assert "do not repeat" in inject["items"][0]["content"][0]["text"]
 
@@ -293,7 +388,7 @@ def test_goal_worker_keeps_going_then_reports_without_token_cap(mk, fork):
         assert start["ephemeral"] is False
         if not fork:
             assert start["serviceName"] == "tonypi-task"
-        assert start["model"] == live.MODELS["astra"]
+        assert start["model"] == live.TIERS["astra"].model
         assert goal[0] == "thread/goal/set" and "3/3" in goal[1]["objective"]
         assert "tokenBudget" not in goal[1]
         assert "outputSchema" not in turn and "MEMORY-SNAPSHOT" in turn["additionalContext"]["memory"]["value"]
@@ -340,9 +435,9 @@ def test_autonomy_host_session_lifecycle(mk, monkeypatch):
         assert "thread/goal/set" not in methods(brain)  # complete: nothing to pause; its last turn is interrupted
         assert "turn/interrupt" in methods(brain)
         await asyncio.sleep(0.05)
-        row = json.loads((live.DATA / "tasks.jsonl").read_text().splitlines()[-1])
-        assert row["source"] == "autonomy" and row["goal_id"] == "g5" and row["tokens"] == 5000
-        assert row["status"] == "goal complete"
+        task = memory().events(("task",))[-1]
+        assert task["src"] == "autonomy" and task["data"]["goal"] == "g5" and task["data"]["tokens"] == 5000
+        assert "goal complete" in task["text"]
 
         brain.calls.clear()  # an idle session with a still-active goal: paused, so Codex can't continue it untracked
         thread = await brain.start_session({"id": "g5", "title": "Map the home"}, "Goal g5 ...", False, 400_000)
@@ -415,10 +510,10 @@ def test_phone_mic_hearing_tonys_own_voice_is_dropped(mk, monkeypatch):
     brain.last_user_speech_t = time.monotonic() - 60.0  # Tony's mic heard nobody
 
     async def go():
-        brain.audio.voice_until = time.monotonic() + 2  # Tony is talking
+        brain.audio.speaker.until = time.monotonic() + 2  # Tony is talking
         r = await brain.send_text("tony I'm going to try walking", "phone_mic")
         assert "talking" in r["dropped"]
-        brain.audio.voice_until = time.monotonic() - 30
+        brain.audio.speaker.until = time.monotonic() - 30
         brain.convo.add("assistant", "Yeah, I'm Tony, a small humanoid robot.", source="voice")
         r = await brain.send_text("Tony small humanoid robot", "phone_mic")
         assert "matches" in r["dropped"]
@@ -434,9 +529,9 @@ def test_owner_speech_and_stop_reach_autonomy(mk):
 
     async def go():
         brain.autonomy.session = {"goal_id": "g1"}
-        brain.audio.voice_until = time.monotonic() + 5  # Tony is talking: his own echo isn't the owner
+        brain.audio.speaker.until = time.monotonic() + 5  # Tony is talking: his own echo isn't the owner
         brain.on_dc_event({"type": "input_transcript.added", "item": {"text": "hello"}})
-        brain.audio.voice_until = 0.0
+        brain.audio.speaker.until = NEVER
         brain.on_dc_event({"type": "input_transcript.added", "item": {"text": "Tony"}})
         await asyncio.sleep(0.01)
         assert brain.autonomy.calls == ["user"]
@@ -465,63 +560,23 @@ def test_parse_result_tolerates_wrapping():
     assert live.parse_result("plain text") is None
 
 
-# ---- wake word / idle sleep of the GPT-Live session ------------------------------------------------------------
-
-@pytest.fixture(autouse=True)
-def _no_replay_lead(monkeypatch):
-    monkeypatch.setattr(service, "REPLAY_LEAD_CHUNKS", 0)
+# ---- the voice comes when somebody talks and goes when nobody does ---------------------------------------------------
 
 
 def _chunk(level: int) -> bytes:
-    return (np.full(service.MIC_CHUNK, level, np.int16)).tobytes()
-
-
-def test_held_mic_is_replayed_after_the_session_starts_skipping_long_silence():
-    async def run():
-        a = service.Audio()
-        for _ in range(3):
-            a.ring.append(_chunk(5000))  # "hey Tony" just before the spotter fired
-        a.start_hold()
-        a.mic_q.put_nowait(bytes(640))  # what the starting session got meanwhile: silence
-        for level in [0] * 30 + [7000] * 2:
-            a.hold.append(_chunk(level))
-        a.release_hold()
-        assert a.mic_q.qsize() == 1  # the old silence is gone; one chunk wakes a track waiting on the live mic
-        out = [np.frombuffer(await a.next_chunk(), np.int16)[0] for _ in range(3 + 10 + 2)]
-        assert out == [5000] * 3 + [0] * 10 + [7000] * 2  # 20 of the 30 silent chunks skipped
-        a.mic_q.put_nowait(_chunk(42))
-        rest = [np.frombuffer(await a.next_chunk(), np.int16)[0] for _ in range(2)]
-        assert rest == [0, 42] and a.hold is None  # back to the live mic
-    asyncio.run(run())
-
-
-def test_replay_skips_a_noisy_floor_too():
-    async def run():
-        a = service.Audio()
-        a.start_hold()
-        for level in [800] * 40 + [9000] * 3 + [800] * 40:  # max-gain mic: the "silence" is 800
-            a.hold.append(_chunk(level))
-        a.release_hold()
-        a.mic_q.put_nowait(_chunk(1))  # the live mic after the hold
-        out = []
-        while not out or out[-1] != 1:
-            out.append(np.frombuffer(await a.next_chunk(), np.int16)[0])
-        assert out == [800] * 10 + [9000] * 3 + [800] * 10 + [0, 1]
-    asyncio.run(run())
+    return np.full(MIC_CHUNK, level, np.int16).tobytes()
 
 
 class FakeVoiceLive:
     def __init__(self, hub):
         self.hub, self.starts, self.stops, self.is_busy, self.on = hub, 0, 0, False, False
-        self.voice_closed = asyncio.Event()
-        self.closed = asyncio.Event()
+        self.talk, self.wake_reason, self.up = None, "", True
         self.t = time.monotonic()
         self.heard = 0.0
         self.activity = []
         self.fail = 0  # the next N starts fail
         self.body_work = False
         self.spoken = []
-        self.send_text = lambda text, source: None  # a brain that takes local-ASR requests
 
     async def start_voice(self):
         self.starts += 1
@@ -529,13 +584,26 @@ class FakeVoiceLive:
             self.fail -= 1
             raise ConnectionError("no session")
         self.on, self.t = True, time.monotonic()
-        self.voice_closed.clear()
 
     async def stop_voice(self):
         self.stops += 1
         self.on = False
-        self.voice_closed.set()
         self.hub.audio.drop_hold()
+
+    async def get_ready(self):
+        pass
+
+    async def interrupt_all(self, body_only=False):
+        pass
+
+    async def attention(self, verdict, early):
+        pass
+
+    def replay(self):
+        return {"lead": 0, "speed": 1.5}
+
+    def utterance_done(self, text, verdict=None):
+        pass
 
     @property
     def voice_on(self):
@@ -550,11 +618,10 @@ class FakeVoiceLive:
     def heard_t(self):
         return self.heard
 
-    def speak(self, text):
-        if not self.on:
-            return False
-        self.spoken.append(text)
-        return True
+    async def say_in_talk(self, text):
+        if self.on:
+            self.spoken.append(text)
+        return self.on
 
     def body_work_active(self):
         return self.body_work
@@ -564,19 +631,10 @@ class FakeVoiceLive:
 
 
 def _voice_hub(monkeypatch, idle=0.3):
-    """A Hub in live mode with a fake voice session, fake tonyd and recorded stops / Piper speech."""
-    import tonypi.tonyd.client as tc
-
+    """A Hub with a fake voice session, a body that lies still and recorded words from Piper."""
     monkeypatch.setattr(service, "VOICE_IDLE_S", idle)
-    tonyd = {"busy": False}
-    monkeypatch.setattr(tc.TonydClient, "__init__", lambda self, *a, **k: None)
-    monkeypatch.setattr(tc.TonydClient, "close", lambda self: None)
-    monkeypatch.setattr(tc.TonydClient, "state", lambda self: dict(tonyd))
-    hub = service.Hub(live_enabled=False)
-    hub.mode, hub.senses = "gpt-live", True
-    hub.stopped, hub.said, hub.tonyd = [], [], tonyd
-    hub.body_state = tonyd  # the engine's body sense (watch_body keeps it fresh on the robot)
-    hub._stop_body = lambda text, latch=None: hub.stopped.append(text)
+    hub = service.Hub()
+    hub.senses, hub.said, hub.still = True, [], _body(monkeypatch, hub)
 
     async def say_local(text):
         hub.said.append(text)
@@ -604,7 +662,7 @@ def test_voice_disconnects_when_idle_and_someone_talking_brings_it_back(monkeypa
         await asyncio.sleep(0.05)
         assert hub.voice == "on" and fake.starts == 2 and fake.activity  # an autonomy session was told
         assert hub.audio.hold is None or hub.audio.hold_released  # the words were held and replayed
-        fake.voice_closed.set()  # dropped while working: reconnects
+        fake.on = False  # dropped while working: reconnects
         fake.is_busy = True
         await asyncio.sleep(1.2)
         assert fake.starts == 3 and hub.voice == "on"
@@ -616,6 +674,7 @@ def test_voice_disconnects_when_idle_and_someone_talking_brings_it_back(monkeypa
         assert hub.voice == "off" and fake.starts == 3
         keeper.cancel()
     asyncio.run(run())
+
 
 def test_background_talk_is_habituated_and_does_not_keep_waking_the_voice(monkeypatch):
     async def run():
@@ -648,11 +707,12 @@ def test_background_talk_is_habituated_and_does_not_keep_waking_the_voice(monkey
         assert fake.starts == 2
     asyncio.run(run())
 
+
 def test_stop_words_tolerate_fillers_and_punctuation():
     for text in ("Stop.", "Hey, Tony. Stop.", "OK Tony stop", "Whoa, whoa, stop!", "tony, freeze", "No, stop it"):
-        assert service.STOP_WORDS.match(text), text
+        assert STOP_WORDS.match(text), text
     for text in ("don't stop", "Tony, walk until I say stop", "stopwatch"):
-        assert not service.STOP_WORDS.match(text), text
+        assert not STOP_WORDS.match(text), text
 
 
 def test_the_latch_lifts_only_when_the_owner_talks_to_tony_again(monkeypatch):
@@ -660,7 +720,7 @@ def test_the_latch_lifts_only_when_the_owner_talks_to_tony_again(monkeypatch):
         hub = _voice_hub(monkeypatch)
         unlatched = []
         hub.unlatch = unlatched.append
-        hub.tonyd["stop_latched"] = True
+        hub.still.latched = True
         hub.engine.on_utterance("please stop that", "mic")  # a stop word: still latched
         hub.engine.on_utterance("the weather is nice today", "mic")  # not for Tony
         hub.engine.on_utterance("Tony, walk forward", "mic", replayed_stop=True)  # the replay around the stop
@@ -669,6 +729,7 @@ def test_the_latch_lifts_only_when_the_owner_talks_to_tony_again(monkeypatch):
         hub.engine.on_utterance("Tony, walk forward", "mic")
         assert len(unlatched) == 1
     asyncio.run(run())
+
 
 def test_someone_talking_while_a_session_starts_holds_the_mic(monkeypatch):
     async def run():
@@ -680,7 +741,6 @@ def test_someone_talking_while_a_session_starts_holds_the_mic(monkeypatch):
             fake.starts += 1
             await gate.wait()
             fake.on = True
-            fake.voice_closed.clear()
         fake.start_voice = slow_start
         hub.audio.ring.append(_chunk(5000))
         t = asyncio.create_task(hub.wake("typed request", hold=False))
@@ -692,27 +752,32 @@ def test_someone_talking_while_a_session_starts_holds_the_mic(monkeypatch):
         assert await t and hub.audio.hold_released  # replayed into the session
     asyncio.run(run())
 
-def test_speech_waits_for_a_starting_session_and_piper_says_it_if_the_start_fails(monkeypatch, mk):
+
+def test_words_for_a_voice_that_has_to_come_first(monkeypatch):
+    """GPT-Live only speaks in a conversation: one is started for a result; when none comes, Piper says it."""
     async def run():
         hub = _voice_hub(monkeypatch)
-        hub.voice = "starting"
-        hub.pending_speech.append("Task done.")
-        assert await hub.wake("typed request", hold=False)
-        await asyncio.sleep(0.05)
-        assert hub.live.spoken == ["Task done."] and hub.pending_speech == []
+        assert await hub.say_when_up("Task done.")
+        assert hub.live.spoken == ["Task done."] and hub.live.starts == 1
+        assert await hub.say_when_up("Another one.")  # it is still there
+        assert hub.live.spoken[1:] == ["Another one."] and hub.live.starts == 1
         await hub.sleep_voice("test")
         hub.live.fail = 1
-        hub.pending_speech.append("Second task done.")
-        assert not await hub.wake("typed request", hold=False)
+        await hub.say_when_up("Second task done.")
         assert "Second task done." in hub.said and hub.voice == "off"
     asyncio.run(run())
 
 
-def test_live_brain_queues_speech_while_the_voice_starts(mk):
+def test_speech_without_a_session_waits_for_one(mk):
     brain = mk()
-    del brain.speak
-    brain.hub.voice, brain.hub.pending_speech = "starting", []
-    assert brain.speak("Hello.") is True and brain.hub.pending_speech == ["Hello."]
+    del brain.say, brain.speak  # the real ones
+
+    async def go():
+        assert await brain.say("Hello.") is True
+        brain.speak("Me again.")
+        await asyncio.sleep(0.01)
+        assert brain.hub.when_up == ["Hello.", "Me again."]
+    asyncio.run(go())
 
 
 def _fallback(monkeypatch, hub):
@@ -732,21 +797,21 @@ def test_failed_reconnects_are_retried_then_the_local_ears_take_over(monkeypatch
         assert await hub.wake("service start", hold=False)
         keeper = asyncio.create_task(hub.keep_voice())
         fake.is_busy, fake.fail = True, 1
-        fake.voice_closed.set()  # dropped mid-work; the first reconnect fails, the retry (after backoff) works
+        fake.on = False  # dropped mid-work; the first reconnect fails, the retry (after backoff) works
         await asyncio.sleep(1.3)
         assert hub.voice == "off" and hub.wake_failures == 1
         hub.next_retry_t = 0.0
         await asyncio.sleep(1.2)
         assert hub.voice == "on" and hub.wake_failures == 0
         fake.fail = 2  # GPT-Live is down: after two failed starts the local ears stand in, the brain stays
-        fake.voice_closed.set()
+        fake.on = False
         await asyncio.sleep(1.2)
         hub.next_retry_t = 0.0
         await asyncio.sleep(1.2)
         assert hub.mode == "local" and any("own ears" in t for t in hub.said)
         hub.next_retry_t = 0.0  # the retry brings GPT-Live back
         await asyncio.sleep(1.3)
-        assert hub.mode == "gpt-live" and hub.voice == "on"
+        assert hub.mode == "live" and hub.voice == "on"
         keeper.cancel()
     asyncio.run(run())
 
@@ -774,44 +839,37 @@ def test_speech_that_leads_nowhere_keeps_the_voice_awake_only_for_a_while(monkey
     asyncio.run(run())
 
 
-def test_speaking_counts_as_activity_so_a_result_is_not_cut_off():
-    class DC:
-        readyState = "open"
-
-        def send(self, raw):
-            pass
-    hub = type("H", (), {"audio": type("A", (), {"voice_until": 0.0})(), "voice": "on"})()
-    live = service.Live(hub)
-    live.dc, live.voice_closed = DC(), asyncio.Event()
-    assert live.last_activity() == 0.0
-    assert live.speak("Background task done.")
-    assert time.monotonic() - live.last_activity() < 1
-    hub.voice = "off"  # a session going to sleep takes nothing more
-    assert not live.speak("Too late.")
+def test_speaking_counts_as_activity_so_a_result_is_not_cut_off(mk):
+    brain, sent = mk(), []
+    del brain.speak  # the real one
+    brain.dc, brain.voice_closed = SimpleNamespace(readyState="open", send=sent.append), asyncio.Event()
+    brain.hub.voice = "on"
+    assert time.monotonic() - brain.last_activity() > 1000
+    brain.speak("Background task done.")
+    assert "Background task done." in sent[0]
+    assert time.monotonic() - brain.last_activity() < 1
 
 
-def test_a_hold_started_while_the_session_stops_survives(monkeypatch):
+def test_a_hold_started_while_the_session_stops_survives(mk):
     async def run():
-        a = service.Audio()
-        live = service.Live(type("H", (), {"audio": a, "last_heard_t": 0.0})())
-        live.tid, live.proc = "L", type("P", (), {"returncode": None})()
-        live.voice_closed, live._codex_session_up = asyncio.Event(), True
+        brain = mk()
+        a, brain._codex_session_up = brain.audio, True
 
         async def rpc(method, params=None, timeout=None):
             a.ring.append(_chunk(7))
             a.start_hold()  # "Tony, ..." heard during thread/realtime/stop
             return {}
-        live._rpc = rpc
+        brain._rpc = rpc
         a.start_hold()
         a.release_hold()  # the old session's replay, unfinished
-        await live.stop_voice()
+        await brain.stop_voice()
         assert a.hold is not None and not a.hold_released
     asyncio.run(run())
 
 
 def test_pending_rpcs_fail_when_the_app_server_exits():
     async def run():
-        live = service.Live(type("H", (), {"audio": service.Audio(), "last_heard_t": 0.0})())
+        live = codex.Codex(FakeHub())
         live.proc = type("P", (), {"stdout": _aiter([]), "stdin": type("W", (), {
             "write": lambda self, b: None, "drain": lambda self: _done()})()})()
         fut = asyncio.get_running_loop().create_future()
@@ -846,8 +904,7 @@ def test_l_answers_are_spoken_without_a_session_and_stale_delegations_are_not_an
     brain.on_notification("item/completed", {"threadId": "L", "turnId": "t1", "item": {
         "type": "agentMessage", "text": "[COMMENTARY] Checking."}})
     assert brain.spoken == ["My battery is fine."]
-    brain.hub.voice = "on"
-    brain.voice_gen = 3
+    brain.dc, brain.voice_closed, brain.voice_gen = SimpleNamespace(readyState="open"), asyncio.Event(), 3
     brain.bridged["t2"] = ("item-old", 2)  # from a session that has gone
     brain.on_notification("item/completed", {"threadId": "L", "turnId": "t2", "item": {
         "type": "agentMessage", "text": "[FINAL] Done."}})
@@ -873,6 +930,80 @@ def test_watchdog_reruns_only_the_stuck_turns_own_request(mk):
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("trouble", ["no turn", "the turn fails", "the turn is stuck"])
+def test_when_codex_cannot_think_the_next_mind_answers(mk, trouble):
+    def limit(params):
+        raise RuntimeError("turn/start: usage limit")
+
+    async def go():
+        brain = mk({"turn/start": limit} if trouble == "no turn" else None)
+        assert (await brain.think("Will it rain?"))["started"]
+        await asyncio.sleep(0.01)
+        if trouble != "no turn":
+            (turn, task), = brain.asked.items()
+            assert task == "Will it rain?" and not brain.spoken
+            brain.on_notification("turn/started", {"threadId": "L", "turn": {"id": turn}})
+        if trouble == "the turn fails":
+            brain.on_notification("turn/completed", {"threadId": "L", "turn": {
+                "id": turn, "status": "failed", "error": {"message": "You have hit your usage limit."}}})
+        if trouble == "the turn is stuck":
+            brain.l_turn_started = time.monotonic() - live.STUCK_S - 1
+            await brain._watch_once()
+        await asyncio.sleep(0.2)
+        assert brain.spoken == ["Without Codex: Will it rain? (deep)"] and not brain.asked and not brain.l_turn
+        asked = methods(brain).count("turn/start")
+        await brain.think("And tomorrow?")  # Codex rests: nobody waits for it again
+        await asyncio.sleep(0.2)
+        assert brain.spoken[1:] == ["Without Codex: And tomorrow? (deep)"] and methods(brain).count("turn/start") == asked
+    asyncio.run(go())
+
+
+def test_an_answered_or_stopped_question_is_not_asked_again(mk):
+    async def go():
+        brain = mk()
+        for ending in ("completed", "interrupted"):
+            await brain.think("Will it rain?")
+            await asyncio.sleep(0.01)
+            turn, = brain.asked
+            brain.on_notification("turn/started", {"threadId": "L", "turn": {"id": turn}})
+            if ending == "completed":
+                brain.on_notification("item/completed", {"threadId": "L", "turnId": turn, "item": {
+                    "type": "agentMessage", "text": "[FINAL] No."}})
+            brain.on_notification("turn/completed", {"threadId": "L", "turn": {"id": turn, "status": ending}})
+        await asyncio.sleep(0.1)
+        assert brain.spoken == ["No."] and not brain.asked and models.pick("deep") == live.DEEP
+    asyncio.run(go())
+
+
+def test_his_own_list_for_the_deep_half_needs_no_codex(mk, monkeypatch):
+    monkeypatch.setenv("TONYPI_MODEL_DEEP", "claude:claude-opus-5-6:medium")
+    assert live._codex_route("deep") == models.JOBS["deep"][0]  # for his workers
+
+    async def go():
+        brain = mk()
+        await brain.think("Will it rain?")
+        await asyncio.sleep(0.1)
+        assert brain.spoken == ["Without Codex: Will it rain? (deep)"] and not brain.calls
+    asyncio.run(go())
+
+
+def test_a_tool_at_work_is_not_a_stuck_turn(mk):
+    async def go():
+        brain = mk()
+        brain.on_notification("turn/started", {"threadId": "L", "turn": {"id": "t1"}})
+        for item in ({"id": "i1", "type": "reasoning"}, {"id": "i2", "type": "commandExecution"}):
+            brain.on_notification("item/started", {"threadId": "L", "turnId": "t1", "item": item})
+        brain.l_turn_started = brain.l_last_item = time.monotonic() - 60  # the tests are still running
+        await brain._watch_once()
+        assert brain.l_turn == "t1" and not brain.calls
+        brain.on_notification("item/completed", {"threadId": "L", "turnId": "t1", "item": {
+            "id": "i2", "type": "commandExecution"}})
+        brain.l_last_item = time.monotonic() - 60  # done, and then nothing more came
+        await brain._watch_once()
+        assert brain.l_turn is None and methods(brain) == ["turn/interrupt"]
+    asyncio.run(go())
+
+
 def test_phone_mic_is_dropped_when_a_wake_word_holds_the_same_words(mk, monkeypatch):
     monkeypatch.setattr(live, "PHONE_WAIT_S", 0.01)
     brain = mk()
@@ -881,28 +1012,16 @@ def test_phone_mic_is_dropped_when_a_wake_word_holds_the_same_words(mk, monkeypa
     assert "dropped" in out and not brain.calls
 
 
-def test_brain_is_busy_while_it_works_and_speaks_with_piper_while_asleep(mk):
+def test_brain_is_busy_while_it_works(mk):
     brain = mk()
-    del brain.speak  # the real one
-    said = []
-
-    async def say_local(text):
-        said.append(text)
-    brain.hub.say_local, brain.hub.voice = say_local, "off"
-
-    async def go():
-        assert not brain.busy()
-        brain.l_turn = "t1"
-        assert brain.busy()
-        brain.l_turn = None
-        brain.workers["x"] = {"status": "running"}
-        assert brain.busy()
-        brain.workers["x"]["status"] = "completed"
-        assert not brain.busy()
-        assert brain.speak("Task done.") is True
-        await asyncio.sleep(0.01)
-        assert said == ["Task done."]
-    asyncio.run(go())
+    assert not brain.busy()
+    brain.l_turn = "t1"
+    assert brain.busy()
+    brain.l_turn = None
+    brain.workers["x"] = {"status": "running"}
+    assert brain.busy()
+    brain.workers["x"]["status"] = "completed"
+    assert not brain.busy()
 
 
 def test_typed_requests_wake_the_voice_without_holding_up_the_turn(mk):
@@ -925,93 +1044,12 @@ def test_typed_requests_wake_the_voice_without_holding_up_the_turn(mk):
     asyncio.run(go())
 
 
-def test_the_speaker_is_reopened_when_aplay_dies(monkeypatch):
-    async def run():
-        a = service.Audio()
-        dead = type("P", (), {"returncode": 1, "stdin": type("W", (), {"is_closing": lambda self: True})()})()
-        written = []
-        alive = type("P", (), {"returncode": None, "stdin": type("W", (), {
-            "is_closing": lambda self: False, "write": lambda self, b: written.append(len(b))})()})()
-        a.play = dead
-
-        async def reopen():
-            a.play = alive
-        a._open_play = reopen
-        monkeypatch.setattr(service.asyncio, "sleep", _fast_sleep)
-        task = asyncio.create_task(a._mix())
-        for _ in range(50):
-            await _real_sleep(0)
-        task.cancel()
-        assert a.play is alive and written
-    asyncio.run(run())
-
-
-def test_speaker_reopens_if_pipe_fails_during_write(monkeypatch):
-    async def run():
-        a = service.Audio()
-        written = []
-
-        class BrokenWriter:
-            def is_closing(self):
-                return False
-
-            def write(self, data):
-                raise BrokenPipeError("speaker disconnected")
-
-        class WorkingWriter:
-            def is_closing(self):
-                return False
-
-            def write(self, data):
-                written.append(len(data))
-
-        a.play = type("P", (), {"returncode": None, "stdin": BrokenWriter()})()
-        async def reopen():
-            a.play = type("P", (), {"returncode": None, "stdin": WorkingWriter()})()
-        a._open_play = reopen
-        monkeypatch.setattr(service.asyncio, "sleep", _fast_sleep)
-        task = asyncio.create_task(a._mix())
-        for _ in range(50):
-            await _real_sleep(0)
-        assert not task.done()
-        assert written
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
-    asyncio.run(run())
-
-
-_real_sleep = asyncio.sleep
-
-
-async def _fast_sleep(s):
-    await _real_sleep(0)
-
-
-def test_a_hold_left_by_a_gone_session_is_dropped_not_replayed_later():
-    async def run():
-        a = service.Audio()
-        a.ring.append(_chunk(111))
-        a.start_hold()
-        a.release_hold()
-        a.hold.extend([_chunk(222)] * 5)  # the session slept before replaying it
-        live = service.Live(type("H", (), {"audio": a, "last_heard_t": 0.0})())
-        await live.stop_voice()
-        assert a.hold is None and not a.replaying
-        a.hold = __import__("collections").deque([_chunk(333)])  # stale, released hold (older code path)
-        a.hold_released = True
-        a.ring.clear()
-        a.ring.append(_chunk(444))
-        a.start_hold()
-        assert [np.frombuffer(b, np.int16)[0] for b in a.hold] == [444] and not a.hold_released
-    asyncio.run(run())
-
-
 def test_voice_stays_awake_while_held_words_are_replayed(monkeypatch):
     monkeypatch.setattr(service, "VOICE_IDLE_S", 0.2)
 
     async def run():
-        hub = service.Hub(live_enabled=False)
-        hub.mode, hub.senses = "gpt-live", True
+        hub = service.Hub()
+        hub.senses = True
         hub.live = fake = FakeVoiceLive(hub)
         await hub.wake("test", hold=False)
         hub.audio.start_hold()
@@ -1024,36 +1062,6 @@ def test_voice_stays_awake_while_held_words_are_replayed(monkeypatch):
         await asyncio.sleep(1.2)
         assert hub.voice == "off"
         keeper.cancel()
-    asyncio.run(run())
-
-
-def test_a_mic_track_already_waiting_gets_the_released_hold():
-    """The track waits in mic_q.get() when the hold is released (it reads as fast as the mic): it must get it."""
-    async def run():
-        a = service.Audio()
-        a.ring.append(_chunk(5000))
-        a.start_hold()
-        waiting = asyncio.create_task(a.next_chunk())
-        await asyncio.sleep(0.01)
-        assert not waiting.done()
-        a.hold.append(_chunk(6000))
-        a.release_hold()
-        first = await asyncio.wait_for(waiting, 1)
-        rest = [np.frombuffer(await asyncio.wait_for(a.next_chunk(), 1), np.int16)[0] for _ in range(2)]
-        assert np.frombuffer(first, np.int16)[0] == 0 and rest == [5000, 6000]
-    asyncio.run(run())
-
-
-def test_the_replay_starts_after_a_short_real_time_lead_in(monkeypatch):
-    monkeypatch.setattr(service, "REPLAY_LEAD_CHUNKS", 3)
-
-    async def run():
-        a = service.Audio()
-        a.ring.append(_chunk(5000))
-        a.start_hold()
-        a.release_hold()
-        out = [np.frombuffer(await a.next_chunk(), np.int16)[0] for _ in range(4)]
-        assert out == [0, 0, 0, 5000]
     asyncio.run(run())
 
 
@@ -1090,7 +1098,7 @@ def test_the_fallback_is_announced_once_however_many_retries_fail(monkeypatch):
         fake.fail = 0
         hub.next_retry_t = 0.0
         await asyncio.sleep(1.2)
-        assert hub.mode == "gpt-live" and not hub.local_fallback
+        assert hub.mode == "live" and not hub.local_fallback
         keeper.cancel()
     asyncio.run(run())
 
@@ -1117,7 +1125,7 @@ def test_a_failed_start_tells_someone_talking_that_joined_it(monkeypatch):
 
 def test_a_late_reply_to_a_timed_out_rpc_does_not_kill_the_reader():
     async def run():
-        live = service.Live(type("H", (), {"audio": service.Audio(), "last_heard_t": 0.0})())
+        live = codex.Codex(FakeHub())
         lines = []
         live.proc = type("P", (), {"stdin": type("W", (), {"write": lambda self, b: lines.append(b),
                                                            "drain": lambda self: _done()})()})()
@@ -1131,32 +1139,9 @@ def test_a_late_reply_to_a_timed_out_rpc_does_not_kill_the_reader():
     asyncio.run(run())
 
 
-def test_a_cancelled_start_leaves_no_sdp_waiter_behind():
-    """wake's timeout cancels start_voice while it waits for the SDP answer: the next start must get its own."""
-    async def run():
-        q: asyncio.Queue = asyncio.Queue()
-        closed = asyncio.Event()
-
-        async def unless_closed(aw):  # the same shape as start_voice's helper
-            task, stop = asyncio.ensure_future(aw), asyncio.ensure_future(closed.wait())
-            try:
-                await asyncio.wait({task, stop}, return_when=asyncio.FIRST_COMPLETED)
-                return task.result()
-            finally:
-                stop.cancel()
-                if not task.done():
-                    task.cancel()
-        with pytest.raises(asyncio.TimeoutError):
-            await asyncio.wait_for(unless_closed(q.get()), 0.05)
-        await asyncio.sleep(0)
-        q.put_nowait("answer-2")
-        assert await asyncio.wait_for(q.get(), 0.5) == "answer-2"
-    asyncio.run(run())
-
-
 def test_late_closed_of_a_stopped_session_does_not_close_the_next(caplog):
     async def run():
-        live = service.Live(type("H", (), {"audio": service.Audio(), "last_heard_t": 0.0})())
+        live = codex.Codex(FakeHub())
         live._stops_pending = 1  # a stop was sent; its closed (requested) comes late, after the new start
         live.voice_closed = asyncio.Event()
         await live._dispatch({"method": "thread/realtime/closed", "params": {"reason": "requested"}}, asyncio.Queue())
@@ -1198,26 +1183,6 @@ def test_a_typed_request_steering_a_running_turn_gets_its_answer_spoken(mk):
     assert brain.spoken == ["It's noon."]
 
 
-def test_the_replay_of_a_stop_does_not_stop_again(monkeypatch):
-    async def run():
-        hub = service.Hub(live_enabled=False)
-        stops = []
-        hub._stop_body = lambda text, latch=None: stops.append(text)
-        hub.body_state = {"busy": True}
-        hub.on_transcript("Stop.")
-        assert len(stops) == 1
-        hub.utt_timer.cancel()
-        hub._utterance_done()
-        hub.on_transcript("Stop.")  # the replayed words, 0.5 s later: the engine already stopped
-        assert len(stops) == 1
-        hub.utt_timer.cancel()
-        hub._utterance_done()
-        hub.engine.stop_t -= 3.0
-        hub.on_transcript("Stop!")  # said again later: stops again
-        assert len(stops) == 2
-        hub.utt_timer.cancel()
-    asyncio.run(run())
-
 def test_local_models_off_never_takes_the_local_ears_or_piper(monkeypatch):
     monkeypatch.setenv("TONYPI_LOCAL_MODELS", "off")
 
@@ -1231,9 +1196,8 @@ def test_local_models_off_never_takes_the_local_ears_or_piper(monkeypatch):
         hub.live.fail = 10
         for _ in range(3):
             assert not await hub.wake("someone started talking")
-        assert hub.mode == "gpt-live" and not hub.local_fallback and loaded == []
+        assert hub.mode == "live" and not hub.local_fallback and loaded == []
         del hub.say_local  # the real one: refuses to load Piper
         hub.piper = None
-        await service.Hub.say_local(hub, "hello")
-        assert hub.piper is None
+        assert await service.Hub.say_local(hub, "hello") is False and hub.piper is None
     asyncio.run(run())

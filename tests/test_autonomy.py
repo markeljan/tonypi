@@ -8,7 +8,12 @@ import time
 import pytest
 
 from tonypi.brain import store
+from tonypi.mind.memory import memory
 from tonypi.voice import autonomy as A
+
+
+def journal():
+    return [e["text"] for e in memory().events(("autonomy",))]
 
 
 @pytest.fixture(autouse=True)
@@ -157,7 +162,7 @@ def test_start_session_contract_and_bookkeeping():
     assert g["attempts"] == 1 and g["last_worked"]
     st = store.autonomy_state()
     assert st["sessions_today"] == 1 and st["goal_sessions"] == {"g1": 1}
-    assert any("[autonomy] start g1" in x for x in store.journal_lines())
+    assert journal()[-1].startswith("start g1 (body")
     assert tick(a) == "running g1"
     # the session finishes on its own: tokens counted, cooldown starts
     h.tokens, h.running = 120_000, False
@@ -165,7 +170,7 @@ def test_start_session_contract_and_bookkeeping():
     assert tick(a) == "session finished"
     st = store.autonomy_state()
     assert st["tokens_today"] == 120_000 and st["last_session_end"] == c.t
-    assert any("[autonomy] end g1 (finished, 300 s, 120k tokens" in x for x in store.journal_lines())
+    assert journal()[-1].startswith("end g1 (finished, 300 s, 120k tokens")
     assert tick(a) == "cooldown"
 
 
@@ -189,7 +194,7 @@ def test_owner_speech_preempts():
     tick(a)
     asyncio.run(a.on_user_activity())
     assert h.ended == ["owner spoke"] and a.session is None
-    assert any("end g1 (owner spoke" in x for x in store.journal_lines())
+    assert journal()[-1].startswith("end g1 (owner spoke")
     asyncio.run(a.on_user_activity())  # nothing running: no-op
     assert h.ended == ["owner spoke"]
 
