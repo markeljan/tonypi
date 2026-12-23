@@ -17,6 +17,7 @@ shown and what it still has to confirm.
 | 10 gestures for talking | `data/moves/talk_*.json`, picked by `voice/hands.py` | Small, 1.5 to 2.2 s: a hand opens, offers, beats time, weighs. No brain knows them; tonyd plays them by the way (`aside`), as it does the gestures of the arms alone that he puts into his words as a sign (`SIGNS` in `voice/hands.py`). The tag `talk` is all a new one needs |
 | 10 poses and `model` | `data/moves/pose_*.json`, `model.json` | Held for a photo: hand on the hip, disco, hero, archer, teapot, victory, fly, ta-da, robot, crane. `model` goes through six of them. The ones on one leg balance |
 | Look around | `motion/around.py` `look_around` | Turns his whole body to the left, to the right and back, and joins what he saw into one wide picture |
+| Turn to somebody | `motion/around.py` `face`, `turn_by` | Looks who is there, ahead, to the left and to the right, and turns to them; or turns by so many degrees |
 | Turn the head | `motion/neck.py` `Neck`, off until the pan servo is replaced | Small steps, each checked with the camera |
 | Hiwonder's 116 originals | `data/original/`, results in `data/original_moves.json` | Recorded by the manufacturer |
 
@@ -276,6 +277,19 @@ is a line.
 Everything that watches over a turn does here too: a stop, a fall or another command ends it, and when his cable does
 not allow a side he shows what he saw and turns back. `tools/look_around.py --watch` asks the desk camera before every
 turn, and puts the picture to his others.
+
+## Turning to somebody
+
+`face(BodyClient(), look)` takes a picture and lets `look` say who is on it and where (the companion's eyes,
+`companion/sight.py`, 2 to 3 s). He turns to whoever looks at him, or else to the nearest. Nobody ahead: he looks 60
+degrees to the left, then to the right, which with what his lens shows covers 200 degrees, and turns back when nobody is
+there. Who knows already where in his picture somebody was gives `x` and saves the first look. In the simulator, with a
+person drawn into the room and found in his own crooked picture, he ended within 10 degrees of them ten times of ten:
+after 3 s when they stood ahead, 7 to 18 s for up to 100 degrees to the left, about 30 s to the right, 46 s for nobody.
+
+`turn_by(BodyClient(), 90)` turns by so many degrees. Both go by the gyro and correct like `look_around`; a stop, a fall
+or another request ends them, also one that came while somebody was still looking at the picture. `bearing(x)` says how
+far to the left something is in his picture: his lens sees 91 degrees across, 22 to 24 for each quarter of the picture.
 
 ## The neck
 

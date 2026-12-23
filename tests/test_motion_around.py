@@ -6,9 +6,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from tonypi.core import bus
 from tonypi.core.client import BodyError
 from tonypi.motion import around
-from tonypi.motion.around import View, look_around, pixels, wide
+from tonypi.motion.around import NEAR_DEG, View, bearing, face, look_around, pixels, turn_by, wide
 
 cv2 = pytest.importorskip("cv2")
 BLANK = np.zeros((480, 640, 3), np.uint8)
@@ -50,6 +51,7 @@ def test_he_knows_where_in_his_picture_a_direction_is(heading, forward, left, ti
         (want,), _ = cv2.projectPoints(np.array([[x, y, z]]), np.zeros(3), np.zeros(3), lens, bent)
         u, v, seen = pixels(view, np.array(float(to_left)), np.array(float(above)))
         assert seen and (float(u), float(v)) == pytest.approx(tuple(want.ravel()), abs=0.5)
+        assert heading + bearing(float(u) / 640, view, float(v) / 480) == pytest.approx(to_left, abs=0.2)
 
 
 def picture(heading, forward, left, tilt=0.0):
@@ -84,27 +86,30 @@ def test_the_wide_picture_is_straight_and_its_scale_is_right():
 class Body:
     """Turns, but never quite as far as it should."""
 
-    def __init__(self, per_count=11.0, refuse=(), stop_at=None):
+    def __init__(self, per_count=11.0, refuse=(), stop_at=None, tilt=1.0):
         self.heading, self.per_count, self.refuse, self.stop_at, self.did = 100.0, per_count, refuse, stop_at, []
+        self.tilt, self.jobs = tilt, 6
 
     def now(self):
-        return SimpleNamespace(heading=self.heading, up=(-1.0, 0.0, 0.0))
+        return SimpleNamespace(heading=self.heading, up=(-1.0, 0.0, 0.0), tilt=self.tilt, job=0)
 
     def act(self, move, count, wait):
-        if move == "stand":
-            return {"state": "done"}
         if move in self.refuse:
             raise BodyError("the cable is too short")
+        self.jobs += 1
+        if move == "stand":
+            self.tilt = 1.0
+            return {"id": self.jobs, "state": "done"}
         self.did.append((move, count))
         if len(self.did) == self.stop_at:
-            return {"state": "cancelled"}
+            return {"id": self.jobs, "state": "cancelled"}
         self.heading += self.per_count * count * (1 if move == "turn_left" else -1)
-        return {"state": "done"}
+        return {"id": self.jobs, "state": "done"}
 
 
 @pytest.fixture
 def views(monkeypatch):
-    monkeypatch.setattr(around, "_view", lambda body, turned: View(BLANK, turned()))
+    monkeypatch.setattr(around.Turning, "view", lambda self: View(BLANK, self.heading))
 
 
 @pytest.mark.parametrize("per_count", [7.0, 11.0, 15.0])
@@ -130,7 +135,7 @@ def test_a_picture_belongs_to_where_he_looks_when_it_is_taken(monkeypatch):
 
     monkeypatch.setattr(around, "Eye", Eye)
     monkeypatch.setattr(around, "QUIET_S", 0.0)
-    assert around._view(body, lambda: body.heading - 100).heading == 1.5
+    assert around.Turning(body).view().heading == 1.5
 
 
 def test_a_stop_ends_it_at_once(views):
@@ -152,3 +157,89 @@ def test_without_room_on_one_side_he_shows_what_he_saw_and_turns_back(views):
 
     got = look_around(body, may_turn=nobody_sees_me)
     assert "desk camera" in got.why and len(body.did) == 1
+
+
+@pytest.mark.parametrize("deg", [25, 90, -100, 230])
+@pytest.mark.parametrize("per_count", [7.0, 15.0])
+def test_he_turns_as_far_as_he_is_told(deg, per_count):
+    body = Body(per_count)
+    turned, why = turn_by(body, deg)
+    assert why is None and abs(turned - deg) < NEAR_DEG and body.heading == pytest.approx(100 + turned, abs=0.1)
+    assert max(count for _, count in body.did) <= around.MOST  # in between somebody else has a say
+    assert turn_by(body, 5) == (0, None)  # closer than he can turn
+
+
+def test_he_says_why_he_did_not_turn_all_the_way():
+    assert turn_by(Body(refuse=("turn_left",)), 60) == (0, "the cable is too short")
+    turned, why = turn_by(Body(stop_at=2), 90)
+    assert turned == 44 and "cancelled" in why
+
+
+class Room:
+    """People at these degrees from where he began. He sees 40 to each side."""
+
+    def __init__(self, body, **people):
+        self.body, self.looks = body, 0
+        self.people = {float(deg[1:]) * (1 if deg[0] == "l" else -1): what for deg, what in people.items()}
+
+    def __call__(self, jpeg):
+        self.looks += 1
+        assert jpeg.startswith(b"\xff\xd8")
+        off = {deg - (self.body.heading - 100): what for deg, what in self.people.items()}
+        x = lambda deg: float(pixels(View(BLANK, 0.0), np.array(deg), np.array(0.0))[0]) / 640  # noqa: E731
+        return SimpleNamespace(people=[what | {"x": x(deg)} for deg, what in off.items() if abs(deg) < 40])
+
+
+@pytest.mark.parametrize("where, looks", [("l0", 1), ("l33", 1), ("r38", 1), ("l70", 2), ("r90", 3)])
+def test_he_turns_to_whoever_is_there(views, where, looks):
+    body = Body()
+    room = Room(body, **{where: {"facing": False, "distance_m": 2.0}})
+    got = face(body, room)
+    assert got.found and got.why is None and got.person["distance_m"] == 2.0 and room.looks == looks
+    assert abs(body.heading - 100 - next(iter(room.people))) < NEAR_DEG
+    assert got.turned_deg == pytest.approx(body.heading - 100, abs=0.1)
+
+
+def test_he_prefers_who_looks_at_him_and_then_who_is_near(views):
+    body = Body()
+    away, near, far = {"facing": False, "distance_m": 0.5}, {"facing": True, "distance_m": 1.0}, {"facing": True}
+    assert face(body, Room(body, l30=away, r30=near, l5=far)).person["distance_m"] == 1.0
+    assert abs(body.heading - 70) < NEAR_DEG
+
+
+def test_nobody_there_and_he_turns_back(views):
+    body = Body()
+    got = face(body, Room(body))
+    assert not got.found and got.why is None and abs(got.turned_deg) < NEAR_DEG
+    body = Body(refuse=("turn_left",))  # the cable: he looks to the other side all the same
+    got = face(body, Room(body, r60={}))
+    assert got.found and got.why is None and abs(got.turned_deg + 60) < NEAR_DEG
+
+
+def test_he_need_not_look_when_somebody_knows_where(views):
+    body = Body()
+    got = face(body, lambda jpeg: 1 / 0, x=0.05)
+    assert got.found and abs(got.turned_deg - bearing(0.05)) < NEAR_DEG and got.turned_deg > 25
+
+
+def test_lying_he_gets_up_before_he_looks(views):
+    body = Body(tilt=88.0)
+    face(body, lambda jpeg: SimpleNamespace(people=[{"x": 0.5}] if body.tilt < 20 else []))
+    assert body.jobs == 7 and not body.did
+
+
+def test_something_else_to_do_meanwhile_ends_it(views):
+    """While somebody with eyes thinks about the picture, he is asked to wave: no turn may take over from that."""
+    body = Body()
+
+    def look(jpeg):
+        body.jobs += 1
+        bus.publish("moved", {"move": "wave", "job": body.jobs})
+        return SimpleNamespace(people=[{"x": 0.0}])
+
+    got = face(body, look)
+    assert got.found and got.turned_deg == 0 and not body.did and "something else" in got.why
+    body = Body(stop_at=1)
+    room = Room(body, l70={})
+    got = face(body, room)
+    assert not got.found and "cancelled" in got.why and len(body.did) == 1 and room.looks == 1
