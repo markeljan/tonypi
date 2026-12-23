@@ -170,6 +170,7 @@ class Tonyd:
         self.fall_rate = self.fall_hit = 0.0
         self.falls: collections.deque[float] = collections.deque(maxlen=5)  # when he got up by himself
         self.recent: collections.deque[dict] = collections.deque(maxlen=KEEP_JOBS)
+        self.unfinished: dict[int, Job] = {}  # waiting or running
         self.ids = itertools.count(self._last_logged_id() + 1)  # ids stay unique in the log across restarts
         self.waiting: list[tuple[float, Job, object]] = []  # (deadline, job, reply) of callers that wait
         self.subs: dict[socket.socket, threading.Lock] = {}
@@ -320,7 +321,7 @@ class Tonyd:
             job.generation = self.generation
             self.body.cancel()
             self._drop_queued()
-            self.latest = job
+            self.latest = self.unfinished[job.id] = job
             self.queue.put(job)
         self._announce(job)
         return job
@@ -486,6 +487,7 @@ class Tonyd:
         if not job.aside:
             self.recent.append(rec)
             self.outbox.put(lambda: self._report(job, rec))
+        self.unfinished.pop(job.id, None)  # only now: whoever asks for it finds it at any moment
 
     def _report(self, job: Job, rec: dict) -> None:
         for entry in [w for w in self.waiting if w[1] is job]:
@@ -512,9 +514,9 @@ class Tonyd:
             if not self.recent:
                 raise ValueError("no finished job yet")
             return self.recent[-1]
-        jid, cur = int(job_id), self.current
-        if cur is not None and cur.id == jid:
-            return cur.public()
+        jid = int(job_id)
+        if (job := self.unfinished.get(jid)) is not None:
+            return job.public()
         for rec in reversed(self.recent):
             if rec["id"] == jid:
                 return rec

@@ -433,6 +433,18 @@ def test_a_stuck_caller_blocks_nobody(tony):
 # ---- records --------------------------------------------------------------------------------------------------------
 
 
+def test_a_job_is_known_from_the_moment_it_is_asked_for(tony):
+    """Also while it waits for the one before it: a get-up is finished first. Before, it was unknown until it began."""
+    state = lambda job: tony.c.job(job["id"])["state"]  # noqa: E731
+    with tony.d.body_lock:  # his body is still busy
+        first = tony.c.play(frames(700, 500), wait=False)
+        assert state(first) == "queued"
+        second = tony.c.play(frames(600, 500), wait=False)
+        assert state(first) in ("queued", "cancelled") and state(second) == "queued"
+    until(lambda: state(second) == "done")
+    assert state(first) == "cancelled" and not tony.d.unfinished
+
+
 def test_finished_jobs_are_logged_and_answered_by_id(tony):
     c = tony.c
     first = c.run("wave", label="exp-1")
