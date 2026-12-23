@@ -105,7 +105,7 @@ def test_on_his_knees_he_gestures_and_gets_up_before_anything_else(everyday):
 
     def moved(name):
         robot.senses.kneel() if name == "kneel" else None
-        if name in ("get_up_kneeling", "stand"):
+        if name == "get_up_kneeling":
             robot.senses.joints = stand()
         return True
 
@@ -113,9 +113,10 @@ def test_on_his_knees_he_gestures_and_gets_up_before_anything_else(everyday):
     assert robot.perform("kneel", 1, said.append) and calls == [(["kneel"], POSTURE_TILT)]
     assert robot.posture() == "kneeling" and not robot.lying() and not robot.on_his_feet()
     assert robot.perform("wave", 1, said.append) and calls[1:] == [(["wave"], 40)] and robot.posture() == "kneeling"
-    assert robot.perform("kneel", 1, said.append) and len(calls) == 2 and "already on my knees" in said[0]
+    assert robot.perform("kneel", 1, said.append) and "already on my knees" in said[0]
+    assert calls[2:] == [(["stand"], 40)] and robot.posture() == "kneeling"  # only his arms come down
     assert robot.perform("walk_forward", 1, said.append)
-    assert [names[0] for names, _ in calls[2:]] == ["get_up_kneeling", "start", "step", "end"]
+    assert [names[0] for names, _ in calls[3:]] == ["get_up_kneeling", "start", "step", "end"]
     assert robot.report.got_up_first and robot.report.recoveries == 0 and "fell" not in told
     robot.senses.kneel()
     calls.clear()
