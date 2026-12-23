@@ -47,6 +47,8 @@ log = logging.getLogger(__name__)
 GRID_MS = 60  # all timings are multiples of this: moves that change frames together simulate fastest
 KIDS, KEYFRAMES = 48, 6  # moves tried per round, keyframes a move may grow to
 AT_ONCE = 64  # moves simulated side by side: more would need a lot of memory
+LONGEST_MS = 20_000  # moves longer than this are no start for a dream
+COOL_C, HOT_C = 58.0, 75.0  # in between he thinks less and less of the time, above not at all
 SAY_S, SCENE_S = 10.0, 4.0  # how often he says how far he is, and shows something of what he dreams
 TRY_WORLDS, FINAL_WORLDS, HOLDS_UP = 10, 64, 0.9
 MOVES_DEG = 1.5  # joints that never move further than this are left out of a saved move
@@ -161,10 +163,10 @@ class Mind:
     # ---- moves <-> ideas --------------------------------------------------------------------------------------------
 
     def idea_of(self, move: dict) -> Idea:
-        """Any keyframe move, played from standing. MoveError when it cannot be."""
+        """Any keyframe move, played from standing; one that is too fast or reaches too far becomes one he can do."""
         c = compile_move(move, self.cal, dict(zip(SIDS, map(float, self.stand))))
-        if c["errors"]:
-            raise MoveError("; ".join(c["errors"][:3]))
+        if c["duration_ms"] > LONGEST_MS:
+            raise MoveError(f"{c['duration_ms'] / 1000:.0f} s is too long to dream about")
         angles, ms, hold, t = [], [], [], 0
         for f in c["frames_deg"]:
             t += f["ms"]
@@ -413,7 +415,7 @@ class Dreamer:
             return "he is busy"
         if s.battery_mv and s.battery_mv < 11_100:
             return "saving the battery"
-        if (hot := cpu_celsius()) is not None and hot > 75:
+        if (hot := cpu_celsius()) > HOT_C:
             return f"the computer is hot ({hot:.0f} C)"
         return None
 
@@ -437,7 +439,9 @@ class Dreamer:
                 self._sleep(2.0)
                 continue
             self._say("thinking")
+            began = time.monotonic()
             better = self.mind.round(self.about)
+            worked = time.monotonic() - began
             if time.monotonic() - self._shown > SCENE_S:
                 self._shown, (idea, says) = time.monotonic(), self.mind.scene
                 bus.publish("dream.scene", {"says": says, "move": self.mind.move_of(idea)})
@@ -445,7 +449,7 @@ class Dreamer:
             pause = 0.0 if better or asked else min(60.0, pause * 1.4 + 0.5)
             if self.mind.rounds % self.HARVEST == 0:
                 self.harvest()
-            self._sleep(pause)
+            self._sleep(pause if asked else max(pause, cooling(worked)))
         self.harvest(ripe=0)
 
     def _sleep(self, seconds: float) -> None:
@@ -494,11 +498,18 @@ class Dreamer:
         return name
 
 
-def cpu_celsius() -> float | None:
+def cpu_celsius() -> float:
+    """0 where nobody measures it."""
     try:
         return int(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) / 1000
     except (OSError, ValueError):
-        return None
+        return 0.0
+
+
+def cooling(worked: float) -> float:
+    """The rest that a warm computer needs after so many seconds of thinking: as long again half way to HOT_C."""
+    warm = min(0.9, max(0.0, (cpu_celsius() - COOL_C) / (HOT_C - COOL_C)))
+    return worked * warm / (1 - warm)
 
 
 def lowest_priority() -> None:

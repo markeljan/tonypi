@@ -10,7 +10,7 @@ Environment=PYTHONUNBUFFERED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 ExecStart=/home/pi/tonypi/.venv/bin/tonypi-lab dream --threads 3
 Restart=on-failure
 RestartSec=30
-# Only what nobody else wants. The program itself waits while he moves, on a low battery and above 75 C.
+# Only what nobody else wants. The program itself waits while he moves, on a low battery and when the computer is warm.
 Nice=19
 CPUSchedulingPolicy=idle
 IOSchedulingClass=idle

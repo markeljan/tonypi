@@ -13,7 +13,7 @@ from conftest import until
 
 from tonypi.core import bus
 from tonypi.core.client import BodyClient, BodyError, LabClient
-from tonypi.lab.moves import read_file, standing
+from tonypi.lab.moves import compile_move, read_file, standing
 from tonypi.lab.robot import RobotLink
 from tonypi.lab.service import Lab
 from tonypi.lab.sim import World, model_path
@@ -46,6 +46,27 @@ def test_what_holds_up_in_a_dream_is_kept(world, tmp_path):
     again = Dreamer(tmp_path / "lab", world=world, seed=2)  # he remembers after a restart
     again.close()
     assert again.mind.elites.keys() == dreamer.mind.elites.keys() and again.mind.tried == dreamer.mind.tried
+
+
+def test_a_move_he_could_not_do_is_a_start_for_dreams(world, tmp_path):
+    from tonypi.lab.calibration import Calibration
+    from tonypi.lab.dream import Mind
+
+    mind = Mind(world, Calibration(), standing(), seed=1)
+    hasty = {"name": "hasty", "keyframes": [{"ms": 100, "pose": {"left_shoulder_pitch": -400, "left_knee": 60}}]}
+    move = mind.move_of(mind.idea_of(hasty))
+    assert not compile_move(move, Calibration(), standing())["errors"]
+    assert move["keyframes"][0]["pose"]["left_shoulder_pitch"] < -90 and move["keyframes"][0]["ms"] > 600
+
+
+def test_dreams_leave_a_warm_computer_time_to_cool(monkeypatch):
+    from tonypi.lab import dream
+
+    rests = []
+    for celsius in (0, 50, 66.5, 74, 90):
+        monkeypatch.setattr(dream, "cpu_celsius", lambda c=celsius: c)
+        rests.append(dream.cooling(2.0))
+    assert rests[:3] == [0, 0, 2.0] and rests[2] < rests[3] <= rests[4] < 20
 
 
 @pytest.fixture

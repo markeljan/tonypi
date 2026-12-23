@@ -18,6 +18,8 @@ EnvironmentFile=-/home/pi/tonypi/.env
 # whatever those files say: no learning tools here
 UnsetEnvironment=TONYPI_MCP_PROFILE TONYPI_MCP_ALLOW_LOCAL_HTTP
 ExecStart=/home/pi/tonypi/.venv/bin/tonypi-mcp
+# Started means that it answers: his mind, which starts after this, looks for its tools only then
+ExecStartPost=-/usr/bin/timeout 30 /bin/bash -c 'until : 2>/dev/null <>/dev/tcp/127.0.0.1/8765; do sleep 0.1; done'
 Restart=on-failure
 # robot MCP: keep it over dev jobs and the LLM
 OOMScoreAdjust=-500
