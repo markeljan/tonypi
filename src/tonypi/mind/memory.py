@@ -273,6 +273,11 @@ class Memory:
                 (t, kind, src, text, json.dumps(data, ensure_ascii=False) if data else None,
                  1 if weight is None else weight, t, int(noted))).lastrowid
 
+    def was_to_me(self, event: int) -> None:
+        """Something he heard and took for talk between others was meant for him."""
+        with self.writing() as db:
+            db.execute("UPDATE events SET data = json_remove(data, '$.to_me') WHERE id = ?", (event,))
+
     def events(self, kinds: Iterable[str] = (), since: float = 0, n: int = 50) -> list[dict]:
         """The newest n events of these kinds, oldest first."""
         kinds = tuple(kinds)

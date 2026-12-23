@@ -14,12 +14,13 @@ cv2 = pytest.importorskip("cv2")
 
 from home_fakes import BLINK_SETTINGS, HomeKitCamera, Page, camera_service, film, service  # noqa: E402
 
+from tonypi.core.files import keep  # noqa: E402
+from tonypi.core.paths import user_dir  # noqa: E402
 from tonypi.home import desk, homebridge, judge, moves, scan, settings  # noqa: E402
 from tonypi.home import service as home_service  # noqa: E402
 from tonypi.home.film import best  # noqa: E402
 from tonypi.home.film import film as make_film  # noqa: E402
 from tonypi.home.homebridge import Homebridge, HomebridgeError  # noqa: E402
-from tonypi.home.sync import Lag  # noqa: E402
 from tonypi.mind.loop import describe  # noqa: E402
 
 LAMP = service("Desk lamp", "Lightbulb", {"On": ("bool", 0), "Brightness": ("int", 40, {"minValue": 0,
@@ -140,7 +141,7 @@ def home(monkeypatch, tmp_path):
 
 def test_the_service_shows_the_desk(home):
     a = desk.get("picture")
-    assert a.data[:2] == b"\xff\xd8" and 0.2 < float(a.headers["x-age-s"]) < 2 and a.headers["x-lag"] == "assumed"
+    assert a.data[:2] == b"\xff\xd8" and 0.2 <= float(a.headers["x-age-s"]) < 2
     clip = desk.get("clip", last=1.0)
     assert b"ftyp" in clip.data[:12] and float(clip.headers["x-to"]) - float(clip.headers["x-from"]) >= 0.9
     assert desk.get("sheet", last=1.0, n=4).data[:2] == b"\xff\xd8"
@@ -169,8 +170,7 @@ def test_a_blink_camera_without_a_sign_in_says_so(home):
     assert not state["ok"] and "tonypi-home blink" in state["problem"] and state["cameras"][0]["name"] == "Desk"
 
 
-def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
-    monkeypatch.setattr(moves, "UNSURE_S", 3.0)
+def test_a_finished_move_is_scored_with_its_pictures(home):
     asked = []
     home.scorer.ask = lambda prompt, images, schema: asked.append((prompt, images)) or {
         "visible": True, "did_it": "yes", "score": 90, "fell": False, "seen": "he waves", "fix": "", "whole": True,
@@ -184,7 +184,7 @@ def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
         home._on_event(SimpleNamespace(topic="moved", src="tonyd", data={
             **move, "t_start": began + 1.0, "t_end": began + 2.5}))  # this stand-in has no delay
         found = desk.verdict(7, 15, since=began)
-    assert found["score"] == 90 and found["lag"]["source"] == "measured" and found["lag"]["seconds"] < 0.4
+    assert found["score"] == 90 and found["missed_s"] == 0
     prompt, (sheet, after) = asked[0]
     assert "His place is the carpet" in prompt and after[:2] == b"\xff\xd8" and found["place"] == "on"
     assert "wave, 2 times (raises one arm)" in prompt and "at most 4 degrees" in prompt and "-1 degrees" in prompt
@@ -207,20 +207,23 @@ def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
     assert any(w["who"] == "auto" for w in home.desk.status()["watching"])  # and Tony's moving keeps it open
 
 
-def test_a_move_that_is_not_in_the_picture_is_kept_but_not_judged(home, monkeypatch):
-    monkeypatch.setattr(moves, "UNSURE_S", 2.0)
-    home.desk.lag.lag = Lag(0.3)
-    home.scorer.ask = lambda *asked: pytest.fail("there is nothing to judge")
+def test_what_the_pictures_do_not_show_is_kept_but_has_no_score(home):
+    says = {"visible": True, "did_it": "no", "score": 4, "fell": True, "seen": "He falls.", "fix": "", "him": []}
+    answers = {"sway": says, "kick": {**says, "visible": False, "score": 0, "seen": "Only a strip of him."},
+               "bow": {**says, "did_it": "unclear", "seen": "Somebody stands before him."}}
+    home.scorer.ask = lambda prompt, images, schema: next(a for name, a in answers.items() if f"to do: {name}" in prompt)
     with desk.watching("a test"):
         began = home.desk.session.offset
-        home.scorer.add({"job": 8, "move": "nod", "t_start": began + 3.0, "t_end": began + 4.0})
-        found = desk.verdict(8, 15, since=began)
-    assert found["score"] is None and found["did_it"] == "unclear" and "out of view" in found["no_verdict"]
-    assert desk.get("sheet", job=8).data[:2] == b"\xff\xd8"
+        for job, name in enumerate(answers, 1):
+            home.scorer.add({"job": job, "move": name, "t_start": began + 1.0, "t_end": began + 2.0})
+        sway, kick, bow = (desk.verdict(job, 15, since=began) for job in range(1, 4))
+    assert (sway["did_it"], sway["score"], "no_verdict" in sway) == ("no", 4, False)  # the first one in this view
+    assert (kick["score"], kick["did_it"], kick["visible"], bow["score"]) == (None, "unclear", False, None)
+    assert kick["no_verdict"].endswith("Only a strip of him.") and desk.get("sheet", job=2).data[:2] == b"\xff\xd8"
+    assert [d["text"] != "" for t, d in home.events if t == "eval.desk"] == [True, False, False]
 
 
-def test_a_move_that_fell_into_a_hole_is_not_judged_and_a_small_hole_is_told(home, monkeypatch):
-    monkeypatch.setattr(moves, "UNSURE_S", 3.0)
+def test_a_move_that_fell_into_a_hole_is_not_judged_and_a_small_hole_is_told(home):
     home.camera.pictures = [p for p in home.camera.pictures if not 1.65 < p[0] < 2.25 and not 6.2 < p[0] < 7.4]
     asked = []
     home.scorer.ask = lambda prompt, images, schema: asked.append(prompt) or {
@@ -301,6 +304,28 @@ def test_where_he_is_and_whether_he_may_walk(home):
     with pytest.raises(desk.HomeError, match="every route is down") as e:
         desk.where()
     assert e.value.code == "no_model"
+
+
+def test_he_says_that_his_camera_does_not_show_him_any_more(home):
+    look = dict(SEEN)
+    home.ask = lambda prompt, images, schema: look
+
+    def says(**change):
+        look.update(change)
+        before = len(home.events)
+        desk.where()
+        return [d["text"] for t, d in home.events[before:] if t == "warn" and d["kind"] == "desk camera"]
+
+    assert says() == [] and says(whole=False, pose="held") == []
+    assert "doesn't show all of me any more" in says(pose="standing")[0]
+    assert says() == [] and says(**SEEN) == [] and says(visible=False, whole=False, box=[]) == []  # not again so soon
+    home._missed -= home_service.MISSED_S
+    keep(user_dir() / "tether.json", {"on": False})  # without his cables he may walk where nobody sees him
+    assert says() == []
+    home._on_event(SimpleNamespace(topic="heard", src="voice", data={"text": "Teddy?"}))
+    assert not home._look_now.is_set()
+    keep(user_dir() / "tether.json", {"on": True})
+    assert "doesn't show me any more" in says()[0]
 
 
 def test_the_last_look_is_remembered_until_he_goes_somewhere(home):
@@ -390,7 +415,7 @@ def test_the_agents_tools(home):
         return out.content if hasattr(out, "content") else out[0] if isinstance(out, tuple) else out
 
     text, picture = call("see_myself")
-    assert "estimated" in text.text and picture.type == "image"
+    assert text.text.endswith(" s ago.") and picture.type == "image"
     home.ask = lambda *asked: {**SEEN, "place": "edge"}
     assert '"why_not": "he is at the edge of his place"' in call("see_myself", where=True)[0].text
     assert [c.type for c in call("home_camera", show="video", seconds=1)] == ["text", "image"]
@@ -464,7 +489,7 @@ def test_the_album_shows_what_is_kept_and_nothing_else(monkeypatch, tmp_path):
         base.with_suffix(".photo.jpg").write_bytes(b"photo")
         base.with_suffix(".mp4").write_bytes(b"0123456789")
         base.with_suffix(".json").write_text(json.dumps({
-            "job": n, "move": name, "t_start": 5.0, "score": 80, "lag": {}, "clip": str(base.with_suffix(".mp4")),
+            "job": n, "move": name, "t_start": 5.0, "score": 80, "clip": str(base.with_suffix(".mp4")),
             "photo": str(base.with_suffix(".photo.jpg"))}))
     (folder / "20261222-230002-job2.json").write_text("{ half a file")
     (tmp_path / "secret.jpg").write_bytes(b"no")

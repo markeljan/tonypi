@@ -46,8 +46,8 @@ SIGNS = {  # what he writes in front of a sentence, when to, and the moves it st
     "🤗": ("a hug", "hug"),
     "🤦": ("something silly was done", "facepalm"),
     "🤝": ("you meet somebody new", "shake_hands"),
-    "👈": ("over there, on your left", "point_left"),
-    "👉": ("over there, on your right", "point_right"),
+    "👈": ("you show where a thing is, on your left", "point_left"),
+    "👉": ("you show where a thing is, on your right", "point_right"),
 }
 
 
@@ -59,15 +59,16 @@ def about_signs() -> str:
 They talk too. Put a sign in front of a sentence and they do it while you say it: {signs}. Like this: "👋 Goodnight."
 "💛 I'm sorry." "🤷 Nobody knows." "✋ No. Not tonight."
 
-The sign is for your arms only. Nobody hears or sees it, and you do not talk about it. Use one whenever it fits, but one
-in an answer at most, not the same one twice in a row, and none for a plain fact. It goes with your own words: a move that
-you are asked for is `act`.""" if ON else ""
+The sign is for your arms only. Nobody hears or sees it, and you do not talk about it. It goes in front of the first
+sentence that you say anyway: never add a sentence to have a sign. Use one whenever it fits, but one in an answer at most,
+not the same one twice in a row, and none for a plain fact. A move that you are asked for is `act`.""" if ON else ""
 
 
 class Hands:
-    def __init__(self, body: BodyClient, left: Callable[[], float]) -> None:
-        """left: how many seconds of speech are still to come, as far as anybody knows."""
-        self.body, self.left = body, left
+    def __init__(self, body: BodyClient, left: Callable[[], float], posed: Callable[[], bool] = lambda: False) -> None:
+        """left: how many seconds of speech are still to come, as far as anybody knows. posed: somebody has just had their
+        hands on him, and a gesture would undo what they did."""
+        self.body, self.left, self.posed = body, left, posed
         self.still = False  # he films: whatever his arms do shakes the picture
         self._quiet = 0  # replies since the last gesture
         self._last = ""
@@ -132,7 +133,7 @@ class Hands:
 
     async def _gesture(self, name: str = "") -> float:
         """Seconds that it takes; 0 = not now."""
-        if self.still:
+        if self.still or self.posed():
             return 0.0
         before, self._until = self._until, time.monotonic() + 3  # until tonyd says: he may be interrupted right now
         try:

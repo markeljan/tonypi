@@ -23,6 +23,8 @@ import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from tonypi.core.files import keep
+
 from . import settings
 from .homebridge import Homebridge, HomebridgeError
 
@@ -105,12 +107,7 @@ def _json(url: str, body: dict | None = None, token: str = ""):
 
 
 def _save(config: dict) -> None:
-    settings.CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    tmp = settings.CONFIG.with_suffix(".tmp")
-    tmp.unlink(missing_ok=True)
-    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-        json.dump(config, f, indent=1)
-    tmp.replace(settings.CONFIG)
+    keep(settings.CONFIG, config, 0o600)
 
 
 # ---- the owner's sign-ins -------------------------------------------------------------------------------------------

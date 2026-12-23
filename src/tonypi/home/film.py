@@ -7,7 +7,6 @@ where he moved, with its sound, its name and the verdict.
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Iterator
 from fractions import Fraction
@@ -17,6 +16,8 @@ import av
 import cv2
 import numpy as np
 
+from tonypi.core.files import kept
+
 W, H, FPS, RATE = 1280, 720, 24, 48_000
 TITLE_S = 2.0
 DID = {"yes": "Did it", "partly": "Partly", "no": "Not yet"}
@@ -25,14 +26,8 @@ FONT = cv2.FontFace("sans")
 
 def best(folder: Path, hours: float = 12.0, most: int = 30) -> list[dict]:
     """The best scored moves that have a clip, oldest first."""
-    found = []
-    for f in folder.glob("*.json"):
-        try:
-            found.append(json.loads(f.read_text()))
-        except ValueError:
-            continue  # being written just now
-    found = [m for m in found if m.get("score") is not None and m["t_start"] > time.time() - hours * 3600
-             and Path(m.get("clip", "")).is_file()]
+    found = [m for f in folder.glob("*.json") if (m := kept(f)) and m.get("score") is not None
+             and m["t_start"] > time.time() - hours * 3600 and Path(m.get("clip", "")).is_file()]
     return sorted(sorted(found, key=lambda m: -m["score"])[:most], key=lambda m: m["t_start"])
 
 

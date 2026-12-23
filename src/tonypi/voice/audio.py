@@ -22,6 +22,7 @@ import fcntl
 import itertools
 import logging
 import os
+import re
 import struct
 import subprocess
 import termios
@@ -420,6 +421,11 @@ class Audio:
 
 
 async def drain(stream, name: str) -> None:
-    """Log what a child process complains about; unread, its pipe would fill up and stall it."""
+    """Log what a child process complains about; unread, its pipe would fill up and stall it. The same again only after a
+    minute: with its microphone pulled out, arecord wrote 4500 lines in a moment."""
+    told: dict[str, float] = {}
     async for line in stream:
-        log.warning("%s: %s", name, line.decode(errors="replace").strip())
+        text, now = line.decode(errors="replace").strip(), time.monotonic()
+        if now - told.get(what := re.sub(r"\d+", "", text), NEVER) > 60:
+            told[what] = now
+            log.warning("%s: %s", name, text)

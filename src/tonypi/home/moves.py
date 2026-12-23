@@ -4,7 +4,6 @@ happened and not only on what his own sensors felt."""
 
 from __future__ import annotations
 
-import json
 import logging
 import queue
 import threading
@@ -14,6 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
+from tonypi.core.files import keep, kept
+
 from . import media, settings
 from .eye import LiveEye, NoPicture
 from .judge import BOX, PLACE, WHOLE, NoVerdict, ask_model
@@ -21,8 +22,7 @@ from .judge import BOX, PLACE, WHOLE, NoVerdict, ask_model
 log = logging.getLogger("tonypi.home.moves")
 
 BEFORE_S, AFTER_S = 0.5, 1.0  # shown around a move: how he stood, and whether he stays up
-UNSURE_S = 12.0  # wait this long for the picture while its delay is not measured yet
-LATE_S = 5.0  # and this long when it is: with a weak Wi-Fi the picture stops for seconds and then catches up
+LATE_S = 5.0  # so long the pictures of a move may take: with a weak Wi-Fi they stop for seconds and then catch up
 PICTURES = 12
 TILE = 170_000  # pixels of each on the sheet: twelve make two megapixels, whatever shape he is cut out in
 KEEP = 300
@@ -97,27 +97,23 @@ class Scorer:
         self.him = box if len(box) == 4 and box[0] < box[2] and box[1] < box[3] else []
 
     def score(self, move: dict) -> dict:
-        t0, t1, lag = float(move["t_start"]), float(move["t_end"]), self.eye.lag.lag
-        if lag.source == "measured":
-            self.eye.seen_until(t1 + AFTER_S, t1 + AFTER_S + lag.seconds + LATE_S - time.time())
-        else:
-            time.sleep(max(0.0, t1 + UNSURE_S - time.time()))
-        lag = self.eye.moved(t0, t1)
+        t0, t1 = float(move["t_start"]), float(move["t_end"])
+        self.eye.seen_until(t1 + AFTER_S, t1 + AFTER_S + LATE_S - time.time())
         shots = self.eye.frames(t0 - BEFORE_S, t1 + AFTER_S, PICTURES, width=1920)
         holes = self.eye.holes(t0, t1 + AFTER_S)
         missed = sum(min(b, t1) - a for a, b in holes if a < t1)
         sheet, photo, box = self._cut([(f"{t - t0:+.1f} s", image) for t, image in shots])
         found = {"job": move.get("job"), "move": move.get("move"), "t_start": t0, "t_end": t1,
-                 "result": move.get("result"), "lag": lag, "missed_s": round(missed, 1), "box": box}
+                 "result": move.get("result"), "missed_s": round(missed, 1), "box": box}
         try:
             if missed > (t1 - t0) / 2:
                 raise NoVerdict(f"the camera sent no picture for {missed:.1f} of the {t1 - t0:.1f} s")
-            if lag["source"] != "measured":  # these pictures may show another moment, and a wrong "no" teaches badly
-                raise NoVerdict("no movement in the picture matches his body's: he may be out of view, or barely moved")
             found |= self.ask(self._prompt(move, len(shots), holes), [sheet, media.jpeg(shots[-1][1])], VERDICT)
             self.saw(found["him"])
+            if not found["visible"] or found["did_it"] == "unclear":
+                raise NoVerdict(f"the pictures do not show enough of him: {found['seen']}")
         except NoVerdict as e:
-            found |= {"visible": None, "did_it": "unclear", "score": None, "no_verdict": str(e)}
+            found |= {"visible": found.get("visible"), "did_it": "unclear", "score": None, "no_verdict": str(e)}
         self._keep(found, sheet, photo)
         self.publish("eval.desk", found | {"text": _sentence(found)})
         return found
@@ -169,17 +165,12 @@ class Scorer:
             found["clip"] = str(base.with_suffix(".mp4"))
         except NoPicture:
             pass
-        base.with_suffix(".json").write_text(json.dumps(found, indent=1))
+        keep(base.with_suffix(".json"), found)
         for old in sorted(self.folder.glob("*.json"))[:-KEEP]:
             for f in self.folder.glob(old.stem + ".*"):
                 f.unlink(missing_ok=True)
 
     def found(self, job: int = 0, n: int = 10) -> list[dict]:
         """The last scored moves, newest first; with a job id only that job."""
-        out = []
-        for f in sorted(self.folder.glob(f"*-job{job}.json" if job else "*.json"), reverse=True)[:n]:
-            try:
-                out.append(json.loads(f.read_text()))
-            except (OSError, ValueError):
-                continue
-        return out
+        files = sorted(self.folder.glob(f"*-job{job}.json" if job else "*.json"), reverse=True)
+        return [found for f in files[:n] if (found := kept(f))]

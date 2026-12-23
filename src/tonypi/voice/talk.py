@@ -48,6 +48,7 @@ FILM_S = 120  # the desk camera stays open for a film
 VIDEO_S = 3, 60  # a video through his own eyes: at least and at most
 PAGE = "on your page, under Pictures and clips"  # the lab's dashboard, /desk/
 NOT_YET = f"not taken yet, it will be {PAGE}"  # he has to turn first, or the desk camera to open
+SAID = "If you have already said something about it, end your turn without another word."
 
 _S = {"type": "string"}
 # His own tools. The moves are named in the prompt, not here: they change, and some providers keep a tool as it was
@@ -86,6 +87,9 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
                                                      "on while you go on talking, and you will notice when it is over."}},
          ("question",), None),
     Tool("feel", "How your body is right now: posture, battery, heat, and what just happened to it.", {}, (), None),
+    Tool("keep_stance", "Stand from now on the way you stand at this moment: for when your human has set your joints with their "
+         "hands and says \"save this\", \"remember this\" or \"stand like that\". It moves nothing and is done at once.",
+         {"undo": {"type": "boolean", "description": "true: stand the way you stood before after all."}}, (), None),
     *memory_tools.TOOLS.values(),
     Tool("daydream", "Try out ways to move in your head for a minute while your body rests. One that works becomes a move "
          "of yours; you will notice when it does.",
@@ -115,8 +119,9 @@ MAKERS_NOTE = re.compile(r"\s*(\((?:[^()]|\([^()]*\))*\)|;.*|\.$)")  # in a move
 
 
 def begun(doing: str, **more) -> dict:
-    """The answer to a call that will take a while. Some models say "Done." when it has only begun."""
-    return {"ok": True, "doing": doing, "finished": False, **{k: v for k, v in more.items() if v}}
+    """The answer to a call that will take a while. Some models say "Done." when it has only begun, and what they are doing
+    a second time."""
+    return {"ok": True, "doing": doing, "finished": False, **{k: v for k, v in more.items() if v}, "now": SAID}
 
 
 def mirrored(text: str) -> str:
@@ -125,7 +130,7 @@ def mirrored(text: str) -> str:
 
 def in_rows(rows: list[dict]) -> list[dict]:
     """The moves without the recordings from the factory, of which nobody has written down what they look like. What he
-    dreamed up differs in one number, so crouch_2cm to crouch_5cm are one row, crouch_2/3/4/5cm."""
+    dreamed up differs in one number, so crouch_2cm to crouch_5cm are one row, crouch_2cm/3cm/4cm/5cm."""
     rows, series = [m for m in rows if not m["name"].startswith("factory_")], {}
     for m in rows:
         if n := re.fullmatch(r"(\w+_)(\d+)(cm|deg)", m["name"]):
@@ -133,7 +138,7 @@ def in_rows(rows: list[dict]) -> list[dict]:
     for (does, unit, _), row in series.items():
         if len(row) > 1:
             first = row[min(row)]
-            rows[rows.index(first)] = {**first, "name": f"{does}{'/'.join(map(str, sorted(row)))}{unit}"}
+            rows[rows.index(first)] = {**first, "name": does + "/".join(f"{n}{unit}" for n in sorted(row))}
             rows = [m for m in rows if m not in row.values()]
     return rows
 
@@ -163,7 +168,8 @@ def moves_text(body: BodyClient) -> str:
             name + (f" ({text})" if text and text != name.replace("_", " ") else ""))
     cannot = [m["name"] for m in rows if not m.get("ok")]
     return ("# Your moves\n\nFor `act`: " + (", ".join(can) or "none") + "." +
-            (f"\nDreamed up by yourself, also for `act`: {', '.join(own)}." if own else "") +
+            (f"\nDreamed up by yourself, and most of them your real body has never done. For `act` only when you are asked for "
+             f"one of them, and then the smallest number first: {', '.join(own)}." if own else "") +
             (f"\nNot possible right now: {', '.join(cannot)}." if cannot else "") +
             (f"\n\nFor `daydream`: {', '.join(dream.properties['about']['enum'])}." if dream else ""))
 
@@ -178,7 +184,8 @@ class Talk:
     def __init__(self, brain, route: models.Route) -> None:
         self.brain, self.hub, self.audio, self.route = brain, brain.hub, brain.audio, route
         self.body = BodyClient()
-        self.hands = Hands(self.body, lambda: self.audio.voice_until - time.monotonic())
+        self.hands = Hands(self.body, lambda: self.audio.voice_until - time.monotonic(),
+                           lambda: self.hub.engine.handled())
         self.over = asyncio.Event()  # it ended, whoever ended it
         self.calls = 0  # tools at work: so long the conversation is not closed for quiet
         self.jobs: set[int] = set()  # moves this conversation started
@@ -192,6 +199,7 @@ class Talk:
         self.saying = ""  # his answer, on its way through the loudspeaker
         self.gone_on = 0  # how often he was told to go on with his story
         self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
+        self.to_somebody = False  # what he says or does next answers what somebody said
         self._tasks: set[asyncio.Task] = set()
 
     # ---- the wire ------------------------------------------------------------------------------------------------
@@ -262,6 +270,7 @@ class Talk:
         """Words that did not come through the microphone. answer: he may react to them; else he just knows."""
         if answer:
             self.asked_t = time.monotonic()
+            self.to_somebody = self.to_somebody and not text.startswith("<")
             self.at_it.clear()
             self.gone_on = self.gone_on + 1 if text is GO_ON else GO_ONS if text.startswith("<senses>") else 0
         await self._tell(text, answer)
@@ -278,12 +287,20 @@ class Talk:
         self.gone_on = 0
         self.at_it.clear()
         if text := text.strip():
+            self.to_somebody = True
             self.brain.on_words(text, final=True)
+
+    def _answers(self) -> None:
+        """He says or does something. When it is about what somebody said, that was meant for him."""
+        if self.to_somebody:
+            self.to_somebody = False
+            self.brain.on_answered()
 
     def says(self, text: str) -> None:
         """His answer. It counts as said when it has been heard."""
         self._was_said()
         if text := text.strip():
+            self._answers()
             self.saying = text
             self.go(self._until_heard(text))
 
@@ -333,6 +350,7 @@ class Talk:
 
     async def call(self, call_id: str, name: str, args: dict | None) -> None:
         """Answer one tool call. Whatever goes wrong comes back as words."""
+        self._answers()
         t0, args = time.monotonic(), dict(args or {})
         same = f"{name} {json.dumps(args, sort_keys=True)}"
         self.calls += 1
@@ -368,7 +386,7 @@ class Talk:
                 return {"ok": False, "why": "the desk camera films you when you move: that is `act` with `film`"}
             seconds = max(VIDEO_S[0], min(VIDEO_S[1], int(film)))
             self.later(self._film(seconds, question))
-            return {"ok": True, "filming": f"the next {seconds} seconds", "finished": False, "the_video_will_be": PAGE}
+            return begun(f"filming the next {seconds} seconds", the_video_will_be=PAGE)
         if name == "see" and args.get("eye") == "around":
             self.hub.wait_unlatched()
             self.later(self._look_around(self._whole(AROUND, []), question, keep))
@@ -384,6 +402,17 @@ class Talk:
         if name == "see" and self.turning:
             self.later(self._look(args, question, keep))
             return begun(self.row[1], then=["see"], the_picture=keep and NOT_YET)
+        if name == "keep_stance":
+            try:
+                if args.get("undo"):
+                    return {"ok": True, **self.body.forget_stance(), "you_stand": "the way you stood before"}
+                return {"ok": True, **self.body.keep_stance(), "you_stand": "like this from now on, after every move"}
+            except BodyError as e:
+                return {"ok": False, "why": str(e)}
+        if name == "daydream" and (dream := self.body.tools().get(name)):
+            about = args.get("about")
+            if about not in dream.properties["about"]["enum"] and about in {m["name"] for m in self.body.moves()}:
+                return {"ok": False, "why": "you have that move already, so there is nothing to dream about: it is for `act`"}
         got, way = self.body.call_tool(name, args), args.get("to")
         if name == "look" and (way == "ahead" if got["ok"] else way in ("left", "right")):  # his neck cannot turn
             if abs(off := self._aside(way)) < NEAR_DEG:

@@ -32,7 +32,7 @@ from tonypi.voice.audio import MIC_CHUNK, NEVER, Audio
 from tonypi.voice.eleven import Account, ElevenTalk
 from tonypi.voice.gemini_live import GeminiTalk
 from tonypi.voice.live import LiveBrain
-from tonypi.voice.talk import TOOLS, in_rows, moves_text
+from tonypi.voice.talk import SAID, TOOLS, in_rows, moves_text
 
 ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
 PCM = base64.b64encode(pcm(0.2)).decode()
@@ -73,11 +73,11 @@ def test_what_he_is_told_about_his_moves_stays_short():
     rows = [{"name": n, "ok": True, "description": f"Do {n}"} for n in (
         "bow", "factory_twist", "lean_back_20deg", "crouch_4cm", "crouch_2cm", "crouch_3cm", "lean_back_35deg", "reach_8cm")]
     assert [(m["name"], m["description"]) for m in in_rows(rows)] == [
-        ("bow", "Do bow"), ("lean_back_20/35deg", "Do lean_back_20deg"), ("crouch_2/3/4cm", "Do crouch_2cm"),
+        ("bow", "Do bow"), ("lean_back_20deg/35deg", "Do lean_back_20deg"), ("crouch_2cm/3cm/4cm", "Do crouch_2cm"),
         ("reach_8cm", "Do reach_8cm")]
     own = [m | {"source": "lab" if m["name"] == "bow" else "self-made"} for m in rows]
     text = moves_text(SimpleNamespace(moves=lambda: own, tools=dict))  # he knows which ones he has dreamed up
-    assert "\nDreamed up by yourself, also for `act`: lean_back_20/35deg (Do lean_back_20deg), crouch_2/3/4cm" in text
+    assert "smallest number first: lean_back_20deg/35deg (Do lean_back_20deg), crouch_2cm/3cm/4cm" in text
     assert text.index("bow (Do bow)") < text.index("Dreamed up")
 
 
@@ -154,14 +154,18 @@ class Brain:
 
     def __init__(self) -> None:
         self.audio, self.log = Audio(), []
+        engine = SimpleNamespace(handled=lambda: False)
         self.hub = SimpleNamespace(wait_unlatched=lambda: self.log.append(("unlatched",)), pause=self.pause, last_stop_t=NEVER,
-                                   talks=lambda: False)
+                                   talks=lambda: False, engine=engine)
 
     async def pause(self, longest=8.0):
         self.log.append(("pause",))
 
     def on_words(self, text, final):
         self.log.append(("heard" if final else "hearing", text))
+
+    def on_answered(self):
+        self.log.append(("answered",))
 
     def on_said(self, text):
         self.log.append(("said", text))
@@ -194,7 +198,7 @@ def test_a_conversation_from_words_to_move_to_answer(tony, monkeypatch):
             await soon(lambda: b.audio.speaker.queue)
             assert ("said", "There. I waved.") not in b.log  # it has not been heard yet
             await soon(lambda: ("said", "There. I waved.") in b.log)
-            assert b.log[0] == ("heard", "Teddy, wave.")
+            assert b.log[:2] == [("heard", "Teddy, wave."), ("answered",)] and b.log.count(("answered",)) == 1
 
             got = await e.calls("act", move="fly")  # not a move of his: he is told why
             assert got["is_error"] and got["result"]["why"]
@@ -203,7 +207,12 @@ def test_a_conversation_from_words_to_move_to_answer(tony, monkeypatch):
             assert (await e.calls("think", task="Look up the weather."))["result"]["started"]
             assert ("think", "Look up the weather.") in b.log
             await t.tell("<senses>Somebody came in.</senses>", answer=False)
+            await e.hears("Good.")
+            await soon(lambda: ("heard", "Good.") in b.log)
             await t.tell("<message>Hello.</message>")
+            await e.speaks("Somebody writes hello.")
+            await soon(lambda: ("said", "Somebody writes hello.") in b.log)
+            assert b.log.count(("answered",)) == 1  # that was about the message
             await e.send("ping", event_id=7)
             await soon(lambda: e.got[-1] == {"type": "pong", "event_id": 7})
             assert [m["type"] for m in e.got[-3:]] == ["contextual_update", "user_message", "pong"]
@@ -538,7 +547,7 @@ def test_he_takes_a_picture_and_can_forget_it(house, monkeypatch):
 
             async def shoot(e):
                 assert (await e.calls("see", question="Who is there?"))["result"] == {
-                    "ok": True, "doing": "looking", "finished": False}
+                    "ok": True, "doing": "looking", "finished": False, "now": SAID}
                 await told("You have looked. ")
                 assert not pictures.folder().exists()
                 got = (await e.calls("see", question="Who is there?", keep=True))["result"]
@@ -592,7 +601,7 @@ def test_he_takes_a_video_of_whoever_asks_and_goes_on_talking(house, monkeypatch
             async def shoot(e):
                 assert not (await e.calls("see", question="Am I there?", eye="desk", film=1))["result"]["ok"]
                 got = (await e.calls("see", question="What is my human doing?", film=1))["result"]
-                assert got["ok"] and "1 seconds" in got["filming"] and not got["finished"]
+                assert got["ok"] and "1 seconds" in got["doing"] and not got["finished"]
                 await soon(lambda: h.hub.audio.open_listeners[1:])
                 assert not await h.hub.live.talk.hands._gesture("wave_left")  # he holds still for it
                 films.set()
@@ -712,7 +721,7 @@ def test_he_turns_to_whoever_asks_and_by_degrees(house, monkeypatch):
 
             async def look_at_me(e):
                 assert (await e.calls("act", move="face_human", then=["bow"]))["result"] == {
-                    "ok": True, "doing": "turning to your human", "finished": False, "then": ["bow"]}
+                    "ok": True, "doing": "turning to your human", "finished": False, "then": ["bow"], "now": SAID}
                 assert (await e.calls("see", question="What do I do?"))["result"]["then"] == ["see"]
                 assert h.hub.live.busy() and not told("You have looked")  # first he turns
             await h.somebody_says("Teddy, look at me and bow. What do I do?", look_at_me)
@@ -762,7 +771,7 @@ def test_he_looks_aside_and_turns_back(house, monkeypatch):
 
             async def right(e):
                 assert (await e.calls("see", eye="right", question="What is there?"))["result"] == {
-                    "ok": True, "doing": "looking to your right", "finished": False, "then": ["turn_back"]}
+                    "ok": True, "doing": "looking to your right", "finished": False, "then": ["turn_back"], "now": SAID}
                 assert not told("to your right")
             await h.somebody_says("What is on your right?", right)
             await soon(lambda: told("You have looked to your right. Somebody waves."), 8)
@@ -844,7 +853,7 @@ def test_on_his_knees_his_arms_come_down_and_he_stays_there():
     talk.body = SimpleNamespace(now=lambda: state, moves=lambda: [{"name": "bow"}], call_tool=lambda tool, args: (
         did.append(args["move"]), {"ok": True, "job": len(did), "doing": args["move"]})[1])
     assert talk._act("arms_down", None, ["bow", "arms_down"]) == {
-        "ok": True, "job": 1, "doing": "letting both arms hang", "finished": False, "then": ["bow", "arms_down"]}
+        "ok": True, "job": 1, "doing": "letting both arms hang", "finished": False, "then": ["bow", "arms_down"], "now": SAID}
     state.kneeling = False
     talk._act("arms_down", None, [])
     state.sitting = True
@@ -860,6 +869,7 @@ def test_he_dreams_up_a_move_and_says_so(house, monkeypatch):
         async with house() as h:
             async def practise(e):
                 assert (await e.calls("daydream", about="crouch"))["result"]["ok"]
+                assert "`act`" in (await e.calls("daydream", about="wave_left"))["result"]["why"]  # he has that one
             await h.somebody_says("Teddy, practise crouching.", practise)
             await soon(lambda: any(m["type"] == "client_tool_result" for m in h.eleven.got))
             assert "For `daydream`: crouch." in h.eleven.prompt
@@ -870,6 +880,36 @@ def test_he_dreams_up_a_move_and_says_so(house, monkeypatch):
             await soon(lambda: any("door" in m.get("text", "") for m in h.eleven.got))
             dreams = [m for m in h.eleven.got if "daydream:" in m.get("text", "")]  # he speaks up once, about this one
             assert len(dreams) == 1 and dreams[0]["type"] == "user_message"
+    asyncio.run(run())
+
+
+def test_a_pose_set_by_hand_is_kept_at_once_and_nothing_moves(house, monkeypatch):
+    def keep(self):
+        if self.now().tilt > 90:
+            raise BodyError("I am not on my feet")
+        return {"tilt_deg": 2.7, "changed": {"joint": "left_knee", "deg": 38}}
+    monkeypatch.setattr(BodyClient, "keep_stance", keep, raising=False)
+    monkeypatch.setattr(BodyClient, "forget_stance", lambda self: {}, raising=False)
+
+    async def run():
+        async with house() as h:
+            bus.publish("felt.limb_moved", {"text": "Someone is moving my left leg."}, src="tonyd")
+            await soon(lambda: h.hub.engine.handled())
+
+            async def save(e):
+                moved = h.tony.moves()
+                assert (await e.calls("keep_stance"))["result"] == {
+                    "ok": True, "tilt_deg": 2.7, "changed": {"joint": "left_knee", "deg": 38},
+                    "you_stand": "like this from now on, after every move"}
+                assert (await e.calls("keep_stance", undo=True))["result"]["you_stand"].endswith("before")
+                hands = h.hub.live.talk.hands
+                assert not await hands._gesture("wave_left") and h.tony.moves() == moved  # no gesture undoes it
+                monkeypatch.setattr(BodyClient, "now", lambda self: SimpleNamespace(tilt=100))
+                assert (await e.calls("keep_stance"))["result"] == {"ok": False, "why": "I am not on my feet"}
+                done.set()
+            done = asyncio.Event()
+            await h.somebody_says("Fine. Keep this one, please.", save)
+            await asyncio.wait_for(done.wait(), 5)
     asyncio.run(run())
 
 
@@ -1108,16 +1148,30 @@ def test_one_word_waits_until_he_has_finished(house):
             await h.somebody_says("Yes.", lambda e: e.speaks("Good."))
             assert h.hub.audio.speaker.queue and h.eleven.heard_s == before
             await soon(lambda: said() == [story, "Good."])  # he was not interrupted, and does not wait for more
-            assert 0.3 < h.eleven.heard_s - before < 1
+            assert h.eleven.got[-1] == {"type": "user_message", "text": "Yes."} and h.eleven.heard_s == before
+    asyncio.run(run())
+
+
+def test_a_quick_answer_is_told_to_him(house):
+    async def run():
+        async with house() as h:
+            await h.somebody_says("Teddy, hello.", lambda e: e.speaks("Shall I wave?", 1.5))
+            await soon(lambda: h.hub.reading and h.hub.audio.talking and time.monotonic() > h.hub.audio.voice_until)
+            before = h.eleven.heard_s
+            await h.somebody_says("Yes, please.", lambda e: e.speaks("Good."), 0.8)  # before the microphone is open again
+            await soon(lambda: h.eleven.got[-1:] == [{"type": "user_message", "text": "Yes, please."}])
+            assert h.eleven.heard_s - before < 0.1
+            await soon(lambda: said() == ["Shall I wave?", "Good."])
     asyncio.run(run())
 
 
 @pytest.mark.parametrize("stopped", [False, True])
-def test_a_quick_answer_is_heard_from_its_first_word(house, stopped):
+def test_without_the_second_pair_of_ears_he_hears_a_quick_answer_from_its_first_word(house, stopped):
     async def run():
         async with house() as h:
             await h.somebody_says("Teddy, hello.", lambda e: e.speaks("Shall I wave?", 1.5))
             await soon(lambda: h.hub.audio.talking and time.monotonic() > h.hub.audio.voice_until)
+            h.hub.reading = False
             if stopped:  # what was said before a stop must not come after it, and lift its latch
                 h.hub.engine.stop_t = time.monotonic()
             before = h.eleven.heard_s
@@ -1202,6 +1256,31 @@ def test_stop_and_wait_are_heard_while_he_talks(house, word):
             assert h.hub.body_now().latched
             await h.somebody_says("Teddy, go on with that.")
             await soon(lambda: not h.hub.body_now().latched)  # the next thing that is said lifts it
+    asyncio.run(run())
+
+
+def test_a_quick_word_after_a_stop_is_told_to_him(house):
+    async def run():
+        async with house() as h:
+            await tells_a_story(h)
+            await asyncio.to_thread(h.tony.c.call, "act", move="wave", count=5)
+            await soon(lambda: h.hub.body_now().busy)
+
+            async def obeys(e):
+                await e.send("interruption", event_id=2)
+                await e.speaks("Very well.", 1.2, 2)
+            await h.somebody_says("Stop.", obeys, 0.8)
+            await soon(lambda: h.eleven.got[-1] == {"type": "user_message", "text": "Stop."})
+            await soon(lambda: h.hub.live.talk.saying == "Very well." and time.monotonic() > h.hub.audio.voice_until)
+            before = h.eleven.heard_s
+            await h.somebody_says("And then bow.", seconds=0.6)
+            assert h.hub.body_now().latched
+            await soon(lambda: h.eleven.got[-1] == {"type": "user_message", "text": "And then bow."})
+            assert h.eleven.heard_s - before < 0.1
+            await soon(lambda: not h.hub.body_now().latched)
+            await soon(lambda: not h.hub.audio.talking)
+            await h.somebody_says("Thank you.")
+            await soon(lambda: h.eleven.heard_s - before > 0.3)  # and he hears again
     asyncio.run(run())
 
 

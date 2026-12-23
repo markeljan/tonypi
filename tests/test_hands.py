@@ -43,13 +43,14 @@ def quick(monkeypatch):
 
 
 def talk(seconds: float, body: Body | None = None, text: str = "", cut_after: float | None = None,
-         show: tuple = ()) -> list[str]:
-    """What his hands do while he says something that takes so long. show: the gesture in his words, and how soon."""
+         show: tuple = (), posed: bool = False) -> list[str]:
+    """What his hands do while he says something that takes so long. show: the gesture in his words, and how soon. posed:
+    somebody has had their hands on him."""
     body = body or Body()
 
     async def run() -> None:
         end = time.monotonic() + seconds
-        h = Hands(body, lambda: end - time.monotonic())
+        h = Hands(body, lambda: end - time.monotonic(), lambda: posed)
         if show:
             h.show(*show)
         h.begin(text)
@@ -143,6 +144,10 @@ def test_a_gesture_in_his_words_is_no_reason_to_break_off_a_move():
     body = Body()
     body.busy = True
     assert talk(0.2, body, show=("🤷",)) == []
+
+
+def test_a_pose_that_somebody_gave_him_is_left_alone():
+    assert talk(0.3, show=("👋",), posed=True) == []
 
 
 def test_turned_off_he_keeps_still(monkeypatch):

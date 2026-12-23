@@ -69,14 +69,15 @@ among the pictures and videos that he took when somebody asked him to (`~/.local
 
 ```json
 {"job": 12, "move": "wave", "visible": true, "did_it": "yes", "score": 88, "fell": false, "seen": "...", "fix": "...",
- "lag": {"seconds": 3.45, "source": "measured"}, "sheet": "...jpg", "clip": "...mp4"}
+ "missed_s": 0.0, "sheet": "...jpg", "clip": "...mp4"}
 ```
 
-The delay is not guessed: Tony knows when his body moved, so the shift that lines up the movement in the picture with
-that of the body is the delay (`sync.py`). Every move measures it again. Until it is measured nothing is judged, because
-the pictures might show another moment; `no_verdict` then says so. `missed_s` says how much of the move never arrived: the
-judge is told when, and with more than half of it missing there is no verdict. Sound that never arrived is silence in
-clips, so everything after it stays in time.
+There is no score (`null`) when he is not in the picture, when what matters is not to be seen, or when more than half of
+the move never arrived; `no_verdict` says why. `missed_s` says how much did not arrive, and the judge is told when. Sound
+that never arrived is silence in clips, so everything after it stays in time.
+
+A picture is 0.1 to 0.3 s old when it arrives (22 moves in 5 views, compared with the clock of his body; once 1.1 s, in a
+view full of holes), so 0.2 s are taken off everywhere (`EyeConfig.lag_s`). Another camera may need another number.
 
 The judge also gets the whole view after the move and says whether all of him is in it (`whole`) and where his feet are
 (`place`: on his place, at its edge, off it).
@@ -100,12 +101,16 @@ word: none, little (less than the five steps he takes at once need), plenty (35 
 lies beside his feet. `into_view` are the free ways that bring him back into the picture when its edge cuts him off: then
 one or two steps that way, and another look. It never steers him while he walks.
 
+When a look does not show him, or he stands with a part of him outside, the camera was knocked round or he was put down
+elsewhere. Then he says so and asks for it to be turned (`warn`, kind `desk camera`, at most once an hour).
+
 A look takes about 20 seconds, nearly all of it thinking (`claude-opus-5-6`, low effort; medium was no better at this), and
 up to 20 more while the camera opens: far too long to wait for before every few steps.
 So the service looks by itself when somebody begins to talk to him, and again when he has gone somewhere while he is talked
-to or was asked about it (not once 60 % of the day's minutes are used up). And a look stays good while he goes on: what he
-walked and turned since then, as his body reckons it (`went_cm` and `turn_deg` of its `moved` event), is taken off, with
-something for the doubt, and what the look did not measure becomes "unclear" (`judge.carried`; `reckoned` is true then).
+to or was asked about it: not once 60 % of the day's minutes are used up, and not when his cable setting (`tether`) is off,
+because then he may walk where nobody sees him. And a look stays good while he goes on: what he walked and turned since
+then, as his body reckons it (`went_cm` and `turn_deg` of its `moved` event), is taken off, with something for the doubt,
+and what the look did not measure becomes "unclear" (`judge.carried`; `reckoned` is true then).
 It ends when he falls, sits or lies down, or somebody takes him up. In a thousand made-up rooms, with steps that come out
 a little different each time, a "plenty" reckoned like that was wrong in 2.7 of 100 cases, one straight from a look with
 perfect eyes in 1.6.
@@ -164,13 +169,14 @@ On Tony with the real camera, a Blink Mini (`owl`) on USB power (2026-12-22): fi
 1920x1080 at 23 pictures/s with 0 packets lost, 193 kbit/s, sound at 24 kHz.
 
 With Homebridge 2.6 and a stand-in camera that is 3.2 s late and hangs up after 35 s (2026-12-22): first picture after
-7.5 s, 0 of 2,000 packets lost, reopened by itself with a gap of 11 s, a clip in 0.2 s, the delay measured as 3.45 s,
-device changes within 0.3 s.
+7.5 s, 0 of 2,000 packets lost, reopened by itself with a gap of 11 s, a clip in 0.2 s, device changes within 0.3 s.
 
 Its sound is 0.2 to 0.4 s late (compared twice with Tony's own microphone). A view ended after 301 s, and the next one
 showed its first picture 7 s later. In 50 s the picture came late 17 times by 0.4 to 2 s and caught up again; once 3.5 s
 of picture and 2.6 s of sound never arrived. The stream's own clock stays true through all of that.
 
-Not checked yet with the real camera: the score of a real move.
+The first real scores (2026-12-22 and 23): 77 to 90 for six poses and gestures that his body finished without a fall, 5
+each for two turns whose clips show him falling. Two of the first six moves were lost in holes of the picture. Four that
+were outside it got 0 then; now they have no score. `where` found his feet cut off when they were.
 
 Tests: `uv run pytest -q tests/test_home_*.py` (no network, no robot, no Homebridge).

@@ -363,6 +363,8 @@ def test_what_is_said_goes_to_the_memory_and_the_bus_once():
         ("user", "Hey, are you there?"), ("assistant", "Hey, are you there?"), ("user", "Pass me the salt.")]
     assert [(e.topic, e.data.get("to_me", True)) for e in got] == [("heard", True), ("said", True), ("heard", False)]
     assert memory().events()[-1]["data"] == {"to_me": False}
+    c.was_to_me()  # he has answered it
+    assert memory().events()[-1]["data"] == {}
 
 
 def test_task_ids_survive_restarts(mk):

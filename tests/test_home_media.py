@@ -14,7 +14,6 @@ from home_fakes import film, fragments  # noqa: E402
 from tonypi.home import media, tlv  # noqa: E402
 from tonypi.home.rtp import (H264Assembler, Reorder, RtpPacket, SoundAssembler, Srtp, Ticks, Timeline,  # noqa: E402
                              parse_rtp)
-from tonypi.home.sync import LagEstimator, fit_lag  # noqa: E402
 
 
 def packet(seq, payload=b"\x41x", ts=0, marker=True, at=0.0):
@@ -142,25 +141,3 @@ def test_a_sheet_zooms_in_on_what_moves():
     high = media.framed(near, images[0], 0.12, same_shape=False, least=0.1)
     assert (high[2] - high[0]) / (near[2] - near[0]) == pytest.approx(1.24, abs=0.02)  # no wider than it has to be
     assert (high[3] - high[1]) / (near[3] - near[1]) == pytest.approx(1.24, abs=0.02)
-
-
-def movement(moves, lag, until, rng=np.random.default_rng(3)):
-    return [(t, (0.03 if any(a <= t - lag <= b for a, b in moves) else 0.0) + 0.002 * rng.random())
-            for t in np.arange(0, until, 1 / 15)]
-
-
-def test_the_delay_is_measured_from_his_own_moves():
-    moves = [(10.0, 12.0), (20.0, 21.0), (30.0, 33.0)]
-    for lag in (0.3, 4.7, 11.0):
-        assert fit_lag(movement(moves, lag, 50), moves)[0] == pytest.approx(lag, abs=0.1)
-    assert fit_lag(movement([], 3, 50), moves) is None  # he moved, the picture did not
-    assert fit_lag(movement([(14, 26)], 0, 50), moves) is None  # somebody else moved
-
-
-def test_the_delay_is_kept_for_the_next_session_as_an_earlier_one():
-    e = LagEstimator()
-    assert e.lag.source == "assumed"
-    assert e.moved(10, 12, movement([(10, 12)], 3.0, 30)).source == "measured"
-    e.new_session()
-    assert (e.lag.source, round(e.lag.seconds, 1)) == ("earlier", 3.0)
-    assert e.moved(40, 42, movement([], 3.0, 60)).source == "earlier"  # no clear match changes nothing
