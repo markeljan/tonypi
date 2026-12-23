@@ -98,35 +98,7 @@
    }
   },
   {
-   "ms": 1000,
-   "ease": "linear",
-   "pose": {
-    "left_ankle_roll": 0,
-    "left_hip_roll": 0,
-    "left_ankle_pitch": 3.1,
-    "left_knee": -0.1,
-    "left_hip_pitch": 1.4,
-    "left_elbow": -0.8,
-    "left_shoulder_roll": 9.6,
-    "left_shoulder_pitch": 3.7
-   }
-  },
-  {
-   "ms": 400,
-   "ease": "linear",
-   "pose": {
-    "left_ankle_roll": 0,
-    "left_hip_roll": 0,
-    "left_ankle_pitch": -15.9,
-    "left_knee": 45.1,
-    "left_hip_pitch": -25.4,
-    "left_elbow": -9.8,
-    "left_shoulder_roll": 9.6,
-    "left_shoulder_pitch": 3.7
-   }
-  },
-  {
-   "ms": 500,
+   "ms": 1500,
    "pose": {
     "left_shoulder_pitch": 4.0,
     "left_shoulder_roll": 10.0,
@@ -136,11 +108,13 @@
     "left_knee": 48.6,
     "left_ankle_pitch": -20.2,
     "left_ankle_roll": 0.2
-   }
+   },
+   "ease": "linear",
+   "hold_ms": 400
   }
  ],
  "verified": {
-  "digest": "d796d00a8f1d39798244",
+  "digest": "5c98dd722eb951038a6b",
   "worlds": 59,
   "passed": 59,
   "t": "2026-12-23"
