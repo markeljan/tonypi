@@ -157,15 +157,21 @@ class Walk:
         self._begin()
 
     def _begin(self) -> None:
-        self.phase = self.size = self.time = 0.0  # size: 0 standing .. 1 full steps
+        self.turned: float | None = None  # degrees since the start
+        self._last = None
+        self.phase, self.size, self.time = self._first(), 0.0, 0.0  # size: 0 standing .. 1 full steps
         self.now = [0.0, 0.0, 0.0]
         self.ending = self.done = self._arrived = False
         self._tries, self._rest = TURN_TRIES, 0.0
         self.roll = self.pitch = self.droll = self.dpitch = 0.0
         self.off_level = self.off_side = 0.0  # degrees the ankles have to make up for, mm the body
         self._settling, self._still, self._lean, self._side = SETTLE_S, 0.0, 0.0, 0.0
-        self.turned: float | None = None  # degrees since the start
-        self._last = None
+
+    def _first(self) -> float:
+        """The phase he begins with. Everything begins with the right foot, but a turn to the left on the spot with the
+        left one: so it is the mirror image of a turn to the right. Begun with the outer foot, a turn carries him back."""
+        on_the_spot = not (self.want[0] or self.want[1])
+        return 0.5 if on_the_spot and (self.want[2] if self.heading is None else self._off()) > 0 else 0.0
 
     # ---- steering ---------------------------------------------------------------------------------------------------
 
@@ -224,7 +230,7 @@ class Walk:
         self.done = self.ending and self.size == 0.0
         if self.done and self._arrived and self._tries and abs(self._off()) > HEADING_OK:
             self.ending = self.done = self._arrived = False  # stand still for a moment and turn the rest of the way
-            self._tries, self._rest, self.phase = self._tries - 1, 0.4, 0.0
+            self._tries, self._rest, self.phase = self._tries - 1, 0.4, self._first()
         return self.pose()
 
     def _settled(self, dt: float) -> bool:

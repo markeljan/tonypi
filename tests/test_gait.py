@@ -228,6 +228,23 @@ def test_the_ankles_forget_a_slope_that_he_has_turned_away_from():
     assert after(4, gait.SPIN.level_at + 4) > -1  # he leans further forward than he does in a turn
 
 
+def test_a_turn_to_the_left_is_the_mirror_image_of_one_to_the_right():
+    """He begins with the foot on the side he turns to. Begun with the other one, turning carried him back."""
+    def turning(heading):
+        walk, state = gait.Walk(heading=heading), {"up": (-1, 0, 0), "gyro": (0, 0, 0), "heading": 0.0}
+        return [walk.start(state)] + [walk.step(state, gait.FRAME_S) for _ in range(round(15 / gait.FRAME_S))]
+
+    def mirrored(pose):
+        other = {"left": "right", "right": "left"}
+        return {f"{other[side]}_{joint}": deg if joint.endswith("pitch") or joint == "knee" else -deg
+                for name, deg in pose.items() for side, joint in [name.split("_", 1)]}
+
+    to_the_left, to_the_right = turning(30), turning(-30)
+    assert min(p["left_hip_pitch"] for p in to_the_left) < to_the_left[0]["left_hip_pitch"] - 10  # he does step
+    for left, right in zip(to_the_left, to_the_right, strict=True):  # corrections at the end included
+        assert mirrored(left) == pytest.approx(right)
+
+
 def test_a_turn_that_does_not_work_ends_anyway():
     walk = gait.Walk(heading=30)
     for _ in range(round(15 / gait.FRAME_S)):

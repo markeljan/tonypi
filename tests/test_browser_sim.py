@@ -21,7 +21,7 @@ from tonypi.motion import gait, recovery
 
 PAGE = Path(__file__).parents[1] / "tools" / "browser_sim"
 ASKED = [{"forward": 50, "seconds": 3.0}, {"forward": -32, "seconds": 2.0}, {"side": 25, "seconds": 2.0}, {"seconds": 1.5},
-         {"heading": 40.0}, {"turn": 12.0, "forward": 20.0}]
+         {"heading": 40.0}, {"heading": -40.0}, {"turn": 12.0}, {"turn": 12.0, "forward": 20.0}]
 WALKS = """
 ({ numbers, played }) => played.map(([asked, senses]) => {
   const walk = new page.Walk(numbers, asked);

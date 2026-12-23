@@ -157,14 +157,18 @@ export class Walk {
   }
 
   begin() {
-    this.phase = this.size = this.time = 0;
+    this.turned = this.last = null;
+    this.phase = this.first; this.size = this.time = 0;
     this.now = [0, 0, 0];
     this.ending = this.done = this.arrived = false;
     this.tries = this.g.TURN_TRIES; this.rest = 0;
     this.roll = this.pitch = this.droll = this.dpitch = 0;
     this.offLevel = this.offSide = 0;  // degrees the ankles have to make up for, mm the body
     this.settling = this.g.SETTLE_S; this.still = this.lean = this.leanSide = 0;
-    this.turned = this.last = null;
+  }
+
+  get first() {  // a turn to the left on the spot begins with the left foot, everything else with the right one
+    return !(this.want[0] || this.want[1]) && (this.heading === null ? this.want[2] : this.off) > 0 ? 0.5 : 0;
   }
 
   steer({ forward = null, side = null, turn = null, heading = null }) {
@@ -202,7 +206,7 @@ export class Walk {
     this.done = this.ending && this.size === 0;
     if (this.done && this.arrived && this.tries && Math.abs(this.off) > this.g.HEADING_OK) {
       this.ending = this.done = this.arrived = false;
-      this.tries--; this.rest = 0.4; this.phase = 0;
+      this.tries--; this.rest = 0.4; this.phase = this.first;
     }
     return this.pose();
   }

@@ -147,9 +147,12 @@ so that it still knows how the move will end.
   him back: 8 of 100 turns ended where they had begun, or on the wrong side. So in a turn the sway and the ankles bring
   him further over the standing foot than in a walk, and it is 2 of 100. A turn to a heading measures itself with the
   gyro and corrects up to three times.
+- He begins with the right foot, but a turn to the left on the spot with the left one, so that both turns are mirror
+  images. Begun with the outer foot, three counts carried him 2 cm back on average, up to 5 on some carpets. Now it is
+  nothing on average. In a single turn it is still 5 cm one way or the other, by chance and by the carpet.
 
 `tonypi-lab check` lets every random world steer its own walk, three counts each, and it counts only if he went the way
-he should: 58 to 60 of 64 for each of the seven. In 1792 such walks and turns, in other worlds than the numbers were
+he should: 59 or 60 of 64 for each of the seven. In 1792 such walks and turns, in other worlds than the numbers were
 tuned in, he fell 16 times. With the numbers from before the carpet he fell in one of ten.
 
 Another 64 worlds, 5 seconds each; walking, he is pushed twice with 0.15 m/s:
@@ -318,8 +321,8 @@ of six, in 7 seconds when he only had to turn and up to 31 for 40 cm.
 
 `go_back(BodyClient())` is "go back to your place": to where his cables were laid out or somebody set him down, looking
 the way he did there. He turns first, then walks back or ahead, then sideways, and reckons where he is from his steps
-and turns (`tonyd/leash.py`, `ahead_cm` and `left_cm` in `tether`). So only about: after coming and going back he stood 2
-to 16 cm from there in the simulator, mostly too far back.
+and turns (`tonyd/leash.py`, `ahead_cm` and `left_cm` in `tether`). So only about: after coming and going back he stood 1
+to 7 cm from there in three rehearsals on the simulated Tony (2 to 16 before his left turn began with the left foot).
 
 Both ask `may_go(move)` before every turn and walk, if they are given one: it raises a `BodyError` when there is no room.
 `BodyClient().come()` and the tool `go` (docs/MOTION_LAYER.md) give one that asks the desk camera while his cables hold him.
@@ -377,8 +380,8 @@ Everything else on this page still has to be tried on him. In this order, the ge
 4. `tools/measure_body.py`, one minute: does he stay up with the motors off, standing and resting? How stiff do the
    servos hold? (`knee_bends`: joint error against load at three depths.)
 5. The other gestures and the poses. Then turning: `turn_left:3 turn_right:3` a few times, with `tonypi-home where` before
-   and after. How far does it carry him off? In the simulator 2 to 5 cm back for three counts to the left, depending on
-   the floor, and his reckoning takes 2. Then `tools/look_around.py --watch` and walking. The kicks and the crane last.
+   and after. How far does it carry him off? In the simulator nothing on average, but 5 cm one way or the other in a
+   single turn. Then `tools/look_around.py --watch` and walking. The kicks and the crane last.
 6. The original moves that end on his feet in simulation.
 
 All three tools keep the whole course of every move (`tools/tape.py`: joints told and measured, balance, what the simulator
