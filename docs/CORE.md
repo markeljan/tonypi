@@ -163,6 +163,9 @@ No brain is needed for these and none can switch them off:
   takes its place, a new one is on the card before it gets its name (`keep` in `core/files.py`; use it for whatever has to
   last). One that is damaged all the same counts as missing (`kept`): he starts without it, and the log and
   `tools/health.py` name it. `tools/update.sh` ends when everything is on the card.
+- **His own changes to his code** (skill `self-upgrade`) are commits on the `main` of his checkout. `tools/update.sh` puts
+  them on top of the new version. What does not fit waits on a branch `own/<commit>`, and work that is not committed yet
+  stops the update. To give them to everybody: `git format-patch origin/main` on the robot, then `git am` here.
 - **Network port**: a Raspberry Pi 5's can stop sending from one moment to the next, with the link up and nothing in the
   log, and it stays like that ([7339](https://github.com/raspberrypi/linux/issues/7339),
   [7661](https://github.com/raspberrypi/linux/issues/7661)). `tonypi-net.service` (`provision/files/tonypi-net-check`,

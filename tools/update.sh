@@ -12,7 +12,7 @@ running() { systemctl is-active -q "$1"; }
 
 main() {
   cd "${TONYPI_REPO:-/home/pi/tonypi}"
-  local want=${1:-main} before unit script to voice= parts=() well=0 files=provision/files
+  local want=${1:-main} before own unit script to voice= parts=() well=0 files=provision/files
   before=$(git rev-parse --short HEAD)
 
   if grep -qs tonypi-voice /proc/self/cgroup; then # his own brain runs this, and it would end with the voice below
@@ -39,7 +39,18 @@ PY
   git fetch -q origin
   if git show-ref -q --verify "refs/remotes/origin/$want"; then
     git switch -q "$want"
-    git merge -q --ff-only "origin/$want"
+    if ! git merge -q --ff-only "origin/$want" 2> /dev/null; then # he has changed his own code (skill self-upgrade)
+      own=$(git rev-parse --short HEAD)
+      if git rebase -q "origin/$want" &> /dev/null; then
+        echo "His own changes, on top of the new version:"
+      else
+        git rebase --abort
+        git branch -f "own/$own"
+        git reset -q --hard "origin/$want"
+        echo "His own changes do not fit the new version. They wait on the branch own/$own:"
+      fi
+      git log --oneline "origin/$want..$own"
+    fi
   else
     git switch -q --detach "$want"
   fi
