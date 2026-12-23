@@ -62,7 +62,8 @@ encoded, so a move can be cut out afterwards, with sound.
 
 For every `moved` event while the camera is live, `tonypi-home` cuts the move out, puts 12 moments on one sheet, cropped
 to where he moves, and asks a vision model (`tonypi.mind.models`, job "judge") whether he did it. The result is
-published as `eval.desk` and kept with its sheet and MP4 in `~/.local/share/tonypi/home/moves` (the last 300):
+published as `eval.desk` and kept with its sheet, its MP4 and a photo of the move's height in
+`~/.local/share/tonypi/home/moves` (the last 300). The lab's dashboard shows them all as a page, `/desk`:
 
 ```json
 {"job": 12, "move": "wave", "visible": true, "did_it": "yes", "score": 88, "fell": false, "seen": "...", "fix": "...",
@@ -84,13 +85,14 @@ He may walk only where the camera sees him: on his place, `place` in the setting
 `tonypi-home where`) takes one picture and lets the same judge say where he is, for his next step:
 
 ```json
-{"may_walk": false, "why_not": "not all of him is in the picture", "place": "on", "pose": "standing", "faces": "camera",
- "room": {"forward": "little", "right": "none", "back": "plenty", "left": "plenty"}, "cables": "free",
- "somebody": false, "box": [120, 770, 340, 1000], "seen": "..."}
+{"may_walk": false, "why_not": "not all of him is in the picture", "into_view": ["back"], "place": "on",
+ "room": {"forward": "little", "right": "none", "back": "plenty", "left": "plenty"}, "pose": "standing",
+ "faces": "camera", "cables": "free", "somebody": "nobody", "box": [120, 770, 340, 1000], "seen": "..."}
 ```
 
-`room` is the free floor in his own directions. A look takes some seconds, so it belongs before and after walking, never
-into it.
+`room` is the free floor in his own directions (none, little, plenty or unclear), and `into_view` the ways that bring him back into the picture when its edge
+cuts him off: then one or two steps that way, and another look. A look takes some seconds, so it belongs before and after
+walking, never into it.
 
 ## Devices
 

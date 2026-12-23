@@ -96,6 +96,12 @@ def where_it_moves(images: list[np.ndarray], margin: float = 0.35, least: float 
     return round(left), round(top), round(left + size * w), round(top + size * h)
 
 
+def height_of(images: list[np.ndarray]) -> int:
+    """Which of these images is the height of a move: the one that differs most from the first."""
+    first = images[0][::4, ::4].astype(np.int16)
+    return max(range(len(images)), key=lambda i: float(np.abs(images[i][::4, ::4] - first).mean()))
+
+
 def pcm(frames: list[tuple[float, bytes]], codec: str, rate: int, t0: float | None = None) -> tuple[np.ndarray, int]:
     """Sound frames [(time, data)] to 16-bit mono samples from t0 (or the first frame) on, and their rate. Where some
     never arrived there is silence, so that the rest keeps its time."""

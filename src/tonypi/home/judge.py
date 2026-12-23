@@ -33,15 +33,17 @@ WHERE = {
                                  "camera): none, little (one or two of his 5 cm steps) or plenty"},
         "cables": {"type": "string", "enum": ["free", "tight", "in the way", "unclear"],
                    "description": "the cables that go to him: loose behind him, tight, or where he would step on them"},
-        "somebody": {"type": "boolean", "description": "a person or an animal is within his reach"},
+        "somebody": {"type": "string", "enum": ["nobody", "in the picture", "within his reach"],
+                     "description": "a person or an animal, also when only a part of them can be seen"},
         "seen": {"type": "string", "description": "what matters for his next step, in one plain sentence"}}}
 LOOK = """A camera on the desk took this picture of the room. Find Tony in it, a 37 cm tall humanoid robot, and say \
 where he is. His place is {place}: he may walk only there, and the cables that go to him must stay connected.
 
 Say only what the picture shows. What is cut off, hidden or too dark is "unclear"; do not guess."""
-# his own directions, clockwise seen from above, for each way his chest can point
+# where the picture shows his forward, right, back and left, for each way his chest can point
 AROUND = {"camera": ("near", "left", "far", "right"), "away": ("far", "right", "near", "left"),
           "left": ("left", "far", "right", "near"), "right": ("right", "near", "left", "far")}
+CUT = 15  # thousandths: a box this near to the picture's edge is cut off there
 
 
 class NoVerdict(RuntimeError):
@@ -60,10 +62,13 @@ def ask_model(prompt: str, images: list[bytes], schema: dict) -> dict:
 
 
 def where(picture: bytes, place: str, ask: Callable[[str, list[bytes], dict], dict] = ask_model) -> dict:
-    """WHERE, and for his next step: `room`, the free floor in his own directions, and `may_walk` with `why_not`."""
+    """WHERE, and for his next step: `may_walk` with `why_not`, and in his own directions `room`, the free floor, and
+    `into_view`, the ways that bring him back into the picture when its edge cuts him off."""
     found = ask(LOOK.format(place=place), [picture], WHERE)
-    ways = AROUND.get(found["faces"])
-    room = {his: found["space"][way] for his, way in zip(("forward", "right", "back", "left"), ways or ())}
+    his = dict(zip(AROUND.get(found["faces"], ()), ("forward", "right", "back", "left")))
+    left, top, right, bottom = found["box"] if len(found["box"]) == 4 else (500, 500, 500, 500)
+    into_view = [his[way] for way, cut in (("far", bottom > 1000 - CUT or top < CUT), ("right", left < CUT),
+                                           ("left", right > 1000 - CUT)) if cut and way in his]
     why = [text for wrong, text in (
         (not found["visible"], "he is not in the picture"),
         (found["visible"] and not found["whole"], "not all of him is in the picture"),
@@ -71,5 +76,6 @@ def where(picture: bytes, place: str, ask: Callable[[str, list[bytes], dict], di
         (found["place"] != "on", {"edge": "he is at the edge of his place", "off": "he is off his place"}.get(
             found["place"], "it is unclear where his feet are")),
         (found["cables"] in ("tight", "in the way"), f"his cables are {found['cables']}"),
-        (found["somebody"], "somebody is within his reach")) if wrong]
-    return {**found, "room": room, "may_walk": not why, "why_not": "; ".join(why)}
+        (found["somebody"] == "within his reach", "somebody is within his reach")) if wrong]
+    return {**found, "room": {d: found["space"][way] for way, d in his.items()}, "into_view": into_view,
+            "may_walk": not why, "why_not": "; ".join(why)}

@@ -88,10 +88,13 @@ class Scorer:
         shots = self.eye.frames(t0 - BEFORE_S, t1 + AFTER_S, PICTURES, width=1920)
         holes = self.eye.holes(t0, t1 + AFTER_S)
         missed = sum(min(b, t1) - a for a, b in holes if a < t1)
-        x0, y0, x1, y1 = media.where_it_moves([image for _, image in shots])
-        sheet = media.jpeg(media.sheet([(f"{t - t0:+.1f} s", image[y0:y1, x0:x1]) for t, image in shots], 480, 4))
+        (h, w), (x0, y0, x1, y1) = shots[0][1].shape[:2], media.where_it_moves([image for _, image in shots])
+        near = [(f"{t - t0:+.1f} s", image[y0:y1, x0:x1]) for t, image in shots]
+        sheet = media.jpeg(media.sheet(near, 480, 4))
+        photo = media.jpeg(near[media.height_of([image for _, image in near])][1], 90)
         found = {"job": move.get("job"), "move": move.get("move"), "t_start": t0, "t_end": t1,
-                 "result": move.get("result"), "lag": lag, "missed_s": round(missed, 1)}
+                 "result": move.get("result"), "lag": lag, "missed_s": round(missed, 1),
+                 "box": [round(1000 * x) for x in (x0 / w, y0 / h, x1 / w, y1 / h)]}  # what sheet and photo show
         try:
             if missed > (t1 - t0) / 2:
                 raise NoVerdict(f"the camera sent no picture for {missed:.1f} of the {t1 - t0:.1f} s")
@@ -100,7 +103,7 @@ class Scorer:
             found |= self.ask(self._prompt(move, len(shots), holes), [sheet, media.jpeg(shots[-1][1])], VERDICT)
         except NoVerdict as e:
             found |= {"visible": None, "did_it": "unclear", "score": None, "no_verdict": str(e)}
-        self._keep(found, sheet)
+        self._keep(found, sheet, photo)
         self.publish("eval.desk", found)
         return found
 
@@ -124,11 +127,12 @@ class Scorer:
 
     # ---- the evidence --------------------------------------------------------------------------------------------
 
-    def _keep(self, found: dict, sheet: bytes) -> None:
+    def _keep(self, found: dict, sheet: bytes, photo: bytes) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         base = self.folder / time.strftime(f"%Y%m%d-%H%M%S-job{found['job']}", time.localtime(found["t_start"]))
-        base.with_suffix(".jpg").write_bytes(sheet)
-        found["sheet"] = str(base.with_suffix(".jpg"))
+        for what, suffix, data in ("sheet", ".jpg", sheet), ("photo", ".photo.jpg", photo):
+            base.with_suffix(suffix).write_bytes(data)
+            found[what] = str(base.with_suffix(suffix))
         try:
             clip = self.eye.clip(found["t_start"] - BEFORE_S, found["t_end"] + AFTER_S)
             base.with_suffix(".mp4").write_bytes(clip.mp4)

@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("av")
 pytest.importorskip("pylibsrtp")
-pytest.importorskip("cv2")
+cv2 = pytest.importorskip("cv2")
 
 from home_fakes import BLINK_SETTINGS, HomeKitCamera, Page, camera_service, film, service  # noqa: E402
 
@@ -186,6 +186,9 @@ def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
     assert "wave, 2 times (raises one arm)" in prompt and "at most 4 degrees" in prompt and "-1 degrees" in prompt
     assert sheet[:2] == b"\xff\xd8" and desk.get("sheet", job=7).data == sheet
     assert desk.get("clip", job=7).data[4:8] == b"ftyp"
+    photo = cv2.imread(found["photo"])
+    x0, y0, x1, y1 = found["box"]
+    assert abs(photo.shape[1] - (x1 - x0) * 0.64) < 2 and x1 - x0 < 1000 > y1 - y0  # near him, in the camera's own size
     assert [d["job"] for t, d in home.events if t == "eval.desk"] == [7]
     assert {"auto", "a test"} & {w["why"] for w in home.desk.status()["watching"]} == set()  # released again
     assert any(w["who"] == "auto" for w in home.desk.status()["watching"])  # and Tony's moving keeps it open
@@ -238,7 +241,7 @@ def test_the_score_comes_from_the_minds_models(monkeypatch):
 
 SEEN = {"visible": True, "whole": True, "box": [400, 500, 600, 800], "pose": "standing", "faces": "camera", "place": "on",
         "space": {"left": "none", "right": "plenty", "near": "little", "far": "plenty"}, "cables": "free",
-        "somebody": False, "seen": "He stands on the carpet."}
+        "somebody": "in the picture", "seen": "He stands on the carpet."}
 
 
 def test_where_he_is_and_whether_he_may_walk(home):
@@ -253,9 +256,15 @@ def test_where_he_is_and_whether_he_may_walk(home):
     assert away == {"forward": "plenty", "right": "plenty", "back": "little", "left": "none"}
     aside = judge.where(b"", "", lambda *_: {**SEEN, "faces": "left"})["room"]
     assert aside == {"forward": "none", "right": "plenty", "back": "plenty", "left": "little"}
+    assert here["into_view"] == []
+    for box, faces, ways in (([120, 770, 340, 1000], "camera", ["back"]),
+                             ([0, 700, 200, 995], "away", ["forward", "right"]),
+                             ([800, 300, 1000, 900], "camera", ["right"]),
+                             ([0, 0, 200, 200], "unclear", []), ([], "camera", [])):
+        assert judge.where(b"", "", lambda *_, c={"box": box, "faces": faces}: {**SEEN, **c})["into_view"] == ways
     for wrong, why in (({"whole": False}, "not all of him"), ({"place": "edge"}, "at the edge"),
                        ({"pose": "lying"}, "he is lying"), ({"cables": "tight"}, "cables are tight"),
-                       ({"somebody": True}, "somebody"),
+                       ({"somebody": "within his reach"}, "somebody"),
                        ({"visible": False, "whole": False, "faces": "unclear"}, "not in the picture")):
         there = judge.where(b"", "", lambda *_, w=wrong: {**SEEN, **w})
         assert not there["may_walk"] and why in there["why_not"]
@@ -335,3 +344,34 @@ def test_a_device_page_is_read_only_from_the_device_itself(monkeypatch):
     f = scan._read_page("127.0.0.1", f"http://127.0.0.1:{server.server_port}/d.xml")
     assert (f.name, f.maker, f.speaks) == ("TV", "LG", ["ssdp MediaRenderer"])
     server.shutdown()
+
+
+def test_the_album_shows_what_is_kept_and_nothing_else(monkeypatch, tmp_path):
+    TestClient = pytest.importorskip("starlette.testclient").TestClient
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+
+    from tonypi.home.album import app
+
+    monkeypatch.setattr(settings, "DATA", tmp_path)
+    page = TestClient(Starlette(routes=[Mount("/desk", app())]))
+    assert "Tony from the desk" in page.get("/desk").text and page.get("/desk/moves").json() == []
+    folder = tmp_path / "moves"
+    folder.mkdir()
+    for n, name in enumerate(("bow", "wave")):
+        base = folder / f"20261222-23000{n}-job{n}"
+        base.with_suffix(".photo.jpg").write_bytes(b"photo")
+        base.with_suffix(".mp4").write_bytes(b"0123456789")
+        base.with_suffix(".json").write_text(json.dumps({
+            "job": n, "move": name, "t_start": 5.0, "score": 80, "lag": {}, "clip": str(base.with_suffix(".mp4")),
+            "photo": str(base.with_suffix(".photo.jpg"))}))
+    (folder / "20261222-230002-job2.json").write_text("{ half a file")
+    (tmp_path / "secret.jpg").write_bytes(b"no")
+    wave, bow = page.get("/desk/moves").json()
+    assert wave["move"] == "wave" and wave["clip"] == "20261222-230001-job1.mp4" and "sheet" not in wave
+    assert str(tmp_path) not in json.dumps([wave, bow])
+    assert page.get(f"/desk/{bow['photo']}").content == b"photo"
+    part = page.get(f"/desk/{bow['clip']}", headers={"Range": "bytes=2-4"})  # a phone plays nothing without this
+    assert (part.status_code, part.content) == (206, b"234")
+    for name in ("20261222-230001-job1.json", "..%2Fsecret.jpg", "%2e%2e/secret.jpg", "nothing.jpg"):
+        assert page.get(f"/desk/{name}").status_code == 404
