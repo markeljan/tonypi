@@ -2,10 +2,12 @@
 
 import json
 import math
+import threading
 from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import needs_model, until
 
 from tonypi.lab import moves
 from tonypi.motion import balance, gait
@@ -184,3 +186,34 @@ def test_in_the_simulator_the_crane_stands_on_a_carpet_only_with_it():
     assert sum(gate.passes(crane, row) for row in world.judged(with_it)) >= 0.85 * len(worlds)
     with pytest.raises(ValueError, match="apart"):
         world.run([crane, plain])
+
+
+@needs_model
+@pytest.mark.parametrize("push_deg", [180, 0], ids=["backward", "forward"])
+def test_pushed_over_in_the_middle_of_a_move_he_gets_up_and_finishes_it(tmp_path, push_deg):
+    """The whole way, in real time: his body program on a simulated Tony on a carpet. The lab checks the get-ups, but
+    only this plays them the way he does."""
+    from tonypi import config
+    from tonypi.hal.emulator import Emulator, Physical
+    from tonypi.tonyd.body import Body
+    from tonypi.tonyd.client import TonydClient
+    from tonypi.tonyd.server import Tonyd
+    from tonypi.tonyd.studio import Studio
+
+    tony = Physical("standing", world={"soft": 0.9})
+    board = Emulator(tony, eeprom=config.eeprom())
+    body = Body(board.device, studio=Studio(tmp_path / "user", defaults=()))
+    daemon = Tonyd(body).start()
+    sock = daemon.run_dir / "tonyd.sock"
+    threading.Thread(target=daemon.serve, args=(sock,), daemon=True).start()
+    until(lambda: sock.exists() and body.senses.tilt is not None and all(v is not None for v in body.senses.temp.values()))
+    client = TonydClient(str(sock))
+    try:
+        threading.Timer(1.0, tony.push, (24, push_deg)).start()
+        job = client.act("bow")
+        assert job["state"] == "done" and job["max_tilt_deg"] > 60 and job["params"]["recoveries"] == 1
+        assert body.senses.tilt < 20
+    finally:
+        client.close()
+        daemon.close()
+        board.close()
