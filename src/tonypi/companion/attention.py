@@ -15,9 +15,10 @@ from dataclasses import dataclass, field
 # A stop is a short imperative at the start of an utterance. Leading fillers and the name are allowed ("Whoa, stop!",
 # "Hey, Tony. Stop."); "don't stop" / "walk until I say stop" / "stopwatch" are not stops. "Ready" and "Eddie" are how
 # speech recognition writes "Teddy" now and then.
-STOP_WORDS = re.compile(
-    r"^\W*(?:(?:hey|hi|ok|okay|oh|whoa|wait|no|please)\W+)*(?:(?:tony|tedd(?:y|ie|i)|eddie|ready)\W+)?(?:please\W+)?"
-    r"(stop|halt|freeze|stop it|stop moving)\b", re.I)
+FIRST = (r"^\W*(?:(?:hey|hi|ok|okay|oh|whoa|wait|no|please)\W+)*(?:(?:tony|tedd(?:y|ie|i)|eddie|ready)\W+)?"
+         r"(?:please\W+)?")
+STOP_WORDS = re.compile(FIRST + r"(stop|halt|freeze|stop it|stop moving)\b", re.I)
+WAIT_WORDS = re.compile(FIRST + r"(wait|hold on|hang on|hold it)\b", re.I)  # while he moves they mean the same
 STOP_ANY = re.compile(r"\b(stop|halt|freeze)\b", re.I)
 # He is Teddy and Tony. Speech recognition hears "Tony" as "tiny", "pony" and "ciao" too (docs/GPT_LIVE.md), and "Teddy"
 # at the start as "Eddie".
