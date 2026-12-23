@@ -1,9 +1,12 @@
-"""He looks around with his whole body: his neck cannot turn, and further than 35 degrees it never could.
+"""He turns with his whole body, to look around or to somebody: his neck cannot turn, and further than 35 degrees it
+never could.
 
-    from tonypi.motion.around import look_around
+    from tonypi.motion.around import face, look_around, turn_by
     got = look_around(BodyClient())           # about 25 s: ahead, 40 degrees to the left, to the right, and back
     got.wide                                  # all that in one picture (height x width x 3, BGR), 170 degrees wide
     got.why                                   # why he saw less than that, or None
+    turn_by(BodyClient(), 45)                 # 45 degrees to the left, 7 s
+    face(BodyClient(), look)                  # to whoever is there; look(jpeg).people says where (companion/sight.py)
 
 The wide picture has a scale: 0 is where he looked when he began, and looks again now; "30 left" is what he faces after
 turning 30 degrees to the left, two counts of `turn_left`. Straight things stay upright in it, whatever he leaned.
@@ -23,14 +26,17 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from tonypi.core import bus
 from tonypi.core.client import BodyClient, BodyError
 from tonypi.core.feed import Eye
 from tonypi.motion.library import REPO_DATA_DIR
 
 STOPS = (0, 40, -40)  # degrees from where he begins, + = left
+SEARCH = (0, 60, -60)  # the same when he looks for somebody: people he sees about 40 degrees to each side
 NEAR_DEG = 9.0  # close enough: less than one count of a turn
-TRIES, MOST = 3, 4  # turns for one stop, and counts in one of them
+TRIES, MOST = 3, 4  # turns that may miss for one goal, and counts in one turn
 QUIET_S, PICTURE_S = 0.7, 3.0  # he stands still before a picture; so long he waits for one
+UPRIGHT_DEG = 20.0  # leaning more than this he gets up before he looks
 PX_PER_DEG, UP_DEG, DOWN_DEG, SIDE_DEG = 6, 40, 35, 45  # of the wide picture; so far to a side his lens is good
 EDGE = 1.3  # further out than this (squared, in units of the focal length) the lens data is not to be trusted
 SCALE_PX, INK, PAPER = 26, (40, 40, 40), (235, 235, 235)
@@ -40,10 +46,13 @@ SCALE_PX, INK, PAPER = 26, (40, 40, 40), (235, 235, 235)
 class View:
     """What he saw at one stop."""
 
-    bgr: np.ndarray
+    bgr: np.ndarray | None
     heading: float  # degrees from where he began, + = left
     up: tuple = (-1.0, 0.0, 0.0)  # which way is up for his balance sensor (x down, y right, z backward)
     tilt: float = 0.0  # of his head, degrees, + = up
+
+
+LEVEL = View(None, 0.0)
 
 
 @dataclass
@@ -57,48 +66,122 @@ class Around:
         return wide(self.views) if self.views else None
 
 
-def look_around(body: BodyClient, stops: Sequence[float] = STOPS,
-                may_turn: Callable[[], None] = lambda: None) -> Around:
-    """Stand, turn to each of `stops` and back, with a picture at each. may_turn is asked before every turn and raises
-    BodyError when there is no room. What went wrong is in `why`; he turns back unless he was stopped or fell."""
-    out, began, per_count = Around(), _now(body).heading, _per_count()
-    turned = lambda: _now(body).heading - began  # noqa: E731
-
-    def act(move: str, count: int = 1) -> None:
-        job = body.act(move, count, wait=True)
-        if job["state"] != "done":
-            raise Ended(job.get("error") or f"{move} was {job['state']}")
-
-    def turn_to(goal: float) -> None:
-        for _ in range(TRIES):
-            if abs(off := goal - turned()) < NEAR_DEG:
-                return
-            way = "left" if off > 0 else "right"
-            may_turn()
-            count, was = min(MOST, max(1, round(abs(off) / per_count[way]))), turned()
-            act(f"turn_{way}", count)
-            if (went := abs(turned() - was) / count) > 4:  # his carpet may be another one than in the simulator
-                per_count[way] = went
-
-    try:
-        try:
-            act("stand")  # every picture from the same height
-            for stop in stops:
-                turn_to(stop)
-                out.views.append(_view(body, turned))
-        except BodyError as e:
-            out.why = str(e)
-        turn_to(0.0)
-    except Ended as e:
-        out.why = str(e)
-    except BodyError as e:
-        out.why = out.why or str(e)
-    out.heading = round(turned(), 1)
-    return out
+@dataclass
+class Faced:
+    found: bool  # somebody is there
+    turned_deg: float = 0.0  # so far he turned, + = left
+    why: str | None = None  # why he does not look at them now, or did not look everywhere
+    person: dict | None = None  # what the look said about them
 
 
 class Ended(Exception):
     """Somebody stopped him, sent him elsewhere, or he fell: nothing more of this."""
+
+
+class Turning:
+    """Turns by his gyro. Degrees count from where he looked at the beginning, + = left. may_turn is asked before every
+    turn and raises BodyError when there is no room."""
+
+    def __init__(self, body: BodyClient, may_turn: Callable[[], None] = lambda: None) -> None:
+        self.body, self.may_turn, self.per_count = body, may_turn, _per_count()
+        self._began, self._job, self._since = _now(body).heading, _now(body).job, time.monotonic()
+
+    @property
+    def heading(self) -> float:
+        return _now(self.body).heading - self._began
+
+    def act(self, move: str, count: int = 1) -> None:
+        others = bus.recent("moved", n=1, max_age_s=time.monotonic() - self._since)
+        if _now(self.body).job not in (0, self._job) or any(e.data["job"] != self._job for e in others):
+            raise Ended("I was given something else to do")
+        job = self.body.act(move, count, wait=True)
+        self._job, self._since = job["id"], time.monotonic()
+        if job["state"] != "done":
+            raise Ended(job.get("error") or f"{move} was {job['state']}")
+
+    def to(self, goal: float) -> None:
+        """BodyError when he may not turn there (his cable, no room, told to stop), Ended when somebody ended it."""
+        left = TRIES
+        while left and abs(off := goal - self.heading) >= NEAR_DEG:
+            way = "left" if off > 0 else "right"
+            self.may_turn()
+            count, was = max(1, round(abs(off) / self.per_count[way])), self.heading
+            left -= count <= MOST  # a long way takes as many turns as it takes
+            self.act(f"turn_{way}", count := min(MOST, count))
+            if (went := abs(self.heading - was) / count) > 4:  # his carpet may be another one than in the simulator
+                self.per_count[way] = went
+
+    def view(self) -> View:
+        """What he sees now, standing still."""
+        time.sleep(QUIET_S)
+        eye, since = Eye("head"), time.monotonic()
+        while (frame := eye.latest()) is None or frame.mono < since or frame.meta.get("head_moving"):
+            if time.monotonic() > since + PICTURE_S:
+                raise BodyError("the camera in my head gives no picture")
+            time.sleep(0.03)
+        tilt = (frame.meta.get("head_deg") or {}).get("tilt") if frame.meta.get("head_pose_known", True) else None
+        # he goes on turning a little as he settles
+        return View(frame.bgr, self.heading, tuple(_now(self.body).up), float(tilt or 0.0))
+
+
+def look_around(body: BodyClient, stops: Sequence[float] = STOPS,
+                may_turn: Callable[[], None] = lambda: None) -> Around:
+    """Stand, turn to each of `stops` and back, with a picture at each. What went wrong is in `why`; he turns back
+    unless he was stopped or fell."""
+    out, turning = Around(), Turning(body, may_turn)
+    try:
+        try:
+            turning.act("stand")  # every picture from the same height
+            for stop in stops:
+                turning.to(stop)
+                out.views.append(turning.view())
+        except BodyError as e:
+            out.why = str(e)
+        turning.to(0.0)
+    except Ended as e:
+        out.why = str(e)
+    except BodyError as e:
+        out.why = out.why or str(e)
+    out.heading = round(turning.heading, 1)
+    return out
+
+
+def turn_by(body: BodyClient, deg: float, may_turn: Callable[[], None] = lambda: None) -> tuple[float, str | None]:
+    """Turn by so many degrees, + = left, as closely as his steps allow (NEAR_DEG). How far he turned, and why not all
+    of it, or None."""
+    turning, why = Turning(body, may_turn), None
+    try:
+        turning.to(deg)
+    except (BodyError, Ended) as e:
+        why = str(e)
+    return round(turning.heading, 1), why
+
+
+def face(body: BodyClient, look: Callable[[bytes], object], x: float | None = None,
+         may_turn: Callable[[], None] = lambda: None) -> Faced:
+    """Turn to somebody, best to one who looks at him. look(jpeg) says who is in the picture: `.people`, each with "x"
+    from 0, left, to 1, right, and perhaps "facing" and "distance_m". Nobody ahead: he looks to the left and to the
+    right, up to 40 s, and turns back when nobody is there. x: where in his picture he saw them a moment ago."""
+    turning, out, goal = Turning(body, may_turn), Faced(x is not None), None if x is None else bearing(x)
+    try:
+        if goal is None and _now(body).tilt > UPRIGHT_DEG:
+            turning.act("stand")
+        for stop in SEARCH if goal is None else ():
+            try:
+                turning.to(stop)
+            except BodyError as e:  # no room on this side, perhaps on the other
+                out.why = str(e)
+                continue
+            view = turning.view()
+            if people := look(_jpeg(view)).people:
+                out.person = min(people, key=lambda p: (not p.get("facing"), p.get("distance_m") or 99.0))
+                out.found, out.why, goal = True, None, view.heading + bearing(out.person["x"], view)
+                break
+        turning.to(goal or 0.0)
+    except (BodyError, Ended) as e:
+        out.why = str(e)
+    out.turned_deg = round(turning.heading, 1)
+    return out
 
 
 def _now(body: BodyClient):
@@ -116,15 +199,10 @@ def _per_count() -> dict[str, float]:
     return out
 
 
-def _view(body: BodyClient, turned: Callable[[], float]) -> View:
-    time.sleep(QUIET_S)
-    eye, since = Eye("head"), time.monotonic()
-    while (frame := eye.latest()) is None or frame.mono < since or frame.meta.get("head_moving"):
-        if time.monotonic() > since + PICTURE_S:
-            raise BodyError("the camera in my head gives no picture")
-        time.sleep(0.03)
-    tilt = (frame.meta.get("head_deg") or {}).get("tilt") if frame.meta.get("head_pose_known", True) else None
-    return View(frame.bgr, turned(), tuple(_now(body).up), float(tilt or 0.0))  # he goes on turning a little as he settles
+def _jpeg(view: View) -> bytes:
+    import cv2
+
+    return cv2.imencode(".jpg", view.bgr, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes()
 
 
 # ---- one picture of all ----------------------------------------------------------------------------------------------
@@ -135,17 +213,32 @@ def _lens() -> tuple[np.ndarray, np.ndarray]:
     return data["mtx_array"], data["dist_array"].ravel()
 
 
-def pixels(view: View, left_deg: np.ndarray, up_deg: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Where in his picture he sees these directions (degrees to the left of where he began, degrees above the
-    horizon): x, y, and whether he sees them at all."""
-    # everything in camera axes: x right, y down, z ahead
+def _axes(view: View) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Ahead (level), to his right, and up, in camera axes: x right, y down, z ahead."""
     t, (down, right, back) = math.radians(view.tilt), view.up
     nod = np.array([[1, 0, 0], [0, math.cos(t), math.sin(t)], [0, -math.sin(t), math.cos(t)]])
     up = nod @ (right, down, -back)
     up = up / np.linalg.norm(up)
     ahead = nod[:, 2] - (nod[:, 2] @ up) * up
     ahead /= np.linalg.norm(ahead)
-    aside = np.cross(ahead, up)  # to his right
+    return ahead, np.cross(ahead, up), up
+
+
+def bearing(x: float, view: View | None = None, y: float = 0.5) -> float:
+    """How far to the left (degrees, to the right is negative) something is that he sees there in his picture: x from
+    0, left, to 1, right, y from 0, top, to 1, bottom. view: with his lean and his head's tilt; without it both are
+    level."""
+    import cv2
+
+    ahead, aside, _ = _axes(view or LEVEL)
+    ray = np.append(cv2.undistortPoints(np.array([[[x * 640, y * 480]]], np.float64), *_lens()).ravel(), 1.0)
+    return -math.degrees(math.atan2(ray @ aside, ray @ ahead))
+
+
+def pixels(view: View, left_deg: np.ndarray, up_deg: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Where in his picture he sees these directions (degrees to the left of where he began, degrees above the
+    horizon): x, y, and whether he sees them at all."""
+    ahead, aside, up = _axes(view)
     a, e = np.radians(left_deg - view.heading), np.radians(up_deg)
     d = (np.cos(e) * np.cos(a))[..., None] * ahead - (np.cos(e) * np.sin(a))[..., None] * aside
     d = d + np.sin(e)[..., None] * up

@@ -35,18 +35,14 @@ def test_it_reads_the_sensor():
 @pytest.fixture(scope="module")
 def flat_sole():
     """Which way the torso leans when the sole of one leg is flat on the floor, from the model's own kinematics."""
+    mj = pytest.importorskip("mujoco")
     from tonypi.lab.joints import JOINTS
+    from tonypi.lab.sim import model_path
+    from tonypi.motion.body_model import load_model
 
-    try:
-        import mujoco as mj
-
-        from tonypi.lab.sim import model_path
-        from tonypi.motion.body_model import load_model
-
-        m = load_model(model_path())
-    except (ImportError, FileNotFoundError) as e:
-        pytest.skip(f"MuJoCo or the PAB47 model is not installed: {e}")
-    d = mj.MjData(m)
+    if not model_path().is_file():
+        pytest.skip("the PAB47 model is not installed")
+    d = mj.MjData(m := load_model(model_path()))
 
     def lean(pose: dict, leg: str) -> tuple[float, float]:
         mj.mj_resetDataKeyframe(m, d, m.key("home").id)
@@ -169,14 +165,12 @@ def test_a_get_up_balances_from_the_moment_his_feet_carry_him(name):
         moves.validate({k: v for k, v in up.items() if k != "balance_from"})
 
 
+@needs_model
 def test_in_the_simulator_the_crane_stands_on_a_carpet_only_with_it():
     from tonypi.lab import check, gate, sim
     from tonypi.lab.calibration import Calibration
 
-    try:
-        world = sim.World(threads=2)
-    except (ImportError, FileNotFoundError, ValueError) as e:
-        pytest.skip(f"MuJoCo or the PAB47 model is not installed: {e}")
+    world = sim.World(threads=2)
     move, cal = moves.read_file(FOLDER / "pose_crane.json")["move"], Calibration()
     worlds = [w for w in check.sample(32, 5) if w.soft > 0.8]
     fell = lambda trace: int((trace.tilt.max(1) > 40).sum())  # noqa: E731
