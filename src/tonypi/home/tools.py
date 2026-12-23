@@ -45,7 +45,7 @@ def register(mcp) -> tuple[str, ...]:
         you walk. It takes up to half a minute to open, and the picture stops for a second or two at times. Use it to
         check a pose, to see where you are in the room, or to judge a move; never to steer a running one."""
         if where:
-            return [json.dumps(ask(desk.get, "where", timeout=165).json())]
+            return [json.dumps(ask(desk.get, "where", max_age_s=60, timeout=165).json())]
         if job:
             found = ask(desk.get, "moves", job=job, n=1).json()
             if not found:

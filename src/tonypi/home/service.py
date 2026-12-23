@@ -24,6 +24,7 @@ import signal
 import threading
 import time
 import urllib.parse
+from collections import deque
 from dataclasses import asdict
 from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,8 +44,10 @@ STILL_S = 0.3  # after a move ended, the pictures show him at rest
 AHEAD_S = 0.7  # standing still for so long, he will not go on at once
 TALK_S, SOON_S = 180.0, 600.0  # a word after so much quiet begins a conversation; so long after one he may be sent somewhere
 OLD_S, SHARE = 900.0, 0.6  # a look that old is taken again then, unless so much of the day's minutes is used up
-GOES = ("walk_", "step_", "turn_", "get_up", "lie_down", "sit_down", "kneel", "push_ups")  # he is elsewhere after these
-HANDS = ("felt.lifted", "felt.tilted", "felt.turned", "felt.set_down", "fell")  # ... and may be after these
+WALKS = ("walk_", "step_", "turn_")  # where he is after these can be reckoned, if his body says how far he went ...
+DOWN = ("lie_down", "sit_down", "kneel")  # ... after these not, and he does not walk before he is up again ...
+UP = ("get_up", "push_ups")  # ... after these not ...
+HANDS = ("felt.lifted", "felt.tilted", "felt.turned", "felt.set_down", "fell")  # ... and after these neither
 BATTERY_MINUTES = 10.0  # Blink's two years on one set of batteries include 98 minutes of live view in all
 PLUGGED_IN_MINUTES = 120.0
 
@@ -59,10 +62,11 @@ class Home:
         self.bus = importlib.import_module("tonypi.core.bus") if importlib.util.find_spec("tonypi.core") else None
         self.desk = self.eye()
         self.scorer = scorer(self.desk, self.publish, settings.DATA / "moves", about=_about)
-        self._where: dict = {}  # the last look at where he stands, good until he goes somewhere
-        # when that was, when the move he is in began (0 = he rests), when the last one ended, when somebody talked to him
-        # and when somebody asked where he stands
-        self._went = self._began = self._rests = self._talked = self._asked = 0.0
+        self._where: dict = {}  # the last look at where he stands
+        self._path: deque[tuple] = deque(maxlen=60)  # his steps and turns: when, and as judge.carried wants them
+        # since when nobody knows where he is without a new look; when the move he is in began (0 = he rests) and the last
+        # one ended; when somebody talked to him, and when somebody asked where he stands
+        self._lost = self._began = self._rests = self._talked = self._asked = 0.0
         self._looks, self._look_now = threading.Lock(), threading.Event()
         threading.Thread(target=self._look_ahead, name="home-looks", daemon=True).start()
         threading.Thread(target=self._follow_devices, name="home-devices", daemon=True).start()
@@ -140,7 +144,7 @@ class Home:
         elif ev.topic == "moving":
             self._began = time.time()
         elif ev.topic in HANDS:
-            self._went = time.time()
+            self._lost = time.time()
         elif ev.topic == "heard":
             now, before = time.time(), self._talked
             if ev.data.get("to_me", True):
@@ -162,22 +166,28 @@ class Home:
 
     def _moved(self, move: dict) -> None:
         self._began, self._rests = 0.0, float(move.get("t_end") or time.time())
-        if (str(move.get("move", "")).startswith(GOES) or abs(move.get("turn_deg") or 0) >= 5
-                or any(move.get(k) for k in ("lying", "recoveries", "got_up_first"))):
-            self._went = self._rests
-            if time.time() - max(self._talked, self._asked) < SOON_S and self._may_watch():
-                self._look_now.set()
+        name, turned, went = str(move.get("move", "")), move.get("turn_deg") or 0.0, move.get("went_cm")
+        if name.startswith((*DOWN, *UP)) or any(move.get(k) for k in ("lying", "recoveries", "got_up_first")) or (
+                went is None and (name.startswith(WALKS) or abs(turned) >= 5)):
+            self._lost = self._rests
+        elif max(abs(v) for v in (*(went or ()), turned)) >= 1:
+            self._path.append((float(move["t_start"]), *(went or (0.0, 0.0)), turned))
+        else:
+            return
+        down = move.get("lying") or name.startswith(DOWN)
+        if not down and time.time() - max(self._talked, self._asked) < SOON_S and self._may_watch():
+            self._look_now.set()
 
     def _look_ahead(self) -> None:
         """Look where he stands before somebody has to wait for it: when a conversation begins, and after he went
         somewhere while he is talked to or was asked about it."""
         while self._look_now.wait() and not self._closing.is_set():
             self._look_now.clear()
-            while time.time() < max(self._began + 60, self._rests + AHEAD_S):  # on his way, or about to go on
+            while self._moving() or time.time() < self._rests + AHEAD_S:  # on his way, or about to go on
                 if self._closing.wait(0.1):
                     return
             try:
-                self._look(45.0, time.time() - OLD_S)
+                self._look(45.0, max(time.time() - OLD_S, self._path[-1][0] if self._path else 0.0))
             except (NoPicture, judge.NoVerdict) as e:
                 log.info("nobody sees where he stands: %s", e)
             except Exception:
@@ -216,32 +226,41 @@ class Home:
 
     def get_where(self, wait: float = 45.0, max_age_s: float = 0.0) -> dict:
         """Where Tony is, for his next step (judge.where), and how old that look is (age_s). A new one takes some seconds:
-        ask while he stands still. max_age_s: one so old will do, if he has not gone anywhere since. wait=0: only such a
-        one, so the answer comes at once."""
+        ask while he stands still. max_age_s: one so old will do; what he walked and turned since then is reckoned with
+        (judge.carried). wait=0: only such a one, so the answer comes at once."""
         self._asked = time.time()
         found = self._look(wait, self._asked - max_age_s)
         return found | {"age_s": round(time.time() - found["taken"], 1)}
 
-    def _look(self, wait: float, since: float) -> dict:
-        def known() -> bool:
-            return bool(self._where) and self._where["taken"] > max(self._went, since)
+    def _known(self, since: float) -> dict | None:
+        """What the last look says now, if it is not older than that and he did not get lost."""
+        look = self._where
+        if not look or look["taken"] <= max(self._lost, since):
+            return None
+        return judge.carried(look, [way for t, *way in list(self._path) if t >= look["taken"]])
 
-        if known():
-            return self._where
+    def _moving(self) -> bool:
+        return time.time() < self._began + 60  # longer than that, and the end of the move was lost
+
+    def _look(self, wait: float, since: float) -> dict:
+        if found := self._known(since):
+            return found
         if wait <= 0 or not self._looks.acquire(timeout=wait):
             raise NoPicture("nobody has looked where he stands since he went there")
         try:
-            if known():  # somebody else was just looking
-                return self._where
+            if found := self._known(since):  # somebody else was just looking
+                return found
             eye, end = self._looking("desk", max(LOOK_S, wait)), time.time() + wait
             f = eye.frame(wait)
-            while f.t - 0.2 < max(self._rests + STILL_S, self._went):  # on his way, or in somebody's hands
+            while self._moving() or f.t - 0.2 < max(self._rests + STILL_S, self._lost):  # on his way, or in a hand
                 f = eye.frame(end - time.time(), f.seq)
             (t, image), = eye.frames(f.t - 0.2, f.t, 1, width=1920)
-            found = judge.where(media.jpeg(image), settings.place(), self.scorer.ask)
-            self.scorer.saw(found["box"])
-            self._where = {"taken": round(t, 2), **found}
-            return self._where
+            look = judge.where(media.jpeg(image), settings.place(), self.scorer.ask)
+            self.scorer.saw(look["box"])
+            self._where = {"taken": round(t, 2), **look}
+            if not (found := self._known(0.0)):
+                raise NoPicture("he was taken somewhere else while we looked")
+            return found
         finally:
             self._looks.release()
 

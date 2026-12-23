@@ -309,7 +309,7 @@ def test_the_last_look_is_remembered_until_he_goes_somewhere(home):
     def moves_(name, **more):
         now = time.time()
         happens("moving", move=name)
-        happens("moved", move=name, job=1, result="done", t_start=now - 1, t_end=now, **more)
+        happens("moved", move=name, job=1, result="done", t_start=now, t_end=now, **more)
         return now
 
     def known(age=900):
@@ -337,10 +337,16 @@ def test_the_last_look_is_remembered_until_he_goes_somewhere(home):
     moves_("wave_left", turn_deg=1.0)
     time.sleep(0.5)
     assert known()["taken"] == first["taken"] and known(age=0) is None and len(asked) == 1
-    went = moves_("turn_left", turn_deg=24.0)
+    went = moves_("turn_left", turn_deg=24.0)  # and his body does not say how far that carried him
     assert known() is None
     then = seen_by()
-    assert then["taken"] >= went + home_service.STILL_S - 0.2 and len(asked) == 2
+    assert then["taken"] >= went + home_service.STILL_S - 0.2 and len(asked) == 2 and not then["reckoned"]
+    home._talked = home._asked = 0.0  # nobody will send him anywhere: he does not look ahead
+    moves_("turn_left", turn_deg=88.0, went_cm=[1.0, 0.5])
+    moves_("walk_forward", turn_deg=1.0, went_cm=[13.2, 0.0])
+    on = known()  # his steps are reckoned with, and nobody had to look again
+    assert on["reckoned"] and on["taken"] == then["taken"] and on["faces"] == "right" and len(asked) == 2
+    assert on["room"] == {"forward": "little", "right": "unclear", "back": "unclear", "left": "unclear"}
     happens("felt.lifted", text="Somebody lifts you.")
     assert known() is None
     assert desk.where()["taken"] > then["taken"] and len(asked) == 3  # who can wait gets a new one, and so does the next
@@ -349,6 +355,23 @@ def test_the_last_look_is_remembered_until_he_goes_somewhere(home):
     home.desk._today["seconds"] = 0.61 * 60 * home.desk.cfg.daily_minutes
     happens("heard", text="Hello?")
     assert not home._look_now.is_set()  # the rest of the day's minutes is for who asks
+
+
+def test_a_look_goes_along_with_his_steps():
+    look = {**SEEN, "floor_cm": {**dict.fromkeys(judge.SIDES, 100), "near": 40, "far_right": 20}}
+    at = judge.carried(look)
+    assert (at["free_cm"], at["reckoned"]) == ({"forward": 40, "right": 100, "back": 100, "left": 100}, False)
+    walked = judge.carried(look, [(20, 0, 0)])  # 20 cm, and a quarter of that he may have been wrong
+    assert walked["free_cm"] == {"forward": 15, "right": None, "back": None, "left": None} and walked["reckoned"]
+    assert walked["room"]["forward"] == "little" and walked["may_walk"]
+    left = judge.carried(look, [(0, 0, 45), (0, 0, 45)])  # he looked at the camera, now to the right side of the picture
+    assert left["faces"] == "right" and left["free_cm"] == {"forward": 93, "right": 33, "back": None, "left": 93}
+    between = judge.carried(look, [(0, 0, 112)])  # between right and far_right: the shorter way counts
+    assert between["free_cm"]["forward"] == 11
+    assert judge.carried(look, [(0, 0, 90), (30, 0, 0)])["free_cm"]["forward"] == 55
+    assert judge.carried(look, [(0, 3, 0)])["free_cm"]["forward"] == 39  # a small step aside: still the same lane
+    assert judge.carried({**look, "cable_at": ["right"]}, [(0, 0, 90)])["room"]["forward"] == "cable"
+    assert judge.carried({**look, "faces": "unclear"}, [(0, 0, 90)])["room"] == {}
 
 
 def test_the_agents_tools(home):

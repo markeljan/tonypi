@@ -90,7 +90,7 @@ He may walk only where the camera sees him: on his place, `place` in the setting
 {"may_walk": true, "why_not": "", "may_go": ["left"], "into_view": [], "place": "on", "whole": true,
  "free_cm": {"forward": 1, "right": 22, "back": 46, "left": 55}, "pose": "standing", "faces": "near",
  "room": {"forward": "none", "right": "cable", "back": "cable", "left": "plenty"}, "cables": "free",
- "somebody": "nobody", "box": [354, 468, 536, 988], "seen": "..."}
+ "somebody": "nobody", "box": [354, 468, 536, 988], "seen": "...", "reckoned": false, "age_s": 9.4}
 ```
 
 `may_walk` is about him (on his place, whole in the picture, standing, his cables loose, nobody within reach), `may_go`
@@ -100,11 +100,20 @@ word: none, little (less than the five steps he takes at once need), plenty (35 
 lies beside his feet. `into_view` are the free ways that bring him back into the picture when its edge cuts him off: then
 one or two steps that way, and another look. It never steers him while he walks.
 
-A look takes some seconds, and up to 20 more while the camera opens. So that nobody waits for it, the service looks by
-itself when somebody begins to talk to him, and again when he has gone somewhere while he is talked to or was asked about
-it (not once 60 % of the day's minutes are used up). It remembers that look until he goes somewhere, falls or is taken up:
-`desk.where(max_age_s=900)` answers from there when it can, with `age_s`, and `desk.where(wait_s=0, max_age_s=900)` never
-waits at all.
+A look takes 10 to 20 seconds, and up to 20 more while the camera opens: far too long to wait for before every few steps.
+So the service looks by itself when somebody begins to talk to him, and again when he has gone somewhere while he is talked
+to or was asked about it (not once 60 % of the day's minutes are used up). And a look stays good while he goes on: what he
+walked and turned since then, as his body reckons it (`went_cm` and `turn_deg` of its `moved` event), is taken off, with
+something for the doubt, and what the look did not measure becomes "unclear" (`judge.carried`; `reckoned` is true then).
+It ends when he falls, sits or lies down, or somebody takes him up. In a thousand made-up rooms, with steps that come out
+a little different each time, a "plenty" reckoned like that was wrong in 2.7 of 100 cases, one straight from a look with
+perfect eyes in 1.6.
+
+- `desk.where()` always looks anew.
+- `desk.where(max_age_s=300)` answers at once when the last look is not older than that, else it looks.
+- `desk.where(wait_s=0, max_age_s=300)` never waits: `HomeError` "no_picture" when there is no such look.
+
+A "yes" from an earlier look is enough to walk; before believing a "no", look anew.
 
 How good the judge is at this shows `tools/where_eval.py`: it draws rooms in the simulator, of which every distance is
 known, asks the judge about them and counts what matters, above all how often it says "plenty" where there is not.
