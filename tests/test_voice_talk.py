@@ -16,7 +16,7 @@ from fake_eleven import FakeEleven, pcm
 from google.genai import types
 
 from tonypi.core import bus
-from tonypi.core.client import BodyClient
+from tonypi.core.client import BodyClient, BodyError
 from tonypi.core.feed import EyeWriter
 from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
@@ -535,6 +535,71 @@ def test_he_takes_a_video_of_whoever_asks_and_goes_on_talking(house, monkeypatch
     asyncio.run(run())
 
 
+def test_he_looks_around_and_goes_on_talking(house, monkeypatch):
+    asked, why = [], [None, "you are too hot", "turn_left was cancelled"]
+
+    def around(self):
+        self.act("stand", wait=True)
+        time.sleep(1)
+        if (w := why.pop(0)) == "you are too hot":
+            raise BodyError(w)
+        return {"jpeg": b"wide", "shows": "the room from 85 degrees to the left to 85 to the right", "why": w}
+
+    def look(prompt, images, **_):
+        asked.append((prompt, images))
+        return "The door is about 30 degrees to your left."
+    monkeypatch.setattr(BodyClient, "look_around", around)
+    monkeypatch.setattr("tonypi.voice.talk.models.ask", look)
+
+    async def run():
+        async with house() as h:
+            def told(text):
+                return any(text in m.get("text", "") for m in h.eleven.got)
+
+            async def look_around(e):
+                got = (await e.calls("see", question="Where is the door?", eye="around", keep=True))["result"]
+                assert got["ok"] and not got["finished"] and "Pictures" in got["the_picture_will_be"]
+                got = (await e.calls("act", move="bow", after=True))["result"]
+                assert got["ok"] and got["then"] == ["bow"]
+                turns.set()
+            turns = asyncio.Event()
+            await h.somebody_says("Teddy, look around, where is the door? And then bow.", look_around)
+            await turns.wait()
+            assert not asked and h.hub.live.busy()  # the conversation stays open, however long nobody talks
+            talk, during = h.hub.live.talk, []
+            tell = talk.tell
+
+            async def telling(text, answer=True):
+                during.append((text, h.hub.audio.talking))
+                await tell(text, answer)
+            monkeypatch.setattr(talk, "tell", telling)
+            await soon(lambda: not h.hub.body_now().busy)
+            await h.somebody_says("Can you hear me?", seconds=0.3,  # he listens on, and answers
+                                  then=lambda e: e.speaks("Yes. I can hear you quite well while I turn.", 2))
+            await soon(lambda: told("You have looked around. The door is about 30 degrees to your left."), 5)
+            assert during == [("<senses>You have looked around. The door is about 30 degrees to your left.</senses>", False)]
+            assert not told("stand") and not h.hub.live.busy()  # not of each turn, and not into his own sentence
+            (prompt, images), = asked
+            assert "85 to the right" in prompt and "Where is the door?" in prompt and images == [b"wide"]
+            await soon(lambda: h.hub.body_now().move == "bow")
+            about, = pictures.folder().glob("*.json")
+            assert json.loads(about.read_text())["seen"].startswith("I looked around. The door")
+
+            async def again(e):
+                assert (await e.calls("see", question="", eye="around"))["result"]["ok"]
+                turns.set()
+            await soon(lambda: not h.hub.body_now().busy, 8)
+            await h.somebody_says("Look around again.", again)
+            await soon(lambda: told("You could not look around. What kept you from seeing more: you are too hot"))
+            turns.clear()
+            await h.somebody_says("And once more.", again)
+            await turns.wait()
+            h.hub.live.talk.row = (None, "", [])  # he does something else meanwhile
+            await asyncio.sleep(1)
+            assert len(asked) == 1
+    asyncio.run(run())
+
+
 def test_he_dreams_up_a_move_and_says_so(house, monkeypatch):
     monkeypatch.setattr("tonypi.core.client.LabClient.call", lambda self, op, **_: {
         "moves": {"moves": []}, "dreams": {"about": {"crouch": "crouch N cm down"}}, "dream": {"asked": True}}[op])
@@ -708,6 +773,35 @@ def test_one_word_waits_until_he_has_finished(house):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_quick_answer_is_heard_from_its_first_word(house, stopped):
+    async def run():
+        async with house() as h:
+            await h.somebody_says("Teddy, hello.", lambda e: e.speaks("Shall I wave?", 1.5))
+            await soon(lambda: h.hub.audio.talking and time.monotonic() > h.hub.audio.voice_until)
+            if stopped:  # what was said before a stop must not come after it, and lift its latch
+                h.hub.engine.stop_t = time.monotonic()
+            before = h.eleven.heard_s
+            await h.somebody_says("Yes.", lambda e: e.speaks("Good."), 0.4)  # over before the room has been quiet for long
+            await asyncio.sleep(0.3)
+            assert 0.35 < h.eleven.heard_s - before < 0.6 if not stopped else h.eleven.heard_s - before < 0.1
+            if not stopped:
+                await soon(lambda: said() == ["Shall I wave?", "Good."])
+    asyncio.run(run())
+
+
+def test_a_short_answer_does_not_bring_the_question_back(house):
+    async def run():
+        async with house() as h:
+            await h.somebody_says("Teddy, are you there?", lambda e: e.speaks("Yes.", 0.3))
+            await soon(lambda: h.hub.audio.talking)
+            before = h.eleven.heard_s
+            await soon(lambda: said() == ["Yes."])
+            await asyncio.sleep(1)
+            assert h.eleven.heard_s == before
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("words", ["Sarah, did you take the keys?",  # to somebody else
                                    "tell you a fairy long story"])  # himself, as his own ears make it out
 def test_what_does_not_interrupt_him(house, words):
@@ -734,6 +828,7 @@ def test_he_talks_with_his_hands_and_they_come_down_when_he_is_interrupted(house
             await tells_a_story(h)
             await soon(lambda: body.current is None)
             await soon(lambda: body.current)  # the next gesture begins
+            await soon(lambda: h.hub.audio.whirrs)  # that noise is his own
             assert not h.hub.body_now().busy  # it is by the way: he can be asked for a move at any time
             await h.somebody_says("Teddy, what time is it?", lambda e: e.speaks("Late."), 1.5)
             await soon(lambda: said()[1:] == ["Late."] and body.current is None)

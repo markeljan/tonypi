@@ -40,7 +40,7 @@ from tonypi.mind.memory import memory, remember_event, working_memory
 from tonypi.voice import eleven
 from tonypi.voice.audio import NEVER
 from tonypi.voice.codex import VOICE, Codex
-from tonypi.voice.talk import Talk
+from tonypi.voice.talk import AROUND, Talk
 
 log = logging.getLogger("tonypi.voice.live")
 
@@ -547,6 +547,8 @@ class LiveBrain(Codex):
                 return
             self.talk.dreaming = ""
         if ev.topic == "moved":
+            if self.talk.row[1] == AROUND:
+                return  # one turn of many: he tells about all of it when he is back
             self.talk.moved(ev.data.get("job"), str(ev.data.get("move")), str(ev.data.get("result")))
         if text := describe(ev.topic, ev.data):
             news = ev.topic in ("recovered", "dreamed") or (ev.data.get("job") in self.talk.jobs

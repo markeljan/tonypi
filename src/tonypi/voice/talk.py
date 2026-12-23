@@ -32,6 +32,7 @@ MEMORY_CHARS = 8000  # of memory in the prompt; `recall` finds the rest
 LESSONS = 4  # of what he has learned about himself: the deep half needs all of it, a conversation hardly any
 LOOK_S = 15  # a look may take this long
 CAMERA = "opening the desk camera"  # what he does before a film, in the place of a move
+AROUND = "looking around"  # the same: he turns left, right and back
 FILM_S = 120  # the desk camera stays open for a film
 VIDEO_S = 3, 60  # a video through his own eyes: at least and at most
 PAGE = "on your page, under Pictures and clips"  # the lab's dashboard, /desk/
@@ -58,8 +59,11 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
                                             "description": "Which way."}}, ("to",), None),
     Tool("see", "Look through one of your eyes. Always do this before you say what you see.",
          {"question": {**_S, "description": "What you want to know about the picture."},
-          "eye": {**_S, "enum": ["head", "desk"], "description": "head: what is in front of you (the usual one). desk: "
-                                                                 "yourself and the room, seen from the desk camera."},
+          "eye": {**_S, "enum": ["head", "around", "desk"],
+                  "description": "head: what is in front of you (the usual one). around: the whole room, when you are asked "
+                                 "to look around or to find something. You turn left and right for it, which takes half a "
+                                 "minute, and you will notice when it is over. desk: yourself and the room, seen from the "
+                                 "desk camera."},
           "keep": {"type": "boolean", "description": "true: when you are asked to take a picture. Your human gets it."},
           "film": {"type": "integer", "description": "When you are asked for a video of your human, or of anything else in "
                                                      "front of you: how many seconds, 10 if nobody says. It runs from now "
@@ -80,6 +84,10 @@ SEE = "This is what your {eye} camera shows, {age:.0f} s ago. {question} Answer 
       "can really be seen, and say so when it cannot be told."
 FILMED = "You have just taken a video of {seconds} s with the camera in your head. These are three pictures of it, from its " \
          "beginning, middle and end. {question} Answer in one or two plain sentences. Say only what can really be seen."
+WIDE = "You have just turned left and right to take this one wide picture: {shows}. The scale on top says how far to your " \
+       "left or right a thing is, in degrees from where you look now. {question} Answer in two or three plain sentences and " \
+       "say where things are, like \"about 30 degrees to your left\". Say only what can really be seen, and say so when it " \
+       "cannot be told."
 BLIND = "nobody could tell you what is on it"
 MAKERS_NOTE = re.compile(r"\s*(\((?:[^()]|\([^()]*\))*\)|;.*|\.$)")  # in a move's description, not for him
 
@@ -136,7 +144,7 @@ class Talk:
         self.body = BodyClient()
         self.hands = Hands(self.body, lambda: self.audio.voice_until - time.monotonic())
         self.over = asyncio.Event()  # it ended, whoever ended it
-        self.calls = 0  # tool calls being answered
+        self.calls = 0  # tools at work: so long the conversation is not closed for quiet
         self.jobs: set[int] = set()  # moves this conversation started
         self.row: tuple[int | None, str, list[str]] = (None, "", [])  # the move he is doing: job, name, what comes after it
         self.dreaming = ""  # the kind of move he was asked for and has not found yet
@@ -296,8 +304,13 @@ class Talk:
             if args.get("eye") == "desk":
                 return {"ok": False, "why": "the desk camera films you when you move: that is `act` with `film`"}
             seconds = max(VIDEO_S[0], min(VIDEO_S[1], int(film)))
-            self.loop.call_soon_threadsafe(self.go, self._film(seconds, question))
+            self.later(self._film(seconds, question))
             return {"ok": True, "filming": f"the next {seconds} seconds", "finished": False, "the_video_will_be": PAGE}
+        if name == "see" and args.get("eye") == "around":
+            self.hub.wait_unlatched()
+            self.row = (None, AROUND, [])
+            self.later(self._look_around(question, keep))
+            return {"ok": True, "doing": AROUND, "finished": False, **({"the_picture_will_be": PAGE} if keep else {})}
         got = self.body.call_tool(name, {k: v for k, v in args.items() if v not in (None, "")})
         if name == "daydream" and got["ok"]:
             self.dreaming = str(args.get("about"))
@@ -313,6 +326,21 @@ class Talk:
             return {"ok": True, "you_see": seen, **({"the_picture_is": PAGE} if keep else {})}
         return got
 
+    def later(self, work: Coroutine) -> None:
+        """What takes longer than the answer to a tool call."""
+        async def whole() -> None:
+            self.calls += 1
+            try:
+                await work
+            finally:
+                self.calls -= 1
+        self.loop.call_soon_threadsafe(self.go, whole())
+
+    async def news(self, text: str) -> None:
+        """What has become of it, but not in the middle of a sentence."""
+        await self.hub.pause()
+        await self.tell(f"<senses>{text}</senses>")
+
     def _act(self, move: str, count: int | None, then: list[str], after: bool = False, film: bool = False) -> dict:
         """The first move begins now, after the one that he is doing, or when the camera is open that is to film it; the
         others when the one before them is over."""
@@ -326,7 +354,7 @@ class Talk:
             return {"ok": True, "doing": doing, "finished": False, "then": row + then}
         if film:
             self.row = (None, CAMERA, then)
-            self.loop.call_soon_threadsafe(self.go, self._open_camera())
+            self.later(self._open_camera())
             return {"ok": True, "doing": CAMERA, "finished": False, "then": then, "the_film_will_be": PAGE}
         self.row = (None, "", [])
         got = self.body.call_tool("act", {"move": move, **({"count": count} if count else {})})
@@ -348,7 +376,7 @@ class Talk:
         name, _, count = then[0].partition(" ")
         got = await asyncio.to_thread(self._act, name, int(count) if count.isdigit() else None, then[1:])
         if not got["ok"]:
-            await self.tell(f"<senses>{name.replace('_', ' ')}: did not begin. {got['why']}</senses>")
+            await self.news(f"{name.replace('_', ' ')}: did not begin. {got['why']}")
 
     async def _open_camera(self) -> None:
         """The desk camera takes some seconds to open. Whatever he does then, the home service cuts out as a clip."""
@@ -360,7 +388,7 @@ class Talk:
             await asyncio.to_thread(wait)
         except desk.HomeError as e:
             self.moved(None, CAMERA, "failed")
-            await self.tell(f"<senses>The desk camera does not open, so you have not begun: {e}</senses>")
+            await self.news(f"The desk camera does not open, so you have not begun: {e}")
         else:
             self.moved(None, CAMERA, "done")
 
@@ -383,14 +411,40 @@ class Talk:
 
         self.audio.open_listeners.append(listen)
         try:
-            seen = await asyncio.to_thread(film)
+            news = f"Your video is finished. It is {PAGE}. On it: {await asyncio.to_thread(film)}"
         except Exception as e:
             log.exception("a video")
-            await self.tell(f"<senses>There is no video: {e}</senses>")
-        else:
-            await self.tell(f"<senses>Your video is finished. It is {PAGE}. On it: {seen}</senses>")
+            news = f"There is no video: {e}"
         finally:
             self.audio.open_listeners.remove(listen)
+        await self.news(news)
+
+    async def _look_around(self, question: str, keep: bool) -> None:
+        """He turns left, right and back, and somebody with eyes tells him what is on the wide picture."""
+        def look(got: dict) -> str:
+            try:
+                seen = models.ask(WIDE.format(shows=got["shows"], question=question or "What is there?"), [got["jpeg"]],
+                                  job="look", timeout=LOOK_S)
+            except models.NoModel:
+                seen = BLIND
+            if keep:
+                pictures.keep(got["jpeg"], "head", f"I looked around. {seen}")
+            return seen
+
+        got, why = None, ""
+        try:
+            got = await asyncio.to_thread(self.body.look_around)
+            why = got["why"] or ""
+        except (BodyError, OSError) as e:
+            why = str(e)
+        if self.row[1] != AROUND:
+            return  # he does something else by now
+        stopped = (s := self.body.now()) and s.latched
+        self.moved(None, AROUND, "done" if got and not stopped else "failed")
+        if stopped:
+            return
+        text = f"You have looked around. {await asyncio.to_thread(look, got)}" if got else "You could not look around."
+        await self.news(text + (f" What kept you from seeing more: {why}" if why else ""))
 
     def look_at(self, jpeg: bytes, question: str, eye: str, age_s: float) -> str:
         """Another model looks for him: this one has no eyes."""
