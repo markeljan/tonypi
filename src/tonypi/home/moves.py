@@ -12,8 +12,9 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import media
+from . import media, settings
 from .eye import LiveEye, NoPicture
+from .judge import PLACE, WHOLE, NoVerdict, ask_model
 
 log = logging.getLogger("tonypi.home.moves")
 
@@ -24,16 +25,18 @@ PICTURES = 12
 KEEP = 300
 VERDICT = {
     "type": "object", "additionalProperties": False,
-    "required": ["visible", "did_it", "score", "fell", "seen", "fix"],
+    "required": ["visible", "did_it", "score", "fell", "seen", "fix", "whole", "place"],
     "properties": {
         "visible": {"type": "boolean", "description": "Tony is in the pictures well enough to judge the move"},
         "did_it": {"type": "string", "enum": ["yes", "partly", "no", "unclear"]},
         "score": {"type": "integer", "description": "0 = nothing like the move, 100 = complete, clean and steady"},
         "fell": {"type": "boolean"},
         "seen": {"type": "string", "description": "what the pictures show, in one or two plain sentences"},
-        "fix": {"type": "string", "description": "the one change that would help most, or an empty string"}}}
-PROMPT = """The picture shows {n} moments in reading order, taken by a camera on the desk, of Tony, a 37 cm tall \
-humanoid robot. Each is labelled with the seconds since his move began (minus = before it).
+        "fix": {"type": "string", "description": "the one change that would help most, or an empty string"},
+        "whole": WHOLE, "place": PLACE}}
+PROMPT = """The first picture shows {n} moments in reading order, taken by a camera on the desk, of Tony, a 37 cm tall \
+humanoid robot. Each is labelled with the seconds since his move began (minus = before it). The second picture is the \
+whole view after it; "whole" and "place" are about that one. His place is {place}.
 
 He was asked to do: {move}{about}
 It took {seconds:.1f} s. His own sensors say: {felt}.{holes}
@@ -44,26 +47,12 @@ HOLES = """
 The camera sent nothing {spans}. If what matters happened then, answer did_it = "unclear"."""
 
 
-class NoVerdict(RuntimeError):
-    pass
-
-
-def ask_model(prompt: str, sheet: bytes) -> dict:
-    try:
-        from tonypi.mind.models import NoModel, ask
-    except ImportError as e:
-        raise NoVerdict("no vision model is wired yet (tonypi.mind.models)") from e
-    try:
-        return ask(prompt, images=[sheet], schema=VERDICT, job="judge")
-    except NoModel as e:
-        raise NoVerdict(str(e)) from e
-
-
 class Scorer:
     """add() is called with every `moved` event; publish(topic, data) hands out the scores."""
 
     def __init__(self, eye: LiveEye, publish: Callable[[str, dict], None], folder: Path,
-                 ask: Callable[[str, bytes], dict] = ask_model, about: Callable[[str], str] = lambda move: "") -> None:
+                 ask: Callable[[str, list[bytes], dict], dict] = ask_model,
+                 about: Callable[[str], str] = lambda move: "") -> None:
         self.eye, self.publish, self.folder, self.ask, self.about = eye, publish, folder, ask, about
         self._queue: queue.Queue[dict] = queue.Queue(20)
         threading.Thread(target=self._run, name="home-moves", daemon=True).start()
@@ -108,7 +97,7 @@ class Scorer:
                 raise NoVerdict(f"the camera sent no picture for {missed:.1f} of the {t1 - t0:.1f} s")
             if lag["source"] != "measured":  # these pictures may show another moment, and a wrong "no" teaches badly
                 raise NoVerdict("no movement in the picture matches his body's: he may be out of view, or barely moved")
-            found |= self.ask(self._prompt(move, len(shots), holes), sheet)
+            found |= self.ask(self._prompt(move, len(shots), holes), [sheet, media.jpeg(shots[-1][1])], VERDICT)
         except NoVerdict as e:
             found |= {"visible": None, "did_it": "unclear", "score": None, "no_verdict": str(e)}
         self._keep(found, sheet)
@@ -128,9 +117,10 @@ class Scorer:
         if move.get("recoveries"):
             felt.append(f"he fell and got up again {move['recoveries']} times")
         spans = " and ".join(f"from {a - move['t_start']:+.1f} s to {b - move['t_start']:+.1f} s" for a, b in holes)
-        return PROMPT.format(n=n, move=name.replace("_", " ") + (f", {count} times" if count > 1 else ""),
-                             about=f" ({about})" if about else "", seconds=move["t_end"] - move["t_start"],
-                             felt=", ".join(felt), holes=HOLES.format(spans=spans) if holes else "")
+        return PROMPT.format(n=n, place=settings.place(), about=f" ({about})" if about else "",
+                             move=name.replace("_", " ") + (f", {count} times" if count > 1 else ""),
+                             seconds=move["t_end"] - move["t_start"], felt=", ".join(felt),
+                             holes=HOLES.format(spans=spans) if holes else "")
 
     # ---- the evidence --------------------------------------------------------------------------------------------
 

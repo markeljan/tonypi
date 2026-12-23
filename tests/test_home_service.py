@@ -13,7 +13,7 @@ pytest.importorskip("cv2")
 
 from home_fakes import BLINK_SETTINGS, HomeKitCamera, Page, camera_service, film, service  # noqa: E402
 
-from tonypi.home import desk, homebridge, moves, scan, settings  # noqa: E402
+from tonypi.home import desk, homebridge, judge, moves, scan, settings  # noqa: E402
 from tonypi.home import service as home_service  # noqa: E402
 from tonypi.home.homebridge import Homebridge, HomebridgeError  # noqa: E402
 from tonypi.home.sync import Lag  # noqa: E402
@@ -168,8 +168,9 @@ def test_a_blink_camera_without_a_sign_in_says_so(home):
 def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
     monkeypatch.setattr(moves, "UNSURE_S", 3.0)
     asked = []
-    home.scorer.ask = lambda prompt, sheet: asked.append((prompt, sheet)) or {
-        "visible": True, "did_it": "yes", "score": 90, "fell": False, "seen": "he waves", "fix": ""}
+    home.scorer.ask = lambda prompt, images, schema: asked.append((prompt, images)) or {
+        "visible": True, "did_it": "yes", "score": 90, "fell": False, "seen": "he waves", "fix": "", "whole": True,
+        "place": "on"}
     move = {"job": 7, "move": "wave", "count": 2, "result": "done", "max_tilt_deg": 4.0, "turn_deg": -1.0,
             "recoveries": 0}
     assert not home.scorer.add({**move, "t_start": 1.0, "t_end": 2.0})  # nobody watches
@@ -180,7 +181,8 @@ def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
             **move, "t_start": began + 1.0, "t_end": began + 2.5}))  # this stand-in has no delay
         found = desk.verdict(7, 15, since=began)
     assert found["score"] == 90 and found["lag"]["source"] == "measured" and found["lag"]["seconds"] < 0.4
-    prompt, sheet = asked[0]
+    prompt, (sheet, after) = asked[0]
+    assert "His place is the carpet" in prompt and after[:2] == b"\xff\xd8" and found["place"] == "on"
     assert "wave, 2 times (raises one arm)" in prompt and "at most 4 degrees" in prompt and "-1 degrees" in prompt
     assert sheet[:2] == b"\xff\xd8" and desk.get("sheet", job=7).data == sheet
     assert desk.get("clip", job=7).data[4:8] == b"ftyp"
@@ -192,7 +194,7 @@ def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
 def test_a_move_that_is_not_in_the_picture_is_kept_but_not_judged(home, monkeypatch):
     monkeypatch.setattr(moves, "UNSURE_S", 2.0)
     home.desk.lag.lag = Lag(0.3)
-    home.scorer.ask = lambda prompt, sheet: pytest.fail("there is nothing to judge")
+    home.scorer.ask = lambda *asked: pytest.fail("there is nothing to judge")
     with desk.watching("a test"):
         began = home.desk.session.offset
         home.scorer.add({"job": 8, "move": "nod", "t_start": began + 3.0, "t_end": began + 4.0})
@@ -205,7 +207,7 @@ def test_a_move_that_fell_into_a_hole_is_not_judged_and_a_small_hole_is_told(hom
     monkeypatch.setattr(moves, "UNSURE_S", 3.0)
     home.camera.pictures = [p for p in home.camera.pictures if not 1.65 < p[0] < 2.25 and not 6.2 < p[0] < 7.4]
     asked = []
-    home.scorer.ask = lambda prompt, sheet: asked.append(prompt) or {
+    home.scorer.ask = lambda prompt, images, schema: asked.append(prompt) or {
         "visible": True, "did_it": "yes", "score": 80, "fell": False, "seen": "he waves", "fix": ""}
     with desk.watching("a test"):
         began = home.desk.session.offset
@@ -219,18 +221,51 @@ def test_a_move_that_fell_into_a_hole_is_not_judged_and_a_small_hole_is_told(hom
 
 def test_the_score_comes_from_the_minds_models(monkeypatch):
     monkeypatch.setitem(sys.modules, "tonypi.mind.models", None)
-    with pytest.raises(moves.NoVerdict, match="no vision model"):
-        moves.ask_model("prompt", b"jpeg")
+    with pytest.raises(judge.NoVerdict, match="no vision model"):
+        judge.ask_model("prompt", [b"jpeg"], moves.VERDICT)
     models = ModuleType("tonypi.mind.models")
     models.NoModel = type("NoModel", (RuntimeError,), {})
     models.ask = lambda prompt, images, schema, job: {"asked": (prompt, images, schema is moves.VERDICT, job)}
     monkeypatch.setitem(sys.modules, "tonypi.mind", ModuleType("tonypi.mind"))
     monkeypatch.setitem(sys.modules, "tonypi.mind.models", models)
-    assert moves.ask_model("prompt", b"jpeg") == {"asked": ("prompt", [b"jpeg"], True, "judge")}
+    assert judge.ask_model("prompt", [b"jpeg"], moves.VERDICT) == {"asked": ("prompt", [b"jpeg"], True, "judge")}
     models.ask = lambda *a, **kw: (_ for _ in ()).throw(models.NoModel("every route is down"))
-    with pytest.raises(moves.NoVerdict, match="every route is down"):
-        moves.ask_model("prompt", b"jpeg")
-    assert set(moves.VERDICT["required"]) == set(moves.VERDICT["properties"])  # OpenAI's strict schemas want all
+    with pytest.raises(judge.NoVerdict, match="every route is down"):
+        judge.ask_model("prompt", [b"jpeg"], moves.VERDICT)
+    for schema in (moves.VERDICT, judge.WHERE, judge.WHERE["properties"]["space"]):
+        assert set(schema["required"]) == set(schema["properties"])  # OpenAI's strict schemas want all
+
+
+SEEN = {"visible": True, "whole": True, "box": [400, 500, 600, 800], "pose": "standing", "faces": "camera", "place": "on",
+        "space": {"left": "none", "right": "plenty", "near": "little", "far": "plenty"}, "cables": "free",
+        "somebody": False, "seen": "He stands on the carpet."}
+
+
+def test_where_he_is_and_whether_he_may_walk(home):
+    settings.CONFIG.write_text(json.dumps({**settings.load(), "place": "the blue rug"}))
+    asked = []
+    home.scorer.ask = lambda prompt, images, schema: asked.append((prompt, len(images), schema)) or SEEN
+    here = desk.where()
+    assert here["may_walk"] and here["why_not"] == "" and here["seen"] == SEEN["seen"] and here["taken"] > 1e9
+    assert here["room"] == {"forward": "little", "right": "none", "back": "plenty", "left": "plenty"}
+    assert "the blue rug" in asked[0][0] and asked[0][1:] == (1, judge.WHERE)
+    away = judge.where(b"", "", lambda *_: {**SEEN, "faces": "away"})["room"]
+    assert away == {"forward": "plenty", "right": "plenty", "back": "little", "left": "none"}
+    aside = judge.where(b"", "", lambda *_: {**SEEN, "faces": "left"})["room"]
+    assert aside == {"forward": "none", "right": "plenty", "back": "plenty", "left": "little"}
+    for wrong, why in (({"whole": False}, "not all of him"), ({"place": "edge"}, "at the edge"),
+                       ({"pose": "lying"}, "he is lying"), ({"cables": "tight"}, "cables are tight"),
+                       ({"somebody": True}, "somebody"),
+                       ({"visible": False, "whole": False, "faces": "unclear"}, "not in the picture")):
+        there = judge.where(b"", "", lambda *_, w=wrong: {**SEEN, **w})
+        assert not there["may_walk"] and why in there["why_not"]
+
+    def nobody(*_):
+        raise judge.NoVerdict("every route is down")
+    home.scorer.ask = nobody
+    with pytest.raises(desk.HomeError, match="every route is down") as e:
+        desk.where()
+    assert e.value.code == "no_model"
 
 
 def test_the_agents_tools(home):
@@ -249,6 +284,8 @@ def test_the_agents_tools(home):
 
     text, picture = call("see_myself")
     assert "estimated" in text.text and picture.type == "image"
+    home.scorer.ask = lambda *asked: {**SEEN, "place": "edge"}
+    assert '"why_not": "he is at the edge of his place"' in call("see_myself", where=True)[0].text
     assert [c.type for c in call("home_camera", show="video", seconds=1)] == ["text", "image"]
     assert "Desk lamp" in call("home_devices", name="lamp")[0].text
     assert '"now": "true"' in call("home_set", device="lamp", control="on", value="on")[0].text

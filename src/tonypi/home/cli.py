@@ -1,7 +1,7 @@
 """tonypi-home: serve (the service), or ask it something from a terminal.
 
     tonypi-home serve
-    tonypi-home status | devices | cameras | moves | scan | plugins search=hue
+    tonypi-home status | where | devices | cameras | moves | scan | plugins search=hue
     tonypi-home picture camera=Desk > now.jpg         any GET of service.py; key=value become its parameters
     tonypi-home check                                 does the desk camera work? Opens it for 20 s and reports
     tonypi-home log                                   the end of Homebridge's log
