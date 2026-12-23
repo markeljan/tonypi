@@ -17,7 +17,7 @@ _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "augu
 _AHEAD = re.compile(r"\b(do i have|have i got|am i|will|going to|plans?|appointments?|schedule|calendar|due|remind(ers?)?)\b",
                     re.I)
 _BEHIND = re.compile(r"\b(did|was|were|had|happened|said|told)\b", re.I)
-_PART = {"morning": (5, 12), "afternoon": (12, 18), "evening": (17, 24), "night": (18, 29)}  # hours; 29 = 5 am next day
+_PART = {"morning": (5, 12), "afternoon": (12, 18), "evening": (17, 24), "night": (18, 32)}  # hours; 32 = 8 am next day
 _N = r"(\d{1,3}|" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")"
 _U = r"(minute|min|hour|day|week|month|year)s?"
 _D = r"(" + "|".join(_DAYS) + r")"
@@ -85,7 +85,7 @@ def _rules():
         return _span(_day(now), 1, m[1] if m[1] else None)
 
     def tonight(m, now):
-        return _span(_day(now), 1, "night")
+        return _span(_day(now) - timedelta(days=now.hour < 5), 1, "night")
 
     def tomorrow(m, now):
         return _span(_day(now) + timedelta(days=1), 1, m[1])
@@ -153,7 +153,7 @@ def _rules():
         (rf"\b(?:in|over|during|within|for)?\s*the (?:last|past) (?:{_N} )?{_U}\b", past_n),
         (rf"\b(?:about |around )?{_N} {_U} (?:ago|back|earlier)\b", ago),
         (rf"\b(the day before )?yesterday{part}\b", yesterday),
-        (r"\blast night\b", last_night),
+        (r"\b(?:last night|overnight|(?:during|in|through|all) (?:the )?night|(?:your|the|my) night)\b", last_night),
         (r"\b(?:earlier )?(?:today|this (morning|afternoon|evening))\b", today),
         (r"\btonight\b", tonight),
         (rf"\btomorrow{part}\b", tomorrow),
@@ -163,7 +163,7 @@ def _rules():
         (rf"\b(?:on )?(?:the )?(\d{{1,2}})(?:st|nd|rd|th)?(?: of)? {_M}(?:,? (\d{{4}}))?\b", day_month),
         (rf"\b(?:in|last|during|since|this) {_M}(?: (\d{{4}}))?\b", month),
         (r"\bin (20\d\d)\b", year),
-        (r"\b(?:recently|lately|these days)\b", lately),
+        (r"\b(?:recent|recently|lately|these days)\b", lately),
         (r"\b(?:just now|a moment ago|a minute ago)\b", just_now),
     )]
 

@@ -183,7 +183,8 @@ safety) never.
 
 **Remembering.** The notes that matter now and the last things said are in front of every prompt. `recall` finds the
 rest: full-text search over notes and events, "last Tuesday" turned into a time window, irregular forms ("fell" for
-"fall"), and a misheard name matched to the nearest one he knows.
+"fall"), and a misheard name matched to the nearest one he knows. Asked only about a time, he gets what happened in it, a
+hundred moves as one line with their number. "While I was asleep" is the last hour or more in which nobody said a word.
 
 **Forgetting.** "Forget what I said about Wilhelmina" really deletes: the notes, the events behind them, the search
 index and the old log files. Nothing is asked of a model.
