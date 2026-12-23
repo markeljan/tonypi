@@ -5,7 +5,7 @@ This directory is my ears, my mouth and the quick half of my mind, and the harne
 is speech for), `docs/GPT_LIVE.md` (the ChatGPT voice).
 
 - `service.py`: the hub. It owns the USB mic and speaker and the voice socket, wakes a voice when someone starts
-  talking, lets it sleep again, and stops the body.
+  talking, looks up at them, lets the voice sleep again, and stops the body.
 - `talk.py`: what every fast voice shares: its prompt (soul, role, moves, memory, now) and the ten tools it acts
   with (`act stop look see feel recall remember forget daydream think`). `eleven.py` is my own voice at ElevenLabs, and
   with its key nobody else speaks for me. `gemini_live.py` (Google) and `codex.py` (ChatGPT) are for a Tony without one, or

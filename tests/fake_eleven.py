@@ -29,6 +29,7 @@ class FakeEleven:
         self.got: list[dict] = []  # events from the robot, audio left out
         self.prompt = ""
         self.heard_s = 0.0  # loud audio
+        self.patience_s = 0.19  # so much quiet and it is his turn, by the clock of the sound
         self.answers: list = []  # one coroutine function per utterance: async def answer(fake)
         self.saying = ""  # the words that are being said while the microphone is loud, for the second pair of ears
         self.ears: list = []  # their connections
@@ -86,7 +87,7 @@ class FakeEleven:
     async def _talk(self, ws) -> None:
         if ws.request.path.startswith("/v1/speech-to-text/realtime?"):
             return await self._read_along(ws)
-        self.ws, quiet, speaking = ws, 0, False
+        self.ws, quiet, speaking = ws, 0.0, False
         first = json.loads(await ws.recv())
         assert first["type"] == "conversation_initiation_client_data"
         self.prompt = first["conversation_config_override"]["agent"]["prompt"]["prompt"]
@@ -99,8 +100,8 @@ class FakeEleven:
                 continue
             x = np.frombuffer(base64.b64decode(m["user_audio_chunk"]), np.int16)
             if np.abs(x).max() > LOUD:
-                self.heard_s, quiet, speaking = self.heard_s + len(x) / 16_000, 0, True
-            elif speaking and (quiet := quiet + 1) >= 5:  # 0.2 s of silence: over to him
+                self.heard_s, quiet, speaking = self.heard_s + len(x) / 16_000, 0.0, True
+            elif speaking and (quiet := quiet + len(x) / 16_000) >= self.patience_s:
                 speaking = False
                 if self.answers:
                     asyncio.create_task(self.answers.pop(0)(self))

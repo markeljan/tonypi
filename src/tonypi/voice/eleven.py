@@ -39,6 +39,7 @@ BACKUPS = ("gemini-helium", "deepseek-v41-flash-1214")  # one of them thinks whe
 OUT_RATE = 24_000
 ADDRESS_S = 600  # the address of a conversation can be used for 15 minutes
 HUSH_S = 3  # so long after he was interrupted the rest of what he wanted to say may still be coming in
+QUIET_S = 7  # so long the agent waits at most for more after a single word
 CANNOT = "I can't reach my mind right now."  # he carries the sound of it with him, for when nothing can be reached
 SILENT = "Stay silent. Use it whenever nothing needs saying: the words were not meant for you (a television, people talking " \
          "to each other), or silence is the better answer."
@@ -228,6 +229,7 @@ class ElevenTalk(Talk):
         self.rate = OUT_RATE
         self.dead = -1  # what was made up to this event was talked over
         self.hush_t = NEVER  # he was interrupted, and the agent does not know it yet
+        self.turn_t = NEVER  # when the agent last took somebody's words as finished
 
     async def _open(self, prompt: str) -> None:
         self.ws = await connect(await self.account.address(), open_timeout=5, ping_interval=10, ping_timeout=10,
@@ -271,6 +273,15 @@ class ElevenTalk(Talk):
         super().interrupted()
         self.hush_t = time.monotonic()
 
+    def no_more(self, since: float) -> None:
+        """After "Wait." or "Stop." the agent can wait for the rest of the sentence for seconds, by the clock of the sound
+        that it gets (2026-12-23: up to 7 s, all other single words 0.6 s). So it gets all of the quiet at once."""
+        async def quiet() -> None:
+            for _ in range(QUIET_S):
+                await self._send_audio(bytes(2 * MIC_RATE))
+        if self.turn_t < since - 1:
+            self.go(quiet())
+
     async def _read(self) -> None:
         async for raw in self.ws:
             await self._on(json.loads(raw))
@@ -281,6 +292,8 @@ class ElevenTalk(Talk):
         ev = next((v for k, v in m.items() if k != "type" and isinstance(v, dict)), {})
         if kind in ("interruption", "user_transcript"):  # it has noticed
             self.hush_t = NEVER
+        if kind == "user_transcript":
+            self.turn_t = time.monotonic()
         if kind == "audio":
             if int(ev["event_id"]) > self.dead and time.monotonic() - self.hush_t > HUSH_S:
                 self.audio.speaker.say(base64.b64decode(ev["audio_base_64"]), self.rate)

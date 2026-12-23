@@ -283,6 +283,13 @@ def test_somebody_who_was_there_all_along_does_not_arrive():
     c.t += 301
     e.on_percept(legs)
     assert fx.kinds() == ["wake", "notice"]
+    e.on_percept(Percept(summary="A desk."))
+    c.t += 400
+    e.on_utterance("Teddy, how are you?")
+    fx.calls = []
+    c.t += 5
+    e.on_percept(Percept(people=[{"facing": True, "x": 0.5}], summary="A woman."))  # he looked up at who said that
+    assert fx.calls == []
 
 
 def test_engine_tells_what_tonyd_feels_and_lets_no_move_start_in_somebodys_hands():

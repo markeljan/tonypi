@@ -105,6 +105,10 @@ someone talks. What comes in while Tony talks himself is ignored here.
 - **Habituation:** segments judged *no* teach the engine the background level, for example a TV. After that, an
   onset wakes the voice only if it is 6 dB louder than that background, or if someone is engaged with Tony.
 - **Dishabituation:** speech judged *yes* resets the background.
+- **When it is his turn** the agent at ElevenLabs decides, 0.5 to 0.7 s after a sentence and after most single words.
+  After "Wait." and sometimes after "Stop." it waits up to 7 s for the rest of the sentence. So when the second pair of
+  ears has a finished word or two, and 0.6 s later nothing more, the agent gets 7 s of quiet at once and answers
+  (`Talk.no_more`).
 
 ## Touch (no model)
 
@@ -125,8 +129,11 @@ with the last frame.
   x, distance, gesture), a one-line summary and anything notable.
 - **Somebody arrives:** the voice wakes and gets "Someone is here: …". That is somebody who comes after 5 minutes in
   which a look has shown nobody, or after half an hour without such a look. Whoever is there when the program starts,
-  and legs under a desk that move again after a while, are no arrival. Two minutes after he last saw somebody and
-  nothing has moved since, he looks once more whether they are still there.
+  whoever is talking to him, and legs under a desk that move again after a while, are no arrival. Two minutes after he
+  last saw somebody and nothing has moved since, he looks once more whether they are still there.
+- **Somebody talks to him:** after the first words that may be for him he looks up at them (20 degrees, in the neck's
+  small checked steps), and ahead again when the conversation is over. He does it once, not while his body is busy, held,
+  lying or stopped, and a head that was turned for something else stays where it is (`Hub.look_up`).
 - **Waving, pointing or beckoning:** the voice wakes and gets a notice.
 - **A dark frame:** "Everything went dark".
 - Notices are rate-limited: at least 12 s apart, and 45 s apart for the same kind.

@@ -468,6 +468,46 @@ def said() -> list[str]:
     return [e["text"] for e in memory().events(("said",))]
 
 
+def test_a_single_word_does_not_make_him_wait(house):
+    async def run():
+        async with house() as h:
+            h.eleven.patience_s = 6
+
+            async def waits(e):
+                await e.speaks("I am waiting.")
+            await h.somebody_says("Wait.", waits)
+            t0 = time.monotonic()
+            await soon(said)
+            assert time.monotonic() - t0 > 0.7  # there might have been more
+            await h.somebody_says("Teddy, could you please", waits, seconds=1.2)
+            await asyncio.sleep(2)
+            assert len(said()) == 1
+    asyncio.run(run())
+
+
+def test_he_looks_up_at_whoever_talks_to_him(house):
+    async def run():
+        async with house() as h:
+            def tilt() -> float:
+                return h.hub.body_now().head[1]
+            await h.somebody_says("Teddy, hello.")
+            await soon(lambda: tilt() > 8, 5)  # without a camera he dares three steps
+            await asyncio.sleep(0.5)
+            await h.hub.sleep_voice("a test")
+            await soon(lambda: abs(tilt()) < 1, 8)
+
+            await h.somebody_says("Teddy, hello.")
+            await soon(lambda: tilt() > 8, 5)
+            await asyncio.sleep(0.5)
+            h.tony.d.head.neck.angle["tilt"] = -30.0  # he was asked to look down
+            await h.somebody_says("Teddy, what is there?")
+            await h.hub.sleep_voice("a test")
+            await soon(lambda: not h.hub.looks_up)
+            await asyncio.sleep(1)
+            assert tilt() == -30
+    asyncio.run(run())
+
+
 async def tells_a_story(h, seconds: float = 8.0) -> str:
     """He is in the middle of a long sentence, and nobody answers him any more."""
     story = "I would like to tell you a very long story about a kettle and a bear"

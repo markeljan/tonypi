@@ -215,6 +215,9 @@ class Talk:
             self.saying = text
             self.go(self._until_heard(text))
 
+    def no_more(self, since: float) -> None:
+        """Somebody has said no more than a word or two, and nothing else since then. A voice that still waits need not."""
+
     def cut_off(self, text: str | None = None) -> None:
         """Somebody talked over him: stop, and only `text` of the answer was heard (None: nobody knows how much)."""
         self.audio.speaker.cut()

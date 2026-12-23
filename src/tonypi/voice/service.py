@@ -24,6 +24,7 @@ import logging
 import math
 import os
 import queue
+import re
 import threading
 import time
 import wave
@@ -62,6 +63,8 @@ CANNOT_EVERY_S = 300  # somebody who goes on talking to him hears only this ofte
 BODY_POLL_S = 0.05
 EARS_STAY_S = 10  # the second pair of ears goes this long after it was last needed
 READ_LATE_S = 0.6  # ... and has read every word this long after it was said
+WORD_ALONE_S = 0.6  # after "Wait." and nothing new from the second pair of ears for so long, nobody says more
+LOOK_UP_DEG = 20  # whoever talks to him is far above him
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
 LOOK_GAP_S = {"gemini": 8, "anthropic": 8}  # between two looks by a model; a subscription's route gets a minute
 SOMEONE_NEAR_S = 900
@@ -103,6 +106,8 @@ class Hub:
         self.last_heard_t = self.last_wake_t = self.last_stop_t = self.last_switch_t = self.last_cannot_t = NEVER
         self.answering = ""  # the last words he got to answer
         self.word_over_t = NEVER  # somebody said a word while he talked
+        self._word_alone: asyncio.TimerHandle | None = None
+        self.looks_up = False  # at whoever talks to him
         self.last_stop_latched = False
         self.unlatching: threading.Thread | None = None
         self.wake_failures = self.brain_failures = 0  # in a row
@@ -149,6 +154,17 @@ class Hub:
     def look_at(self, pan_deg: float) -> None:
         self._tonyd("turning the head", lambda c: c.call("head", pan_deg=pan_deg, tilt_deg=None))
 
+    def look_up(self, up: bool = True) -> None:
+        """He looks up at whoever talks to him, and ahead again when the conversation is over: each of it once, and a head
+        that was turned for something else meanwhile stays where it is."""
+        s = self.body_now()
+        if up == self.looks_up or s is None or s.busy or s.latched or s.held or s.lying or s.asleep:
+            return
+        self.looks_up = up
+        if abs(s.head[1]) < 8 if up else s.head[1] > 4:
+            self._tonyd("looking up" if up else "looking ahead",
+                        lambda c: c.call("head", pan_deg=None, tilt_deg=LOOK_UP_DEG if up else 0))
+
     def stop_body(self, why: str, latch: bool = True) -> None:
         if time.monotonic() - self.last_stop_t < 3 and (self.last_stop_latched or not latch):
             return
@@ -186,6 +202,14 @@ class Hub:
         if self.audio.talking and self.live.talk and self.audio.let_in_t < self.audio.began_t:
             self._over_him(text)
         self.engine.on_partial(text)
+        if self._word_alone:
+            self._word_alone.cancel()
+        if self.live.talk and len(text.split()) < 3 and re.search(r"[^.][.!?]$", text):
+            self._word_alone = asyncio.get_running_loop().call_later(WORD_ALONE_S, self._no_more, time.monotonic())
+
+    def _no_more(self, since: float) -> None:
+        if self.live.talk and not (self.engine.hearing.speaking or self.audio.talking or self.audio.replaying):
+            self.live.talk.no_more(since)
 
     def _over_him(self, text: str) -> None:
         """Somebody talks while he does. At a stop, or at more than a word, he is quiet and listens. A single word ("yes")
@@ -223,6 +247,8 @@ class Hub:
         verdict = self.engine.on_utterance(text, "mic", replayed_stop=self._replayed_stop())
         if not verdict.stop:
             self.live.utterance_done(text, verdict)
+            if verdict.addressed != "no":
+                self.look_up()
         return verdict
 
     def on_transcript(self, piece: str) -> None:
@@ -407,6 +433,8 @@ class Hub:
                 if self.voice == "on" or not (live.busy() or self.voice_idle_s() < 20):
                     self.reconnect = False  # back, or not needed any more
                 limit = TALK_IDLE_S if live.talk else VOICE_IDLE_S
+                if self.voice == "off" and not self.reconnect:
+                    self.look_up(False)
                 if self.voice == "off":
                     if self.reconnect and now >= self.next_retry_t:
                         await self.wake("it dropped in the middle", hold=False)

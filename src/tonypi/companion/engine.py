@@ -267,7 +267,7 @@ class CompanionEngine:
         """What a look saw. True: worth telling the brain, which has been done."""
         now = self.clock()
         s = self.social
-        away_s = now - max(s.person_t, self.born_t)
+        away_s = now - max(s.person_t, s.addressed_t, self.born_t)  # whoever talks to him is here already
         arrived = bool(p.people) and away_s > (GONE_S if self.nobody_t >= s.person_t else LONG_GONE_S)
         self.last_percept = p
         if not p.people:
