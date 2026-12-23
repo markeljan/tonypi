@@ -19,7 +19,6 @@ from tonypi.home import service as home_service  # noqa: E402
 from tonypi.home.film import best  # noqa: E402
 from tonypi.home.film import film as make_film  # noqa: E402
 from tonypi.home.homebridge import Homebridge, HomebridgeError  # noqa: E402
-from tonypi.home.sync import Lag  # noqa: E402
 from tonypi.mind.loop import describe  # noqa: E402
 
 LAMP = service("Desk lamp", "Lightbulb", {"On": ("bool", 0), "Brightness": ("int", 40, {"minValue": 0,
@@ -169,8 +168,7 @@ def test_a_blink_camera_without_a_sign_in_says_so(home):
     assert not state["ok"] and "tonypi-home blink" in state["problem"] and state["cameras"][0]["name"] == "Desk"
 
 
-def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
-    monkeypatch.setattr(moves, "UNSURE_S", 3.0)
+def test_a_finished_move_is_scored_with_its_pictures(home):
     asked = []
     home.scorer.ask = lambda prompt, images, schema: asked.append((prompt, images)) or {
         "visible": True, "did_it": "yes", "score": 90, "fell": False, "seen": "he waves", "fix": "", "whole": True,
@@ -207,20 +205,24 @@ def test_a_finished_move_is_scored_with_its_pictures(home, monkeypatch):
     assert any(w["who"] == "auto" for w in home.desk.status()["watching"])  # and Tony's moving keeps it open
 
 
-def test_a_move_that_is_not_in_the_picture_is_kept_but_not_judged(home, monkeypatch):
-    monkeypatch.setattr(moves, "UNSURE_S", 2.0)
-    home.desk.lag.lag = Lag(0.3)
-    home.scorer.ask = lambda *asked: pytest.fail("there is nothing to judge")
+def test_what_the_pictures_do_not_show_is_kept_but_has_no_score(home):
+    says = {"visible": True, "did_it": "no", "score": 4, "fell": False, "seen": "He stands.", "fix": "", "him": []}
+    answers = {"nod": says, "sway": {**says, "fell": True}, "bow": {**says, "did_it": "partly", "score": 60},
+               "kick": {**says, "visible": False, "score": 0, "seen": "Only a strip of him."}}
+    home.scorer.ask = lambda prompt, images, schema: next(a for name, a in answers.items() if f"to do: {name}" in prompt)
     with desk.watching("a test"):
         began = home.desk.session.offset
-        home.scorer.add({"job": 8, "move": "nod", "t_start": began + 3.0, "t_end": began + 4.0})
-        found = desk.verdict(8, 15, since=began)
-    assert found["score"] is None and found["did_it"] == "unclear" and "out of view" in found["no_verdict"]
-    assert desk.get("sheet", job=8).data[:2] == b"\xff\xd8"
+        for job, name in enumerate(answers, 1):  # nothing moves in the picture at that time: the delay is not measured
+            home.scorer.add({"job": job, "move": name, "t_start": began + 3.0, "t_end": began + 4.0})
+        nod, sway, bow, kick = (desk.verdict(job, 15, since=began) for job in range(1, 5))
+    assert nod["lag"]["source"] == "assumed" and nod["score"] is None and "another moment" in nod["no_verdict"]
+    assert (sway["did_it"], sway["score"], bow["score"]) == ("no", 4, 60)  # he fell in them, or did it: that is the move
+    assert (kick["score"], kick["did_it"], kick["visible"]) == (None, "unclear", False)
+    assert kick["no_verdict"].endswith("Only a strip of him.") and desk.get("sheet", job=4).data[:2] == b"\xff\xd8"
+    assert [d["text"] != "" for t, d in home.events if t == "eval.desk"] == [False, True, True, False]
 
 
-def test_a_move_that_fell_into_a_hole_is_not_judged_and_a_small_hole_is_told(home, monkeypatch):
-    monkeypatch.setattr(moves, "UNSURE_S", 3.0)
+def test_a_move_that_fell_into_a_hole_is_not_judged_and_a_small_hole_is_told(home):
     home.camera.pictures = [p for p in home.camera.pictures if not 1.65 < p[0] < 2.25 and not 6.2 < p[0] < 7.4]
     asked = []
     home.scorer.ask = lambda prompt, images, schema: asked.append(prompt) or {

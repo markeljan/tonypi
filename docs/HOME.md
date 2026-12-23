@@ -69,14 +69,15 @@ among the pictures and videos that he took when somebody asked him to (`~/.local
 
 ```json
 {"job": 12, "move": "wave", "visible": true, "did_it": "yes", "score": 88, "fell": false, "seen": "...", "fix": "...",
- "lag": {"seconds": 3.45, "source": "measured"}, "sheet": "...jpg", "clip": "...mp4"}
+ "lag": {"seconds": 0.3, "source": "measured"}, "sheet": "...jpg", "clip": "...mp4"}
 ```
 
-The delay is not guessed: Tony knows when his body moved, so the shift that lines up the movement in the picture with
-that of the body is the delay (`sync.py`). Every move measures it again. Until it is measured nothing is judged, because
-the pictures might show another moment; `no_verdict` then says so. `missed_s` says how much of the move never arrived: the
-judge is told when, and with more than half of it missing there is no verdict. Sound that never arrived is silence in
-clips, so everything after it stays in time.
+How late the picture is, Tony measures: he knows when his body moved, so the shift that lines up the movement in the
+picture with that of the body is the delay (`sync.py`, 0.2 to 0.4 s in every view so far). Somebody who moves beside him
+can spoil that. Then the last delay is taken, and a "no" does not count unless the pictures show him falling: they might
+be of another moment. There is no score (`null`) either when he is not in the picture, when what matters is not to be
+seen, or when more than half of the move never arrived; `no_verdict` says why. `missed_s` says how much did not arrive, and
+the judge is told when. Sound that never arrived is silence in clips, so everything after it stays in time.
 
 The judge also gets the whole view after the move and says whether all of him is in it (`whole`) and where his feet are
 (`place`: on his place, at its edge, off it).

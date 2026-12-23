@@ -114,7 +114,7 @@ def test_a_live_view_that_ends_is_opened_again(make):
     eye.watch(30)
     until(lambda: len(camera.streams) == 2)
     assert eye.frame(5).session == 2 and camera.streams[0].stopped
-    assert eye.sessions[0].ended == "the camera closed the live view" and eye.sessions[0].pictures == 250
+    assert eye.sessions[0].ended.startswith("the live view ended after ") and eye.sessions[0].pictures == 250
     t0, t1 = eye.record(3.0)
     assert 3.0 <= t1 - t0 < 3.5
 
@@ -195,7 +195,7 @@ def test_the_camera_says_nothing_when_it_ends_a_stream(make):
     assert camera.asked == {"width": 1280, "height": 720}
     camera.end()
     until(lambda: eye.sessions, 5)
-    assert eye.sessions[0].ended == "the camera closed the live view"
+    assert eye.sessions[0].ended.startswith("the live view ended after ")
 
 
 def test_a_wrong_pin_and_a_busy_camera_say_so():

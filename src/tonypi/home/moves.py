@@ -21,8 +21,8 @@ from .judge import BOX, PLACE, WHOLE, NoVerdict, ask_model
 log = logging.getLogger("tonypi.home.moves")
 
 BEFORE_S, AFTER_S = 0.5, 1.0  # shown around a move: how he stood, and whether he stays up
-UNSURE_S = 12.0  # wait this long for the picture while its delay is not measured yet
-LATE_S = 5.0  # and this long when it is: with a weak Wi-Fi the picture stops for seconds and then catches up
+MEASURE_S = 3.0  # so much after it is needed to measure how late the pictures are, as long as nobody knows
+LATE_S = 5.0  # so long the pictures of a move may take: with a weak Wi-Fi they stop for seconds and then catch up
 PICTURES = 12
 TILE = 170_000  # pixels of each on the sheet: twelve make two megapixels, whatever shape he is cut out in
 KEEP = 300
@@ -97,11 +97,9 @@ class Scorer:
         self.him = box if len(box) == 4 and box[0] < box[2] and box[1] < box[3] else []
 
     def score(self, move: dict) -> dict:
-        t0, t1, lag = float(move["t_start"]), float(move["t_end"]), self.eye.lag.lag
-        if lag.source == "measured":
-            self.eye.seen_until(t1 + AFTER_S, t1 + AFTER_S + lag.seconds + LATE_S - time.time())
-        else:
-            time.sleep(max(0.0, t1 + UNSURE_S - time.time()))
+        t0, t1 = float(move["t_start"]), float(move["t_end"])
+        end = t1 + (AFTER_S if self.eye.lag.lag.source == "measured" else MEASURE_S)
+        self.eye.seen_until(end, end + self.eye.lag.lag.seconds + LATE_S - time.time())
         lag = self.eye.moved(t0, t1)
         shots = self.eye.frames(t0 - BEFORE_S, t1 + AFTER_S, PICTURES, width=1920)
         holes = self.eye.holes(t0, t1 + AFTER_S)
@@ -112,12 +110,15 @@ class Scorer:
         try:
             if missed > (t1 - t0) / 2:
                 raise NoVerdict(f"the camera sent no picture for {missed:.1f} of the {t1 - t0:.1f} s")
-            if lag["source"] != "measured":  # these pictures may show another moment, and a wrong "no" teaches badly
-                raise NoVerdict("no movement in the picture matches his body's: he may be out of view, or barely moved")
             found |= self.ask(self._prompt(move, len(shots), holes), [sheet, media.jpeg(shots[-1][1])], VERDICT)
             self.saw(found["him"])
+            if not found["visible"] or found["did_it"] == "unclear":
+                raise NoVerdict(f"the pictures do not show enough of him: {found['seen']}")
+            if lag["source"] != "measured" and found["did_it"] == "no" and not found["fell"]:
+                raise NoVerdict("the pictures do not show it, but how late they were was not measured yet in this view, so "
+                                "they may be of another moment")
         except NoVerdict as e:
-            found |= {"visible": None, "did_it": "unclear", "score": None, "no_verdict": str(e)}
+            found |= {"visible": found.get("visible"), "did_it": "unclear", "score": None, "no_verdict": str(e)}
         self._keep(found, sheet, photo)
         self.publish("eval.desk", found | {"text": _sentence(found)})
         return found

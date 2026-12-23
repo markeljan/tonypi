@@ -436,7 +436,7 @@ class LiveEye:
                 if silent > 1.5 and now - asked_at > 1.5:
                     asked_at = now
                     if stream.ended():
-                        return "the camera closed the live view" if s.pictures else "no picture"
+                        return f"the live view ended after {now - s.started:.0f} s" if s.pictures else "no picture"
                 continue
             for au in units:
                 self._remember(s, au)
