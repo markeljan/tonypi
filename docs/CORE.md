@@ -88,7 +88,7 @@ measured.**
 ## Events
 
 A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. Data is a small JSON object.
-`bus.recent("moved", n=5)` returns events from before you subscribed.
+`bus.recent("moved", n=5)` returns events from before you subscribed, some days of them (not `dream.scene`).
 
 | Topic | From | Data |
 |---|---|---|

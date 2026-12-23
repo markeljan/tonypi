@@ -499,7 +499,7 @@ def brain_app(lab) -> Starlette:
                 "calibration_complete": lab.cal.summary()["complete"]}
 
     ops = {
-        "moves": moves, "dreams": lambda b: lab.dreams(),
+        "moves": moves, "dreams": lambda b: lab.dreams(b.get("since")),
         "world": lambda b: lab.belief.summary() | {"soles_off_mm": lab.soles_off_mm()},
         "try": lambda b: lab.try_move(b.get("move"), b.get("name"), execute=b.get("run") is True),
         "frames": lambda b: lab.simulate_frames(**b),

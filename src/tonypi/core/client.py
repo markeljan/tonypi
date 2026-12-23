@@ -104,8 +104,10 @@ class LabClient:
         """Think about one kind of move now (crouch, turn_left, left_foot_up ...), or about an idea."""
         return self.call("dream", timeout=10, about=about, seconds=seconds, idea=idea)
 
-    def dreams(self) -> dict:
-        return self.call("dreams", timeout=5)
+    def dreams(self, since: float | None = None) -> dict:
+        """What he dreams and has dreamed up. since (epoch seconds): `lately` says how much he has tried since then and
+        what is new."""
+        return self.call("dreams", timeout=5, since=since)
 
     def practise(self, minutes: float = 5) -> dict:
         """Do on the body what he has only dreamed so far, the gentle things first (lab/practice.py). Goes on in the

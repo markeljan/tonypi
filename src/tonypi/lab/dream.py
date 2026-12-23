@@ -8,7 +8,8 @@ discoveries feed each other).
 
 What he finds has to hold up in worlds he may really be in (worlds.Belief), and before it is saved in the lab's library
 in 64 of them. It is saved under a name that says what it does, `crouch_4cm`, `turn_left_20deg`, and runs on the body
-only through the lab's gate, like every self-made move. Better ones replace it until it has worked on the real body.
+only through the lab's gate, like every self-made move. Better ones replace it until it has worked on the real body. When
+he stands differently than he did, or finds out something about himself (Belief.news), all of it has to hold up again.
 
 `Dreamer` is a process of its own (tonypi-dream.service, `tonypi-lab dream`) that gets only the computing time nobody
 else wants. Normally it backs off as discoveries slow down. In until-stop mode it alternates travel and show-off moves
@@ -172,6 +173,7 @@ class Elite:
     drive: float = 1.0  # how much its variations brought lately
     round: int = 0  # when he had it
     saved: bool = False
+    doubted: bool = False  # he stood differently then, or took himself for another
 
 
 class Mind:
@@ -364,8 +366,10 @@ class Mind:
         shares, values = self.shares([(EFFECTS[k[0]], idea) for k, idea, _ in candidates], TRY_WORLDS)
         out = []
         for (key, idea, q), share, value in zip(candidates, shares, values):
-            if share >= HOLDS_UP and value >= EFFECTS[key[0]].step * key[1] * 0.8:
-                self.elites[key] = Elite(idea, round(float(value), 1), q, share, round=self.rounds + 1)
+            if _good(key, share, value):
+                old = self.elites.get(key)
+                self.elites[key] = Elite(idea, round(float(value), 1), q, share, round=self.rounds + 1,
+                                         doubted=old is not None and old.doubted)  # the library still has the old one
                 out.append(key)
         return out
 
@@ -382,7 +386,7 @@ class Mind:
     def to_json(self) -> dict:
         return {"tried": self.tried, "rounds": self.rounds, "elites": [
             {"effect": k[0], "step": k[1], "value": e.value, "quality": round(e.quality, 2), "share": e.share, "saved": e.saved,
-             "angles": e.idea.angles.round(2).tolist(), "ms": e.idea.ms.tolist(), "hold": e.idea.hold.tolist(),
+             "doubted": e.doubted, "angles": e.idea.angles.round(2).tolist(), "ms": e.idea.ms.tolist(), "hold": e.idea.hold.tolist(),
              "origin": e.idea.origin, "leg": e.idea.leg} for k, e in self.elites.items()]}
 
     def recall(self, data: dict) -> None:
@@ -392,7 +396,7 @@ class Mind:
                 idea = self._possible(Idea(np.array(r["angles"]), np.array(r["ms"]), np.array(r["hold"]), r["origin"],
                                            r.get("leg", "")))
                 self.elites[r["effect"], r["step"]] = Elite(idea, r["value"], r["quality"], r["share"],
-                                                                saved=r["saved"])
+                                                                saved=r["saved"], doubted=r.get("doubted", False))
 
 
 def limits_for(effect: Effect | None) -> dict:
@@ -440,13 +444,14 @@ class Dreamer:
 
         world = world or World(threads=threads)
         self.library, self.path = Library(root), root / "dreams.json"
-        self.belief, self.taken = Belief(root / "worlds.json", centre=world.physics.centre_mm), None
+        self.belief, self.taken, self.counts_on = Belief(root / "worlds.json", centre=world.physics.centre_mm), None, None
         self.mind = Mind(world, Calibration.load(root / "calibration.json"), standing(), self.belief, seed)
         try:
             self.mind.recall(own := json.loads(self.path.read_text()))
-            self.taken = own.get("taken")
+            self.taken, self.counts_on = own.get("taken"), own.get("counts_on")
         except (OSError, ValueError, KeyError, TypeError):
             pass  # nothing dreamed yet
+        self._doubt()
         self._take(json.loads(GIVEN.read_text()))
         for move in moves_he_knows(self.library, root.parent / "moves"):
             try:
@@ -456,25 +461,51 @@ class Dreamer:
         self.feed, self.about, self.until, self.state, self._said, self._shown = BodyFeed(), None, 0.0, "", 0.0, 0.0
         self._asked: queue.SimpleQueue = queue.SimpleQueue()
         self._wake, self.running = threading.Event(), True
-        self._ear = bus.subscribe("dream.ask", "dream.control", "stopped", on_event=self._ask)
-        for ev in bus.recent("stopped", n=10):  # a stop during a restart counts too
-            self._ask(ev)
+        self._ear = bus.subscribe("dream.ask", "dream.control", on_event=self._ask)
 
     def close(self) -> None:
         self.running = False
         self._wake.set()
         self._ear.close()
 
+    def _doubt(self) -> None:
+        """His dreams count on the pose he stands in and on what he takes himself for. When that is not what it was, each
+        of them gets the full check again (harvest)."""
+        now = {"stand": self.mind.stand.round(1).tolist(), "believes": {k: round(v, 1) for k, v in self.belief.told.items()}}
+        if now == self.counts_on:
+            return
+        self.counts_on = now
+        for (effect, step), e in self.mind.elites.items():
+            e.doubted = step >= EFFECTS[effect].least
+        known = {called(*key) for key in self.mind.elites}
+        for name in [r["name"] for r in self.library.own() if r["name"] not in known and r["author"] == "dream"]:
+            self._give_up(name)  # nothing is left to check it with
+
+    def _free(self, name: str) -> bool:
+        """May a dream have this name? It takes it neither from a move of somebody else nor from one that has worked on
+        his body."""
+        if not self.library.has(name):
+            return True
+        row = self.library.get(name)
+        return row["move"]["author"] == "dream" and not row["trials"]["ok"]
+
+    def _give_up(self, name: str) -> None:
+        if self.library.has(name) and self._free(name):
+            self.library.delete(name)
+
     def _take(self, given: dict) -> None:
-        """Once, what he dreamed on a faster computer. What he has of his own stays as it is."""
-        if given["made"] == self.taken:
+        """Once, what he dreamed on a faster computer, standing as he does now. What he has of his own stays as it is, and
+        what he knows about his body has the last word."""
+        if given["made"] == self.taken or given.get("stand") != self.counts_on["stand"]:
             return
         for r in given["dreams"]:
             key, move = (r["effect"], r["step"]), r["move"]
-            if key in self.mind.elites or self.library.has(move["name"]):
+            own = self.mind.elites.get(key)
+            if (not own.doubted if own else self.library.has(move["name"])) or not self._free(move["name"]):
                 continue
             try:
-                self.mind.elites[key] = Elite(self.mind.idea_of(move), r["value"], r["quality"], r["share"], saved=True)
+                self.mind.elites[key] = Elite(self.mind.idea_of(move), r["value"], r["quality"], r["share"], saved=True,
+                                              doubted=self.belief.seen > 0)
             except MoveError as e:  # his joints as measured do not go that far
                 log.info("%s is nothing for him: %s", move["name"], e)
                 continue
@@ -483,18 +514,9 @@ class Dreamer:
         self._write()
 
     def _write(self) -> None:
-        keep(self.path, json.dumps(self.mind.to_json() | {"taken": self.taken}))
+        keep(self.path, json.dumps(self.mind.to_json() | {"taken": self.taken, "counts_on": self.counts_on}))
 
     def _ask(self, ev) -> None:
-        if ev.topic == "stopped":
-            # The spoken stop can be consumed by the reflex before a brain hears it. Never touch the latch.
-            if ev.src == "tonyd" and ev.data.get("latched"):
-                with store.locked():
-                    st = store.autonomy_state()
-                    if st["dream_mode"] == "until-stop" and ev.t > st["stop_at"]:  # when dream replaced wander
-                        store.set_autonomy(dream_mode="off")
-                        self._wake.set()
-            return
         if ev.topic == "dream.control":
             self._wake.set()  # read the durable switch again, never treat it as a one-off request
             return
@@ -577,8 +599,8 @@ class Dreamer:
                     self._shown, (idea, says) = time.monotonic(), self.mind.scene
                     bus.publish("dream.scene", {"says": says, "move": self.mind.move_of(idea)})
                 pause = 0.0 if better or asked or repeat else min(60.0, pause * 1.4 + 0.5)
-                if self.mind.rounds >= due:  # if interrupted, try again after the next completed round
-                    self.harvest()
+                if self.mind.rounds >= due or not asked and any(e.doubted for e in self.mind.elites.values()):
+                    self.harvest()  # interrupted, it is due again after the next round
                     due = self.mind.rounds + self.HARVEST
             except InterruptedDream as why:
                 self._say(str(why))
@@ -597,23 +619,27 @@ class Dreamer:
             self._wake.clear()
 
     def harvest(self, most: int = 4, ripe: int = RIPE) -> list[str]:
-        """Discoveries that have stood for a while get the full check and a place in the library."""
+        """Discoveries that have stood for a while get the full check and a place in the library. What he doubts gets it
+        again, and loses its place if it does not hold up any more."""
         self.belief.refresh()
+        self._doubt()
         for key in [k for k, e in self.mind.elites.items() if e.saved and not self.library.has(called(*k))]:
             del self.mind.elites[key]  # his body could not do it (practice.py), so he looks for another way
         found = [(k, e) for k, e in self.mind.elites.items()
-                 if not e.saved and k[1] >= EFFECTS[k[0]].least and self.mind.rounds - e.round >= ripe]
-        found = sorted(found, key=lambda ke: (ke[0][0] == self.about, ke[0][1]), reverse=True)[:most]
+                 if e.doubted or not e.saved and k[1] >= EFFECTS[k[0]].least and self.mind.rounds - e.round >= ripe]
+        found = sorted(found, key=lambda ke: (ke[0][0] == self.about, ke[1].doubted, ke[0][1]), reverse=True)[:most]
         out = []
         if found:
             shares, values = self.mind.shares([(EFFECTS[k[0]], e.idea) for k, e in found], FINAL_WORLDS)
             for (key, e), share, value in zip(found, shares, values):
                 if self.mind.checkpoint:
                     self.mind.checkpoint()
-                if share < HOLDS_UP:
+                if not _good(key, share, value):
                     del self.mind.elites[key]  # luck: it does not hold up
+                    if e.doubted:
+                        self._give_up(called(*key))
                     continue
-                e.share, e.saved = share, True
+                e.share, e.saved, e.doubted = share, True, False
                 if name := self._save(key, e, share, value):
                     out.append(name)
         self._write()
@@ -622,21 +648,23 @@ class Dreamer:
     def _save(self, key: tuple[str, int], e: Elite, share: float, value: float) -> str | None:
         effect, name = EFFECTS[key[0]], called(*key)
         says = effect.amount(key[1])
-        try:
-            old = self.library.get(name)
-            if old["move"]["author"] != "dream" or old["trials"]["ok"]:
-                return None  # somebody else's, or one that has worked on the real body
-        except MoveError:
-            old = None
+        if not self._free(name):
+            return None
+        new = not self.library.has(name)
         self.library.save(self.mind.move_of(e.idea, name, effect, says[0].upper() + says[1:]),
                           note=f"dreamed: {_holds_up(share)}; came from {e.idea.origin or 'nothing'}")
-        if old is None:  # a better way to do what he could do already is no news
+        if new:  # a better way to do what he could do already is no news
             bus.publish("dreamed", {"name": name, "effect": effect.name, "value": round(value, 1), "unit": effect.unit,
                                     "says": says, "holds_up": _of_all(share), "from": e.idea.origin})
             bus.publish("skill_saved", {"name": name, "description": says, "source": "dream"})
-        log.info("dreamed %s%s: %s (%s, from %s)", name, "" if old is None else " again, better", says,
+        log.info("dreamed %s%s: %s (%s, from %s)", name, "" if new else " again", says,
                  _holds_up(share), e.idea.origin)
         return name
+
+
+def _good(key: tuple[str, int], share: float, value: float) -> bool:
+    """Does it hold up, and still do in the middle of them what its name says?"""
+    return share >= HOLDS_UP and value >= 0.8 * EFFECTS[key[0]].step * key[1]
 
 
 def _of_all(share: float) -> str:
@@ -657,12 +685,15 @@ def pass_on(root: Path, out: Path = GIVEN, threads: int = 4) -> int:
     mind.belief = None
     found = [(k, e) for k, e in mind.elites.items() if e.saved and not EFFECTS[k[0]].travels]
     for (key, e), share, value in zip(found, *mind.shares([(EFFECTS[k[0]], e.idea) for k, e in found], FINAL_WORLDS)):
-        if share >= HOLDS_UP:
+        if _good(key, share, value):
+            effect, says = EFFECTS[key[0]], EFFECTS[key[0]].amount(key[1])
             rows.append({"effect": key[0], "step": key[1], "value": round(value, 1), "quality": round(e.quality, 2),
-                         "share": round(share, 3), "from": e.idea.origin, "move": dreamer.library.get(called(*key))["move"]})
+                         "share": round(share, 3), "from": e.idea.origin,
+                         "move": mind.move_of(e.idea, called(*key), effect, says[0].upper() + says[1:])})
     rows.sort(key=lambda r: ([*EFFECTS].index(r["effect"]), r["step"]))
     made = time.strftime("%Y-%m-%d %H:%M")
-    out.write_text(f'{{"made": "{made}", "tried": {tried}, "dreams": [\n' + ",\n".join(map(json.dumps, rows)) + "\n]}\n")
+    out.write_text(f'{{"made": "{made}", "tried": {tried}, "stand": {dreamer.counts_on["stand"]}, "dreams": [\n'
+                   + ",\n".join(map(json.dumps, rows)) + "\n]}\n")
     return len(rows)
 
 

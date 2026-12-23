@@ -97,8 +97,8 @@ background workers report `needs_voice_restart: true` instead of restarting the 
   waits for 75 seconds of quiet, yields between simulation batches to speech or other work and waits if voice
   status is unavailable. No Codex sessions or hardware jobs are started. `pause` suspends it and `resume` in
   this mode leaves any body pause in place. "Teddy, stop daydreaming" or `tony autonomy stop` sets `dream_mode=off`
-  until explicitly enabled again. Any new latched stop from tonyd also ends the repeating schedule. The dreamer
-  never clears the latch. The original idle simulator with backoff is the default (`auto`).
+  until explicitly enabled again; while he wanders, `stop` ends only the wandering. "Stop!" for a move leaves the
+  dreams alone, because nothing moves in them. The original idle simulator with backoff is the default (`auto`).
 
 ## Files (`~/.local/share/tonypi/brain`, never pushed)
 With `TONYPI_USER_DIR` set, `brain/` and `live/` lie there instead, so a simulated Tony keeps his evenings to himself.

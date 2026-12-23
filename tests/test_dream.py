@@ -135,20 +135,20 @@ def test_one_request_does_not_reenable_idle_dreams(idle, monkeypatch):
     assert seen == ["crouch", 0] and d.state == "idle dreams stopped"
 
 
-def test_latched_stop_ends_repeat_and_is_not_replayed_after_rearming(idle):
+def test_a_stop_for_his_body_does_not_end_the_dreams(idle):
+    """Nothing moves while he dreams, and "stop!" on the way across the carpet has nothing to do with it. They end when
+    somebody says so in words."""
     from tonypi.brain import cli
 
     d, _ = idle
-    paused = store.autonomy_state()["body_paused_until"]
-    d._ask(bus.Event("stopped", {"latched": False}, src="tonyd", t=time.time()))
-    assert d._idle_mode() == "until-stop"
+    heard = bus.subscribe("stopped")
     bus.publish("stopped", {"latched": True}, src="tonyd")
-    until(lambda: store.autonomy_state()["dream_mode"] == "off")
-    assert store.autonomy_state()["body_paused_until"] == paused
-    assert cli.main(["autonomy", "dream"]) == 0
-    again = dream.Dreamer(d.path.parent, world=d.mind.world)
-    again.close()
-    assert d._idle_mode() == "until-stop"
+    assert heard.get(2).data["latched"] and d._idle_mode() == "until-stop"
+    assert cli.main(["autonomy", "wander", "60"]) == cli.main(["autonomy", "stop"]) == 0
+    assert d._idle_mode() == "until-stop"  # that was about the wandering
+    assert cli.main(["autonomy", "stop"]) == 0
+    with pytest.raises(dream.InterruptedDream, match="stopped"):
+        d._idle_mode()
 
 
 def test_repeat_only_saves_moves_passing_at_least_58_of_64_worlds(idle, monkeypatch):
@@ -216,7 +216,9 @@ def test_he_takes_over_once_what_a_faster_computer_dreamed(world, tmp_path):
     from tonypi.lab.dream import EFFECTS, GIVEN, Dreamer, called, what_for
     from tonypi.lab.practice import plan
 
-    given = json.loads(GIVEN.read_text())["dreams"]
+    file = json.loads(GIVEN.read_text())
+    given = file["dreams"]
+    assert file["stand"] == [round(standing()[s], 1) for s in range(1, 17)]  # else: tonypi-lab dream, then dream --pass-on
     assert len(given) > 40 and all(r["share"] >= 0.9 and not EFFECTS[r["effect"]].travels for r in given)
     assert all(what_for(r["move"]) == (r["effect"], r["step"]) for r in given)
     lab, heard = tmp_path / "lab", bus.subscribe("dreamed", "skill_saved")
@@ -235,6 +237,56 @@ def test_he_takes_over_once_what_a_faster_computer_dreamed(world, tmp_path):
     again.close()
     again.harvest(most=0)
     assert not again.library.has(other["name"]) and what_for(other) not in again.mind.elites
+
+
+def test_when_he_stands_differently_every_dream_has_to_hold_up_again(world, tmp_path, monkeypatch):
+    """The same once he has found out something about himself. What does not hold up any more loses its place, but not what
+    his body has done."""
+    from tonypi.lab.dream import Dreamer, Elite, called
+    from tonypi.lab.worlds import Belief
+
+    (tmp_path / "none.json").write_text('{"made": null, "dreams": []}')
+    monkeypatch.setattr("tonypi.lab.dream.GIVEN", tmp_path / "none.json")
+    lab, heard = tmp_path / "lab", bus.subscribe("dreamed", "skill_saved")
+    bent = {**standing(), 3: standing()[3] + 8, 11: standing()[11] + 8}  # how he stood before
+    fine, shaky, proven, forgotten = keys = [("both_hands_up", 4), ("crouch", 3), ("crouch", 4), ("lean_left", 5)]
+    with monkeypatch.context() as before:
+        before.setattr("tonypi.lab.dream.standing", lambda: bent)
+        dreamer = Dreamer(lab, world=world, seed=1)
+        dreamer.close()
+        for key in keys:
+            idea = dreamer.mind.ideas[0].copy(angles=np.full((1, 16), 5.0))
+            dreamer.mind.elites[key] = Elite(idea, 1.0, -5.0, 0.95, saved=True)
+            dreamer._save(key, dreamer.mind.elites[key], 0.95, 1.0)
+        del dreamer.mind.elites[forgotten]
+        dreamer._write()
+    file = lambda key: lab / "moves" / f"{called(*key)}.json"  # noqa: E731
+    file(proven).write_text(json.dumps(json.loads(file(proven).read_text()) | {"trials": {"ok": 1, "failed": 0}}))
+    while heard.get(0.1):
+        pass
+
+    checked = []
+
+    def shares(ideas, n):
+        checked.append(len(ideas))
+        return [0.95 if e.name == "both_hands_up" else 0.5 for e, _ in ideas], [e.step * 5.0 for e, _ in ideas]
+
+    now = Dreamer(lab, world=world, seed=1)
+    now.close()
+    monkeypatch.setattr(now.mind, "shares", shares)
+    assert not file(forgotten).exists() and all(e.doubted for e in now.mind.elites.values())
+    assert now.harvest(most=9) == [called(*fine)] and [*now.mind.elites] == [fine] and heard.get(0.1) is None  # no news
+    knees = json.loads(file(fine).read_text())["move"]["keyframes"][-1]["pose"]
+    assert knees["left_knee"] == pytest.approx(standing()[3], abs=0.1)  # it ends in the pose he stands in now
+    assert file(proven).exists() and not file(shaky).exists() and len([*(lab / "deleted").iterdir()]) == 2
+    now.harvest()
+    assert checked == [3]  # once
+
+    learned = Belief(lab / "worlds.json", centre=world.physics.centre_mm)
+    learned.told["ahead"] += 12
+    learned.save()
+    now.harvest()
+    assert checked == [3, 1] and not now.mind.elites[fine].doubted
 
 
 def test_a_move_he_could_not_do_is_a_start_for_dreams(world, tmp_path):
@@ -517,6 +569,11 @@ def test_brains_use_the_running_lab(lab):
         client.dream("crouch")
     client.save({"name": "nod_arms", "keyframes": [{"ms": 700, "pose": {"left_shoulder_pitch": -10}}], "return_to_start": True})
     assert [m["name"] for m in client.moves()] == ["nod_arms"] and client.dreams()["moves"] == []
+    new = {"name": "crouch_3cm", "says": "crouch 3 cm", "holds_up": "60 of 64"}
+    for topic, data in (("dreaming", {"tried": 100}), ("dreamed", new | {"effect": "crouch"}), ("dreaming", {"tried": 160})):
+        bus.publish(topic, data)
+    assert client.dreams(since=time.time() - 60)["lately"] == {"tried": 60, "new": [new]}
+    assert client.dreams(since=time.time())["lately"] == {"tried": 0, "new": []}
     body = BodyClient()
     assert next(m for m in body.moves() if m["name"] == "nod_arms")["source"] == "self-made"
     ended = bus.subscribe("moved")

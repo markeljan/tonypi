@@ -314,61 +314,6 @@ still with the stand from before). Now it is 1.5 and 1.2 degrees, his body sways
 A joint that hangs somewhere (the right arm did, in the one get-up that failed on the real Tony) is let go for a moment
 and told again (`tonyd/motor.py`).
 
-### Measuring the last weight transfer
-
-The 2026-12-23 candidates are on `live-task/1223-t29-get-up`. Keep them out of the running checkout and the user
-move directory until the hardware comparison passes. The body reads changed recipes on demand. Explicit get-up,
-standing from the floor and automatic recovery all use the same four files. A fall on the side uses the front or
-back recipe. A failed rise may retry, so count first attempts separately. A return to a saved stance is a later move.
-
-The front and kneeling endings straightened the knees to −0.1°, bent them back to 47° in 400 ms and then changed
-the hips and ankles again to stand. The back and seated endings overshot the standing hip angle and reversed.
-Softer ground magnified the resulting pitch excursion. Adding 500 ms at the end alone left the earlier rocking
-intact. The candidates keep the push, the start of ankle feedback, the final pose and the total rise time.
-Front and kneeling go straight to stand in a smooth 1500 ms and hold for 400 ms. Back and sitting keep the 632 ms
-transfer and go directly to stand in 1404 ms at constant commanded speed. Separately, extending the fourth
-`sit_down` frame from 1000 to 1400 ms reduced fast drops on descent and raised valid seats from 55 to 63 of 64.
-
-To replay offline from the repository root with the lab model installed, use a temporary directory.
-
-```sh
-tmp=$(mktemp -d)
-git archive 9038f82 data/moves | tar -x -C "$tmp"
-mkdir "$tmp/new"
-git archive live-task/1223-t29-get-up data/moves | tar -x -C "$tmp/new"
-uv run python -m tonypi.lab.settling "$tmp/data/moves" "$tmp/new/data/moves" \
-  --calibration "$HOME/.local/share/tonypi/lab/calibration.json"
-uv run tonypi-lab check "$tmp/new/data/moves"/get_up_*.json "$tmp/new/data/moves/sit_down.json"
-```
-
-The diagnostic uses the first directory's setups for both runs. It saves each valid start and compares the larger
-of the two feet's peak-to-peak pitch ranges on paired successful rises. The window starts when the torso first
-reaches 12° or less during ankle feedback and includes 1.5 s after the commands. It also reports the remaining
-range from the last command and from 400 ms later. The separate lab check includes the candidate descent.
-
-Mean degrees before → after, seed 29, 20 sampled worlds per setup and surface. Softness is modelled sink in mm.
-
-| Setup | Board | Carpet 0.9 | Softer 1.4 | Stood on softer ground |
-| --- | --- | --- | --- | --- |
-| Face down | 1.87 → 0.75 | 5.40 → 2.13 | 8.42 → 2.74 | 13 → 16 of 17 |
-| On back | 1.74 → 0.64 | 2.86 → 1.09 | 3.83 → 1.60 | 12 → 12 of 13 |
-| Kneeling | 1.92 → 0.88 | 5.22 → 2.01 | 8.25 → 2.58 | 14 → 17 of 19 |
-| Sitting | 1.58 → 0.77 | 3.36 → 1.25 | 3.85 → 1.85 | 17 → 17 of 17 |
-| After push-ups | 1.70 → 0.91 | 5.31 → 2.03 | 8.40 → 2.80 | 14 → 17 of 19 |
-
-Both versions stood on all valid starts on the board (92) and 0.9 mm carpet (97) in this batch. On the board
-the range immediately after the last command rose from 0.24° to 0.31° on the back and 0.17° to 0.32° from sitting.
-By 400 ms both were 0.06°. In the separate random-fall check, 63 of 64 stood on the first try with the candidates,
-up from 62. Both reached 63 after retries. This leaves real risk on soft ground.
-
-Hardware comparison needs a separately authorised learning session and a supported way to select the two checked
-versions of each recovery. The current `compare` runner resolves one recipe per recovery name. Never swap the live
-files between trials. Once the owner has released the stop, follow `BODY_LEARNING.md` for preflight and interleaved
-trials. Start with isolated rises, watch heel and toe contact from the side, record IMU pitch and angular velocity
-through 400 ms and 1.5 s, and count retries and falls. Check saved stance and the first step separately. Keep
-tonyd's recovery safeguards. Require at least five trials per version, no falls and improvement beyond one pooled
-standard deviation before promotion. Check calibrated limits and verify the exact files again before deployment.
-
 ## Motors off
 
 `stand` with the motors off needs friction in the gears to stay up: with 0.3 N·m he stays standing in all of 32 random

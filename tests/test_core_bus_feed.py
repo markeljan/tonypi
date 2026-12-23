@@ -81,6 +81,10 @@ def test_late_joiner_reads_recent_events(monkeypatch):
     got = bus.recent("moved", n=5)
     assert [e.data["i"] for e in got] == [51, 53, 55, 57, 59]  # across the rotated file, oldest first
     assert bus.recent("moved", max_age_s=0) == []
+    watching = bus.subscribe("dream.scene")
+    for i in range(60):  # one every few seconds for hours: to look at now, not to remember
+        bus.publish("dream.scene", {"i": i})
+    assert watching.get(2) and bus.recent("dream.scene") == [] and bus.recent("moved", n=5) == got
 
 
 def _publish_from_child():

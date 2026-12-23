@@ -118,9 +118,12 @@ def cmd_autonomy(args) -> int:
         store.set_autonomy(paused_until=0, run_now=True)
     elif a == "wander":
         store.set_autonomy(paused_until=0, run_now=True, wander_until=now + 60 * (args.minutes or store.WANDER_MIN))
-    elif a in ("dream", "stop"):
-        # Local simulations replace a timed wander. Neither switch clears a pause or starts a goal session.
-        store.set_autonomy(dream_mode="until-stop" if a == "dream" else "off", run_now=False, wander_until=0, stop_at=now)
+    elif a == "dream":  # local simulations, instead of a timed wander. A pause stays as it is
+        store.set_autonomy(dream_mode="until-stop", run_now=False, wander_until=0, stop_at=now)
+    elif a == "stop":  # the wandering, or when he does not wander, the dreams
+        st = store.autonomy_state()
+        wanders = st["run_now"] or st["wander_until"] > now
+        store.set_autonomy(dream_mode=st["dream_mode"] if wanders else "off", run_now=False, wander_until=0, stop_at=now)
     elif a == "body-pause":
         store.set_autonomy(body_paused_until=now + 60 * (args.minutes or 30))
     if a in ("dream", "stop", "pause", "resume"):

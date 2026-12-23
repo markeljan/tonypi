@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 MAX_BYTES = 180_000  # one datagram; events are small, pictures and audio go through feed.py
 HISTORY_BYTES = 2_000_000
 REMEMBER_BYTES = 4_000  # longer ones (the servo frames in `moving`) are for whoever listens now
+ONLY_NOW = "dream.scene"  # so is this: every few seconds for hours, it would push out all that happened before
 
 
 @dataclass(slots=True)
@@ -95,7 +96,7 @@ def publish(topic: str, data: dict | None = None, src: str = "") -> Event:
                         len(raw), MAX_BYTES)
             return ev
         with _lock:
-            if len(raw) < REMEMBER_BYTES:
+            if len(raw) < REMEMBER_BYTES and topic != ONLY_NOW:
                 _remember(raw)
             _send(raw)
     except Exception:  # an event must never break the code that reports it

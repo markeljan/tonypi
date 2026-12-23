@@ -283,18 +283,25 @@ class Lab:
             answer.close()
         return {"asked": True, "about": about, "seconds": seconds, "then": "new moves appear in the library"}
 
-    def dreams(self) -> dict:
+    def dreams(self, since: float | None = None) -> dict:
         """What he does in his head, what came of it, what he can be asked to dream about, and how well his
-        expectations of real moves have matched lately."""
+        expectations of real moves have matched lately. since (epoch seconds): also how much he has tried since then and
+        what is new, as far back as he has been switched on."""
         from .dream import EFFECTS
 
         last = bus.recent("dreaming", n=1)
         rows = [r for r in self.library.own() if r["author"] == "dream"]
-        return {"now": last[0].data | {"age_s": round(last[0].age())} if last and last[0].age() < 30 else None,
-                "moves": [{"name": r["name"], "description": r["description"], "trials": r["trials"], "updated": r["updated"]}
-                          for r in sorted(rows, key=lambda r: r["updated"], reverse=True)],
-                "about": {name: e.says.format("N") for name, e in EFFECTS.items()},
-                "expected": [ev.data | {"age_s": round(ev.age())} for ev in bus.recent("compared", n=12)]}
+        out = {"now": last[0].data | {"age_s": round(last[0].age())} if last and last[0].age() < 30 else None,
+               "moves": [{"name": r["name"], "description": r["description"], "trials": r["trials"], "updated": r["updated"]}
+                         for r in sorted(rows, key=lambda r: r["updated"], reverse=True)],
+               "about": {name: e.says.format("N") for name, e in EFFECTS.items()},
+               "expected": [ev.data | {"age_s": round(ev.age())} for ev in bus.recent("compared", n=12)]}
+        if since is not None:
+            age = time.time() - since
+            thought, found = bus.recent("dreaming", n=100_000, max_age_s=age), bus.recent("dreamed", n=500, max_age_s=age)
+            out["lately"] = {"tried": thought[-1].data["tried"] - thought[0].data["tried"] if thought else 0,
+                             "new": [{k: ev.data[k] for k in ("name", "says", "holds_up")} for ev in found]}
+        return out
 
     # ---- body -------------------------------------------------------------------------------------------------------
 
