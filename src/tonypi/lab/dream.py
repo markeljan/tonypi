@@ -155,13 +155,16 @@ class Mind:
         self.stand = np.array([stand[s] for s in SIDS])
         self.rng = np.random.default_rng(seed)
         self.reach = Reach(world.physics)
-        lo, hi = np.array([cal.limits_deg(s) for s in SIDS]).T
-        self.lo, self.hi = np.minimum(lo + 1 - self.stand, 0), np.maximum(hi - 1 - self.stand, 0)
+        self._ranges()
         self.speed = np.array([cal.joint(s).get("speed_dps") or 300.0 for s in SIDS]) * 0.5
         self.elites: dict[tuple[str, int], Elite] = {}
         self.ideas: list[Idea] = [Idea(np.zeros((1, 16)), np.array([600]), np.array([0]), "standing")]
         self.tried = self.rounds = 0
         self.scene: tuple[Idea, str] = (self.ideas[0], "standing")  # something of the last round, to look at
+
+    def _ranges(self) -> None:
+        lo, hi = np.array([self.cal.limits_deg(s) for s in SIDS]).T
+        self.lo, self.hi = np.minimum(lo + 1 - self.stand, 0), np.maximum(hi - 1 - self.stand, 0)
 
     # ---- moves <-> ideas --------------------------------------------------------------------------------------------
 
@@ -299,6 +302,8 @@ class Mind:
 
     def round(self, about: str | None = None, kids: int = KIDS) -> list[tuple[str, int]]:
         """One round of thinking. Returns the steps he can do now and could not (or not as well) before."""
+        if self.cal.refresh():  # somebody measured his joints meanwhile
+            self._ranges()
         self.rounds += 1
         parents = self._parents(kids, about)
         ideas = [self.vary(a, parents[(i + 1) % kids][0]) for i, (a, _) in enumerate(parents)]

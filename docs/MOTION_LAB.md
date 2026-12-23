@@ -21,8 +21,9 @@ uv run tonypi-lab link                          # there: the address of the live
 
 **Tony live** (`/live`, made for a phone as much as for a computer) is for looking in on him: what he imagines and what he
 does, side by side on two mats; what he sees; the desk camera, on a button, because its maker allows only so much a day;
-and every move by name. A tap shows the move in the simulator, "Do it for real" asks the body for it. "Pictures and
-clips" (`/desk/`, docs/HOME.md) has what the desk camera saw of his moves. **The dashboard**
+and every move by name. A tap shows the move in the simulator, "Do it for real" asks the body for it. "Look around" makes
+him turn left, right and back, and shows the room as one wide picture. "Pictures and clips" (`/desk/`, docs/HOME.md) has
+that one too, and what the desk camera saw of his moves. **The dashboard**
 (`/`) is the workshop: chat, editor, learning, calibration, console. Both need the key: the link carries it once, then the
 browser remembers it. "On your phone" shows the code to scan. The key is in `~/.local/share/tonypi/lab/token`.
 
@@ -102,6 +103,8 @@ signs are PAB47's (another TonyPi) and fit him. Steps:
    degrees would have been bent by that.) `tools/health.py` says how flat both soles are whenever he stands; above 5 mm a
    zero is wrong. To measure anyway: hold Tony in the home pose the simulator shows (torque goes off) and capture all 16
    counts; zeros more than 8° from the nominal ones are refused unless you insist. "nominal zeros" is the way back.
+   New zeros count at once, whoever writes them into the file (`tools/find_middle.py` does too): for tonyd with the next
+   move, for the lab and the twin at their next look, for the dreamer with his next round.
 2. **Ranges**: torque off on one limb, move each joint through its comfortable range by hand; min/max (−3° margin)
    become the joint's allowed range.
 3. **Directions**: with the body armed, each check turns one joint +15° in the simulator and on Tony; answer same /

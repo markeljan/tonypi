@@ -40,6 +40,7 @@ tony.act("wave")                              # also moves he made up; those are
 tony.tool_schemas("openai")                   # act, stop, look, see, feel, daydream; or "gemini", "anthropic"
 tony.call_tool("act", {"move": "bow"})        # {"ok": true, ...} or {"ok": false, "why": "..."}
 tony.aside("talk_open_left")                  # a gesture by the way, while he talks; BodyError = not now
+tony.look_around()                            # he turns left, right and back (25 s): the whole room as one wide picture
 ```
 
 A gesture by the way is one that was made for it (tag `talk`; `asides()` lists them) or an everyday one of the arms alone

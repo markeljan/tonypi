@@ -22,9 +22,10 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.utilities.types import Image
 
-from tonypi.core.client import LabClient
+from tonypi.core.client import BodyClient
 from tonypi.core.paths import run_dir
 from tonypi.home import tools as home_tools
+from tonypi.mind import pictures
 from tonypi.mind import tools as mind_tools
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.video_context import FrameHistory
@@ -59,13 +60,15 @@ mcp = MCPServer(
         "hardware validation. Walking distance has no measured calibration; inspect after short moves."
     ),
 )
-tonyd, lab = TonydClient(), LabClient()
+body = BodyClient()
+tonyd, lab = body.tonyd, body.lab
 
 PROFILE = os.environ.get("TONYPI_MCP_PROFILE", "everyday")
 if PROFILE not in ("everyday", "learning"):
     raise ValueError("TONYPI_MCP_PROFILE must be everyday or learning")
 StepCount = Annotated[int, Field(strict=True, ge=1, le=5)]
-EVERYDAY_TOOLS = {"move", "posture", "get_up", "gesture", "look", "perceive", "say", "stop", "status", "run_skill",
+EVERYDAY_TOOLS = {"move", "posture", "get_up", "gesture", "look", "look_around", "perceive", "say", "stop", "status",
+                  "run_skill",
                   # Motion Lab (owner, 2026-12-10): Tony designs his own moves; MuJoCo gates every body run.
                   "lab_moves", "lab_run", "lab_try", "lab_save", "lab_dream"}
 # The desk camera and the home's devices (owner, 2026-12-22; docs/HOME.md): they ask tonypi-home, none moves the body.
@@ -199,6 +202,18 @@ def perceive(mode: Literal["snapshot", "context"] = "snapshot") -> list:
     with _robot():
         shot = tonyd.snapshot()
         return _images([shot], lambda s: json.dumps({k: v for k, v in s.items() if k != "path"}))
+
+
+@_tool()
+def look_around(keep: StrictBool = False) -> list:
+    """The whole room in one picture, up to 170 degrees wide, with a scale in degrees on top: what stands at "30 left" he
+    faces after turning 30 degrees to the left. His neck cannot turn, so all of him does, left, right and back: about
+    25 s, and `stop` ends it. keep=true when his human asked for a picture: it goes to his others."""
+    with _robot():
+        got = body.look_around()
+    if keep:
+        pictures.keep(got["jpeg"], "head", f"I looked around: {got['shows']}")
+    return [json.dumps({"shows": got["shows"], "why_not_more": got["why"]}), Image(data=got["jpeg"], format="jpeg")]
 
 
 @contextmanager

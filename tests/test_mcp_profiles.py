@@ -21,7 +21,7 @@ def profile_tools(profile):
 
 def test_everyday_has_only_the_curated_lab_home_and_memory_tools_and_learning_is_separate():
     everyday = profile_tools('everyday')
-    assert everyday == server.EVERYDAY_TOOLS | server.HOME_TOOLS | server.MIND_TOOLS and len(everyday) == 24
+    assert everyday == server.EVERYDAY_TOOLS | server.HOME_TOOLS | server.MIND_TOOLS and len(everyday) == 25
     assert server.MIND_TOOLS == {'recall', 'remember', 'forget'}
     assert {'lab_moves', 'lab_try', 'lab_save', 'lab_run', 'lab_dream'} <= everyday  # sim-gated self-made moves (2026-12-10)
     assert not {'set_pose', 'play_frames', 'set_torque'} & everyday
@@ -29,6 +29,22 @@ def test_everyday_has_only_the_curated_lab_home_and_memory_tools_and_learning_is
     assert everyday < learning
     assert {'set_pose', 'play_frames', 'set_torque', 'get_joints', 'calibration', 'servo_calibrate',
             'body_sweep', 'trial', 'compare', 'simulate_motion'} <= learning
+
+
+def test_a_session_without_a_body_gets_no_tool_that_moves_it():
+    from tonypi.voice.live import BODY_TOOLS
+
+    assert server.EVERYDAY_TOOLS - set(BODY_TOOLS) == {'perceive', 'stop', 'status', 'lab_moves', 'lab_dream'}
+
+
+def test_the_whole_room_in_one_picture_for_his_mind_and_when_asked_for_his_human(monkeypatch):
+    kept = []
+    monkeypatch.setattr(server.body, 'look_around', lambda: {'jpeg': b'wide', 'shows': 'the room', 'why': None})
+    monkeypatch.setattr(server.pictures, 'keep', lambda *picture: kept.append(picture))
+    says, image = server.look_around()
+    assert image.data == b'wide' and json.loads(says) == {'shows': 'the room', 'why_not_more': None} and not kept
+    server.look_around(keep=True)
+    assert kept == [(b'wide', 'head', 'I looked around: the room')]
 
 
 def test_on_the_robot_the_learning_tools_have_a_server_that_runs_only_when_asked():

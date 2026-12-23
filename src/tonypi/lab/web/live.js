@@ -112,6 +112,7 @@ async function imagine(move, button) {
 $("real").onclick = async () => {
   const move = picked, mine = ++turn;
   $("real").disabled = true; $("outcome").textContent = `For real: ${words(move.name)}`;
+  if (move === AROUND) return lookAround(mine);
   try {
     const { job, why } = await api("/api/do", { move: move.name, count: move.count });
     if (mine !== turn) return;
@@ -120,6 +121,24 @@ $("real").onclick = async () => {
     tell(job.state === "done" ? `Done.${leaned}` : job.state === "cancelled" ? "He was stopped on the way." : `It did not work out. ${job.error || ""}`, job.state === "done");
   } catch (e) { if (mine === turn) tell(e.message); }
 };
+
+// All of him turns, because his neck cannot; what he saw is one wide picture.
+const AROUND = { name: "look around" };
+$("around").onclick = () => {
+  turn++; picked = AROUND;
+  document.querySelectorAll("#moves [aria-pressed=true]").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  tell(body ? "He turns himself to the left, to the right and back, which takes about 25 seconds." : "His body is not answering.", body);
+};
+async function lookAround(mine) {
+  try {
+    const { photo, why } = await api("/api/around", {}), box = $("wide"), img = box.querySelector("img");
+    if (mine === turn) tell("");
+    img.onload = () => { const pan = img.parentElement; pan.scrollLeft = (pan.scrollWidth - pan.clientWidth) / 2; };
+    img.src = `/desk/pictures/${photo}`;
+    box.querySelector("p").textContent = `${why ? `He did not see everything: ${why}. ` : ""}You find it again under "Pictures and clips".`;
+    box.showModal();
+  } catch (e) { if (mine === turn) tell(e.message); }
+}
 
 function shelf(rows) {
   const box = $("moves"), left = new Map(rows.map((m) => [m.name, m]));

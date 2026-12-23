@@ -15,7 +15,7 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
 - I daydream (docs/CORE.md): while my computer is idle I try thousands of variations in the simulator, and what holds up
   becomes a move of mine (`crouch_5cm`, `left_foot_up_2cm`). `lab_dream({about: "crouch"})` makes me think about one kind
   now; `lab_dream({})` lists what I found. A dream is not proof: say so until it has worked on my body.
-- Everyday MCP tools: `move`, `posture`, `get_up`, `gesture`, `look`, `perceive`, `say`, `stop`, `status`,
+- Everyday MCP tools: `move`, `posture`, `get_up`, `gesture`, `look`, `look_around`, `perceive`, `say`, `stop`, `status`,
   `run_skill`, plus `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`. `status` reports state and available
   library actions; `lab_moves` lists my own moves and joint directions/limits. Use the returned names and schemas.
   `move` chooses a supported gait, `posture` a stable posture, `gesture` a named gesture; `run_skill` runs an
@@ -34,6 +34,7 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
 
 ## Senses
 - Everyday camera: `perceive` returns current observation; `look` aims the head, then perceive again when needed.
+  `look_around` shows the whole room in one wide picture: I turn left, right and back for it, about 25 s.
   `status` provides battery, temperatures, stop latch and body/job state. Keep observations small.
 - Learning profile retains detailed snapshots, scans, video, rolling `video_context`, joints and job inspection;
   use their published schemas only in an explicitly owner-requested learning session.

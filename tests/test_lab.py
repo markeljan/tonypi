@@ -159,6 +159,24 @@ def test_better_zeros_reach_him_with_an_update(tmp_path):
 
 
 @needs_model
+def test_zeros_that_another_program_measures_count_at_once(world, tmp_path):
+    """tools/find_middle.py writes them while the lab and the dreamer run."""
+    from tonypi.lab.dream import Mind
+    from tonypi.lab.service import Lab
+
+    path = tmp_path / "calibration.json"
+    lab, mind = Lab(world, root=tmp_path, live=False), Mind(world, Calibration.load(path), standing())
+    knee, before = list(JOINTS).index(3), mind.hi.copy()
+    other = Calibration.load(path)
+    other.set_joint(2, zero=510)
+    other.set_joint(3, min_deg=-5.0, max_deg=60.0, range_measured=True)
+    other.save("find_middle")
+    assert lab.cal.joint(2)["zero"] == 510 and lab.cal.digest() == other.digest()
+    mind.round(kids=2)
+    assert mind.hi[knee] == 59 - mind.stand[knee] < before[knee]
+
+
+@needs_model
 def test_a_real_stand_shows_whether_the_zeros_are_right(world):
     """Tony's own servo counts while he stood on his rug (2026-12-22), and the zeros captured on 2026-12-09."""
     stood = {1: 495, 2: 387, 3: 498, 4: 588, 5: 495, 6: 570, 7: 801, 8: 723,
@@ -693,10 +711,11 @@ def test_dashboard_api(tmp_path, world):
 
 
 @needs_model
-def test_the_live_page_shows_and_does_every_move_by_name(tmp_path, world):
+def test_the_live_page_shows_and_does_every_move_by_name(tmp_path, world, monkeypatch):
     from starlette.testclient import TestClient
 
     from tonypi.core import bus
+    from tonypi.core.client import BodyClient
     from tonypi.core.feed import EyeWriter
     from tonypi.lab.server import create_app
     from tonypi.lab.service import Lab
@@ -723,6 +742,8 @@ def test_the_live_page_shows_and_does_every_move_by_name(tmp_path, world):
             assert not compile_move(lab.resolve_move(name=name), lab.cal, lab.start_pose("stand")[0])["errors"], name
     assert c.post("/api/do", json={"move": "bow"}).json() == {"job": {"state": "done"}} and asked == ["bow"]
     assert c.post("/api/do", json={"move": "salute_low"}).json()["job"] and robot.played and asked == ["bow"]
+    monkeypatch.setattr(BodyClient, "look_around", lambda self: {"jpeg": b"wide", "shows": "the room", "why": None})
+    assert c.get("/desk/pictures/" + c.post("/api/around").json()["photo"]).content == b"wide"
     assert c.get("/eye/head.jpg").status_code == 404
     writer, told = EyeWriter("head", 64, 48), bus.subscribe("home.watch")
     writer.write(np.zeros((48, 64, 3), np.uint8))

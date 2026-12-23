@@ -105,9 +105,10 @@ class Twin:
         if "gait" in d or "balance" in d:
             from tonypi.motion import gait
 
+            cal = self.lab.cal
             steered = lambda: (gait.MOVES[d["gait"]](d["count"]) if "gait" in d else  # noqa: E731
                                balanced(poses, begin, d["balance"]))
-            each = [controller(steered(), self.lab.cal) for _ in worlds]
+            each = [controller(steered(), cal) for _ in worlds]
             trace = self.p.steer(job["state"], each, worlds, job["models"], gait.FRAME_S, settle_s=0.0)
         else:
             program = Program.of(poses, self.p.dt)

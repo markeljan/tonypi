@@ -56,6 +56,9 @@ dialog::backdrop { background:rgb(10 20 22 / .5); }
 dialog img { width:100%; border-radius:12px; background:#fff; }
 dialog p { margin:14px 0; font-size:15px; }
 dialog button { padding:10px 22px; border-radius:14px; background:var(--wall); font-weight:600; }
+#wide { max-width:min(1070px, calc(100vw - 24px)); }
+.pan { overflow-x:auto; border-radius:12px; }
+.pan img { display:block; width:max(100%, 820px); border-radius:0; }
 
 @media (max-width:860px) {
   body { display:block; height:auto; }

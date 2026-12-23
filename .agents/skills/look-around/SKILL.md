@@ -1,12 +1,15 @@
 ---
 name: look-around
-description: 'Look around the room with the head camera (and the phone when mounted) and say what is where. Use for "what do you see", "look around", "where am I", and when mapping the home.'
+description: 'Look around the room and say what is where, or take one wide picture of it. Use for "look around", "what is in this room", "where am I", and when mapping the home.'
 ---
 
 # Look around
 
-1. Use `look({pan_deg,tilt_deg})` then `perceive({})` for left, ahead and right as needed.
-   Tables/shelves: tilt 15; floor: tilt -30. Return the head to centre when done.
+1. `look_around({})`: my neck cannot turn, so I turn all of me, left, right and back, in about 25 s. I get one picture,
+   170 degrees wide, with a scale: what stands at "30 left" I face after turning 30 degrees to the left. With
+   `keep: true`, when my human wants the picture, it goes to my others. `why_not_more` says what I could not see.
+   Ahead only, or not on my feet: `perceive({})`, with `look({tilt_deg: 15})` for shelves and -30 for the floor before
+   it, and back to 0 after.
 2. Answer in one or two spoken sentences: "On my left a sofa, ahead the door, on my right a table with a lamp."
 3. Images stay in my context and slow every later turn: keep views few; don't repeat it unless I moved.
 4. Lasting facts about the room: `tony remember --kind home "<room>: <what is where>"` (goal g5 grows from these).

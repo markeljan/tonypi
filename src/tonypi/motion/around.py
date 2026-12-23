@@ -85,7 +85,7 @@ def look_around(body: BodyClient, stops: Sequence[float] = STOPS,
             act("stand")  # every picture from the same height
             for stop in stops:
                 turn_to(stop)
-                out.views.append(_view(body, turned()))
+                out.views.append(_view(body, turned))
         except BodyError as e:
             out.why = str(e)
         turn_to(0.0)
@@ -116,7 +116,7 @@ def _per_count() -> dict[str, float]:
     return out
 
 
-def _view(body: BodyClient, heading: float) -> View:
+def _view(body: BodyClient, turned: Callable[[], float]) -> View:
     time.sleep(QUIET_S)
     eye, since = Eye("head"), time.monotonic()
     while (frame := eye.latest()) is None or frame.mono < since or frame.meta.get("head_moving"):
@@ -124,7 +124,7 @@ def _view(body: BodyClient, heading: float) -> View:
             raise BodyError("the camera in my head gives no picture")
         time.sleep(0.03)
     tilt = (frame.meta.get("head_deg") or {}).get("tilt") if frame.meta.get("head_pose_known", True) else None
-    return View(frame.bgr, heading, tuple(_now(body).up), float(tilt or 0.0))
+    return View(frame.bgr, turned(), tuple(_now(body).up), float(tilt or 0.0))  # he goes on turning a little as he settles
 
 
 # ---- one picture of all ----------------------------------------------------------------------------------------------

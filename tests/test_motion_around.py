@@ -104,7 +104,7 @@ class Body:
 
 @pytest.fixture
 def views(monkeypatch):
-    monkeypatch.setattr(around, "_view", lambda body, heading: View(BLANK, heading))
+    monkeypatch.setattr(around, "_view", lambda body, turned: View(BLANK, turned()))
 
 
 @pytest.mark.parametrize("per_count", [7.0, 11.0, 15.0])
@@ -115,6 +115,22 @@ def test_he_sees_every_side_and_ends_where_he_began(views, per_count):
     assert [v.heading for v in got.views] == pytest.approx(around.STOPS, abs=around.NEAR_DEG)
     assert abs(got.heading) < around.NEAR_DEG and abs(body.heading - 100) < around.NEAR_DEG
     assert len(body.did) <= 10
+
+
+def test_a_picture_belongs_to_where_he_looks_when_it_is_taken(monkeypatch):
+    body = Body()
+
+    class Eye:
+        def __init__(self, name):
+            pass
+
+        def latest(self):
+            body.heading += 1.5  # he goes on turning a little while he settles
+            return SimpleNamespace(mono=math.inf, meta={}, bgr=BLANK)
+
+    monkeypatch.setattr(around, "Eye", Eye)
+    monkeypatch.setattr(around, "QUIET_S", 0.0)
+    assert around._view(body, lambda: body.heading - 100).heading == 1.5
 
 
 def test_a_stop_ends_it_at_once(views):

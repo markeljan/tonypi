@@ -16,6 +16,7 @@ from tonypi.core.feed import BodyFeed, EyeWriter
 from tonypi.core.paths import robot_lock
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import file_digest, move_digest, opening, read_file, standing
+from tonypi.motion import around
 from tonypi.motion.library import REPO_DATA_DIR, Frame
 
 ARM_UP = {"name": "arm_up", "description": "raise the left arm", "return_to_start": True, "return_ms": 400,
@@ -66,6 +67,16 @@ def test_a_walk_that_was_not_checked_is_refused_and_nothing_else_plays(client, t
         client.act("walk_forward", 2)
     assert not tony.moves() and tony.d.current is None
     assert "tonypi-lab check" in {m["name"]: m for m in client.moves()}["walk_forward"]["why"]
+
+
+def test_every_brain_can_see_the_whole_room(client, monkeypatch):
+    views = [around.View(np.full((480, 640, 3), 90, np.uint8), left) for left in (0.0, 41.0)]
+    monkeypatch.setattr(around, "look_around", lambda body: around.Around(views, "my cable is too short"))
+    got = client.call_tool("see", {"eye": "around"})
+    assert got["ok"] and got["jpeg"][:2] == b"\xff\xd8" and got["why"] == "my cable is too short"
+    assert got["shows"] == "the room from 86 degrees to the left to 45 to the right"
+    monkeypatch.setattr(around, "look_around", lambda body: around.Around([], "stand was cancelled"))
+    assert client.call_tool("see", {"eye": "around"}) == {"ok": False, "why": "stand was cancelled"}
 
 
 def test_the_head_can_be_asked_for_by_both_names_of_the_request(client, tony):

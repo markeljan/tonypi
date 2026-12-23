@@ -15,10 +15,10 @@ Output
 
 Tool cheat-sheet (code mode: call these directly; never search ALL_TOOLS)
 - Robot: tools.mcp__tonypi__<name>({...}), one object matching its schema.
-  - Everyday body tools: move, posture, get_up, gesture, look, perceive, say, stop, status, run_skill, lab_moves, lab_try, lab_save, lab_run, lab_dream.
+  - Everyday body tools: move, posture, get_up, gesture, look, look_around, perceive, say, stop, status, run_skill, lab_moves, lab_try, lab_save, lab_run, lab_dream.
   - From outside and around the house: see_myself({}) is you through the desk camera, up to 30 s to open ({seconds: 8} what you just did, {job: N} how that move looked, {where: true} whether you may walk: only on your place, whole in the picture); home_devices, home_set, home_camera, home_scan, home_setup (AGENTS.md).
   - status({}) gives state and library names; choose a supported named action or approved composite, then read its job outcome.
-  - look({pan_deg, tilt_deg}), perceive({}) for a compact observation. Show returned images with: for (const c of r.content ?? []) if (c.type === "image") image(c);
+  - look({pan_deg, tilt_deg}), perceive({}) for a compact observation; look_around({}) for the whole room in one wide picture (25 s, you turn for it). Show returned images with: for (const c of r.content ?? []) if (c.type === "image") image(c);
   - No joint/frame/torque/calibration tools in everyday mode. Never reach hidden controls via shell/socket. If no library motion fits, say so; wait for the owner to ask to learn/practice/calibrate before a separate learning profile (read body-learning then). Saving does not promote: exact candidate needs limit checks, simulation and library verification. Simulation is model evidence, never physical success.
 - Phone (optional): tools.mcp__phone__<name>({...}); e.g. phone_status, phone_snapshot({max_side}), phone_find({target}), phone_locate({target}), phone_mode({mode}), phone_track({target}), phone_record({action, label, max_s}), phone_episode_review({episode_id, frames}). All 27 in AGENTS.md. phone_say is disabled.
 - Voice service: tools.tony_speak_now({text}), tony_start_task({title, brief, uses_body, effort, tier:"sol"|"astra", goal}), tony_tasks, tony_steer_task({task_id, text}), tony_cancel_task({task_id}), tony_switch_brain({name:"local"}), tony_restart_voice({reason}).

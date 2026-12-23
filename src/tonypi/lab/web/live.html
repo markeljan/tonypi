@@ -26,7 +26,7 @@
 <aside>
   <section class="eyes" aria-label="Cameras">
     <figure><div class="window"><img id="head" alt="What Tony sees"><p id="headSays">Opening his eyes</p></div>
-      <figcaption>What he sees</figcaption></figure>
+      <figcaption>What he sees <button id="around" class="quiet">Look around</button></figcaption></figure>
     <figure><div class="window"><img id="desk" alt="Tony, seen from the desk"><button id="openDesk">Open for 4 minutes</button>
       <p id="deskSays" hidden></p></div><figcaption>From the desk</figcaption></figure>
   </section>
@@ -34,6 +34,7 @@
   <footer><a href="/desk/" class="quiet">Pictures and clips</a><button id="phone" class="quiet">On your phone</button><a href="/" class="quiet">Workshop</a></footer>
 </aside>
 
+<dialog id="wide"><div class="pan" tabindex="0"><img alt="The room, as he saw it"></div><p></p><form method="dialog"><button>Close</button></form></dialog>
 <dialog id="scan"><img src="" alt="Code with this page's address"><p>Scan this with your phone's camera while it is on the
   same network. The code carries Tony's key.</p><form method="dialog"><button>Close</button></form></dialog>
 <script type="module" src="/static/live.js"></script>

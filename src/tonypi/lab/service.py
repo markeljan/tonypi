@@ -11,7 +11,9 @@ import time
 import uuid
 
 from tonypi.core import bus
+from tonypi.core.client import BodyClient
 from tonypi.core.feed import BodyFeed
+from tonypi.mind.pictures import keep
 from tonypi.motion.gait import MOVES as WALKS
 from tonypi.tonyd.studio import parse_frames
 
@@ -45,7 +47,7 @@ class Lab:
     def __init__(self, world, robot=None, cal: Calibration | None = None, root=LAB_DIR, live: bool = True) -> None:
         self.world = world
         self.robot = robot or NoRobot()
-        self.cal = cal or Calibration.load(root / "calibration.json")
+        self._cal = cal or Calibration.load(root / "calibration.json")
         self.library = Library(root)
         self.belief = Belief(root / "worlds.json")
         self.feed = BodyFeed() if self.robot.available else None
@@ -57,6 +59,12 @@ class Lab:
         self._body_lock = threading.Lock()
         self.show_dreams = True
         self._ear = bus.subscribe("dream.scene", *TOLD, on_event=self._heard) if live else None
+
+    @property
+    def cal(self) -> Calibration:
+        """The joints' zeros as they are in the file now: tools/find_middle.py writes there too."""
+        self._cal.refresh()
+        return self._cal
 
     # ---- events -----------------------------------------------------------------------------------------------------
 
@@ -80,9 +88,9 @@ class Lab:
     # ---- reading ----------------------------------------------------------------------------------------------------
 
     def joints(self) -> list[dict]:
-        rows = table()
+        rows, cal = table(), self.cal
         for r in rows:
-            r["limits_deg"] = self.cal.limits_deg(r["id"])
+            r["limits_deg"] = cal.limits_deg(r["id"])
         return rows
 
     def body_pose(self) -> dict[int, float] | None:
@@ -91,7 +99,8 @@ class Lab:
         raw = self.robot.joints_raw()
         if any(raw.get(s) is None for s in JOINTS):
             return None
-        return {s: self.cal.to_deg(s, raw[s]) for s in JOINTS}
+        cal = self.cal
+        return {s: cal.to_deg(s, raw[s]) for s in JOINTS}
 
     def body(self) -> dict | None:
         """The real robot right now: pose (degrees per servo), held (the same, but what joints under power are told to
@@ -102,8 +111,8 @@ class Lab:
             return None
         if pose is None or None in held.values():
             return None
-        held = {s: self.cal.to_deg(s, held[s]) for s in JOINTS}
-        s = self.feed.latest(max_age=1.0)
+        cal, s = self.cal, self.feed.latest(max_age=1.0)
+        held = {i: cal.to_deg(i, held[i]) for i in JOINTS}
         if s is None:
             return {"pose": pose, "held": held, "up": None, "heading": 0.0, "head": None}
         return {"pose": pose, "held": held, "up": torso_up(s.up) if s.tilt > gate.UPRIGHT_DEG else None, "heading": s.heading,
@@ -112,7 +121,6 @@ class Lab:
     def soles_off_mm(self) -> float | None:
         """How far his soles are from lying flat, both in one plane; None when he does not stand still. On a flat floor
         that says whether the joint zeros are right (Tony, 2026-12-22: 1.7 with the nominal ones, 10 with a bad set)."""
-        self.cal.refresh()
         now = self.feed.latest(max_age=1.0) if self.feed else None
         if now is None or now.tilt > gate.UPRIGHT_DEG or max(map(abs, now.gyro)) > 10:
             return None
@@ -139,7 +147,6 @@ class Lab:
         """(joint degrees, up direction or None when standing, where it came from). start: "auto" (the real body, or
         stand without one), "current", stand, home (every joint at zero) or another saved pose, face_down, on_back,
         on_side, or all 16 joints."""
-        self.cal.refresh()
         if isinstance(start, dict):
             pose = {resolve(k).sid: float(v) for k, v in start.items()}
             if set(pose) != set(JOINTS):
@@ -287,7 +294,6 @@ class Lab:
     def run_report(self, report_id: str) -> dict:
         """Run a passed simulation on the body (re-checked right before submission)."""
         report = self.library.report(report_id)
-        self.cal.refresh()
         if not self.robot.available:
             raise RobotError("no robot connected (simulator-only mode)")
         if not self._body_lock.acquire(blocking=False):
@@ -355,6 +361,13 @@ class Lab:
             got = self.run_move(name)
             return got["body"] if got["executed"] else {"job": None, "why": got["simulation"]["verdict"]}
         return {"job": self.robot.act(name, count)}
+
+    def look_around(self) -> dict:
+        """He turns left and right, and what he saw is one wide picture among his others (`photo`, its name there)."""
+        if not self.robot.available:
+            raise RobotError("no robot connected (simulator-only mode)")
+        got = BodyClient().look_around()
+        return {"photo": keep(got["jpeg"], "head", f"I looked around: {got['shows']}").name, "why": got["why"]}
 
     def pose_body(self, pose: dict, ms: int = 1000, hold_ms: int = 1500) -> dict:
         move = {"name": "lab_pose", "description": "direct pose from the dashboard",
