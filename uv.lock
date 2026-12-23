@@ -1714,6 +1714,7 @@ vision = [
 voice = [
     { name = "aiortc" },
     { name = "anthropic" },
+    { name = "av" },
     { name = "google-genai" },
     { name = "httpx2" },
     { name = "pillow" },
@@ -1735,6 +1736,7 @@ requires-dist = [
     { name = "anthropic", marker = "extra == 'lab'", specifier = ">=2.19" },
     { name = "anthropic", marker = "extra == 'voice'", specifier = ">=2.19" },
     { name = "av", marker = "extra == 'home'", specifier = ">=17" },
+    { name = "av", marker = "extra == 'voice'", specifier = ">=17" },
     { name = "claude-agent-sdk", marker = "extra == 'agent'", specifier = ">=0.2.190" },
     { name = "claude-agent-sdk", marker = "extra == 'lab'", specifier = ">=0.2.190" },
     { name = "google-genai", marker = "extra == 'agent'", specifier = ">=3.8.0" },

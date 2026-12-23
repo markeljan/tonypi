@@ -3,6 +3,7 @@ import asyncio
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -329,3 +330,10 @@ def test_tests_can_speak_into_the_microphone():
     for _ in range(3):
         a.on_chunk(chunk(9))
     assert [level(b) for b in heard] == [3, 4, 9] and heard[1][100:] == bytes(MIC_CHUNK * 2 - 100)
+
+
+def test_the_voice_check_hears():
+    """tools/voice_check.py runs the real Audio with a stop watch as its loudspeaker."""
+    code = "import voice_check; a = voice_check.Brain().audio; a.on_chunk(bytes(640)); print(a.mic_q.qsize())"
+    tools = Path(__file__).parents[1] / "tools"
+    assert subprocess.check_output([sys.executable, "-c", code], cwd=tools, text=True).strip() == "1"
