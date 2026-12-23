@@ -9,8 +9,9 @@ Out: 48 kHz mono, from a thread of its own at the pace of the sound card, so a b
 `cut` makes him stop talking.
 
 While he talks, and until the room is quiet again, the microphone gives silence: he would answer himself. Only
-`open_listeners` hear on, with his own voice taken out as far as that goes (`Echo`). When one of them makes out somebody
-else's words, or somebody is still talking when he has finished (`others_s`), `let_in` gives them to the session.
+`open_listeners` hear on, with his own voice taken out as far as that goes (`Echo`). Whoever is still talking when he has
+finished (`others_s`), or said a word meanwhile, is let in then (`let_in`). While it is `shut` the session goes on getting
+silence although he is quiet: somebody talked over him, and it will be told in words what they said.
 """
 
 from __future__ import annotations
@@ -238,6 +239,7 @@ class Audio:
         self.hold_released = False  # ... and the session is ready for it
         self.hold_open = False  # ... and it goes on while he talks (let_in)
         self.began_t = self.let_in_t = NEVER  # he began to talk; somebody who talks over him was let in
+        self.shut = False
         self.began_n = 0  # the piece from the microphone at which he began
         self.replay_done_t = NEVER  # when a replay last caught up with the live microphone
         self.replay = {"held": 0, "sent": 0, "skipped": 0, "t0": 0.0}  # the last one, for the log and status
@@ -341,7 +343,7 @@ class Audio:
             buf = bytes(len(buf))  # it is not ready: what it would hear now is replayed later
         if self.mic_q.full():
             self.mic_q.get_nowait()
-        self.mic_q.put_nowait(buf)
+        self.mic_q.put_nowait(bytes(len(buf)) if self.shut else buf)
 
     # ---- holding it while a session starts -----------------------------------------------------------------------
 

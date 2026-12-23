@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
@@ -26,6 +27,7 @@ class Segment:
     start: float
     end: float | None = None
     peak_db: float = 0.0  # loudest chunk, dB over the floor at the onset
+    held_db: float = 0.0  # ... and the loudest that lasted long enough to startle him or to be a shout
     mean_db: float = 0.0
     n: int = 0
 
@@ -50,7 +52,7 @@ class Hearing:
     def __init__(self, onset_db: float = 9.0, min_speech_s: float = 0.16, hangover_s: float = 0.6,
                  startle_db: float = 26.0, shout_db: float = 48.0, startle_s: float = 0.14, clock=time.monotonic) -> None:
         self.onset_db, self.min_speech_s, self.hangover_s = onset_db, min_speech_s, hangover_s
-        self.startle_db, self.shout_db, self.startle_s = startle_db, shout_db, startle_s
+        self.startle_db, self.shout_db = startle_db, shout_db
         self.clock = clock
         self.floor = 300.0  # RMS; settles within seconds
         self.ambient_db: float | None = None  # habituated background speech level (dB over floor)
@@ -61,6 +63,8 @@ class Hearing:
         self._loud = 0  # consecutive chunks above the startle level
         self._shout = 0  # ... and above that of a shout
         self._quiet_before = 0  # chunks near the floor before the current loud run
+        n = max(1, round(startle_s / CHUNK_S))
+        self._last = deque([0.0] * n, maxlen=n)  # how loud the last chunks were
         self.speech_t = -1e9  # last chunk of speech
 
     @staticmethod
@@ -84,6 +88,7 @@ class Hearing:
             return self._over(now)
         level = self.rms(chunk)
         db = _db(level / max(self.floor, 1.0))
+        self._last.append(db)
         # floor: fast down, slow up, frozen while someone talks
         if level < self.floor:
             self.floor += (level - self.floor) * 0.05
@@ -113,12 +118,11 @@ class Hearing:
             if db >= self.onset_db:
                 seg.n += 1
                 seg.mean_db += (db - seg.mean_db) / seg.n
-                seg.peak_db = max(seg.peak_db, db)
+                seg.peak_db, seg.held_db = max(seg.peak_db, db), max(seg.held_db, min(self._last))
             events += self._over(now)
-        long = max(1, round(self.startle_s / CHUNK_S))
-        if self._loud == long and self._quiet_before >= 10:
+        if self._loud == self._last.maxlen and self._quiet_before >= 10:
             events.append("startle")
-        if self._shout == long:
+        if self._shout == self._last.maxlen:
             events.append("shout")
         return events
 

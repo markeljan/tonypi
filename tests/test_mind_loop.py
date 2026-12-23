@@ -10,7 +10,7 @@ import pytest
 
 from tonypi.brain import store
 from tonypi.core import bus
-from tonypi.mind import legacy, soul, tools
+from tonypi.mind import legacy, pictures, soul, tools
 from tonypi.mind.loop import Mind, describe
 from tonypi.mind.memory import memory
 from tonypi.mind.models import NoModel
@@ -151,6 +151,17 @@ def test_forgetting_a_lot_asks_first():
     assert "40 memories match" in said and memory().stats()["events"] == 40
     tools.call("forget", {"what": "garden", "sure": True})
     assert memory().stats()["events"] == 0
+
+
+def test_he_forgets_the_picture_that_is_meant_and_not_its_twin(monkeypatch):
+    with monkeypatch.context() as m:
+        times = iter((1_770_000_100.8, 1_770_000_101.2))
+        m.setattr(pictures.time, "time", lambda: next(times))
+        first, second = (pictures.keep(b"jpeg", "head", "Somebody at a desk.") for _ in range(2))
+    assert tools.call("forget", {"what": "e1"}).startswith("Deleted for good: 0 notes and 1 things said or seen, 1 of them")
+    assert not first.exists() and second.exists()
+    second.with_suffix(".json").write_text("")  # he was switched off while he wrote it: its name tells the time as well
+    assert "1 of them with a picture" in tools.call("forget", {"what": "e2"}) and not list(pictures.folder().iterdir())
 
 
 def test_tools_on_the_mcp_server():

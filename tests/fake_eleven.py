@@ -26,12 +26,14 @@ class FakeEleven:
         self.requests: list[str] = []  # "METHOD path"
         self.read_out: list[str] = []  # what the plain text-to-speech was given
         self.down = False
+        self.refuses = "nothing"  # a method: "PATCH"
         self.got: list[dict] = []  # events from the robot, audio left out
         self.prompt = ""
         self.heard_s = 0.0  # loud audio
         self.patience_s = 0.19  # so much quiet and it is his turn, by the clock of the sound
         self.answers: list = []  # one coroutine function per utterance: async def answer(fake)
         self.saying = ""  # the words that are being said while the microphone is loud, for the second pair of ears
+        self.told = ""  # ... that reached him in words: he answers those, too, and nobody tells what he heard
         self.ears: list = []  # their connections
         self.ws = None
         self.http = httpx2.AsyncClient(base_url="http://eleven", transport=httpx2.MockTransport(self._rest))
@@ -43,6 +45,8 @@ class FakeEleven:
         self.requests.append(f"{r.method} {path}")
         if self.down:
             raise httpx2.ConnectError("no route to host")
+        if r.method == self.refuses:
+            return httpx2.Response(422, text="this is not how a tool looks")
         body = json.loads(r.content) if r.content else {}
         name = path.rsplit("/", 1)[-1]
         if path == "/v2/voices":
@@ -97,6 +101,9 @@ class FakeEleven:
             m = json.loads(raw)
             if "user_audio_chunk" not in m:
                 self.got.append(m)
+                if m["type"] == "user_message" and m["text"] == self.saying and self.answers:
+                    self.told = m["text"]
+                    asyncio.create_task(self.answers.pop(0)(self))
                 continue
             x = np.frombuffer(base64.b64decode(m["user_audio_chunk"]), np.int16)
             if np.abs(x).max() > LOUD:
@@ -128,7 +135,8 @@ class FakeEleven:
 
     async def hears(self, text: str) -> None:
         """The agent tells the words only when the turn is over."""
-        await self.send("user_transcript", user_transcript=text)
+        if text != self.told:
+            await self.send("user_transcript", user_transcript=text)
 
     async def speaks(self, text: str, seconds: float = 0.2, event_id: int = 1) -> None:
         ms = seconds * 1000 / len(text)

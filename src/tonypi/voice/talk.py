@@ -47,6 +47,7 @@ REFUSED_S = 0.15  # so soon his body says that it may not
 FILM_S = 120  # the desk camera stays open for a film
 VIDEO_S = 3, 60  # a video through his own eyes: at least and at most
 PAGE = "on your page, under Pictures and clips"  # the lab's dashboard, /desk/
+NOT_YET = f"not taken yet, it will be {PAGE}"  # he has to turn first, or the desk camera to open
 
 _S = {"type": "string"}
 # His own tools. The moves are named in the prompt, not here: they change, and some providers keep a tool as it was
@@ -122,18 +123,19 @@ def mirrored(text: str) -> str:
     return re.sub(r"(?<![a-z])(left|right)(?![a-z])", lambda m: "right" if m[0] == "left" else "left", text)
 
 
-def worth_telling(rows: list[dict]) -> list[dict]:
-    """The moves without the recordings from the factory, of which nobody has written down what they look like. Of a row
-    he dreamed up ("left_foot_up_7cm", "..._8cm") the smallest, the middle and the largest."""
-    out, series = [], {}
+def in_rows(rows: list[dict]) -> list[dict]:
+    """The moves without the recordings from the factory, of which nobody has written down what they look like. What he
+    dreamed up differs in one number, so crouch_2cm to crouch_5cm are one row, crouch_2/3/4/5cm."""
+    rows, series = [m for m in rows if not m["name"].startswith("factory_")], {}
     for m in rows:
         if n := re.fullmatch(r"(\w+_)(\d+)(cm|deg)", m["name"]):
-            series.setdefault((n[1], n[3]), []).append((int(n[2]), len(out)))
-        out.append(None if m["name"].startswith("factory_") else m)
-    for row in map(sorted, series.values()):
-        for _, i in set(row) - {row[0], row[len(row) // 2], row[-1]}:
-            out[i] = None
-    return [m for m in out if m]
+            series.setdefault((n[1], n[3], m.get("ok")), {})[int(n[2])] = m
+    for (does, unit, _), row in series.items():
+        if len(row) > 1:
+            first = row[min(row)]
+            rows[rows.index(first)] = {**first, "name": f"{does}{'/'.join(map(str, sorted(row)))}{unit}"}
+            rows = [m for m in rows if m not in row.values()]
+    return rows
 
 
 def moves_text(body: BodyClient) -> str:
@@ -148,17 +150,20 @@ def moves_text(body: BodyClient) -> str:
               "ok": all(m.get("ok") for m in rows if m["name"] in TURNS)}
     down = {"name": ARMS_DOWN, "description": "let both arms hang",
             "ok": any(m.get("ok") for m in rows if m["name"] == "stand")}
-    rows = [up, to_you, down, *(m for m in worth_telling(rows) if not m["name"].startswith("get_up"))]
+    rows = [up, to_you, down, *(m for m in in_rows(rows) if not m["name"].startswith("get_up"))]
     told: dict[str, str] = {}
-    can = []
-    for name, text in ((m["name"], MAKERS_NOTE.sub("", m.get("description") or "")) for m in rows if m.get("ok")):
+    can, own = [], []
+    for m in (m for m in rows if m.get("ok")):
+        name, text = m["name"], MAKERS_NOTE.sub("", m.get("description") or "")
         text = f"{name.replace('_', ' ')} on the spot by `count` degrees" if name in TURNS else text
         told[name], twin = text, mirrored(name)
         if text and twin != name and told.get(twin) == mirrored(text):
             text = "the other side"
-        can.append(name + (f" ({text})" if text and text != name.replace("_", " ") else ""))
+        (own if m.get("source") == "self-made" else can).append(
+            name + (f" ({text})" if text and text != name.replace("_", " ") else ""))
     cannot = [m["name"] for m in rows if not m.get("ok")]
     return ("# Your moves\n\nFor `act`: " + (", ".join(can) or "none") + "." +
+            (f"\nDreamed up by yourself, also for `act`: {', '.join(own)}." if own else "") +
             (f"\nNot possible right now: {', '.join(cannot)}." if cannot else "") +
             (f"\n\nFor `daydream`: {', '.join(dream.properties['about']['enum'])}." if dream else ""))
 
@@ -186,6 +191,7 @@ class Talk:
         self.asked_t = NEVER  # when it last got words to answer
         self.saying = ""  # his answer, on its way through the loudspeaker
         self.gone_on = 0  # how often he was told to go on with his story
+        self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
         self._tasks: set[asyncio.Task] = set()
 
     # ---- the wire ------------------------------------------------------------------------------------------------
@@ -256,6 +262,7 @@ class Talk:
         """Words that did not come through the microphone. answer: he may react to them; else he just knows."""
         if answer:
             self.asked_t = time.monotonic()
+            self.at_it.clear()
             self.gone_on = self.gone_on + 1 if text is GO_ON else GO_ONS if text.startswith("<senses>") else 0
         await self._tell(text, answer)
 
@@ -269,6 +276,7 @@ class Talk:
     def heard(self, text: str) -> None:
         self._was_said()  # whoever answers has heard him
         self.gone_on = 0
+        self.at_it.clear()
         if text := text.strip():
             self.brain.on_words(text, final=True)
 
@@ -281,6 +289,9 @@ class Talk:
 
     def no_more(self, since: float) -> None:
         """Somebody has said no more than a word or two, and nothing else since then. A voice that still waits need not."""
+
+    def hush(self) -> None:
+        """Somebody talks over him, and the voice does not know it yet: what it still sends is not to be heard."""
 
     def cut_off(self, text: str | None = None) -> None:
         """Somebody talked over him: stop, and only `text` of the answer was heard (None: nobody knows how much)."""
@@ -297,6 +308,7 @@ class Talk:
         if now < end:
             words = [*words[:int(len(words) * (now - began) / (end - began))], "..."]
         self.cut_off(" ".join(words))
+        self.hush()
 
     async def _until_heard(self, text: str) -> None:
         """What he was talked over with ends in "..." in its history, and after a few of those the model leaves its own
@@ -322,11 +334,17 @@ class Talk:
     async def call(self, call_id: str, name: str, args: dict | None) -> None:
         """Answer one tool call. Whatever goes wrong comes back as words."""
         t0, args = time.monotonic(), dict(args or {})
+        same = f"{name} {json.dumps(args, sort_keys=True)}"
         self.calls += 1
         self.gone_on = GO_ONS  # no story
         try:
-            result = (await self.brain.think(str(args.get("task") or "")) if name == "think"
-                      else await asyncio.to_thread(self._do, name, args))
+            if same in self.at_it and (self.row[1] or self.calls > 1):  # some models ask for it again while he is at it
+                result = self.at_it[same]
+            else:
+                result = (await self.brain.think(str(args.get("task") or "")) if name == "think"
+                          else await asyncio.to_thread(self._do, name, args))
+                if result.get("finished") is False:
+                    self.at_it[same] = result
         except Exception as e:
             log.exception("tool %s", name)
             result = {"ok": False, "why": f"{type(e).__name__}: {e}"}
@@ -354,18 +372,18 @@ class Talk:
         if name == "see" and args.get("eye") == "around":
             self.hub.wait_unlatched()
             self.later(self._look_around(self._whole(AROUND, []), question, keep))
-            return begun(AROUND, the_picture_will_be=keep and PAGE)
+            return begun(AROUND, the_picture=keep and NOT_YET)
         args = {k: v for k, v in args.items() if v not in (None, "")}
         if name == "see" and (side := args.get("eye")) in ("left", "right"):
             self.hub.wait_unlatched()
             return self._turns(f"looking to your {side}", [BACK], partial(self._glance, side, question, keep),
-                               the_picture_will_be=keep and PAGE)
+                               the_picture=keep and NOT_YET)
         if name == "see" and args.get("eye") == "desk":
             self.later(self._look(args, question, keep))
-            return begun(CAMERA, the_picture_will_be=keep and PAGE)
+            return begun(CAMERA, the_picture=keep and NOT_YET)
         if name == "see" and self.turning:
             self.later(self._look(args, question, keep))
-            return begun(self.row[1], then=["see"], the_picture_will_be=keep and PAGE)
+            return begun(self.row[1], then=["see"], the_picture=keep and NOT_YET)
         got, way = self.body.call_tool(name, args), args.get("to")
         if name == "look" and (way == "ahead" if got["ok"] else way in ("left", "right")):  # his neck cannot turn
             if abs(off := self._aside(way)) < NEAR_DEG:
@@ -446,6 +464,8 @@ class Talk:
         if move == BACK:
             return self._turns(TURNS[move], then, self._back)
         deg = TURN_DEG if not count else count * STEP_DEG if count <= 5 else count
+        if deg == 180 and (cable := self.body.tonyd.state()["tether"])["on"]:  # the same on both sides, but for his cable
+            move = "turn_right" if cable["turned_deg"] > 0 else "turn_left"
         return self._turns(TURNS[move], then, partial(self._by_degrees, deg if move == "turn_left" else -deg))
 
     def _turns(self, doing: str, then: list[str], turn: Callable[[], tuple[bool, str]], **more) -> dict:
@@ -476,7 +496,9 @@ class Talk:
         got = self.body.turn(deg)
         went, why = got["turned_deg"], got["why"]
         text = f"You have turned {abs(went):.0f} degrees to the {'left' if went > 0 else 'right'}"
-        return not why, text + "." if not why else f"{text if abs(went) > 3 else 'You have not turned'}: {why}"
+        if not why or abs(went) > 0.8 * abs(deg):  # told that his cable ended a few degrees short of it, he turned back
+            return True, text + "."
+        return False, f"{text if abs(went) > 3 else 'You have not turned'}: {why}"
 
     def _aside(self, to: str) -> float:
         """How far he has to turn to look there. His neck cannot, so all of him does; but left and right are where they
@@ -617,6 +639,7 @@ class Talk:
                 seen = BLIND
             if keep:
                 pictures.keep(got["jpeg"], "head", f"I looked around. {seen}")
+                return f"The wide picture is {PAGE}. On it: {seen}"
             return seen
 
         got, why = None, ""

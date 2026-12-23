@@ -60,8 +60,9 @@ addressed to him; an identical delegation within 10 s of one Codex took is not b
 - Persistent thread (state in `~/.local/share/tonypi/live/state.json`). Developer instructions = `soul.md` +
   `prompts/codex_developer.md` + what he knows now (`tony memory`). Project doc = root `AGENTS.md`.
 - A quick voice's `think` arrives as a `<task>` with the last lines of the talk; the `[FINAL]` answer is spoken in the
-  same voice. While Codex is out of reach or its limit is used up, Claude answers instead, from what it knows and
-  without tools. A turn that shows no sign of life for 30 s (5 minutes while a tool is at work) is stopped.
+  same voice. While Codex is out of reach or its limit is used up, Claude answers instead, with the web and the
+  robot's and the phone's tools (`models.ask(..., tools=True)`). A turn that shows no sign of life for 30 s (5 minutes
+  while a tool is at work) is stopped.
 - Rotated to a new thread when older than 20 h or its context passes 90k input tokens (checked at service start); the
   new one gets a continuity note and the memory. Compaction at 80k with a robot-specific `compact_prompt`.
 - Short turns: quick body work and corrections itself; anything over ~20 s goes to a task.

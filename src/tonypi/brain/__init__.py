@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from tonypi.core.files import keep
 from tonypi.core.paths import user_dir
 
 
@@ -37,8 +38,4 @@ def preempt_file() -> Path:
 def mark_preempt(t: float | None = None) -> None:
     import time
 
-    path = preempt_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(f"{time.time() if t is None else t:.3f}\n")
-    tmp.replace(path)
+    keep(preempt_file(), f"{time.time() if t is None else t:.3f}\n")

@@ -229,7 +229,8 @@ class CompanionEngine:
                 self.social.ambient_since = now
         if source == "typed":
             self.social.typed_t = now
-        self._event("heard", text=v.text[:80], addressed=v.addressed, p=v.p, source=source)
+        self._event("heard", text=v.text[:80], addressed=v.addressed, p=v.p, source=source,
+                    db=seg and round(seg.held_db))
         self.fx.attention(v)
         return v
 

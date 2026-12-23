@@ -75,6 +75,22 @@ def test_claude_on_the_subscription(tools):
     assert models.ask("Did he fall?") == "No."
 
 
+def test_it_may_look_things_up(tools, monkeypatch):
+    monkeypatch.setenv("TONYPI_MODEL_DEEP", "claude:claude-opus-5-6:medium")
+    models.ask("Will it rain tomorrow?", job="deep", tools=True)
+    a = tools("claude")["args"]
+    said = {flag: a[a.index(flag) + 1] for flag in ("--tools", "--mcp-config", "--allowedTools", "--disallowedTools")}
+    assert said["--tools"] == "WebSearch,WebFetch"  # no shell and no files
+    assert json.loads(said["--mcp-config"])["mcpServers"]["tonypi"] == {"type": "http", "url": "http://127.0.0.1:8765/mcp"}
+    assert said["--allowedTools"] == "WebSearch,WebFetch,mcp__tonypi,mcp__phone" and "mcp__tonypi__say" in said["--disallowedTools"]
+    assert "--strict-mcp-config" in a
+    monkeypatch.setenv("TONYPI_MODEL_DEEP", "codex:gpt-6.2-sol:low")
+    models.ask("Will it rain tomorrow?", job="deep", tools=True)
+    assert 'web_search="live"' in tools("codex")["args"]
+    models.ask("Did he fall?", job="deep")
+    assert 'web_search="disabled"' in tools("codex")["args"]
+
+
 def test_the_claude_code_inside_the_agent_sdk_will_do(tools, tmp_path, monkeypatch):
     monkeypatch.setattr(models, "find_spec", lambda name: SimpleNamespace(origin=str(tmp_path / "sdk/__init__.py")))
     (tmp_path / "sdk/_bundled").mkdir(parents=True)

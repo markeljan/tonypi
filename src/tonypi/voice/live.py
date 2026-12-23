@@ -23,6 +23,7 @@ import asyncio
 import collections
 import difflib
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -34,6 +35,7 @@ from pathlib import Path
 from tonypi.brain import live_dir
 from tonypi.companion.attention import STOP_WORDS
 from tonypi.core import bus
+from tonypi.core.files import keep, kept
 from tonypi.mind import models, soul
 from tonypi.mind.loop import describe
 from tonypi.mind.memory import memory, remember_event, working_memory
@@ -65,6 +67,7 @@ L_MAX_INPUT_TOKENS = 90_000  # ... or when its last request sent more input toke
 STUCK_S = 30  # a turn without a sign of life for this long is stuck ...
 STUCK_TOOL_S = 300  # ... unless one of its tools is at work: tests or a long walk say nothing until they are done
 THOUGHTS = ("reasoning", "agentMessage", "userMessage", "plan")  # what is in a turn and is not a tool
+THINK_S = 180  # so long another mind may take while Codex is out of reach, with the web and his own tools
 IDLE_END_S = 60  # an autonomy session or goal worker with no turn for this long has finished
 BRIDGE_QUIET_S = 2.0  # bridge an undelegated request after this much user silence
 BRIDGE_AFTER_L_TURN_S = 3.0  # ... but not if an L turn started this recently (it has the request)
@@ -254,8 +257,11 @@ def part_of(text: str, line: str) -> bool:
     """Is `text` a piece of `line`, give or take what speech recognition makes of it?"""
     a, b = (re.findall(r"[a-z0-9']+", t.lower()) for t in (text, line))
     n, close = len(a), 0.85 if len(text) > 4 else 1.0
-    return any(difflib.SequenceMatcher(None, " ".join(a), " ".join(b[i:i + n])).ratio() >= close
-               for i in range(max(1, len(b) - n + 1)))
+
+    def like(piece: list[str]) -> bool:  # "for 40 years" is "for forty years"
+        heard = [y if x.isdigit() else x for x, y in itertools.zip_longest(a, piece, fillvalue="")]
+        return difflib.SequenceMatcher(None, " ".join(heard), " ".join(piece)).ratio() >= close
+    return any(like(b[i:i + n]) for i in range(max(1, len(b) - n + 1)))
 
 
 class LiveBrain(Codex):
@@ -483,14 +489,17 @@ class LiveBrain(Codex):
         self.convo.add("assistant", text)
         self.hub.engine.on_tony_spoke(text)  # a reply right after this is probably for him
 
-    def own_words(self, text: str) -> bool:
-        """Is this himself, as his own ears hear him? His voice is taken out of what they get, but not always all of it."""
+    def own_words(self, text: str, whole: bool = False) -> bool:
+        """Is this himself, as his own ears hear him? His voice is taken out of what they get, but not always all of it.
+        whole: nothing more comes."""
         if time.monotonic() > self.audio.voice_until + OWN_WORDS_S:
             return False
         lines = [*self.last_lines, *([self.talk.saying] if self.talk and self.talk.saying else [])]
         if STOP_WORDS.match(text):  # better stop once too often
             return any(STOP_WORDS.match(line) for line in lines)
-        texts = {text, " ".join(words[:-1]) if len(words := text.split()) > 2 else text}  # the last may be half a word
+        words, texts = text.split(), {text}
+        if len(words) > 2 and not whole and not re.search(r"\w[.!?]$", text):  # the last may be half a word
+            texts.add(" ".join(words[:-1]))
         return any(part_of(t, line) for t in texts for line in lines)
 
     async def think(self, task: str) -> dict:
@@ -498,7 +507,7 @@ class LiveBrain(Codex):
         if not task.strip():
             return {"ok": False, "why": "say what there is to think about"}
         if not self.up and models.pick("deep") is None:
-            return {"ok": False, "why": "your deeper mind is out of reach right now"}
+            return {"ok": False, "why": "your deeper mind is out of reach right now, so nobody will think about it"}
         self.last_typed_t = time.monotonic()
         lines = "\n".join(f"{t['role']}: {t['text']}" for t in self.convo.tail(12))
         asyncio.create_task(self._ask(task, f"<task>{task}</task>", {"conversation": {
@@ -507,7 +516,7 @@ class LiveBrain(Codex):
 
     async def _ask(self, task: str, text: str, ctx: dict | None = None) -> str:
         """Something his human waits for: `text` goes to L (returns its turn). While L cannot think, the next mind in the
-        list for "deep" gets the bare `task` and answers in words only ("")."""
+        list for "deep" gets the bare `task` ("")."""
         r = models.pick("deep")
         if self.up and (r is None or r.via == "codex"):
             self.l_turn_owner = True  # also when it is added to a running turn
@@ -527,9 +536,12 @@ class LiveBrain(Codex):
         models.health.failed(DEEP, why)
 
     async def _think_without_l(self, task: str) -> None:
+        now = f"It is {time.strftime('%A %d %B %Y, %H:%M')}."
+        if away := models.missing(DEEP.via) or models.health.resting(DEEP):
+            now += f" Your deeper half is away: {away}"
         try:
-            self.speak(await asyncio.to_thread(models.ask, task, job="deep",
-                                               system=soul.prompt("think", working_memory(8000))))
+            self.speak(await asyncio.to_thread(models.ask, task, job="deep", timeout=THINK_S, tools=True,
+                                               system=soul.prompt("think", working_memory(8000), now)))
         except models.NoModel as e:
             log.warning("%s", e)
             self.speak("I thought about it, but my mind is out of reach right now.")
@@ -565,15 +577,10 @@ class LiveBrain(Codex):
     # ---- thread L ------------------------------------------------------------------------------------------
 
     def _load_state(self) -> dict:
-        try:
-            return json.loads(self.state_path.read_text())
-        except (OSError, ValueError):
-            return {}
+        return kept(self.state_path, {})
 
     def _save_state(self, **kw) -> None:
-        st = {**self._load_state(), **kw}
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        self.state_path.write_text(json.dumps(st, indent=1))
+        keep(self.state_path, {**self._load_state(), **kw})
 
     def _next_task_id(self) -> str:
         """Unique across restarts (the counter lives in state.json): e.g. 1030-t7."""

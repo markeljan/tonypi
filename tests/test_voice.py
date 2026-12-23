@@ -80,7 +80,9 @@ def mk(monkeypatch):
     """make a LiveBrain whose Codex RPCs, speech and memory are recorded."""
     store = FakeStore()
     monkeypatch.setattr(live, "_brain_store", lambda: store)
-    monkeypatch.setattr(models, "ask", lambda task, job="ask", system="": f"Without Codex: {task} ({job})")
+    monkeypatch.setattr(models, "ask", lambda task, job="ask", system="", tools=False, **_:
+                        f"Without Codex{', away' if 'is away: ' in system else ''}: {task} ({job})"
+                        if tools and "It is " in system else "")
 
     def make(results=None):
         brain = live.LiveBrain(FakeHub())
@@ -970,11 +972,12 @@ def test_when_codex_cannot_think_the_next_mind_answers(mk, trouble):
             brain.l_turn_started = time.monotonic() - live.STUCK_S - 1
             await brain._watch_once()
         await asyncio.sleep(0.2)
-        assert brain.spoken == ["Without Codex: Will it rain? (deep)"] and not brain.asked and not brain.l_turn
+        assert brain.spoken == ["Without Codex, away: Will it rain? (deep)"] and not brain.asked and not brain.l_turn
         asked = methods(brain).count("turn/start")
         await brain.think("And tomorrow?")  # Codex rests: nobody waits for it again
         await asyncio.sleep(0.2)
-        assert brain.spoken[1:] == ["Without Codex: And tomorrow? (deep)"] and methods(brain).count("turn/start") == asked
+        assert brain.spoken[1:] == ["Without Codex, away: And tomorrow? (deep)"]
+        assert methods(brain).count("turn/start") == asked
     asyncio.run(go())
 
 

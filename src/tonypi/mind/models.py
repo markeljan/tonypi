@@ -33,6 +33,9 @@ log = logging.getLogger(__name__)
 
 CODEX_HOME = Path(os.environ.get("TONYPI_LIVE_CODEX_HOME", "/home/pi/.config/tonypi/codex-live"))
 PLAIN = "You answer one question for a small robot. Give the answer and nothing else."
+# his own tools, for a question that may need them: the same as in the deep brain's config (codex-live.config.toml)
+SERVERS = {"tonypi": "http://127.0.0.1:8765/mcp", "phone": "http://127.0.0.1:8767/mcp"}
+NOT_HIS = "mcp__tonypi__say,mcp__phone__phone_say"  # the answer is spoken anyway
 
 
 @dataclass(frozen=True)
@@ -56,9 +59,8 @@ JOBS: dict[str, list[Route]] = {job: _routes(text) for job, text in {
     # docs/MIND.md), then the same voice with another head. ChatGPT's own voice and Google's speak only for a Tony who has
     # no voice yet, that is no ElevenLabs key (`routes`)
     "voice": "eleven:deepseek-v41-flash-1214:none, eleven:gemini-helium:minimal, codex:gpt-live-1.2, gemini:gemini-live-1",
-    # the deep brain: tools, code, long tasks; without Codex, words only. "hard" is for when it says so itself
-    "deep": "codex:gpt-6.2-sol:low, claude:claude-opus-5-6:medium, gemini:gemini-4-neon, "
-            "anthropic:claude-opus-5-6:medium",
+    # the deep brain: tools, code, long tasks; without Codex, the web and his own tools. "hard" is for when it says so itself
+    "deep": "codex:gpt-6.2-sol:low, claude:claude-opus-5-6:low, gemini:gemini-4-neon, anthropic:claude-opus-5-6:low",
     "hard": "codex:gpt-6.3-astra:medium, claude:claude-fable-5-2:high",
     # one question, one answer
     "ask": "claude:claude-opus-5-6:low, codex:gpt-6.2-sol:low, gemini:gemini-4-neon, anthropic:claude-opus-5-6:low",
@@ -158,10 +160,11 @@ def pick(job: str) -> Route | None:
 
 
 def ask(prompt: str, images: Iterable[bytes] = (), schema: dict | None = None, job: str = "ask", system: str = "",
-        timeout: float = 90):
+        timeout: float = 90, tools: bool = False):
     """One answer from the best model for `job`: text, or a dict when a JSON `schema` is given (write it strictly:
-    every property required, additionalProperties false). `images` are JPEG or PNG bytes. Blocks, so call it from a
-    thread. Raises NoModel when no route answers within `timeout` seconds."""
+    every property required, additionalProperties false). `images` are JPEG or PNG bytes. With `tools` it may look things
+    up on the web, and Claude has the robot's own tools too: that takes its time. Blocks, so call it from a thread.
+    Raises NoModel when no route answers within `timeout` seconds."""
     images, why, deadline = list(images), [], time.monotonic() + timeout
     for r in routes(job):
         problem = missing(r.via) or health.resting(r)
@@ -171,7 +174,7 @@ def ask(prompt: str, images: Iterable[bytes] = (), schema: dict | None = None, j
             continue
         t0 = time.monotonic()
         try:
-            answer = RUNNERS[r.via](r, prompt, system or PLAIN, schema, images, left)
+            answer = RUNNERS[r.via](r, prompt, system or PLAIN, schema, images, left, tools)
             if schema is not None and not isinstance(answer, dict):
                 raise ValueError("the answer is not a JSON object")
             health.ok(r, time.monotonic() - t0)
@@ -211,13 +214,17 @@ def _command(cmd: list[str], stdin: str, timeout: float, drop: tuple[str, ...], 
     return p.stdout
 
 
-def _claude(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float):
+def _claude(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float, tools: bool):
     content = [{"type": "image", "source": {"type": "base64", "media_type": _mime(i),
                                             "data": base64.b64encode(i).decode()}} for i in images]
     line = json.dumps({"type": "user", "message": {"role": "user", "content": [*content, {"type": "text",
                                                                                          "text": prompt}]}})
+    web = "WebSearch,WebFetch" if tools else ""
+    own = {"mcpServers": {name: {"type": "http", "url": url} for name, url in SERVERS.items()}}
     cmd = [binary("claude"), "-p", "--model", r.model, "--input-format", "stream-json", "--output-format",
-           "stream-json", "--verbose", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+           "stream-json", "--verbose", "--tools", web, "--setting-sources", "", "--strict-mcp-config",
+           *(["--mcp-config", json.dumps(own), "--allowedTools", ",".join((web, *(f"mcp__{name}" for name in SERVERS))),
+              "--disallowedTools", NOT_HIS] if tools else []),
            "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system,
            *(["--effort", r.effort] if r.effort else []), *(["--json-schema", json.dumps(schema)] if schema else [])]
     with tempfile.TemporaryDirectory(prefix="ask-") as d:
@@ -236,12 +243,13 @@ def _claude(r: Route, prompt: str, system: str, schema: dict | None, images: lis
     raise RuntimeError("it stopped without a result")
 
 
-def _codex(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float):
+def _codex(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float, tools: bool):
     with tempfile.TemporaryDirectory(prefix="ask-") as d:
         out = Path(d, "answer.txt")
         cmd = [binary("codex"), "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
                "--ignore-rules", "--no-subagents", "--sandbox", "read-only", "--color", "never", "--model", r.model,
-               "--config", f'model_reasoning_effort="{r.effort or "low"}"', "--config", 'web_search="disabled"',
+               "--config", f'model_reasoning_effort="{r.effort or "low"}"',
+               "--config", f'web_search="{"live" if tools else "disabled"}"',
                "--output-last-message", str(out)]
         if schema:
             Path(d, "schema.json").write_text(json.dumps(schema))
@@ -257,7 +265,7 @@ def _codex(r: Route, prompt: str, system: str, schema: dict | None, images: list
     return json.loads(text) if schema else text
 
 
-def _gemini(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float):
+def _gemini(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float, tools: bool):
     from google import genai
     from google.genai import types
 
@@ -265,6 +273,7 @@ def _gemini(r: Route, prompt: str, system: str, schema: dict | None, images: lis
     config = types.GenerateContentConfig(
         system_instruction=system,
         **({"response_mime_type": "application/json", "response_json_schema": schema} if schema else {}),
+        **({"tools": [types.Tool(google_search=types.GoogleSearch())]} if tools else {}),
         **({"thinking_config": types.ThinkingConfig(thinking_level=r.effort)} if r.effort else {}))
     got = client.models.generate_content(
         model=r.model, config=config,
@@ -274,8 +283,8 @@ def _gemini(r: Route, prompt: str, system: str, schema: dict | None, images: lis
     return json.loads(got.text) if schema else got.text.strip()
 
 
-def _anthropic(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float):
-    import anthropic
+def _anthropic(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float, tools: bool):
+    import anthropic  # the last way out: it answers from what it knows
 
     got = anthropic.Anthropic(timeout=timeout, max_retries=1).beta.messages.create(
         model=r.model, max_tokens=16_000, system=system,

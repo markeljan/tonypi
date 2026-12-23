@@ -82,7 +82,7 @@ def test_onset_offset_and_startle():
     for level in [60] * 200 + [4000] * 20 + [30000] * 12:  # talk that becomes a shout
         c.t += 0.02
         events += h.feed(chunk(level))
-    assert events.count("startle") == events.count("shout") == 1
+    assert events.count("startle") == events.count("shout") == 1 and h.segment.held_db > h.shout_db
     events = []
     for level in [300] * 400:
         h.feed(chunk(level))
