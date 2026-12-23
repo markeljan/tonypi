@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from tonypi.mind import when
+from tonypi.mind import pictures, when
 from tonypi.mind.memory import memory, tell
 
 log = logging.getLogger(__name__)
@@ -61,8 +61,9 @@ def forget(what: str, sure: bool = False, **_) -> str:
         return "There was nothing about that to forget."
     from tonypi.mind.legacy import scrub
 
-    left = scrub(got["texts"], what)
-    return (f"Deleted for good: {got['notes']} notes and {got['events']} things said or seen." +
+    left, shots = scrub(got["texts"], what), pictures.forget(got["texts"])
+    return (f"Deleted for good: {got['notes']} notes and {got['events']} things said or seen" +
+            (f", {shots} of them with a picture." if shots else ".") +
             (f" It may still be in: {left}." if left else ""))
 
 
