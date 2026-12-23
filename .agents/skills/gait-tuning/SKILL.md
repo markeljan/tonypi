@@ -20,8 +20,8 @@ the owner has requested learning and an identified shortfall calls for it.
 ## Baseline
 1. `library()` and `ledger(skill=...)`: maybe it's already measured.
 2. `trial(skill="<skill>", count=1, trials=3, objective=...)` plus `trial(skill, count=3, trials=1)` from a settled
-   stand. Walk: phone in companion mode (`phone-observer`), `objective="walk"`; check `tether()` first, walking spends
-   the step budget, turns don't.
+   stand. Walk: phone in companion mode (`phone-observer`), `objective="walk"`; check `tether()` first: half a
+   metre from where his cables were laid out and 120 degrees to one side is the end.
 3. Note mean and std of the score, yaw per step, max tilt, falls. Known numbers: default `turn_left` ~20 deg/step,
    max tilt ~18 deg; `turn_left_v1_own` (frames x1.4 slower) 23.8 deg/step, tilt 15.8 (gyro, 2026-10-30).
 

@@ -23,6 +23,7 @@ from tonypi.core.paths import run_dir
 from tonypi.hal.proto import ACC_Z0
 from tonypi.tonyd import server
 from tonypi.tonyd.client import TonydClient, TonydError
+from tonypi.tonyd.leash import Leash, Step
 from tonypi.tonyd.senses import Senses
 from tonypi.tonyd.skills import SKILLS
 from tonypi.tonyd.studio import Studio, StudioError
@@ -201,22 +202,58 @@ def test_bad_frames_are_refused(tony):
     assert not tony.moves()
 
 
-def test_tether_caps_walking_steps(tony):
+def test_his_cables_limit_how_far_he_walks(tony):
     c = tony.c
-    assert c.call("tether")["tether"] == {"on": True, "max_steps": 10, "walked": 0}
+    assert c.call("tether")["tether"] == {"on": True, "max_steps": 10, "walked": 0, "away_cm": 0, "turned_deg": 0}
     c.run("walk_forward", 5)
-    c.run("turn_left", 5)  # turns don't count
-    c.run("step_left", 4)
-    with pytest.raises(TonydError, match="tethered"):
-        c.run("walk_backward", 2)
-    c.run("walk_backward", 1)  # exactly 10
-    assert c.state()["tether"]["walked"] == 10
-    c.call("tether", reset=True)
+    with pytest.raises(TonydError, match="tethered.* 50 cm from"):
+        c.run("walk_forward", 5)
+    c.run("walk_backward", 5)  # home again, and out once more
     c.run("walk_forward", 2)
+    assert c.state()["tether"] == {"on": True, "max_steps": 10, "walked": 12, "away_cm": 10, "turned_deg": 0}
+    c.call("tether", reset=True)
+    assert c.state()["tether"]["away_cm"] == 0
     c.call("tether", on=False)
     c.run("walk_forward", 5)
     c.run("walk_forward", 5)
-    assert c.state()["tether"] == {"on": False, "max_steps": 10, "walked": 0}
+    assert not c.state()["tether"]["on"]
+
+
+def test_his_cables_do_not_wind_around_him(tmp_path):
+    leash, left = Leash(tmp_path / "tether.json", tmp_path / "leash.json"), Step(turn_deg=15)
+    for _ in range(2):
+        leash.check(left, 4)
+        leash.moved(left, 4, 5.0, True, 57.0, 0)
+    with pytest.raises(ValueError, match="129 degrees to the left"):
+        leash.check(left, 1)
+    leash.check(Step(turn_deg=-15), 5)  # back is free
+    leash.moved(Step(), 1, 2.0, True, 20.0, 0)  # his feet slipped in a dance: still no further, but back
+    with pytest.raises(ValueError):
+        leash.check(left, 1)
+    leash.check(Step(turn_deg=-15), 1)
+    again = Leash(tmp_path / "tether.json", tmp_path / "leash.json")  # tonyd was started again
+    assert again.public()["turned_deg"] == 134
+    again.change(on=False)
+    again.check(left, 5)
+
+
+def test_he_knows_less_and_less_where_he_is(tmp_path):
+    leash, step = Leash(tmp_path / "tether.json", tmp_path / "leash.json"), Step(0.05)
+    leash.moved(step, 4, 1.0, False, 0.0, 0)  # stopped after one of four steps
+    assert leash.public() | {"on": True} == {"on": True, "max_steps": 10, "walked": 1, "away_cm": 5, "turned_deg": 0}
+    leash.moved(Step(turn_deg=15), 5, 6.0, True, 90.0, 0)
+    leash.moved(step, 2, 2.0, True, 0.0, 0)  # now to his left
+    assert (round(leash.x, 2), round(leash.y, 2)) == (0.05, 0.1)
+    leash.moved(Step(), 1, 9.0, True, 0.0, 4)  # he fell again and again
+    with pytest.raises(ValueError, match="not sure enough"):
+        leash.check(step, 1)
+    leash.check(Step(-0.05), 2)  # home
+
+
+def test_put_on_his_feet_by_hand_he_may_walk_again(tony):
+    tony.d.leash.x = 0.5
+    tony.d.touch.feed = lambda *a: [("set_down", {"text": "down"})]
+    until(lambda: tony.d.leash.x == 0, 2)
 
 
 def test_stop_latch_refuses_motion_until_unlatched(tony):

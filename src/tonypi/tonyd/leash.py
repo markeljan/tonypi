@@ -1,0 +1,123 @@
+"""The cables. Plugged in (charger, Ethernet) he may go only so far from where they were laid out, and turn only so far
+before they wind around him. The board can't tell whether he is plugged in, so that is a setting (tether.json).
+
+Where he is now is reckoned: a step counts with what it measured in the simulator, a turn with what the gyro says. Each
+step makes that less certain, so after a while of walking to and fro he may not go out again until somebody who sees him
+resets it, or takes him up and puts him on his feet. The way home is always free.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+from pathlib import Path
+from typing import NamedTuple
+
+log = logging.getLogger("tonypi.tonyd")
+DEFAULT = {"on": True, "max_steps": 10}
+STEP_M = 0.05  # a step forward: `max_steps` of them are the reach
+DOUBT_M = 0.01  # how much less he knows where he is after a step
+FALL_STEPS = 10  # a fall with its get-up leaves as much doubt as so many steps
+TURN_DEG = 120  # the most he may be turned to one side, all turns together
+
+
+class Step(NamedTuple):
+    """What one count of a move does."""
+
+    forward_m: float = 0.0
+    left_m: float = 0.0
+    turn_deg: float = 0.0
+    seconds: float = 1.0
+
+    @property
+    def walks(self) -> bool:
+        return math.hypot(self.forward_m, self.left_m) > 0.01
+
+    @property
+    def turns(self) -> bool:
+        return abs(self.turn_deg) > 5
+
+
+# The older skills of the learning tools, which nobody has measured.
+OLDER = {"walk_forward": Step(STEP_M), "walk_backward": Step(-STEP_M), "step_left": Step(0, 0.03), "step_right": Step(0, -0.03),
+         "turn_left": Step(turn_deg=15), "turn_right": Step(turn_deg=-15)}
+
+
+def older(name: str) -> Step:
+    return OLDER.get(name) or Step(STEP_M if "walk" in name else 0)  # user gaits like walk_forward_own
+
+
+class Leash:
+    def __init__(self, settings: Path, reckoning: Path) -> None:
+        """reckoning: in the run dir, so that it outlives this process but not a restart of the computer."""
+        self.settings, self.reckoning = settings, reckoning
+        self.set = DEFAULT | _read(settings)
+        at = _read(reckoning)
+        self.x, self.y, self.turned, self.walked = (at.get(k, 0.0) for k in ("x", "y", "turned", "walked"))
+
+    @property
+    def reach(self) -> float:
+        return STEP_M * self.set["max_steps"]
+
+    def change(self, on: bool | None = None, max_steps: int | None = None) -> None:
+        self.set |= {k: v for k, v in (("on", None if on is None else bool(on)), (
+            "max_steps", None if max_steps is None else max(1, min(100, int(max_steps))))) if v is not None}
+        self.settings.parent.mkdir(parents=True, exist_ok=True)
+        self.settings.write_text(json.dumps(self.set) + "\n")
+        self.reset()
+
+    def reset(self) -> None:
+        """He stands where the cables are laid out."""
+        self.x = self.y = self.turned = self.walked = 0.0
+        self._keep()
+
+    def check(self, step: Step, count: int) -> None:
+        """ValueError when these steps would lead too far."""
+        if not self.set["on"]:
+            return
+        x, y = self._after(step, count)
+        far = math.hypot(x, y)
+        doubt = DOUBT_M * (self.walked + count)
+        if step.walks and far > math.hypot(self.x, self.y) and far + doubt > self.reach:
+            raise ValueError(f"tethered: after {self.walked:.0f} steps I'm not sure enough where I am. Somebody has to put me "
+                             "where I may walk, or look and reset the tether" if doubt > far else
+                             f"tethered: that is about {far * 100:.0f} cm from where my cables were laid out, too far for "
+                             "them. I can walk back, or somebody puts me where I may walk")
+        turned = self.turned + step.turn_deg * count
+        if step.turns and abs(turned) > max(TURN_DEG, abs(self.turned)):
+            raise ValueError(f"tethered: I'd have turned {abs(turned):.0f} degrees to the {'left' if turned > 0 else 'right'} "
+                             "in all, and my cables would wind around me. I can turn the other way")
+
+    def moved(self, step: Step, count: int, seconds: float, done: bool, turn_deg: float, falls: int) -> None:
+        """A move is over: it ran for so long, and he turned so far."""
+        share = 1.0 if done else min(1.0, seconds / (step.seconds * count))
+        if step.walks:
+            self.x, self.y = self._after(step, count * share, turn_deg / 2)
+            self.walked += count * share
+        self.turned += turn_deg
+        self.walked += FALL_STEPS * falls
+        if step.walks or falls or abs(turn_deg) > 1:
+            self._keep()
+
+    def _after(self, step: Step, count: float, turn_deg: float = 0.0) -> tuple[float, float]:
+        way = math.radians(self.turned + turn_deg)
+        ahead, left = step.forward_m * count, step.left_m * count
+        return (self.x + ahead * math.cos(way) - left * math.sin(way), self.y + ahead * math.sin(way) + left * math.cos(way))
+
+    def _keep(self) -> None:
+        try:
+            self.reckoning.write_text(json.dumps({"x": self.x, "y": self.y, "turned": self.turned, "walked": self.walked}))
+        except OSError as e:
+            log.warning("leash: %s", e)
+
+    def public(self) -> dict:
+        return {**self.set, "walked": round(self.walked), "away_cm": round(100 * math.hypot(self.x, self.y)),
+                "turned_deg": round(self.turned)}
+
+
+def _read(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}

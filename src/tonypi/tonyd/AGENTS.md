@@ -11,7 +11,7 @@ body samples, camera frames and events are in shared memory (docs/CORE.md). Acti
   `sudo systemctl restart tonypi-tonyd`. Never mid-motion.
 - Keep the reflexes no brain can bypass: `stop` freezes the servos at once, and its latch refuses every move until the
   owner speaks again; the temperature guard (skip a motion at >= 81 C, stop and unload at 83 C); torque off 1.5 s after
-  the last job; the 20 s idle watchdog; the tether step budget; a silent IMU ends a guarded move.
+  the last job; the 20 s idle watchdog; how far his cables let him go (`leash.py`); a silent IMU ends a guarded move.
 - Falling: when the tilt is heading past the guard the move is given up and the servos let go. One recovery per
   everyday job (up to four tries of the get-up that fits how he lies), then the interrupted part once more. Never after a
   cancellation, a latch, heat, an empty battery or while somebody moves him. Still and leaning 20 to 60 degrees counts as

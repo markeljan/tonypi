@@ -49,6 +49,7 @@ from tonypi.tonyd import sock_path
 from tonypi.tonyd.body import LOW_BATTERY_MV, LYING_DEG, UPRIGHT_DEG, Body
 from tonypi.tonyd.camera import Camera
 from tonypi.tonyd.head import GESTURES, Head
+from tonypi.tonyd.leash import Leash, Step, older
 from tonypi.tonyd.look import Look
 from tonypi.tonyd.motor import IDS
 from tonypi.tonyd.skills import MAX_COUNT, SKILLS
@@ -56,11 +57,6 @@ from tonypi.tonyd.studio import parse_frames
 from tonypi.tonyd.touch import Touch
 
 log = logging.getLogger("tonypi.tonyd")
-# Tethered to the charger (the board only reports voltage, so this is a setting, not detected): walking steps
-# since the tether was set or reset are capped so the cable isn't dragged. Turns and in-place moves don't count.
-TETHER_DEFAULT = {"on": True, "max_steps": 10}
-WALKING = {"walk_forward", "walk_backward", "step_left", "step_right"}
-
 IDLE_RELAX_S = 1.5  # torque off this long after the last job (a brain's next step usually comes sooner)
 WATCH_S = 20
 IDLE_HOT_C = 80
@@ -73,10 +69,6 @@ RESTING_S = 300  # nothing happened this long: "resting", the time to dream and 
 SELF_RIGHT = os.environ.get("TONYPI_SELF_RIGHT", "1") == "1"  # get up after a fall that happened outside a job
 REFLEX = "reflex"  # the label of that job
 REST_AFTER_FALL_S = 3.0  # a fall is over this soon; when he comes to rest later, somebody has picked him up
-
-
-def is_walking(skill: str) -> bool:
-    return skill in WALKING or "walk" in skill  # user gaits like walk_forward_own count too
 
 
 @dataclass
@@ -139,7 +131,7 @@ class Tonyd:
         self.current: Job | None = None
         self.stop_latched = self.latch_file.exists()
         self.head.overrule(blocked=self.stop_latched)
-        self.walked = 0  # walking steps since the tether was set / reset
+        self.leash = Leash(body.studio.user_dir / "tether.json", self.run_dir / "leash.json")
         self.torque_maybe_on = True
         self.stay_down = False  # after a stop, or motors switched off by hand: he gets up only when asked for a move
         self.hold_s = 0.0  # the last job asked to hold its pose this long
@@ -234,19 +226,14 @@ class Tonyd:
         return out | self.body.studio.skills()
 
     def tether(self, on: bool | None = None, max_steps: int | None = None, reset: bool = False) -> dict:
-        path = self.body.studio.user_dir / "tether.json"
-        t = {**TETHER_DEFAULT, **(json.loads(path.read_text()) if path.exists() else {})}
         if on is not None or max_steps is not None:
-            if on is not None:
-                t["on"] = bool(on)
-            if max_steps is not None:
-                t["max_steps"] = max(1, min(100, int(max_steps)))
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(t) + "\n")
-            reset = True
-        if reset:
-            self.walked = 0
-        return {**t, "walked": self.walked}
+            self.leash.change(on, max_steps)
+        elif reset:
+            self.leash.reset()
+        return self.leash.public()
+
+    def _step(self, skill: str, everyday: bool) -> Step:
+        return (everyday and self.body.book.step(skill)) or older(skill)
 
     def submit(self, skill: str, count: int = 1, frames=None, hold_s: float = 0.0, guard_tilt_deg: float | None = None,
                label: str | None = None, trace: bool = False, everyday: bool = False, since: int | None = None) -> Job:
@@ -271,15 +258,9 @@ class Tonyd:
         if self.stop_latched:
             raise ValueError("stopped by the user (stop latch): don't move again until they ask for a move")
         steps = max(1, min(MAX_COUNT, int(count)))
-        if (tether := self.tether())["on"]:
-            if everyday and is_promoted(skill, self.body.studio.user_dir):
-                raise ValueError("promoted custom skills require tether off; displacement accounting is unknown")
-            if is_walking(skill):
-                cost = steps + int(everyday)  # one step may be repeated after a fall
-                if self.walked + cost > tether["max_steps"]:
-                    raise ValueError(f"tethered to the charger: {self.walked} of {tether['max_steps']} walking steps "
-                                     "used. Turn and walk back, then tether reset; or tether off once unplugged")
-                self.walked += cost
+        if self.leash.set["on"] and everyday and is_promoted(skill, self.body.studio.user_dir):
+            raise ValueError("promoted custom skills require tether off; displacement accounting is unknown")
+        self.leash.check(self._step(skill, everyday), steps)
         job = Job(next(self.ids), skill, steps, hold_s=max(0.0, min(120.0, float(hold_s or 0))), frames=frames,
                   guard_tilt_deg=None if guard_tilt_deg is None else max(5.0, min(120.0, float(guard_tilt_deg))),
                   label=None if label is None else str(label)[:80], params=params, want_trace=bool(trace),
@@ -355,6 +336,7 @@ class Tonyd:
 
     def _play(self, job: Job) -> str:
         body, s = self.body, self.body.senses
+        self.leash.check(self._step(job.skill, job.everyday), job.count)  # again: what he did until now is known only now
         job.state, job.started, job.t_start, body.job = "running", time.monotonic(), round(time.time(), 3), job.id
         hot = body.hottest()
         job.hottest_before = None if hot is None else list(hot)
@@ -412,6 +394,9 @@ class Tonyd:
             job.end_tilt_deg = None if tilt is None else round(tilt, 1)
             job.lying_after = self.body.lying()
             job.hottest_after = None if hot is None else list(hot)
+            did = job.params or {}
+            self.leash.moved(self._step(job.skill, job.everyday), job.count, job.seconds, state == "done", job.yaw_deg or 0,
+                             did.get("recoveries", 0) + bool(did.get("got_up_first")))
         job.battery_mv = self.body.board.battery_mv
         rec = job.public()
         self.recent.append(rec)
@@ -562,6 +547,8 @@ class Tonyd:
         felt = self.touch.feed(now, busy or s.moving, s.tilt, s.tilt_raw, s.heading, s.raw)
         for kind, data in felt:
             self.publish(f"felt.{kind}", **data)
+            if kind == "set_down" and not self.body.lying():
+                self.leash.reset()  # whoever put him on his feet there saw his cables
         if busy or felt or self.touch.held:
             self._alive()
         self._fallen(now, busy)

@@ -468,9 +468,10 @@ def servo_calibrate(servo_id: int, reason: str, offset: int | None = None, limit
 
 @_tool()
 def tether(on: bool | None = None, max_steps: int | None = None, reset: bool = False) -> dict:
-    """Charging-cable tether. While on, walking skills (walk_*, step_left/right, any skill named *walk*) may use at
-    most max_steps steps in total (default 10) so the cable isn't dragged; turns don't count. reset=True after
-    walking back to the charger; on=False once unplugged. No arguments = just read it."""
+    """His cables (charger, Ethernet). While on, he goes no further than max_steps steps (default 10: half a metre) from
+    where they were laid out and turns at most 120 degrees to one side; the way back is always free. away_cm and turned_deg
+    are reckoned, and walked says after how many steps, so look where he stands before you say reset=True (he is where the
+    cables are laid out). on=False once unplugged. No arguments = just read it."""
     with _robot():
         return tonyd.call("tether", on=on, max_steps=max_steps, reset=reset)["tether"]
 

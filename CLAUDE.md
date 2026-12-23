@@ -113,8 +113,9 @@ before `tools/bench.py`** or anything else that opens the board.
   small steps that the camera checks. The camera (30 fps, `TONYPI_CAMERA_FPS`) goes to shared memory; `snapshot` writes
   `/run/tonypi/snap-NNNNNN.jpg`. Startup does not move the head. See `docs/CAMERA_HEAD.md`. Camera unplugged / back → `warn`.
 - **Tether** (charging cable): the board reports only voltage, so it's a setting (`tether.json` in the user dir, default
-  on, `max_steps` 10): walking skills (walk_*, step_left/right, any skill named *walk*) share a step budget since set/reset;
-  turns don't count. `tether {on, max_steps, reset}` op / MCP tool. Turn it off when Tony runs on battery.
+  on, `max_steps` 10). He goes no further than 10 steps (half a metre) from where the cable was laid out and turns at most
+  120° to one side, reckoned from the moves' measured steps and the gyro (`tonyd/leash.py`); the way back is free. Set down on
+  his feet by hand he starts anew. `tether {on, max_steps, reset}` op / MCP tool. Turn it off when Tony runs on battery.
 - Learning-profile internals, not an everyday tool path: writing moves (`studio.py`): user layer in `~/.local/share/tonypi/` (`motions/*.json` override `data/motions` by name,
   `skills.json` = name → motion sequence with `"*step"` repeated by count, `calibration.json` = per-servo `trim` +
   soft `limits`). Ops `joints, play {frames, hold_s}, pose {positions, ms, hold_s}, torque {ids, on}, motions,

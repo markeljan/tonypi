@@ -43,7 +43,7 @@ function renderPills(e) {
     if (st.lying) p.push(`<span class="pill warn">lying</span>`);
     if (st.busy) p.push(`<span class="pill warn">busy</span>`);
     if (st.stop_latched) p.push(`<span class="pill bad">STOP latched</span>`);
-    if (st.tether?.on) p.push(`<span class="pill">tether ${st.tether.walked ?? ""}/${st.tether.max_steps}</span>`);
+    if (st.tether?.on) p.push(`<span class="pill">cables: ${st.tether.away_cm ?? 0} cm, ${st.tether.turned_deg ?? 0}°</span>`);
     p.push(`<span class="pill">torque ${st.torque_on ?? "?"}</span>`);
     const h = st.head || {};
     p.push(h.head_pose_known && h.head_deg

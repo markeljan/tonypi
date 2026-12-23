@@ -27,6 +27,7 @@ from pathlib import Path
 from tonypi.motion import catalog
 from tonypi.motion.library import DATA_DIR, REPO_DATA_DIR, Frame, Motion
 from tonypi.motion.recovery import recovery
+from tonypi.tonyd.leash import Step
 
 log = logging.getLogger(__name__)
 SHIPPED = REPO_DATA_DIR / "moves"
@@ -241,6 +242,13 @@ class MoveBook:
         from tonypi.lab.moves import lies_down
 
         return name == "lie_down" or lies_down(self._row(name).get("move") or {})
+
+    def step(self, name: str) -> Step | None:
+        """How far one count of a walk or a turn takes him, as measured when it was checked."""
+        found = self._row(name).get("verified") or {}
+        if (t := found.get("travel")) is None:
+            return None
+        return Step(*(t[k] / t["steps"] for k in ("forward_m", "left_m", "turn_deg")), found.get("seconds", t["steps"]) / t["steps"])
 
     def recovery(self, state) -> list[str] | None:
         """The get-up for how he lies (motion/recovery.py), or None when none fits."""

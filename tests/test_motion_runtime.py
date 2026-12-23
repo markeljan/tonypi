@@ -15,6 +15,7 @@ from tonypi.motion.recovery import TRIES
 from tonypi.tonyd import body as body_module
 from tonypi.tonyd import server, touch
 from tonypi.tonyd.body import EVERYDAY_TILT, Body
+from tonypi.tonyd.leash import Leash, Step
 from tonypi.tonyd.motor import IDS
 from tonypi.tonyd.server import Tonyd
 
@@ -36,6 +37,7 @@ def everyday(tmp_path):
     motion = lambda n: Motion(n, [Frame(20, {1: 500})])  # noqa: E731
     robot.book = SimpleNamespace(resolve=lambda name, count=1: [motion(n) for n in names.get(name, [name])],
                                  ends_lying=lambda name: name == "lie_down", degrees=lambda raw: {},
+                                 step=lambda name: Step(0.05) if name == "walk_forward" else None,
                                  expected_eeprom=lambda: {"1": {"offset": 0, "limits": [0, 1000]}},
                                  recovery=lambda state: ["get_up_front" if state.up[2] > 0 else "get_up_back"]
                                  if abs(state.up[2]) > 0.35 else None)
@@ -321,14 +323,14 @@ def test_everyday_submit_honors_stop_latch_before_queueing(everyday):
     assert not robot.cancelled.is_set()
 
 
-def test_everyday_submit_honors_tether_before_queueing(everyday):
+def test_everyday_submit_honors_tether_before_queueing(everyday, tmp_path):
     robot, _ = everyday
     daemon = Tonyd.__new__(Tonyd)
-    daemon.body, daemon.stop_latched, daemon.walked = robot, False, 10
-    daemon.tether = lambda: {"on": True, "max_steps": 10}
+    daemon.body, daemon.stop_latched, daemon.leash = robot, False, Leash(tmp_path / "tether.json", tmp_path / "leash.json")
+    daemon.leash.x = 0.5
     with pytest.raises(ValueError, match="tethered"):
         daemon.submit("walk_forward", everyday=True)
-    assert daemon.walked == 10 and not robot.cancelled.is_set()
+    assert not robot.cancelled.is_set()
 
 
 def test_servo_calibration_drift_refuses_before_motion(everyday):
