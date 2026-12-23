@@ -4,10 +4,13 @@ The head hangs on two PWM servos that report nothing back, and the pan servo can
 above all after a lot of travel in one direction (owner, 2026-12-22; one servo died that way on 2026-12-09). So:
 
 - a look is a series of steps of a few degrees, one axis at a time;
+- he starts only while the view holds still: somebody who carries him or stands up in front of him would make every
+  step look wrong;
 - after every step the camera says how far the head really turned, from how the background moved in the picture
   (`turned`), and the estimate of where the head points follows that measurement, not the command;
-- a step that goes nowhere is tried once more; a step that goes the wrong way or much too far is a runaway: the last
-  good position is commanded once and that axis is locked until the owner clears it (`neck.json` survives a restart);
+- a step that goes nowhere is tried once more. After one that looks like it went the wrong way, much too far or to
+  another place, the head goes back to the last good position and shows whether it still follows (`_judge`). If not, or
+  if the same happens again, that axis is locked until the owner clears it (`neck.json` survives a restart);
 - the head may travel only so far one way before it has to rest, and it does not stay turned far to one side.
 
     neck = Neck(send, eye, pan=False)        # pan=False: the pan servo is out of order and never gets a pulse
@@ -37,13 +40,16 @@ CHANNEL = {"tilt": 1, "pan": 2}  # PWM outputs of the controller board
 CENTRE_US = {"tilt": 1500, "pan": 1466}
 US_PER_DEG = 2000 / 180
 STEP_DEG, STEP_MS, SETTLE_S = 4.0, 220, 0.18
-RANGE = {"pan": (-35.0, 35.0), "tilt": (-40.0, 25.0)}  # beyond this the body turns, not the head
+RANGE = {"pan": (-20.0, 20.0), "tilt": (-40.0, 25.0)}  # beyond this the body turns, not the head
 PICTURE_S = 0.4  # wait this long for a fresh picture
 BODY_MOVED_DEG = 3.0  # the body turned more than this during a step: the step says nothing about the servo
 ONE_WAY_DEG, REST_S = 20.0, 1.5  # travel one way before a rest
 FAR_DEG, FAR_HOLD_S = 18.0, 8.0  # don't stay turned further than this for longer than this
 BLIND_STEPS = 2  # steps in a row the camera may fail to confirm
+STILL_S, STILL_DEG, CALM_S = 0.15, 1.0, 3.0  # a view that turns less meanwhile holds still; he waits so long for it
+PROBE_DEG, PROBES = 3.0, 3  # the small step that shows whether the head still follows, and how often to try it
 MIN_POINTS = 12
+RESTLESS = "I can't watch my neck now: somebody moves me, or something moves in front of me"
 CALIBRATION = Path(__file__).resolve().parents[3] / "data" / "camera_calibration.npz"
 
 
@@ -212,6 +218,12 @@ def from_hand(spot: np.ndarray, hand: np.ndarray, eye: Callable[[float, float], 
 # ---- moving ---------------------------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Glance:
+    image: np.ndarray
+    body: np.ndarray | None  # the torso's `attitude` when it was taken
+
+
 @dataclass
 class Look:
     """How a look went. `ok` means the head arrived; `seen` that the camera confirmed it."""
@@ -246,6 +258,7 @@ class Neck:
         self.command = {"pan": float(at[0]), "tilt": float(at[1])}  # what the servos were told
         self.angle = dict(self.command)  # where the head points, as far as the camera could tell
         self.seen = self.moving = False
+        self.holds = {"pan": False, "tilt": False}  # whether the servo had a pulse since this program started
         self.one_way = {"pan": 0.0, "tilt": 0.0}  # signed travel since the last turn back or rest
         self.last_move = self.far_since = None
         self.reference: np.ndarray | None = None
@@ -313,7 +326,7 @@ class Neck:
         out = Look(pan=self.angle["pan"], tilt=self.angle["tilt"], why=self._blocked(axis) or "")
         if out.why:
             return out
-        start, before = self.command[axis], self._picture(self._clock() - 0.2)
+        start, before = self.command[axis], self._glance(self._clock() - 0.2)
         size = min(abs(deg), 10.0)
         self.moving = True
         try:
@@ -328,12 +341,11 @@ class Neck:
         finally:
             self.moving = False
         self.last_move, self.one_way[axis] = self._clock(), 0.0
-        after = self._picture(self._clock())
-        turn = turned(before, after, self.lens) if before is not None and after is not None else None
-        if turn is not None:
-            pan, tilt = turn.applied(self.angle["pan"], self.angle["tilt"])
-            self.angle, self.seen = {"pan": pan, "tilt": tilt}, True
-        out.pan, out.tilt, out.seen, out.ok = self.angle["pan"], self.angle["tilt"], turn is not None, not out.why
+        _, went = self._between(before, self._glance(self._clock()))
+        out.seen = went is not None and max(map(abs, went.values())) < STEP_DEG  # more than that is not the nod
+        if out.seen:
+            self.angle, self.seen = {k: self.angle[k] + went[k] for k in went}, True
+        out.pan, out.tilt, out.ok = self.angle["pan"], self.angle["tilt"], not out.why
         return out
 
     def _blocked(self, axis: str) -> str | None:
@@ -356,8 +368,47 @@ class Neck:
                 return None
             self._sleep(0.02)
 
+    def _glance(self, after: float) -> Glance | None:
+        image = self._picture(after)
+        return None if image is None else Glance(image, self._body(self._seen_at))
+
+    def _between(self, a: Glance | None, b: Glance | None) -> tuple[str, dict[str, float] | None]:
+        """What the head did on the body between two glances: "" and the degrees of each axis. Or why nobody can say:
+        "blind" (no picture, too dark, too plain, or he was pushed) or "elsewhere" (another view)."""
+        if a is None or b is None:
+            return "blind", None
+        swung = None if a.body is None or b.body is None else b.body.T @ a.body
+        if swung is not None and np.trace(swung) < 1 + 2 * math.cos(math.radians(BODY_MOVED_DEG)):
+            return "blind", None  # he was pushed, or he is walking: no verdict on the servo
+        turn = turned(a.image, b.image, self.lens) or matched(a.image, b.image, self.lens)
+        if turn is None:
+            return "blind" if plain(a.image) or plain(b.image) else "elsewhere", None
+        pan, tilt = turn.applied(self.angle["pan"], self.angle["tilt"], swung)
+        return "", {"pan": pan - self.angle["pan"], "tilt": tilt - self.angle["tilt"]}
+
+    def _calm(self, cancelled: Callable[[], bool] = lambda: False) -> Glance | None:
+        """A glance while the head rests and the view holds still. None: it does not, so no step could be judged."""
+        end, was = self._clock() + CALM_S, self._glance(self._clock() - 0.2)
+        while was is not None and self._clock() < end and not cancelled():
+            self._sleep(STILL_S)
+            now = self._glance(self._clock() - 0.05)
+            _, went = self._between(was, now)
+            if went and max(map(abs, went.values())) < STILL_DEG or now is not None and plain(now.image):
+                return now  # with nothing to see the steps are blind, and those are counted
+            was = now
+        return None
+
     def _travel(self, axis: str, target: float, ms: int, cancelled: Callable[[], bool], out: Look) -> bool:
-        blind = stuck = 0
+        if abs(target - self.angle[axis]) < 1.0:
+            return True
+        if not self.holds[axis]:  # it may have hung down without a pulse: the first one brings it where we think it is
+            self._pulse(axis, self.command[axis], 2 * ms)
+            self._sleep(2 * ms / 1000 + SETTLE_S)
+            self.holds[axis] = True
+        if self._glance(self._clock() - 0.2) and not self._calm(cancelled) and not cancelled():
+            out.why = RESTLESS
+            return False
+        blind = stuck = leapt = 0
         for _ in range(60):
             left = target - self.angle[axis]
             if abs(left) < 1.0:
@@ -368,10 +419,16 @@ class Neck:
             step = math.copysign(min(abs(left), STEP_DEG), left)
             self._breathe(axis, step)
             got, note = self._step(axis, step, ms)
-            out.steps.append({"axis": axis, "asked": round(step, 1), "got": None if got is None else round(got, 1)})
-            if note == "runaway":
-                self.seen = got is not None
-                self.angle[axis] = self.angle[axis] + got if self.seen else self.command[axis]
+            out.steps.append({"axis": axis, "asked": round(step, 1), "got": None if got is None else round(got, 1)}
+                             | ({"note": note} if note else {}))
+            if note == "restless":
+                out.why = RESTLESS
+                return False
+            if note == "moved" or note == "leapt" and not leapt:  # the head is where it was, so once more
+                leapt += note == "leapt"
+                continue
+            if note in ("leapt", "runaway"):
+                self.seen, self.angle[axis] = False, self.command[axis]
                 self.lock(axis, f"ran away: asked for {step:+.0f} degrees, the camera saw "
                                 + ("another place" if got is None else f"{got:+.0f}"))
                 out.why = self._blocked(axis)
@@ -407,44 +464,46 @@ class Neck:
 
     def _step(self, axis: str, step: float, ms: int) -> tuple[float | None, str]:
         """One small command and what the camera saw of it."""
-        before = self._picture(self._clock() - 0.2)
-        body = self._body(self._seen_at) if before is not None else None
-        good = self.command[axis]
+        before, good = self._glance(self._clock() - 0.2), self.command[axis]
         self._pulse(axis, good + step, ms)
         self._sleep(ms / 1000 + SETTLE_S)
-        after = self._picture(self._clock())
+        why, went = self._between(before, self._glance(self._clock()))
         self.last_move = self._clock()
-        if before is None or after is None:
-            return None, "blind"
-        now = self._body(self._seen_at) if body is not None else None
-        swung = None if now is None else now.T @ body
-        if swung is not None and np.trace(swung) < 1 + 2 * math.cos(math.radians(BODY_MOVED_DEG)):
-            return None, "blind"  # he was pushed, or he is walking: no verdict on the servo
-        turn = turned(before, after, self.lens) or matched(before, after, self.lens)
-        if turn is None:
-            return (None, "blind") if plain(before) or plain(after) else self._lost(axis, before, good, ms)
-        pan, tilt = turn.applied(self.angle["pan"], self.angle["tilt"], swung)
-        got = {"pan": pan, "tilt": tilt}[axis] - self.angle[axis]
-        if (got * step < 0 and abs(got) > 1.5) or abs(got) > 2 * abs(step) + 2:
-            self._pulse(axis, good, ms)
-            return got, "runaway"
+        if why == "blind":
+            return None, why
+        got = None if went is None else went[axis]
+        if got is None or (got * step < 0 and abs(got) > 1.5) or abs(got) > 2 * abs(step) + 2:
+            return got, self._judge(axis, good, step, before)
         if abs(got) < 0.3 * abs(step) and abs(step) >= 1.5:
             self.command[axis] = good  # ask for the same again, not for more: a servo that comes loose must not leap
             return got, "stuck"
         return got, ""
 
-    def _lost(self, axis: str, before: np.ndarray, good: float, ms: int) -> tuple[float | None, str]:
-        """The whole view changed after a small step: the head shot off, or somebody stepped in front of it. Go back,
-        and give a passer-by a moment; the old view returns only if the head did."""
-        self._pulse(axis, good, ms)
-        for _ in range(4):
-            self._sleep(ms / 1000 + SETTLE_S)
-            now = self._picture(self._clock())
-            turn = matched(before, now, self.lens) if now is not None else None
-            if turn:
-                pan, tilt = turn.applied(0.0, 0.0)
-                return (0.0, "stuck") if math.hypot(pan, tilt) < 2 else ({"pan": pan, "tilt": tilt}[axis], "runaway")
-        return None, "runaway"
+    def _judge(self, axis: str, good: float, step: float, before: Glance) -> str:
+        """That step looked wrong. The servo, or somebody who moves him or stands up in front of him? Back to the last
+        good position. "leapt": the old view is back, so it was the head (or somebody who came and went). When it is
+        not, a small step the other way shows whether the head still follows: "moved" (he was, not the head) or
+        "runaway". "restless": the view does not hold still, so nobody can say."""
+
+        def turn(to: float) -> None:
+            self._pulse(axis, to, STEP_MS)
+            self._sleep(STEP_MS / 1000 + SETTLE_S)
+
+        probe = -math.copysign(PROBE_DEG, step)
+        turn(good)
+        for _ in range(PROBES):
+            now = self._calm()
+            if now is None:
+                return "restless"
+            _, went = self._between(before, now)
+            if went and math.hypot(*went.values()) < 2:
+                return "leapt"
+            turn(good + probe)
+            _, went = self._between(now, self._glance(self._clock()))
+            turn(good)
+            if went and 0.3 <= went[axis] / probe <= 2:
+                return "moved"
+        return "runaway"
 
     # ---- where does the head point? ---------------------------------------------------------------------------------
 

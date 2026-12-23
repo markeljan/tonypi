@@ -49,7 +49,7 @@ class Head:
             if channel in pulses:
                 self.told[axis] = (pulses[channel] - neck.CENTRE_US[axis]) / neck.US_PER_DEG
         self.sent.append((self.told["pan"], self.told["tilt"], ms, tuple(pulses)))
-        if self.fault == "runaway" and abs(self.told["pan"]) > 6:
+        if self.fault == "runaway" and abs(self.told["pan"]) > 6 or self.fault == "gone" and self.pan == 70:
             self.pan = 70.0
         elif not (self.fault == "stuck" and abs(self.told["pan"]) > 6):
             self.pan = self.told["pan"] * self.gain
@@ -134,6 +134,65 @@ def test_someone_stepping_in_front_is_not_a_runaway(tmp_path):
     assert got.ok and not n.locked and head.pan == pytest.approx(16, abs=1.3)
 
 
+def test_being_carried_somewhere_else_is_not_a_runaway(tmp_path):
+    head = Head()
+    n = make(head, tmp_path)
+    send = head.send
+
+    def sending(ms, pulses):
+        send(ms, pulses)
+        if len(head.sent) == 4:  # in the middle of a step somebody puts him down in another room
+            head.world = room(9)
+
+    n._send = sending
+    got = n.aim(16, 0)
+    assert got.ok and not n.locked and head.pan == pytest.approx(16, abs=1.3)
+    assert got.pan == pytest.approx(head.pan, abs=1)
+    assert [s["note"] for s in got.steps if "note" in s] == ["moved"]
+
+
+def test_he_keeps_his_head_still_while_the_view_does_not(tmp_path):
+    head, rooms = Head(), [room(k) for k in range(20, 24)]
+    n = make(head, tmp_path)
+    n._eye = lambda: SimpleNamespace(bgr=view(head.pan, head.tilt, rooms[int(head.t * 10) % 4]), mono=head.t)
+    got = n.aim(16, 0)
+    assert not got.ok and got.why == neck.RESTLESS and not n.locked and got.turn_body_deg == pytest.approx(16)
+    assert max(abs(s[0]) for s in head.sent) < 0.1
+
+
+def test_a_head_that_shot_off_and_stays_there_is_locked(tmp_path):
+    head = Head("runaway")
+    n = make(head, tmp_path)
+    send = head.send
+
+    def sending(ms, pulses):
+        send(ms, pulses)
+        head.fault = "gone" if head.pan == 70 else head.fault
+
+    n._send = sending
+    got = n.aim(20, 0)
+    assert not got.ok and "ran away" in got.why and n.locked
+    assert [s["note"] for s in got.steps if "note" in s] == ["runaway"]
+    assert max(abs(s[0]) for s in head.sent) < 4 * neck.STEP_DEG
+
+
+def test_a_head_that_hung_down_without_power_is_not_a_runaway(tmp_path):
+    head = Head()
+    head.tilt = -9.0  # the servo gets its first pulse with the first look
+    n = make(head, tmp_path)
+    got = n.aim(0, 4)
+    assert got.ok and not n.locked and got.tilt == pytest.approx(4, abs=0.5) and head.tilt == pytest.approx(4, abs=0.5)
+
+
+def test_a_push_during_a_nod_does_not_count_as_the_neck():
+    head = Head()
+    n = make(head)
+    n.aim(0, -10)
+    sleep = head.sleep
+    n._sleep = lambda s: (sleep(s), setattr(head, "body", head.body + 8 * s))  # pushed round, and he has no IMU here
+    assert n.swing("tilt").ok and n.angle["pan"] == pytest.approx(0, abs=0.5)
+
+
 def test_a_stuck_servo_is_not_pushed_harder():
     head = Head("stuck")
     got = make(head).aim(30, 0)
@@ -144,7 +203,8 @@ def test_a_stuck_servo_is_not_pushed_harder():
 def test_the_head_rests_after_travelling_one_way():
     head = Head()
     n = make(head)
-    n.aim(34, 0)
+    n.aim(-17, 0)
+    assert n.aim(20, 0).ok
     moving = len(head.sent) * (neck.STEP_MS / 1000 + neck.SETTLE_S)
     assert head.t >= moving + neck.REST_S - 0.5
     assert n.rest() is None

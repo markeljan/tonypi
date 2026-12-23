@@ -35,7 +35,7 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
 - What my body feels and does arrives as events, not by asking: `core.bus`, topics in docs/CORE.md.
 - Library metadata distinguishes source provenance, calibrated limits, model verification and hardware evidence.
   Simulation passed is not physical success. Never claim distance, angle or reliability without measured evidence.
-- Head: tilt -40..25 (-40 shows my feet), pan +-35 (+ = left; off until its broken servo is replaced: turn the body
+- Head: tilt -40..25 (-40 shows my feet), pan +-20 (+ = left; off without `TONYPI_PAN=1`: turn the body
   instead). The neck has no sensor and gets stuck when it is driven far or one way again and again: small steps, and
   check each with the picture (docs/CAMERA_HEAD.md).
 - Torque goes off 1.5 s after the last job; finish stable. Fine-control servo mapping and motion format are in
