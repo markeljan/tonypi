@@ -146,9 +146,9 @@ everyday `execute`, say, read-only tonyd ops), **Log**.
 
 ## Without the robot: his simulator in any browser
 
-`tools/browser_sim` writes a folder with a page that runs his MuJoCo body, his servo rule, his gait, his get-up reflex and
-all his moves in the browser (MuJoCo's own WebAssembly build). It needs neither him nor his network; any web server can
-hand it out:
+`tools/browser_sim` writes a folder with a page that runs his MuJoCo body, his servo rule, his gait, his coarse sense of
+balance, his get-up reflex and all his moves in the browser (MuJoCo's own WebAssembly build). It needs neither him nor his
+network; any web server can hand it out:
 
 ```bash
 uv run python tools/browser_sim/build.py OUT --check
@@ -156,11 +156,11 @@ python3 -m http.server -d OUT 8000            # http://localhost:8000
 ```
 
 A tap pushes him, a drag pulls him by whatever it caught, a tap on the rug sends him there, the arrow keys steer him. A
-button throws balls, another shows a move in eight random worlds at once, and the floor, his strength and gravity can be
-changed. Nothing on the page reaches the real Tony.
+button throws balls, another shows a move in eight random worlds at once, and the floor (grip, softness, slope), his
+strength and gravity can be changed. Nothing on the page reaches the real Tony.
 `--check` (needs node) plays every move in Python and in the page's code and names those that end differently. Build the
-folder again after a change to `data/moves`, `motion/gait.py`, `motion/balance.py`, `lab/physics.py` or `lab/worlds.py`;
-when their logic changes and not only their numbers, `tony.js` has to follow.
+folder again after a change to `data/moves`, `motion/gait.py`, `motion/balance.py`, `lab/physics.py`, `lab/worlds.py`,
+`lab/feel.py` or `tonyd/senses.py`; when their logic changes and not only their numbers, `tony.js` has to follow.
 
 ## Limits of the model
 

@@ -1,4 +1,5 @@
-"""The page of tools/browser_sim has its own copy of the gait: it has to step exactly like motion/gait.py."""
+"""The page of tools/browser_sim has its own copy of the gait, of his balance sensor and of the ankle that answers it: they
+have to do exactly what motion/gait.py, lab/feel.py and motion/balance.py do."""
 
 import importlib.util
 import json
@@ -8,21 +9,34 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 
+from tonypi.lab import feel
+from tonypi.lab import moves as lab_moves
+from tonypi.lab.calibration import Calibration
 from tonypi.motion import gait
 
 PAGE = Path(__file__).parents[1] / "tools" / "browser_sim"
-ASKED = [{"forward": 60, "seconds": 3.0}, {"forward": -45, "seconds": 2.0}, {"side": 25, "seconds": 2.0}, {"seconds": 1.5},
+ASKED = [{"forward": 50, "seconds": 3.0}, {"forward": -32, "seconds": 2.0}, {"side": 25, "seconds": 2.0}, {"seconds": 1.5},
          {"heading": 40.0}, {"turn": 12.0, "forward": 20.0}]
-PLAY = """
-const { Walk } = await import(process.argv[1]);
-const { numbers, played } = JSON.parse(require("node:fs").readFileSync(0));
-console.log(JSON.stringify(played.map(([asked, senses]) => {
-  const walk = new Walk(numbers, asked);
+WALKS = """
+({ numbers, played }) => played.map(([asked, senses]) => {
+  const walk = new page.Walk(numbers, asked);
   return senses.map((s, i) => (i ? walk.step(s, numbers.FRAME_S) : walk.start(s)));
-})));
-"""
+})"""
+FEELS = """
+({ numbers, up, wrong, samples }) => {
+  const feel = new page.Feel(numbers, up, wrong);
+  return samples.map(([acc, gyro]) => { feel.read(acc, gyro); return [...feel.up, ...feel.gyro, ...feel.bias, feel.heading]; });
+}"""
+BALANCES = """
+({ numbers, frames, leg, senses, dt }) => {
+  const he = new page.Balanced(numbers, frames, leg);
+  return senses.map((s) => [he.step(s, dt), he.done]);
+}"""
+
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 
 
 def _build():
@@ -30,6 +44,16 @@ def _build():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _in_the_page(does: str, given: dict):
+    """What a function of the page's code makes of `given`."""
+    run = f"""(async () => {{ const page = await import(process.argv[1]), does = {does};
+      console.log(JSON.stringify(does(JSON.parse(require("node:fs").readFileSync(0))))); }})()"""
+    ran = subprocess.run(["node", "--input-type=commonjs", "-e", run, str(PAGE / "tony.js")], input=json.dumps(given),
+                         text=True, capture_output=True, timeout=60)
+    assert ran.returncode == 0, ran.stderr[-600:]
+    return json.loads(ran.stdout)
 
 
 def _senses(rng: random.Random, turn: float) -> list[dict]:
@@ -44,16 +68,55 @@ def _senses(rng: random.Random, turn: float) -> list[dict]:
     return out
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_page_steps_as_he_does():
     rng = random.Random(4)
     played = [(asked, _senses(rng, asked.get("heading", 20.0) + 1)) for asked in ASKED]
-    ran = subprocess.run(["node", "--input-type=commonjs", "-e", f"(async () => {{{PLAY}}})()", str(PAGE / "tony.js")], text=True,
-                         input=json.dumps({"numbers": _build().walking(), "played": played}), capture_output=True, timeout=60)
-    assert ran.returncode == 0, ran.stderr[-600:]
-    for (asked, senses), poses in zip(played, json.loads(ran.stdout)):
+    there = _in_the_page(WALKS, {"numbers": _build().walking(), "played": played})
+    for (asked, senses), poses in zip(played, there, strict=True):
         walk = gait.Walk(**asked)
         mine = [walk.start(senses[0])] + [walk.step(s, gait.FRAME_S) for s in senses[1:]]
         assert walk.done or "turn" in asked, asked
-        for i, (here, there) in enumerate(zip(mine, poses, strict=True)):
-            assert there == pytest.approx(here, abs=1e-6), f"{asked}, frame {i}"
+        for i, (here, page) in enumerate(zip(mine, poses, strict=True)):
+            assert page == pytest.approx(here, abs=1e-6), f"{asked}, frame {i}"
+
+
+def test_the_page_feels_as_he_does():
+    """Standing still, swaying, jolts, a moment in the air, lying still: with a crooked sensor and wrong zero points."""
+    rng, wrong = np.random.default_rng(7), np.random.default_rng(1)
+    he = feel.Feeler(up := [0.05, -0.02, 0.998], np.random.default_rng(1))
+    crooked, zero = wrong.normal(0, feel.CROOKED_DEG, 2), wrong.uniform(-1, 1, 3) * feel.ZERO_DPS
+    samples, seen, rests = [], [], 0
+    for i in range(620):
+        t = i * feel.IMU_S
+        sways, jolts, flies, lies = 1.2 < t < 4, 2.5 < t < 2.8, 3 < t < 3.1, t > 4
+        lean = math.radians(20) * math.sin(4 * (t - 1.2)) if sways else 0.0
+        way = np.array([0, 1, 0.02]) if lies else np.array([0.03, math.sin(lean), math.cos(lean)])
+        acc = 9.81 * way / np.linalg.norm(way) + rng.normal(0, 0.05 if not jolts else 6, 3)
+        gyro = np.array([-math.radians(80) * math.cos(4 * (t - 1.2)), 0.3, 0.5]) * sways + rng.normal(0, 0.003, 3)
+        samples.append(((acc * (0.01 if flies else 1)).tolist(), gyro.tolist()))
+    for acc, gyro in samples:
+        he.read(np.array(acc), np.array(gyro))
+        rests += he.gyro == (0.0, 0.0, 0.0)
+        seen.append([*he.up, *he.gyro, *he.bias, he.heading])
+    assert 100 < rests < 500
+    there = _in_the_page(FEELS, {"numbers": _build().balancing()[0], "up": up, "samples": samples,
+                                 "wrong": {"crooked": crooked.tolist(), "zero": zero.tolist()}})
+    np.testing.assert_allclose(there, seen, atol=1e-7)
+
+
+@pytest.mark.parametrize("name", ["kick_left", "pose_crane"])  # on his right leg, on his left leg
+def test_the_page_balances_as_he_does(name):
+    move, start = lab_moves.read_file(PAGE.parents[1] / "data" / "moves" / f"{name}.json")["move"], lab_moves.standing()
+    he = lab_moves.balanced(lab_moves.compile_move(move, Calibration(), start)["frames_deg"], start, move["balance"])
+    ms = np.diff([0, *he.ends]) * 1000
+    senses = _senses(random.Random(5), 0) * 3
+    there = _in_the_page(BALANCES, {"numbers": _build().balancing()[1], "leg": he.leg, "dt": gait.FRAME_S, "senses": senses,
+                                    "frames": [[float(t), pose] for t, pose in zip(ms, he.poses)]})
+    moved = 0
+    for i, (sense, (page, done)) in enumerate(zip(senses, there, strict=True)):
+        here = he.step(sense, gait.FRAME_S)
+        moved = max(moved, abs(here[f"{he.leg}_ankle_pitch"] - he.pose()[f"{he.leg}_ankle_pitch"]))
+        assert page == pytest.approx(here, abs=1e-6) and done == he.done, f"frame {i}"
+        if done:
+            break
+    assert he.done and moved > 2

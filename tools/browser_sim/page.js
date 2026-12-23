@@ -287,6 +287,7 @@ async function main() {
       const [right, behind] = rows[i];
       t.fell = false; t.world({ ...anyWorld(facts), gravity: tony.v.gravity });
       t.put(lying || "stand", [x + right * by + behind * bx, y - right * bx + behind * by, heading]);
+      for (let k = 0; k < 0.4 / t.dt; k++) t.step();  // he comes to rest in that world first, as in the lab
       t.start({ name, count });
     });
     Object.assign(ghosts, { alive: true, name, until: 0, floor: moves.get(name).to === "floor" });
@@ -329,7 +330,8 @@ async function main() {
 
   // ---- his world ----------------------------------------------------------------------------------------------------
   const SAY = {
-    friction: (v) => v < 0.2 ? "ice" : v < 0.6 ? "wood" : v <= 1.1 ? "a rug" : "rubber",
+    friction: (v) => v < 0.2 ? "ice" : v < 0.6 ? "wood" : v <= 1.1 ? "wool" : "rubber",
+    soft: (v) => v < 0.1 ? "a board" : v < 0.6 ? "a thin carpet" : v <= 1.1 ? "a carpet" : v <= 1.8 ? "a deep carpet" : "a mattress",
     slope: (v) => v ? `${Math.abs(v)}° ${v > 0 ? "uphill" : "downhill"}` : "level",
     strength: (v) => `${Math.round(v * 100)} %`, gravity: (v) => Math.abs(v - 0.15) < 0.03 ? "the moon" : Math.abs(v - 0.4) < 0.03 ? "Mars" : v === 1 ? "the earth" : `${Math.round(v * 100)} %` };
   function world(changes, tell = true) {
@@ -341,7 +343,7 @@ async function main() {
     if (tell && tony.limp && !tony.busy) { tony.motors(true); tony.idle = 0; tony.end = tony.n; tony.state = "standing"; }
   }
   for (const k in SAY) $(k).oninput = () => world({ [k]: k === "slope" ? [0, +$(k).value] : +$(k).value });
-  $("any").onclick = () => { world(anyWorld(facts)); note("Another world", `The floor grips like ${SAY.friction(tony.v.friction)}, his servos have ${SAY.strength(tony.v.strength)} of their strength, and every joint is a little off.`); };
+  $("any").onclick = () => { world(anyWorld(facts)); note("Another world", `He stands on ${SAY.soft(tony.v.soft)} that grips like ${SAY.friction(tony.v.friction)}, his servos have ${SAY.strength(tony.v.strength)} of their strength, and his joints and his sense of balance are a little off.`); };
   $("usual").onclick = () => world({ ...facts.worlds.typical, gravity: 1 });
   world({ ...facts.worlds.typical, gravity: 1 }, false);
 
@@ -431,11 +433,11 @@ async function main() {
     tony.data.qpos.set([i, 0, -1, 1, 0, 0, 0], b.q); tony.data.qvel.fill(0, b.v, b.v + 6); }
 
   // Arrow keys steer him like a toy car.
-  const keys = new Set(), KEYS = { ArrowUp: "ahead", ArrowDown: "back", ArrowLeft: "left", ArrowRight: "right" };
+  const keys = new Set(), { walk_forward, walk_backward } = facts.gaits, KEYS = { ArrowUp: "ahead", ArrowDown: "back", ArrowLeft: "left", ArrowRight: "right" };
   addEventListener("keydown", (e) => {
     if (!KEYS[e.key] || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input, aside, dialog")) return;
     e.preventDefault(); keys.add(KEYS[e.key]); touched = true;
-    if (tony.doing?.name !== "drive") tony.drive(() => keys.size && { forward: 60 * keys.has("ahead") - 45 * keys.has("back"), turn: 15 * (keys.has("left") - keys.has("right")) }); });
+    if (tony.doing?.name !== "drive") tony.drive(() => keys.size && { forward: walk_forward.forward * keys.has("ahead") + walk_backward.forward * keys.has("back"), turn: 15 * (keys.has("left") - keys.has("right")) }); });
   addEventListener("keyup", (e) => keys.delete(KEYS[e.key]));
   addEventListener("blur", () => keys.clear());
 

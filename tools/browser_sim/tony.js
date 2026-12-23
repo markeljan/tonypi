@@ -1,7 +1,8 @@
 // Tony's body in the browser: the lab's MuJoCo model, driven the way tonyd drives the real one. Nothing about the page
 // is in here, so node can run it and build.py --check can compare it with the Python it was taken from:
 //   the servo rule    lab/physics.py run()          the gait         motion/gait.py Walk
-//   the keyframes     lab/moves.py eased()          the fall reflex  tonyd/body.py, tonyd/senses.py, motion/recovery.py
+//   the keyframes     lab/moves.py eased()          poses on one leg motion/balance.py Balanced
+//   his balance sense tonyd/senses.py, lab/feel.py  the fall reflex  tonyd/body.py, tonyd/senses.py, motion/recovery.py
 
 const RAD = Math.PI / 180;
 const SAME = 0.12 * RAD;  // half a servo count: a joint whose target stays is not told again
@@ -40,6 +41,100 @@ export function frames(keys, start, waits = false) {
     from = to;
   });
   return out;
+}
+
+// ---- balance ------------------------------------------------------------------------------------------------------
+
+// What he feels while he balances: his senses (tonyd/senses.py) with all that is wrong with the real ones. The gyro's pitch
+// comes in coarse steps, nobody knows its zero points exactly (zero, degrees/s), the board sits a little crooked (degrees
+// forward and sideways), and the accelerometer feels every jolt. up: which way is up in his torso's frame.
+export class Feel {
+  constructor(f, up, { crooked = [0, 0], zero = [0, 0, 0] } = {}) {
+    this.f = f; this.bent = crooked.map((d) => d * RAD);
+    this.zero = f.GYRO_BIAS0.map((b, i) => b + zero[i]); this.bias = [...f.GYRO_BIAS0];
+    this.up = unit(this.turn(up)); this.gyro = [0, 0, 0]; this.heading = 0;
+    this.slow = null; this.calm = f.SURE_S; this.begun = false;
+  }
+
+  turn([left, back, up]) {  // the torso's axes to the board's: down, right, back
+    const [pitch, roll] = this.bent, x = -up, y = -left, z = back;
+    return [x + roll * y + pitch * z, y - roll * x, z - pitch * x];
+  }
+
+  read(acc, gyro) {  // the next sample, as MuJoCo's sensors say it
+    const f = this.f, a = this.turn(acc).map((x) => x / 9.81), dt = this.begun ? f.IMU_S : 0;
+    const g = this.turn(gyro).map((w, i) => { const x = w / RAD + this.zero[i], s = f.GYRO_STEP[i]; return s ? s * round(x / s) : x; });
+    const now = [...a, ...g], slow = this.slow || now;
+    const calm = now.every((x, i) => Math.abs(x - slow[i]) < (i < 3 ? f.CALM_G : 1.5 * f.GYRO_STEP[i - 3] || f.CALM_DPS));
+    this.begun = true;
+    this.slow = slow.map((s, i) => s + 0.1 * (now[i] - s));
+    this.calm = calm ? this.calm + dt : 0;
+    const rest = this.calm >= f.REST_S && g.every((x, i) => Math.abs(x - this.bias[i]) - f.GYRO_STEP[i] / (this.up[0] > -0.5 ? 1 : 2) < 2);
+    this.gyro = rest ? [0, 0, 0] : g.map((x, i) => x - this.bias[i]);
+    this.fuse(a, dt, rest);
+    this.heading += this.up.reduce((sum, u, i) => sum + u * this.gyro[i], 0) * dt;
+  }
+
+  fuse(acc, dt, rest) {
+    const f = this.f, n = Math.hypot(...acc), a = unit(acc), v = this.up, w = this.gyro.map((x) => x * RAD);
+    if (n < 0.2) return;
+    if (!dt) { this.up = a; return; }
+    const d = [w[2] * v[1] - w[1] * v[2], w[0] * v[2] - w[2] * v[0], w[1] * v[0] - w[0] * v[1]], steady = Math.abs(n - 1) < 0.15;
+    const k = rest ? f.TILT_K_REST : steady ? f.TILT_K : f.TILT_K_JOLT, mix = v.map((x, i) => (1 - k) * (x + d[i] * dt) + k * a[i]);
+    if (steady && !rest) {
+      const off = clip((a[0] * v[2] - a[2] * v[0]) / RAD, f.OFF_MAX), turn = f.COARSE_K * off * RAD;  // against the accelerometer
+      this.bias[1] = clip(this.bias[1] + f.ZERO_K * off, f.ZERO_MAX);
+      mix[0] += turn * v[2]; mix[2] -= turn * v[0];
+    }
+    this.up = unit(mix);
+  }
+}
+
+const unit = (v) => { const n = Math.hypot(...v); return v.map((x) => x / n); };
+
+// How he leans forward and to the left (degrees), and how fast (degrees/s).
+const felt = ({ up, gyro }) => [Math.atan2(up[2], -up[0]) / RAD, Math.atan2(up[1], -up[0]) / RAD, -gyro[1], gyro[2]];
+
+// A pose on one leg: the frames of a move, [ms, joint name -> degrees], the first with 0 ms, and on top of them the ankle he
+// stands on takes off what he leans away from the pose.
+export class Balanced {
+  constructor(g, list, leg) {
+    let t = 0;
+    Object.assign(this, { g, leg, poses: list.map(([, pose]) => pose), ends: list.map(([ms]) => t += ms / 1000) });
+    this.start();
+  }
+
+  start() { this.time = 0; this.held = [0, 0]; this.fix = [0, 0]; this.done = false; return this.pose(); }
+
+  pose() {  // what the move alone wants now
+    const at = this.ends.findIndex((t) => t >= this.time), last = this.ends.length - 1, k = Math.min(Math.max(1, at < 0 ? last : at), last);
+    const a = this.poses[k - 1], b = this.poses[k], t = this.ends[k] - this.ends[k - 1], out = {};
+    const share = t ? Math.min(1, Math.max(0, (this.time - this.ends[k - 1]) / t)) : 1;
+    for (const j in b) out[j] = a[j] + (b[j] - a[j]) * share;
+    return out;
+  }
+
+  // How far the torso leans forward and to the left while the sole of that leg is flat on the floor.
+  lean(pose) {
+    const { leg } = this, hip = pose[`${leg}_hip_roll`] * RAD, ankle = pose[`${leg}_ankle_roll`] * RAD;
+    const bend = (pose[`${leg}_hip_pitch`] + pose[`${leg}_knee`] + pose[`${leg}_ankle_pitch`]) * RAD;
+    const x = Math.sin(ankle), y = -Math.cos(ankle) * Math.sin(bend), z = Math.cos(ankle) * Math.cos(bend);
+    const side = x * Math.cos(hip) + z * Math.sin(hip), up = z * Math.cos(hip) - x * Math.sin(hip);
+    return [Math.atan2(y, up) / RAD, Math.atan2(-side, up) / RAD];
+  }
+
+  step(senses, dt) {
+    const g = this.g, [pitch, roll, ...rate] = felt(senses), want = this.lean(this.pose()), off = [pitch - want[0], roll - want[1]];
+    this.held = this.held.map((h, i) => clip(h + g.PER_DEG_S * off[i] * dt, g.MOST));
+    const fix = off.map((o, i) => clip(g.PER_DEG * o + g.PER_DPS * rate[i] + this.held[i], g.MOST));
+    this.fix = this.fix.map((f, i) => f + clip(fix[i] - f, g.FASTEST * dt));
+    this.time += dt;
+    const end = this.ends[this.ends.length - 1], pose = this.pose();
+    this.done = this.time > end - 1e-6;
+    const ease = Math.max(0, Math.min(1, this.time / g.EASE_S, (end - this.time) / g.EASE_S));
+    pose[`${this.leg}_ankle_pitch`] += ease * this.fix[0]; pose[`${this.leg}_ankle_roll`] += ease * this.fix[1];
+    return pose;
+  }
 }
 
 // ---- the gait -----------------------------------------------------------------------------------------------------
@@ -127,10 +222,9 @@ export class Walk {
     else if (this.time > 4 + Math.abs(this.heading) / 5) this.finish();
   }
 
-  feel({ up, gyro, heading }) {
-    this.pitch = Math.atan2(up[2], -up[0]) / RAD;  // + = forward
-    this.roll = Math.atan2(up[1], -up[0]) / RAD;  // + = left
-    this.dpitch = -gyro[1]; this.droll = gyro[2];
+  feel(senses) {
+    const { heading } = senses;
+    [this.pitch, this.roll, this.dpitch, this.droll] = felt(senses);
     const step = this.last === null ? 0 : ((heading - this.last + 540) % 360 + 360) % 360 - 180;
     this.turned = (this.turned || 0) + step; this.last = heading;
   }
@@ -188,13 +282,6 @@ function mix(a, b, share) {
   return out;
 }
 
-// One count is a left and a right step: about 5 cm, or 15 degrees (motion/gait.py MOVES).
-const GAITS = {
-  walk_forward: (n, t) => ({ forward: 60, seconds: n * t }), walk_backward: (n, t) => ({ forward: -45, seconds: n * t }),
-  step_left: (n, t) => ({ side: 25, seconds: n * t }), step_right: (n, t) => ({ side: -25, seconds: n * t }),
-  step_in_place: (n, t) => ({ seconds: n * t }), turn_left: (n) => ({ heading: 15 * n }), turn_right: (n) => ({ heading: -15 * n }),
-};
-
 // ---- worlds -------------------------------------------------------------------------------------------------------
 
 // A random one of the worlds the lab tries every move in (lab/worlds.py sample).
@@ -203,7 +290,8 @@ export function anyWorld(facts, random = Math.random) {
   const { fields, low, high, joint_error_deg: loose, slope_deg: slope } = facts.worlds, got = {};
   Object.entries(fields).forEach(([k, [typical, spread]], i) => { got[k] = Math.min(high[i], Math.max(low[i], typical + spread * normal())); });
   const offsets = facts.body.joints.map((name) => loose * normal() + (name.endsWith("ankle_pitch") ? got.lean : name.endsWith("ankle_roll") ? got.roll : 0));
-  return { ...got, slope: [slope * normal(), slope * normal()], offsets };
+  const crooked = [0, 0].map(() => facts.feel.CROOKED_DEG * normal()), zero = facts.feel.ZERO_DPS.map((most) => most * (2 * random() - 1));
+  return { ...got, slope: [slope * normal(), slope * normal()], offsets, crooked, zero };
 }
 
 // ---- the body -----------------------------------------------------------------------------------------------------
@@ -215,8 +303,8 @@ export class Tony {
     this.model = new mj.MjModel(base); this.data = new mj.MjData(this.model);
     const m = this.model, keep = (k) => Float64Array.from(m[k]);
     this.dt = m.opt.timestep;
-    this.usual = Object.fromEntries(["geom_friction", "pair_friction", "actuator_gainprm", "actuator_biasprm", "actuator_forcerange",
-      "body_mass", "body_inertia", "dof_frictionloss", "dof_solimp"].map((k) => [k, keep(k)]));
+    this.usual = Object.fromEntries(["geom_friction", "geom_solref", "geom_solimp", "pair_friction", "actuator_gainprm", "actuator_biasprm",
+      "actuator_forcerange", "body_mass", "body_inertia", "dof_frictionloss", "dof_solimp"].map((k) => [k, keep(k)]));
     this.g = Math.hypot(...m.opt.gravity);
     this.standing = facts.stand; this.offsets = new Array(16).fill(0);
     this.look = [0, 0];
@@ -226,14 +314,21 @@ export class Tony {
 
   delete() { this.data.delete(); this.model.delete(); }
 
-  // The world he lives in: friction, mass, strength, stiffness as shares of the model's; slope in degrees; gravity as a
-  // share of the earth's; offsets: how far his joints really are from what he thinks, in degrees.
+  // The world he lives in: friction, mass, strength, stiffness as shares of the model's; soft: how deep his soles sink into
+  // the carpet when he stands, in millimetres; slope in degrees; gravity as a share of the earth's; offsets: how far his
+  // joints really are from what he thinks, in degrees; crooked, zero: what is wrong with his balance sensor (Feel).
   world(changes) {
-    const v = this.v = { friction: 1, mass: 1, strength: 1, stiffness: 1, slope: [0, 0], gravity: 1, ...this.v, ...changes };
-    const m = this.model, u = this.usual, robot = this.body.balls[0].body;
+    const v = this.v = { friction: 1, mass: 1, strength: 1, stiffness: 1, soft: 0, slope: [0, 0], gravity: 1, crooked: [0, 0], zero: [0, 0, 0],
+      ...this.v, ...changes };
+    const m = this.model, u = this.usual, robot = this.body.balls[0].body, { springy, spring, middle } = this.body.carpet;
     this.offsets = (v.offsets || new Array(16).fill(0)).map((x) => x * RAD);
     for (let i = 0; i < u.geom_friction.length; i += 3) m.geom_friction[i] = u.geom_friction[i] * v.friction;
     for (let i = 0; i < u.pair_friction.length; i += 5) for (const k of [i, i + 1]) m.pair_friction[k] = u.pair_friction[k] * v.friction;
+    for (const foot of this.body.pads) foot.forEach((pad, i) => {  // the first pad is the one in the middle
+      for (const k of [5 * pad, 5 * pad + 1]) m.geom_solimp[k] = v.soft > 0 ? springy : u.geom_solimp[k];
+      m.geom_solref[2 * pad] = v.soft > 0 ? Math.sqrt(v.soft / spring / (i ? 1 : middle)) : u.geom_solref[2 * pad];
+      m.geom_solref[2 * pad + 1] = v.soft > 0 ? 1 : u.geom_solref[2 * pad + 1];
+    });
     if (m.body_mass[1] !== u.body_mass[1] * v.mass) {
       for (let i = 0; i < robot; i++) {
         m.body_mass[i] = u.body_mass[i] * v.mass;
@@ -292,6 +387,12 @@ export class Tony {
       gyro: [-v[5] / RAD, -v[3] / RAD, v[4] / RAD], heading: Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)) / RAD };
   }
   get tilt() { return Math.acos(clip(-this.senses.up[0], 1)) / RAD; }
+  get overhead() {  // away from where gravity pulls, in his torso's frame
+    const [w, x, y, z] = this.data.qpos.subarray(3, 7), [a, b, c] = unit(Array.from(this.model.opt.gravity, (g) => -g));
+    return [(1 - 2 * (y * y + z * z)) * a + 2 * (x * y + w * z) * b + 2 * (x * z - w * y) * c,
+      2 * (x * y - w * z) * a + (1 - 2 * (x * x + z * z)) * b + 2 * (y * z + w * x) * c,
+      2 * (x * z + w * y) * a + 2 * (y * z - w * x) * b + (1 - 2 * (x * x + y * y)) * c];
+  }
   get ahead() {  // where the lean will end up
     const { up: v, gyro } = this.senses, w = gyro.map((g) => g * RAD);
     if (v[0] >= 0) return this.tilt;
@@ -329,16 +430,28 @@ export class Tony {
   segments(name, count) {
     const row = this.moves.get(name);
     if (row.parts) return row.parts.flatMap((p) => new Array(p[0] === "*" ? count : 1).fill(p.replace("*", "")).flatMap((n) => this.segments(n, 1)));
-    if (row.gait) return [() => this.toStand(), () => this.steered(new Walk(this.facts.walk, GAITS[row.gait](count, this.facts.walk.WALK.period)))];
+    if (row.gait) return [() => this.toStand(), () => this.steered(this.walk(row.gait, count))];
     const times = row.anywhere || row.raw || row.to === "up" ? 1 : count;
+    if (row.balance) return new Array(times).fill([() => this.toStand(), () => this.steered(this.balanced(row))]).flat();
     let here = false;
     const first = () => (here = this.beginsHere(row)) || row.raw ? this.recorded([], true) : this.toStand();
     const once = () => this.recorded(frames(row.keys, here ? this.joints : this.standing, row.to === "up"), !row.to);
     return new Array(times).fill([first, once]).flat();
   }
 
+  // One count is a left and a right step (motion/gait.py MOVES).
+  walk(name, count) {
+    const { forward, side, heading, seconds } = this.facts.gaits[name];
+    return new Walk(this.facts.walk, { forward, side, heading: heading * count, seconds: seconds && seconds * count });
+  }
+
+  balanced(row) {
+    const named = (pose) => Object.fromEntries(this.body.joints.map((j, i) => [j, pose[i]]));
+    return new Balanced(this.facts.balance, [[0, this.standing], ...frames(row.keys, this.standing)].map(([ms, pose]) => [ms, named(pose)]), row.balance);
+  }
+
   // Whether a move may begin where his joints are: one that names them all, when his legs are in the stand or in its first
-  // pose already. Out of the low squat of `rest` a kick would throw him over. A get-up begins on the floor, and `stand` is
+  // pose already. Out of the low squat of `rest` a punch would throw him over. A get-up begins on the floor, and `stand` is
   // the way into the stand.
   beginsHere(row) {
     if (!row.anywhere || row.to === "up") return !!row.anywhere;
@@ -363,15 +476,22 @@ export class Tony {
     } };
   }
 
+  // Every frame of a walk or of a pose on one leg comes from what he feels by then (lab/physics.py steer). His sensor says
+  // something about 102 times a second, and what it says is late by half a sample, the filter, and half of the time in
+  // which 16 servos get their targets.
   steered(walk, steer = () => {}) {
-    const { FRAME_S } = this.facts.walk, steps = round(FRAME_S / this.dt);
-    let started = false;
-    return { guarded: true, next: () => {
-      const senses = this.senses;
-      if (!started) { walk.start(senses); started = true; }
+    const { IMU_S, LATE_S } = this.facts.feel, steps = round(this.facts.walk.FRAME_S / this.dt), late = round(LATE_S / this.dt);
+    const { acc, gyro } = this.body.sensors, feel = new Feel(this.facts.feel, this.overhead, this.v), begun = this.n, coming = [];
+    let taken = 0;
+    walk.start(feel);
+    return { guarded: true, stepped: () => {
+      const at = this.n - begun, z = this.data.sensordata;
+      if (at === round(taken * IMU_S / this.dt)) { taken++; coming.push([at, z.slice(acc, acc + 3), z.slice(gyro, gyro + 3)]); }
+    }, next: () => {
+      while (coming.length && coming[0][0] < this.n - begun - late) feel.read(...coming.shift().slice(1));
       if (walk.done) return null;
-      steer(walk, senses);
-      const pose = walk.step(senses, FRAME_S);
+      steer(walk);
+      const pose = walk.step(feel, steps * this.dt);
       return { end: this.n + steps, pose: this.body.joints.map((j) => pose[j]) };
     } };
   }
@@ -388,7 +508,7 @@ export class Tony {
       if (walk.ending) return;
       const { far, off } = course(), there = far < 0.035 || (far < 0.12 && Math.abs(off) > 60);
       if (there) return walk.finish();
-      walk.steer({ heading: (walk.turned || 0) + off, forward: walk.want[0] ? (Math.abs(off) < 45 ? 60 : 0) : Math.abs(off) < 15 ? 60 : 0 });
+      walk.steer({ heading: (walk.turned || 0) + off, forward: Math.abs(off) < (walk.want[0] ? 45 : 15) ? this.facts.gaits.walk_forward.forward : 0 });
     };
     this.start({ name: "go", count: 1 }, { queue: [() => this.toStand(), () => this.steered(new Walk(this.facts.walk, { heading: course().off }), steer)] });
   }
@@ -459,6 +579,7 @@ export class Tony {
     this.turnHead();
     this.forces();
     this.mj.mj_step(this.model, d);
+    this.program?.stepped?.();
     this.n++;
     if (this.reflexes === true && this.n % 3 === 0) this.watch();
   }
