@@ -107,9 +107,10 @@ elsewhere. Then he says so and asks for it to be turned (`warn`, kind `desk came
 A look takes about 20 seconds, nearly all of it thinking (`claude-opus-5-6`, low effort; medium was no better at this), and
 up to 20 more while the camera opens: far too long to wait for before every few steps.
 So the service looks by itself when somebody begins to talk to him, and again when he has gone somewhere while he is talked
-to or was asked about it (not once 60 % of the day's minutes are used up). And a look stays good while he goes on: what he
-walked and turned since then, as his body reckons it (`went_cm` and `turn_deg` of its `moved` event), is taken off, with
-something for the doubt, and what the look did not measure becomes "unclear" (`judge.carried`; `reckoned` is true then).
+to or was asked about it: not once 60 % of the day's minutes are used up, and not when his cable setting (`tether`) is off,
+because then he may walk where nobody sees him. And a look stays good while he goes on: what he walked and turned since
+then, as his body reckons it (`went_cm` and `turn_deg` of its `moved` event), is taken off, with something for the doubt,
+and what the look did not measure becomes "unclear" (`judge.carried`; `reckoned` is true then).
 It ends when he falls, sits or lies down, or somebody takes him up. In a thousand made-up rooms, with steps that come out
 a little different each time, a "plenty" reckoned like that was wrong in 2.7 of 100 cases, one straight from a look with
 perfect eyes in 1.6.

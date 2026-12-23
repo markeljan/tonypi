@@ -14,6 +14,8 @@ cv2 = pytest.importorskip("cv2")
 
 from home_fakes import BLINK_SETTINGS, HomeKitCamera, Page, camera_service, film, service  # noqa: E402
 
+from tonypi.core.files import keep  # noqa: E402
+from tonypi.core.paths import user_dir  # noqa: E402
 from tonypi.home import desk, homebridge, judge, moves, scan, settings  # noqa: E402
 from tonypi.home import service as home_service  # noqa: E402
 from tonypi.home.film import best  # noqa: E402
@@ -318,6 +320,11 @@ def test_he_says_that_his_camera_does_not_show_him_any_more(home):
     assert "doesn't show all of me any more" in says(pose="standing")[0]
     assert says() == [] and says(**SEEN) == [] and says(visible=False, whole=False, box=[]) == []  # not again so soon
     home._missed -= home_service.MISSED_S
+    keep(user_dir() / "tether.json", {"on": False})  # without his cables he may walk where nobody sees him
+    assert says() == []
+    home._on_event(SimpleNamespace(topic="heard", src="voice", data={"text": "Teddy?"}))
+    assert not home._look_now.is_set()
+    keep(user_dir() / "tether.json", {"on": True})
     assert "doesn't show me any more" in says()[0]
 
 

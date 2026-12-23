@@ -8,7 +8,8 @@
 
 Everything that shows a camera takes camera=; without it, it is the desk camera, which watches Tony. Asking for a
 picture opens the camera, which takes a few seconds; hold a watch to keep it open. On Tony's event bus it publishes
-home.eye, home.changed and eval.desk, and it writes the live desk picture to the "desk" eye (tonypi.core.feed).
+home.eye, home.changed, eval.desk and (his camera does not show him) warn, and it writes the live desk picture to the
+"desk" eye (tonypi.core.feed).
 
 It only watches. Nothing here can move Tony.
 """
@@ -29,6 +30,9 @@ from dataclasses import asdict
 from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from tonypi.core.files import kept
+from tonypi.core.paths import user_dir
 
 from . import hap, judge, media, settings
 from .eye import EyeConfig, Frame, LiveEye, NoPicture
@@ -153,7 +157,7 @@ class Home:
             if ev.data.get("to_me", True):
                 self._talked = now
                 today = self.desk.status()["today"]
-                if now - before > TALK_S and self._may_watch() and today["minutes"] < SHARE * today["limit"]:
+                if now - before > TALK_S and self._looks_ahead() and today["minutes"] < SHARE * today["limit"]:
                     self._look_now.set()
         elif ev.topic == "moved" or ev.data.get("mode") == "active":
             if self._may_watch():
@@ -167,6 +171,10 @@ class Home:
         config = settings.load()
         return bool(config.get("auto_watch", True) and config.get("homebridge"))
 
+    def _looks_ahead(self) -> bool:
+        """Only on his cables does he need somebody who sees him before he walks (core.client, tonyd/leash.py)."""
+        return self._may_watch() and kept(user_dir() / "tether.json", {}).get("on", True)
+
     def _moved(self, move: dict) -> None:
         self._began, self._rests = 0.0, float(move.get("t_end") or time.time())
         name, turned, went = str(move.get("move", "")), move.get("turn_deg") or 0.0, move.get("went_cm")
@@ -178,7 +186,7 @@ class Home:
         else:
             return
         down = move.get("lying") or name.startswith(DOWN)
-        if not down and time.time() - max(self._talked, self._asked) < SOON_S and self._may_watch():
+        if not down and time.time() - max(self._talked, self._asked) < SOON_S and self._looks_ahead():
             self._look_now.set()
 
     def _look_ahead(self) -> None:
@@ -272,7 +280,7 @@ class Home:
         """The camera was knocked round, or he was put down elsewhere. He may not walk then, and somebody with hands has to
         help, so he says it; not more than once an hour."""
         missed = "me" if not look["visible"] else "all of me" if look["pose"] == "standing" and not look["whole"] else ""
-        if missed and time.time() - self._missed > MISSED_S:
+        if missed and time.time() - self._missed > MISSED_S and self._looks_ahead():
             self._missed = time.time()
             self.publish("warn", {"kind": "desk camera", "text": f"My camera on the desk doesn't show {missed} any more, so "
                                   "I'd rather not walk around. Can you turn it so that I'm in the picture, feet and all?"})
