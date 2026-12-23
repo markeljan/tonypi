@@ -24,6 +24,12 @@ LOW = np.array([0.4, 0.9, 0.7, 1.0, -5, -4, 0.0, -25])
 HIGH = np.array([1.5, 1.2, 1.1, 4.4, 5, 4, 1.4, 25])
 KEEPS = 0.98  # from move to move a property keeps so much of its distance from the typical one: floors change, batteries
 # run down, and what his moves do not show slowly becomes a guess again
+# What he would say about it once he knows better, in the unit he says it in: (unit, there is more of it, there is less)
+SAYS = {"ahead": ("mm", "My weight sits {} mm further in front than I thought.", "My weight sits {} mm further back than I thought."),
+        "stiffness": ("", "My joints hold more firmly than I thought.", "My joints give way more than I thought."),
+        "friction": ("", "The floor here is less slippery than I thought.", "The floor here is more slippery than I thought."),
+        "soft": ("mm", "The floor here is softer than I thought.", "The floor here is harder than I thought."),
+        "lean": ("degrees", "I lean {} degrees further back than I thought.", "I lean {} degrees further forward than I thought.")}
 JOINT_ERROR_DEG = 1.2  # each joint, different every time (play in the gears, a rough zero)
 SLOPE_DEG = 1.5  # the floor under him
 
@@ -68,6 +74,7 @@ class Belief:
         self.path, self.centre, self.rng = path, centre, np.random.default_rng(seed)
         self.rows, self.seen = prior(n, self.rng), 0
         self.weights = np.full(n, 1 / n)
+        self.told = {k: typical for k, (typical, _) in FIELDS.items()}  # what he took himself for when he last said something
         self._read = None
         self.refresh()
 
@@ -84,6 +91,8 @@ class Belief:
                 rows[:, [list(FIELDS).index(got["fields"][k]) for k in known]] = np.array(got["rows"])[:, known]
                 rows[:, list(FIELDS).index("ahead")] += got.get("centre", self.centre) - self.centre
                 self.rows, self.weights, self.seen = np.clip(rows, LOW, HIGH), np.array(got["weights"]), got["seen"]
+                self.told |= {k: float(v) for k, v in got.get("told", {}).items() if k in self.told}
+                self.told["ahead"] += got.get("centre", self.centre) - self.centre if "told" in got else 0.0
         except (OSError, ValueError, KeyError, TypeError):
             pass  # nothing learned yet, or a damaged file: the guess stands
 
@@ -120,9 +129,26 @@ class Belief:
 
     def save(self) -> None:
         if self.path is not None:
-            keep(self.path, json.dumps({"fields": list(FIELDS), "centre": self.centre, "seen": self.seen,
+            keep(self.path, json.dumps({"fields": list(FIELDS), "centre": self.centre, "seen": self.seen, "told": self.told,
                                         "rows": self.rows.round(4).tolist(), "weights": self.weights.round(7).tolist()}))
             self._read = self.path.stat().st_mtime_ns
+
+    def news(self) -> list[dict]:
+        """What he has found out about himself and his floor since he last said so: it is as far from what he thought then
+        as the first guess allows for, and he is fairly sure."""
+        out = []
+        for what, now in self.summary().items():
+            if what not in SAYS:
+                continue
+            (unit, more, less), before = SAYS[what], self.told[what]
+            off = now["believes"] - before
+            if abs(off) > max(FIELDS[what][1], 1.5 * now["give_or_take"]):
+                self.told[what] = now["believes"]
+                out.append({"what": what, "says": (more if off > 0 else less).format(round(abs(off))), "believes": now["believes"],
+                            "give_or_take": now["give_or_take"], "before": round(before, 2), "unit": unit})
+        if out:
+            self.save()
+        return out
 
     def summary(self) -> dict:
         """What he believes: per property the mean and the spread, beside the first guess."""

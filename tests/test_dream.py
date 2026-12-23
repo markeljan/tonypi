@@ -261,7 +261,7 @@ def test_he_learns_from_a_few_steps_where_his_weight_sits(world, ahead, tmp_path
 
     lab = fed(world, tmp_path, rows := [])
     p, cal, stand, rng = world.physics, lab.cal, standing(), np.random.default_rng(1)
-    twin, before = Twin(lab), lab.belief.summary()["ahead"]
+    twin, before, heard = Twin(lab), lab.belief.summary()["ahead"], bus.subscribe("learned")
     for job, walk in enumerate(["turn_left", "turn_right", "walk_forward"] * 2):
         hidden = variant([ahead if name == "ahead" else typical for name, (typical, _) in FIELDS.items()], rng)
         model = p.variant(hidden)
@@ -273,6 +273,8 @@ def test_he_learns_from_a_few_steps_where_his_weight_sits(world, ahead, tmp_path
                     "turn_deg": float(felt.yaw()[0, -1])}, rows[0]["mono"][-1])
         twin.learn()
     twin.close()
+    said = [heard.get(1.0).data] if abs(ahead) > 10 else []
+    assert [n["what"] for n in said] == ["ahead"] * len(said) and all("further in front than I thought" in n["says"] for n in said)
     now = lab.belief.summary()["ahead"]
     assert before["give_or_take"] > 6 and abs(now["believes"] - ahead) < 5 and now["give_or_take"] < 5
 

@@ -6,6 +6,7 @@ does, in a few dozen of the worlds Tony may be in, and publishes
     foreseen  {"job", "move", "p_fall", "in_s", "turn_deg", "tilt_deg"}     when a fall is not unlikely
     compared  {"job", "move", "expected": {...}, "real": {...}, "surprise", "late_ms"}     a second after the job, or
                                                                                            when another one begins
+    learned   {"what", "says", "believes", "give_or_take", "before", "unit"}     when that changed what he knows of himself
 
 Then the worlds that went like the real one become more likely (worlds.Belief): where he leaned and turned the same way
 and his joints gave way as much, moment by moment. So every move he makes teaches him how stiffly his servos hold, how
@@ -222,6 +223,8 @@ class Twin:
         once, best = once + lean, float(course.min())
         # nobody knows how good the model is, so the course counts by how much worse a world is than the best one
         self.lab.belief.learn(job["idx"], np.sqrt(once + MOMENTS * (course - best) / max(best, FLOOR)))
+        for news in self.lab.belief.news():
+            bus.publish("learned", news)
         expected = self._expects(job) | {"p_fall": round(float(fell.mean()), 2)}
         bus.publish("compared", {"job": d["job"], "move": d["move"], "expected": expected,
                                  "surprise": round(float(((once + 20 * missed.all() + course) / 2).min()) ** 0.5, 1),
