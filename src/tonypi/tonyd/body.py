@@ -15,7 +15,7 @@ import logging
 import random
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Callable
 
@@ -84,6 +84,7 @@ class Report:
     got_up_first: bool = False  # he was lying when it began
     recoveries: int = 0  # falls on the way that he got up from
     segments: int = 0  # finished ones
+    rose: list[str] = field(default_factory=list)  # the get-ups that brought him back on his feet
 
 
 class Body:
@@ -374,6 +375,7 @@ class Body:
             if not self._sleep(0.4):  # the balance estimate follows the last pose within this time
                 return False
             if (self.senses.tilt or 180) <= UPRIGHT_DEG:
+                self.report.rose += names
                 self.notify("recovered", tries=attempt + 1, moves=names)
                 return True
         say("I tried to get up, but I'm still lying down.")

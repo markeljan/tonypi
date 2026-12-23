@@ -394,9 +394,8 @@ class Tonyd:
             job.end_tilt_deg = None if tilt is None else round(tilt, 1)
             job.lying_after = self.body.lying()
             job.hottest_after = None if hot is None else list(hot)
-            did = job.params or {}
             self.leash.moved(self._step(job.skill, job.everyday), job.count, job.seconds, state == "done", job.yaw_deg or 0,
-                             did.get("recoveries", 0) + bool(did.get("got_up_first")))
+                             self.body.report.rose if job.everyday else [])
         job.battery_mv = self.body.board.battery_mv
         rec = job.public()
         self.recent.append(rec)

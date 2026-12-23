@@ -223,11 +223,11 @@ def test_his_cables_do_not_wind_around_him(tmp_path):
     leash, left = Leash(tmp_path / "tether.json", tmp_path / "leash.json"), Step(turn_deg=15)
     for _ in range(2):
         leash.check(left, 4)
-        leash.moved(left, 4, 5.0, True, 57.0, 0)
+        leash.moved(left, 4, 5.0, True, 57.0)
     with pytest.raises(ValueError, match="129 degrees to the left"):
         leash.check(left, 1)
     leash.check(Step(turn_deg=-15), 5)  # back is free
-    leash.moved(Step(), 1, 2.0, True, 20.0, 0)  # his feet slipped in a dance: still no further, but back
+    leash.moved(Step(), 1, 2.0, True, 20.0)  # his feet slipped in a dance: still no further, but back
     with pytest.raises(ValueError):
         leash.check(left, 1)
     leash.check(Step(turn_deg=-15), 1)
@@ -239,12 +239,14 @@ def test_his_cables_do_not_wind_around_him(tmp_path):
 
 def test_he_knows_less_and_less_where_he_is(tmp_path):
     leash, step = Leash(tmp_path / "tether.json", tmp_path / "leash.json"), Step(0.05)
-    leash.moved(step, 4, 1.0, False, 0.0, 0)  # stopped after one of four steps
+    leash.moved(step, 4, 1.0, False, 0.0)  # stopped after one of four steps
     assert leash.public() | {"on": True} == {"on": True, "max_steps": 10, "walked": 1, "away_cm": 5, "turned_deg": 0}
-    leash.moved(Step(turn_deg=15), 5, 6.0, True, 90.0, 0)
-    leash.moved(step, 2, 2.0, True, 0.0, 0)  # now to his left
+    leash.moved(Step(turn_deg=15), 5, 6.0, True, 90.0)
+    leash.moved(step, 2, 2.0, True, 0.0)  # now to his left
     assert (round(leash.x, 2), round(leash.y, 2)) == (0.05, 0.1)
-    leash.moved(Step(), 1, 9.0, True, 0.0, 4)  # he fell again and again
+    leash.moved(Step(), 1, 9.0, True, 0.0, ["get_up_front"])  # he fell on his face and stands further on
+    assert (round(leash.x, 2), round(leash.y, 2)) == (0.05, 0.37)
+    leash.moved(Step(), 1, 9.0, True, 0.0, ["get_up_back"] * 3)
     with pytest.raises(ValueError, match="not sure enough"):
         leash.check(step, 1)
     leash.check(Step(-0.05), 2)  # home

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -18,7 +19,8 @@ log = logging.getLogger("tonypi.tonyd")
 DEFAULT = {"on": True, "max_steps": 10}
 STEP_M = 0.05  # a step forward: `max_steps` of them are the reach
 DOUBT_M = 0.01  # how much less he knows where he is after a step
-FALL_STEPS = 10  # a fall with its get-up leaves as much doubt as so many steps
+RISES = {"get_up_back": -0.05, "get_up_front": 0.27}  # how far forward he stands afterwards (24 simulated worlds) ...
+RISE_STEPS = 10  # ... give or take: as much doubt as after so many steps
 TURN_DEG = 120  # the most he may be turned to one side, all turns together
 
 
@@ -89,15 +91,17 @@ class Leash:
             raise ValueError(f"tethered: I'd have turned {abs(turned):.0f} degrees to the {'left' if turned > 0 else 'right'} "
                              "in all, and my cables would wind around me. I can turn the other way")
 
-    def moved(self, step: Step, count: int, seconds: float, done: bool, turn_deg: float, falls: int) -> None:
-        """A move is over: it ran for so long, and he turned so far."""
+    def moved(self, step: Step, count: int, seconds: float, done: bool, turn_deg: float, rose: Sequence[str] = ()) -> None:
+        """A move is over: it ran for so long, he turned so far, and these get-ups were part of it."""
         share = 1.0 if done else min(1.0, seconds / (step.seconds * count))
         if step.walks:
             self.x, self.y = self._after(step, count * share, turn_deg / 2)
             self.walked += count * share
         self.turned += turn_deg
-        self.walked += FALL_STEPS * falls
-        if step.walks or falls or abs(turn_deg) > 1:
+        for name in rose:
+            self.x, self.y = self._after(Step(RISES.get(name, 0.0)), 1)
+            self.walked += RISE_STEPS
+        if step.walks or rose or abs(turn_deg) > 1:
             self._keep()
 
     def _after(self, step: Step, count: float, turn_deg: float = 0.0) -> tuple[float, float]:
