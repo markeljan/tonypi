@@ -64,7 +64,7 @@ def test_he_takes_over_once_what_a_faster_computer_dreamed(world, tmp_path):
     from tonypi.lab.practice import plan
 
     given = json.loads(GIVEN.read_text())["dreams"]
-    assert len(given) > 50 and all(r["share"] >= 0.9 and not EFFECTS[r["effect"]].travels for r in given)
+    assert len(given) > 40 and all(r["share"] >= 0.9 and not EFFECTS[r["effect"]].travels for r in given)
     assert all(what_for(r["move"]) == (r["effect"], r["step"]) for r in given)
     lab, heard = tmp_path / "lab", bus.subscribe("dreamed", "skill_saved")
     (lab / "moves").mkdir(parents=True)

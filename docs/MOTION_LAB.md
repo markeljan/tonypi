@@ -141,7 +141,8 @@ STOP (header button or Esc) latches tonyd's stop; only the owner clears it (Unla
 - **Daydreaming** (`dream.py`): he varies what he knows by himself; ask with `lab_dream`, the Dreams tab or `dream`.
   A faster computer can do it for him: let `tonypi-lab dream --seconds 7200` run there, then `tonypi-lab dream --pass-on`.
   That writes into `data/dreams.json` what holds up in 64 more worlds, and every Tony puts it into his library once, for
-  his body to practise. Two hours of a computer with four cores on 2026-12-23: 63,546 variations, 57 moves.
+  his body to practise. Two hours of a computer with four cores on 2026-12-23: 63,546 variations, 57 moves. With his
+  weight 15 mm further in front and on the new stand 41 of them still hold (without the new stand 17).
 - **Practising** (`practice.py`): when somebody asks, his body does what he has only dreamed, the gentle things first and
   last what tipped him over before. A move has worked when he still stands a second after it; what tips him over twice, or
   does not hold up any more in the worlds he has come to know, he gives up. Every try teaches the twin, so the next dreams
