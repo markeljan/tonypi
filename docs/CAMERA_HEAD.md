@@ -17,10 +17,14 @@ filter, and a camera that stopped gives a clear error instead of an old picture.
 
 The head servos have no sensor, and the pan servo ran to one side and stuck there until it broke (December 2026). So:
 
-- Pan is **off** until the servo has been replaced (`TONYPI_PAN=1` in `/home/pi/tonypi/.env` turns it on). Tilt works.
-- Every look goes in small steps (`motion/neck.py`). After each step the camera tells how far the view really turned; a neck
-  that does not follow, or goes the wrong way, goes back once and is then locked until the owner clears it. It never stays far to one side, and what is
-  further than 35 degrees to the side is a job for the body (`turn_body_deg`).
+- Pan is on only with `TONYPI_PAN=1` in `/home/pi/tonypi/.env` (the owner's word, 2026-12-23: carefully, never hard to one
+  side; the servo has not been replaced). Tilt works.
+- Every look goes in small steps (`motion/neck.py`). After each step the camera tells how far the view really turned.
+  The head never stays far to one side; more than 20 degrees to the side is a job for the body (`turn_body_deg`).
+- Somebody who carries him, or stands up in front of him, changes the view like a servo that shoots off. That is how
+  his sound tilt servo came to be locked on 2026-12-23. So he starts only while the view holds still. After a step that
+  looks wrong the head goes back; when the old view does not return, a small step the other way shows whether the head
+  still follows. If not, or if it shoots off twice, that axis is locked until the owner clears it.
 - A new look, a stop or the latch overrules a look at once. `looked` on the bus tells how it went.
 - Startup does not move the head; its pose is unknown until the first look.
 

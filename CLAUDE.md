@@ -116,7 +116,7 @@ before `tools/bench.py`** or anything else that opens the board.
   battery and IMU guards; **torque off 1.5 s after the last job** in whatever pose it ended (end in the stand or `rest`); 20 s
   watchdog with `warn` events.
 - Every everyday move begins and ends in `motion/gait.stand()`: knees bent, he keeps standing with the motors off.
-- Head: tilt −40..25 (+ = up), pan ±35 (+ = left) and **off until its broken servo is replaced** (`TONYPI_PAN=1`). Looks go in
+- Head: tilt −40..25 (+ = up), pan ±20 (+ = left) and **off without `TONYPI_PAN=1`** (its servo ran into its stop once). Looks go in
   small steps that the camera checks. The camera (30 fps, `TONYPI_CAMERA_FPS`) goes to shared memory; `snapshot` writes
   `/run/tonypi/snap-NNNNNN.jpg`. Startup does not move the head. See `docs/CAMERA_HEAD.md`. Camera unplugged / back → `warn`.
 - **Tether** (charging cable): the board reports only voltage, so it's a setting (`tether.json` in the user dir, default
