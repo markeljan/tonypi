@@ -183,14 +183,21 @@ def test_told_to_end_in_the_middle_of_a_move_he_goes_limp(tony, caplog):
     assert not {"servo-reader", "worker", "housekeeping", "postman", "neck"} & {t.name for t in threading.enumerate()}
 
 
+def answers(c: TonydClient) -> bool:
+    """The socket is there a moment before anybody listens on it."""
+    with contextlib.suppress(OSError, TonydError):
+        return bool(c.state())
+    return False
+
+
 @contextlib.contextmanager
 def simulated(*args: str, **env: str):
     """The daemon as a program of its own, like on the robot: its process and a client."""
     p = subprocess.Popen([sys.executable, "-m", "tonypi.tonyd.server", "--sim", *args], text=True, stderr=subprocess.PIPE,
                          env={**os.environ, **env})
     try:
-        until((run_dir() / "tonyd.sock").exists, 20)
         with contextlib.closing(TonydClient()) as c:
+            until(lambda: answers(c), 20)
             yield p, c
     finally:
         p.kill()
