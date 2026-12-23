@@ -38,7 +38,8 @@ HOT_STOP_C = 83  # stop a running motion (servo self-protects at 85)
 EVERYDAY_HOT_C, EVERYDAY_MV = 70, 10_900  # everyday moves need every servo below and the battery at or above this
 LOW_BATTERY_MV = 10_500
 EVERYDAY_TILT = 40  # guard angle of everyday moves
-POSTURE_TILT = 80  # ... and on the way to his knees or his seat, over his hands (up to 65 in the simulator)
+POSTURE_TILT = 85  # ... and on the way to his knees or his seat (up to 65 in the simulator). He drops the last bit onto
+# his hands, so where the lean is heading (90 at most) says nothing there: FALL_AHEAD_DEG past this it never is
 SAG_COUNTS = 40  # a joint under power may be this far from its target (10 degrees); further away something blocks it
 FALL_HOLD_S = 0.3  # the tilt guard trips after this long past its angle ...
 FALL_AHEAD_DEG = 6  # ... or at once (3 samples) when the lean is heading this far past it (senses.ahead)

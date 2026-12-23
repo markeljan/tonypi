@@ -501,6 +501,20 @@ def test_a_lean_past_the_guard_must_last_but_a_fall_is_seen_coming(everyday):
     assert robot.abort_reason == "tilt" and told == ["falling", "falling"]
 
 
+def test_the_last_drop_onto_his_hands_is_no_fall(everyday):
+    """150 degrees/s at 50 degrees, on every way to his knees: it looks as if he went right over."""
+    robot, _ = everyday
+    robot.senses.tilt, robot.senses.ahead = 52, 90
+    guarded(robot, tilt=POSTURE_TILT)
+    for _ in range(40):
+        robot._check()
+    assert robot.abort_reason is None
+    robot.senses.tilt = 89  # flat on his face
+    for _ in range(30):
+        robot._check()
+    assert robot.abort_reason == "tilt"
+
+
 def test_a_servo_is_told_only_what_is_new():
     from tonypi.tonyd.motor import FAR_COUNTS, Motor
 
