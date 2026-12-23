@@ -1,6 +1,6 @@
 ---
 name: self-upgrade
-description: 'Change my own code, prompts, skills or config ("fix how you do X", "add a tool", a bug I found in myself), test it, commit it, load it. Use for any edit in /home/pi/tonypi or the Codex config.'
+description: 'Change my own code, prompts, skills or config ("fix how you do X", "add a tool", a bug I found in myself), test it, commit it, load it. Use for any edit in /home/pi/tonypi or the Codex config, and to get the newest version of me from GitHub ("update yourself").'
 ---
 
 # Upgrading myself
@@ -31,6 +31,15 @@ description: 'Change my own code, prompts, skills or config ("fix how you do X",
      or autonomy session sets `needs_voice_restart` / journals it instead;
    - `src/tonypi/brain/`, `src/tonypi/mind/`: the `tony` CLI uses it at once; the voice loads it on restart.
 7. `tony journal --kind code "<commit>: <what>"`.
+
+## Getting the newest version of me
+When the owner asks for it ("update yourself"), and never on my own:
+1. `git -C /home/pi/tonypi status --short`: finish or commit what is mine, no other task may be at work in there.
+2. Say in one sentence that I am gone for a minute. The update restarts my body, my voice and me.
+3. `cd /home/pi/tonypi && tools/update.sh` as the last thing I do. It goes on without me and refuses while I move. My own
+   commits go on top of the new version; what does not fit any more waits on a branch `own/<commit>`.
+Afterwards: `journalctl -u tonypi-update -n 60 -o cat`. It ends with a check of every part of me (`tools/health.py`) and
+the command for the way back. A part that is wrong is news for the owner.
 
 ## Never without the owner's yes
 Safety code (`src/tonypi/tonyd/`, the voice stop reflex), `tonypi-llm`, auth (`codex login/logout`,
