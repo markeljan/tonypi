@@ -14,7 +14,8 @@ shown and what it still has to confirm.
 | 44 gestures | `data/moves/` | Designed for this body: arms, waving (`wave` is `wave_right`), pointing, bowing, squatting, punches, kicks, a dance. The kicks balance (`motion/balance.py`) |
 | 10 gestures for talking | `data/moves/talk_*.json`, picked by `voice/hands.py` | Small, 1.5 to 2.2 s: a hand opens, offers, beats time, weighs. No brain knows them; tonyd plays them by the way (`aside`), as it does the gestures of the arms alone that he puts into his words as a sign (`SIGNS` in `voice/hands.py`). The tag `talk` is all a new one needs |
 | 10 poses and `model` | `data/moves/pose_*.json`, `model.json` | Held for a photo: hand on the hip, disco, hero, archer, teapot, victory, fly, ta-da, robot, crane. `model` goes through six of them. The ones on one leg balance |
-| Look around | `motion/neck.py` `Neck` | Small steps, each checked with the camera |
+| Look around | `motion/around.py` `look_around` | Turns his whole body to the left, to the right and back, and joins what he saw into one wide picture |
+| Turn the head | `motion/neck.py` `Neck`, off until the pan servo is replaced | Small steps, each checked with the camera |
 | Hiwonder's 116 originals | `data/original/`, results in `data/original_moves.json` | Recorded by the manufacturer |
 
 tonyd plays a file from `data/moves` only while it carries `verified` with the digest of exactly this move. After any
@@ -100,6 +101,9 @@ found 9 ± 2; 0, found 1 ± 3.
 With `--write` it puts his hips back (or forward) in every move: ankles and hips turn against each other, so his torso
 stays upright and all balancing goes on as before. At 15 mm the twelve hardest moves then fell in 6 of 384 tries instead
 of 75. Leaning the whole body back helps the gestures, but the kicks and turns take it for a lean and undo it.
+
+Turns are the first to show it when his weight is too far back: 10 mm, and three counts took 14 seconds instead of 5 and
+ended after 26 degrees instead of 38. He did not fall.
 
 ## Balancing on one leg
 
@@ -220,6 +224,18 @@ with 0.15 a third of them. `rest` stays up in 60 with 0.15 N·m. The real Tony s
 in Hiwonder's stand, whose knees and arms it has, and after each of the six moves of the first round. For a longer pause
 he should still go to `rest`; `stand` brings him back up from there.
 
+## Looking around
+
+His neck cannot turn, so he turns himself: `look_around(BodyClient())` stands, takes a picture ahead, 40 degrees to the
+left and 40 to the right with the everyday turns, and turns back. That takes 25 seconds. He goes by his gyro and corrects
+until he is within 9 degrees; in the simulator he then stood within 4 degrees of where he had begun. The pictures become
+one, 170 degrees wide, with a scale in degrees on top ("30 left" is what he faces after two counts of `turn_left`): his
+lens, his lean and the tilt of his head are taken out, so upright things are upright and the horizon is a line.
+
+Everything that watches over a turn does here too: a stop, a fall or another command ends it, and when his cable does not
+allow a side he shows what he saw and turns back. `tools/look_around.py --watch` asks the desk camera before every turn,
+and puts the picture to his others.
+
 ## The neck
 
 The two head servos take a position and report nothing, and the pan servo is known to stick and run to one side.
@@ -272,7 +288,8 @@ Everything else on this page still has to be tried on him. In this order, the ge
    fall, and his accelerometer measures its zero point.
 4. `tools/measure_body.py`, one minute: does he stay up with the motors off, standing and resting? How stiff do the
    servos hold? (`knee_bends`: joint error against load at three depths.)
-5. The other gestures and the poses, then walking and turning, and the kicks and the crane last.
+5. The other gestures and the poses, then turning and `tools/look_around.py --watch`, then walking, and the kicks and the
+   crane last.
 6. The original moves that end on his feet in simulation.
 
 All three tools keep the whole course of every move (`tools/tape.py`: joints told and measured, balance, what the simulator
