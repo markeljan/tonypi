@@ -80,6 +80,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `felt.lifted`, `felt.tilted`, `felt.turned`, `felt.limb_moved`, `felt.set_down` | tonyd | `text` (a sentence), `deg`, `parts` |
 | `moving` | tonyd | A part of a move begins: `job`, `move`, its `frames` ([ms, servo positions]), with `balance` if the ankles of that leg (or both) balance on top of them, or `gait` and `count`; `to_floor` (it takes him down to the floor or up from it, so leaning far is no fall) |
 | `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `lying`, `recoveries` (falls on the way that he got up from), `got_up_first` (he was lying when it began; lean and turn count from his feet on), `guard` (what broke it off: tilt, hot, low_battery or no_imu), `label` |
+| `placed` | tonyd | After steps, a turn or a fall he has recognized the carpet: where he stands (`ahead_cm`, `left_cm`, `turned_deg` from where his cables were laid out), `off_cm` (so far off was what he had reckoned), `points` (places on the carpet that say so), `job` (the last one) |
 | `falling` | tonyd | He gave a move up because he falls: `tilt`, `ahead` (where the tilt is heading), `move` |
 | `fell`, `recovered` | tonyd | He lies there and did not lie down himself, told once: `tilt`, `up`; he stands again: `tries`, `moves` |
 | `caught` | tonyd | A joint hung on something and was let go for a moment: `servo`, `joint`, `at`, `goal`, `times` (in this job) |
@@ -96,6 +97,27 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `practised` | the lab | One of them is through: `name`, `says`, `worked`, `why` not, `gone` (he gives it up), `n`, `of` |
 | `heard`, `said`, `seen` | voice, mind | What he heard, said and saw |
 | `home.*`, `seen.*`, `eval.desk` | home | Devices, the desk camera, and its score of a finished job (by `job` id) |
+
+## Where he stands (tonyd)
+
+His cables let him go half a metre, so tonyd has to know where he is (`tether` in the state: `ahead_cm`, `left_cm`,
+`turned_deg`). Steps count as measured in the simulator and turns as the gyro has them (`tonyd/leash.py`), and that alone
+goes wrong: on one and the same carpet a turn of 40 degrees carries him 3 cm further or less far each time.
+
+So he looks. Once he stands still for 0.3 s after steps, a turn or a fall, he takes the floor out of the picture of his own
+camera, as if seen from straight above, and compares it with how it looked from places he knows (`tonyd/place.py`). The
+first of them is where his cables were laid out. That takes 20 to 60 ms on a PC, and `tether.looking` is true until it is done.
+On the simulated Tony, with a drawn room in front of his eyes (three kinds of carpet, the whole daemon each time):
+
+| | reckoned only | with a look |
+|---|---|---|
+| After three looks around, or four turns: what he thinks is off by | up to 16 cm | 1 cm |
+| The same after a fall that he got up from | 10 cm | 1 cm |
+| "Go back to your place" ends so far from it | up to 13 cm | 1 to 4 cm |
+
+On a carpet without any pattern he recognizes two of three places and is 2 cm off on average, 10 at worst. In the dark, or
+with somebody's feet in front of him, he recognizes nothing and the reckoning goes on alone. **On the real carpet it has
+not been tried yet**: the event `placed` tells how it goes there.
 
 ## Reflexes (tonyd)
 

@@ -2,9 +2,10 @@
 before they wind around him. The board can't tell whether he is plugged in, so that is a setting (tether.json).
 
 Where he is now is reckoned: a step counts with what it measured in the simulator, a turn with what the gyro says. Each
-step makes that less certain, and so does each turn, which on some floors carries him off by centimetres. After a while of
-that he may not go out again until somebody who sees him says that all is well (`seen`), or takes him up and puts him on
-his feet. The way home is always free.
+step makes that less certain, and so does each turn, which on some floors carries him off by centimetres. When he
+recognizes the carpet in front of him that puts it right again (`place.py`). Where he does not, he may after a while not go
+out again until somebody who sees him says that all is well (`seen`), or takes him up and puts him on his feet. The way
+home is always free.
 """
 
 from __future__ import annotations
@@ -43,6 +44,25 @@ class Step(NamedTuple):
         return abs(self.turn_deg) > 5
 
 
+class At(NamedTuple):
+    """Where he stands: metres ahead of where his cables were laid out, to the left of it, degrees turned to the left."""
+
+    x: float = 0.0
+    y: float = 0.0
+    turned: float = 0.0
+
+    def then(self, way: At) -> At:
+        """After going that way from here."""
+        c, s = math.cos(math.radians(self.turned)), math.sin(math.radians(self.turned))
+        return At(self.x + c * way.x - s * way.y, self.y + s * way.x + c * way.y, self.turned + way.turned)
+
+    def since(self, start: At) -> At:
+        """The way from there to here."""
+        c, s = math.cos(math.radians(start.turned)), math.sin(math.radians(start.turned))
+        x, y = self.x - start.x, self.y - start.y
+        return At(c * x + s * y, c * y - s * x, self.turned - start.turned)
+
+
 # What `verified` does not say: push-ups, where his feet slide back into the plank (with the get-up he then stands 13 cm
 # ahead), and the older skills of the learning tools, which nobody has measured.
 OLDER = {"push_ups": Step(-0.14, seconds=13),
@@ -61,6 +81,12 @@ class Leash:
         self.set = DEFAULT | _read(settings)
         at = _read(reckoning)
         self.x, self.y, self.turned, self.walked = (at.get(k, 0.0) for k in ("x", "y", "turned", "walked"))
+        self.laid = 0  # how often he began anew
+        self.heading: float | None = None  # what his gyro said when `turned` was last counted
+
+    @property
+    def at(self) -> At:
+        return At(self.x, self.y, self.turned)
 
     @property
     def reach(self) -> float:
@@ -76,7 +102,20 @@ class Leash:
     def reset(self) -> None:
         """He stands where the cables are laid out."""
         self.x = self.y = self.turned = self.walked = 0.0
+        self.laid += 1
         self._keep()
+
+    def placed(self, was: At, at: At, less: float = 0.0) -> None:
+        """When he reckoned to be at `was` he saw that he was at `at`, and that takes away the doubt of so many steps. What
+        he did since then counts on from there."""
+        self.x, self.y, self.turned = at.then(self.at.since(was))
+        self.walked = max(0.0, self.walked - less)
+        self._keep()
+
+    def facing(self, heading: float) -> None:
+        """What his gyro says between two moves: hands that turn him, or a fall, wind his cables too."""
+        self.turned += 0.0 if self.heading is None else heading - self.heading
+        self.heading = heading
 
     def seen(self) -> None:
         """Somebody sees that he is on his place and his cables are loose, but not how far he has come."""

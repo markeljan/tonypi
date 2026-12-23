@@ -9,8 +9,8 @@ lines (`client.TonydClient`, or `core.client.BodyClient` for a brain):
   event    {"event": "job" | "warn", ...}          (only to connections that sent {"op": "subscribe"})
 
 everyday:  act {move, count, wait}, moves, stop {latch}, unlatch, state, head {pan_deg, tilt_deg, ms}, relax, job {id},
-           snapshot, scan, burst, tether {on, max_steps, reset}, ping, subscribe, aside {move} (a gesture while he
-           talks); execute and catalog are the older names of act and moves
+           snapshot, scan, burst, tether {on, max_steps, reset, seen}, ping, subscribe, aside {move} (a gesture
+           while he talks); execute and catalog are the older names of act and moves
 learning:  run, play, pose, torque, joints, skills, motions, motion_get/save/delete, skill_save/delete, calibration,
            servo_calibration, servo_calibrate
 
@@ -41,7 +41,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from tonypi.core import bus
-from tonypi.core.feed import UNKNOWN, BodyFeedWriter, BodyState, flags
+from tonypi.core.feed import UNKNOWN, BodyFeedWriter, BodyState, Eye, flags
 from tonypi.core.paths import robot_lock, run_dir, user_dir
 from tonypi.motion import neck
 from tonypi.motion.balance import LEGS
@@ -53,6 +53,7 @@ from tonypi.tonyd.leash import Leash, Step, older
 from tonypi.tonyd.look import Look
 from tonypi.tonyd.motor import IDS
 from tonypi.tonyd.movebook import MAX_COUNT
+from tonypi.tonyd.place import Places
 from tonypi.tonyd.pulse import Now, Pulse
 from tonypi.tonyd.studio import parse_frames
 from tonypi.tonyd.touch import Touch
@@ -68,6 +69,8 @@ JOBS_LOG = Path(os.environ.get("TONYPI_JOBS_LOG") or user_dir() / "jobs.jsonl")
 TRACE_DIR = JOBS_LOG.parent / "traces"
 TRACE_HZ, KEEP_TRACES = 50, 300
 RESTING_S = 300  # nothing happened this long: "resting", the time to dream and tidy up
+LOOK_STILL_S = 0.3  # still for so long after a step he looks where he stands
+LOOK_EVERY_S = 600  # and now and then, because the light changes
 SELF_RIGHT = os.environ.get("TONYPI_SELF_RIGHT", "1") == "1"  # get up after a fall that happened outside a job
 REFLEX = "reflex"  # the label of that job
 REST_AFTER_FALL_S = 3.0  # a fall is over this soon; when he comes to rest later, somebody has picked him up
@@ -137,6 +140,7 @@ class Tonyd:
         self.stop_latched = self.latch_file.exists()
         self.head.overrule(blocked=self.stop_latched)
         self.leash = Leash(body.studio.user_dir / "tether.json", self.run_dir / "leash.json")
+        self.places, self.eye, self.looked = Places(self.leash), Eye("head"), -1e9
         self.torque_maybe_on = True
         self.stay_down = False  # after a stop, or motors switched off by hand: he gets up only when asked for a move
         self.hold_s = 0.0  # the last job asked to hold its pose this long
@@ -255,7 +259,7 @@ class Tonyd:
             self.leash.reset()
         elif seen:
             self.leash.seen()
-        return self.leash.public()
+        return self.leash.public() | {"looking": self.places.due}
 
     def submit(self, skill: str, count: int = 1, frames=None, hold_s: float = 0.0, guard_tilt_deg: float | None = None,
                label: str | None = None, trace: bool = False, everyday: bool = False, since: int | None = None,
@@ -454,6 +458,7 @@ class Tonyd:
             job.hottest_after = None if hot is None else list(hot)
             self.leash.moved(job.step, job.count, job.seconds, state == "done", job.yaw_deg or 0,
                              self.body.report.rose if job.everyday else [])
+            self.leash.heading = self.body.senses.heading  # that is counted
         job.battery_mv = self.body.board.battery_mv
         rec = job.public()
         job.finished.set()
@@ -581,6 +586,7 @@ class Tonyd:
                 if now >= next_watch and self._idle_for(now):
                     next_watch = now + WATCH_S
                     self._watch(now)
+                self._where(now)  # last, because it takes a tenth of a second
             except Exception:
                 log.exception("housekeeping")
                 time.sleep(1)
@@ -613,6 +619,8 @@ class Tonyd:
                 self.leash.reset()  # whoever put him on his feet there saw his cables
         if busy or felt or self.touch.held:
             self._alive()
+        if not busy:
+            self.leash.facing(s.heading)
         self._fallen(now, busy)
         idle = now - self.last_life
         mode = "resting" if self.body.asleep or idle > RESTING_S else "active" if idle < 2 else "awake"
@@ -639,6 +647,29 @@ class Tonyd:
                 self.submit("get_up", everyday=True, label=REFLEX, since=generation)
             except ValueError as e:  # a stop or another job came first
                 log.info("not getting up: %s", e)
+
+    def _where(self, now: float) -> None:
+        """Standing still after steps or a turn, he looks at the carpet and puts right where he thinks he is."""
+        s, late = self.body.senses, now - self.looked > LOOK_EVERY_S
+        if (not (late or self.places.due) or self._busy() or self.touch.held or self.posture != "standing"
+                or s.still_for() < LOOK_STILL_S):
+            return
+        if (frame := self.eye.latest()) is None:  # no camera
+            self.looked = now
+            self.places.blind()
+            return
+        stood = frame.age() < LOOK_STILL_S / 2 and not frame.meta.get("head_moving") and s.attitude_at(frame.mono)
+        if not stood:
+            return
+        self.looked, job = now, self.recent[-1]["id"] if self.recent else None
+        head = frame.meta.get("head_deg") or {}
+        try:
+            at = self.places.look(frame.bgr, stood[0], head.get("pan") or 0.0, head.get("tilt") or 0.0)
+        except Exception:
+            self.places.blind()  # not again before the next step
+            raise
+        if at and not late:
+            self.publish("placed", job=job, **at)
 
     def _watch(self, now: float) -> None:
         """Every WATCH_S while idle: torque someone left on, heat, battery, the servos' own settings."""

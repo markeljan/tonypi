@@ -11,6 +11,7 @@ meanwhile ends it.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -24,6 +25,7 @@ ASTRAY_DEG = 15.0  # so far off his way he turns before he goes on
 MOST = 5  # steps at once, then he looks
 LOOKS, ROUNDS = 12, 12
 CLOSE_CM = 3.5  # about one step
+LOOK_S = 1.5  # so long he waits for his own look at the carpet
 AHEAD, BACK, LEFT, RIGHT = "walk_forward", "walk_backward", "step_left", "step_right"
 TURN = "turn_left"  # what `may_go` is asked before a turn, to either side
 
@@ -66,11 +68,12 @@ def come(body: BodyClient, look: Callable[[bytes], object], x: float | None = No
 
 def go_back(body: BodyClient, may_go: Callable[[str], None] = lambda move: None) -> Went:
     """Back to where his cables were laid out or somebody set him down, looking the way he did there. He knows that from
-    the steps and turns he made (tonyd/leash.py), so only about."""
+    the carpet he sees (tonyd/place.py), within a step; where he does not recognize it only from the steps and turns he
+    made, so about."""
     out, turning = Went(), Turning(body, lambda: may_go(TURN))
     try:
         for _ in range(ROUNDS):
-            at = body.tonyd.state()["tether"]
+            at = _where(body)
             ahead, left = at["ahead_cm"], at["left_cm"]
             if abs(at["turned_deg"]) >= NEAR_DEG:
                 turning.to(turning.heading - at["turned_deg"])
@@ -85,6 +88,14 @@ def go_back(body: BodyClient, may_go: Callable[[str], None] = lambda move: None)
     except (BodyError, Ended) as e:
         out.why = str(e)
     return out
+
+
+def _where(body: BodyClient) -> dict:
+    """What he reckons, once he has looked at the carpet after his last step: that takes him half a second."""
+    until = time.monotonic() + LOOK_S
+    while (at := body.tonyd.state()["tether"]).get("looking") and time.monotonic() < until:
+        time.sleep(0.05)
+    return at
 
 
 def _walk(turning: Turning, move: str, cm: float, may_go: Callable[[str], None]) -> float:

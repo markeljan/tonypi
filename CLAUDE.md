@@ -122,9 +122,10 @@ before `tools/bench.py`** or anything else that opens the board.
 - **Tether** (charging cable): the board reports only voltage, so it's a setting (`tether.json` in the user dir, default
   on, `max_steps` 10). He goes no further than 10 steps (half a metre) from where the cable was laid out and turns at most
   120° to one side, reckoned from the moves' measured steps and the gyro (`tonyd/leash.py`); the way back is free. Set down on
-  his feet by hand he starts anew. Steps and turns make him less sure where he is, until he may not go out any more; a look
-  from outside settles that (`seen`; the tool `go` asks the desk camera). `tether {on, max_steps, reset, seen}` op /
-  learning MCP tool. Turn it off when Tony runs on battery.
+  his feet by hand he starts anew. After steps, a turn or a fall he recognizes the carpet in his own camera's picture and
+  puts right where he thinks he is (`tonyd/place.py`, event `placed`). Where he can't, every step makes him less sure, until
+  he may not go out any more; a look from outside settles that (`seen`; the tool `go` asks the desk camera). `tether {on,
+  max_steps, reset, seen}` op / learning MCP tool. Turn it off when Tony runs on battery.
 - Learning-profile internals, not an everyday tool path: writing moves (`studio.py`): user layer in `~/.local/share/tonypi/` (`motions/*.json` =
   recordings in servo counts, before Hiwonder's of the same name; `skills.json` = name → sequence of them with `"*step"`
   repeated by count, for `run` alone; `calibration.json` = per-servo `trim` + soft `limits`). `tonypi-lab convert NAME` makes

@@ -315,15 +315,16 @@ def test_bad_frames_are_refused(tony):
 
 def test_his_cables_limit_how_far_he_walks(tony):
     c = tony.c
-    assert c.call("tether")["tether"] == {"on": True, "max_steps": 10, "walked": 0, "away_cm": 0, "ahead_cm": 0, "left_cm": 0,
-                                           "turned_deg": 0}
+    assert c.call("tether")["tether"] | {"looking": False} == {
+        "on": True, "max_steps": 10, "walked": 0, "away_cm": 0, "ahead_cm": 0, "left_cm": 0, "turned_deg": 0, "looking": False}
     c.run("walk_forward", 5)
     with pytest.raises(TonydError, match="tethered.* 50 cm from"):
         c.run("walk_forward", 5)
     c.run("walk_backward", 5)  # home again, and out once more
     c.run("walk_forward", 2)
-    assert c.state()["tether"] == {"on": True, "max_steps": 10, "walked": 12, "away_cm": 10, "ahead_cm": 10, "left_cm": 0,
-                                  "turned_deg": 0}
+    assert c.state()["tether"] | {"looking": False} == {
+        "on": True, "max_steps": 10, "walked": 12, "away_cm": 10, "ahead_cm": 10, "left_cm": 0, "turned_deg": 0,
+        "looking": False}
     c.call("tether", reset=True)
     assert c.state()["tether"]["away_cm"] == 0
     c.call("tether", on=False)

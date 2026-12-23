@@ -320,9 +320,10 @@ it also says when he lost them. In the simulator, with guesses 20 percent off, h
 of six, in 7 seconds when he only had to turn and up to 31 for 40 cm.
 
 `go_back(BodyClient())` is "go back to your place": to where his cables were laid out or somebody set him down, looking
-the way he did there. He turns first, then walks back or ahead, then sideways, and reckons where he is from his steps
-and turns (`tonyd/leash.py`, `ahead_cm` and `left_cm` in `tether`). So only about: after coming and going back he stood 1
-to 7 cm from there in three rehearsals on the simulated Tony (2 to 16 before his left turn began with the left foot).
+the way he did there. He turns first, then walks back or ahead, then sideways. tonyd says where he is (`ahead_cm` and
+`left_cm` in `tether`): it counts his steps and turns, and when he stands still he looks at the carpet and puts that right
+(docs/CORE.md, "Where he stands"). With drawn carpets in front of the simulated Tony he ended 1 to 4 cm from his place.
+Where he recognizes nothing it goes by his steps alone: 1 to 7 cm in three rehearsals, after coming to somebody.
 
 Both ask `may_go(move)` before every turn and walk, if they are given one: it raises a `BodyError` when there is no room.
 `BodyClient().come()` and the tool `go` (docs/MOTION_LAYER.md) give one that asks the desk camera while his cables hold him.

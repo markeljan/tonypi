@@ -1,0 +1,168 @@
+"""He sees where he stands (tonyd/place.py): drawn carpets through his own lens."""
+
+import math
+import time
+
+import numpy as np
+import pytest
+from conftest import until
+
+from tonypi.core import bus
+from tonypi.core.feed import EyeWriter
+from tonypi.tonyd import place
+from tonypi.tonyd.leash import At, Leash, Step
+from tonypi.tonyd.place import LENS_AHEAD, LENS_UP, MISSES, Places, between, floor
+
+cv2 = pytest.importorskip("cv2")
+HERE = At()
+
+
+class Carpet:
+    """A floor without end, 4 mm to a pixel, as he sees it from where he stands."""
+
+    def __init__(self, seed: int) -> None:
+        rng = np.random.default_rng(seed)
+        rough = sum(cv2.GaussianBlur(rng.normal(size=(1024, 1024)).astype(np.float32), (0, 0), s) * s for s in (0.7, 2, 6))
+        self.wool = np.clip(130 + 25 * rough / rough.std(), 0, 255).astype(np.uint8)
+        pixels = np.stack(np.meshgrid(np.arange(640.0), np.arange(480.0)), -1).reshape(-1, 2)
+        self.rays, self.rng = place.neck.Lens.load().rays(pixels), rng
+
+    def seen(self, at: At, lean: float = 0.0, light: float = 1.0, head=(0.0, 0.0)) -> tuple[np.ndarray, tuple]:
+        """The picture, and what his balance sensor says when he leans forward so many degrees."""
+        up = (-math.cos(math.radians(lean)), 0.0, math.sin(math.radians(lean)))  # as the board has its axes
+        rays = self.rays @ (place.neck.attitude(up) @ place.neck.axes(*head)).T
+        far = np.where(rays[:, 2] < -0.02, -LENS_UP / np.minimum(rays[:, 2], -0.02), 0.0)
+        ahead, left = far * rays[:, 0] + LENS_AHEAD + LENS_UP * math.sin(math.radians(lean)), far * rays[:, 1]
+        c, s = math.cos(math.radians(at.turned)), math.sin(math.radians(at.turned))
+        x, y = at.x + c * ahead - s * left, at.y + s * ahead + c * left
+        u, v = ((k / 0.004 % 1023).astype(np.float32).reshape(480, 640) for k in (x, y))
+        grey = np.where(far.reshape(480, 640) > 0, cv2.remap(self.wool, u, v, cv2.INTER_LINEAR), 220)
+        noisy = light * cv2.GaussianBlur(grey.astype(np.float32), (0, 0), 0.8) + self.rng.normal(0, 4, grey.shape)
+        return np.clip(noisy, 0, 255).astype(np.uint8)[..., None].repeat(3, 2), up
+
+
+@pytest.fixture(scope="module")
+def carpet():
+    return Carpet(1)
+
+
+def near(a: At, b: At, cm: float = 2.0, deg: float = 1.0) -> bool:
+    return 100 * math.dist(a[:2], b[:2]) < cm and abs(a.turned - b.turned) < deg
+
+
+def test_a_way_there_and_back():
+    a, way = At(0.1, -0.2, 90.0), At(0.05, 0.02, -30.0)
+    assert np.allclose(a.then(way), (0.08, -0.15, 60.0)) and np.allclose(a.then(way).since(a), way)
+
+
+@pytest.mark.parametrize("there", [At(0.0, 0.0, 0.0), At(-0.12, 0.05, 12.0), At(0.2, -0.1, -35.0), At(0.0, 0.03, 45.0)])
+def test_he_sees_how_far_he_has_come(carpet, there):
+    head = -8.0, 5.0
+    before, now = floor(*carpet.seen(HERE)), floor(*carpet.seen(there, lean=2.0, light=0.8, head=head), *head)
+    got, points = between(before, now, there.turned + 3)  # the gyro is a little off
+    assert near(got, there) and points > 60
+
+
+def test_a_full_circle_is_a_full_circle(carpet):
+    before, now = floor(*carpet.seen(HERE)), floor(*carpet.seen(At(0.03, 0.0, 5.0)))
+    for turned in (-355.0, 5.0, 365.0):
+        assert near(between(before, now, turned)[0], At(0.03, 0.0, turned))
+
+
+def test_he_does_not_take_another_carpet_for_his(carpet):
+    his, other = floor(*carpet.seen(HERE)), floor(*Carpet(2).seen(HERE))
+    assert between(his, other, 0.0) is None and between(his, his, 40.0) is None  # nor his own where the gyro says no
+
+
+def test_in_the_dark_and_on_a_floor_without_a_pattern_he_sees_nothing(carpet):
+    dark, up = carpet.seen(HERE, light=0.03)
+    assert floor(dark, up) is None and floor(np.full_like(dark, 128), up) is None
+
+
+@pytest.fixture
+def leash(tmp_path):
+    return Leash(tmp_path / "tether.json", tmp_path / "leash.json")
+
+
+def test_what_he_sees_puts_his_reckoning_right(carpet, leash):
+    places, really = Places(leash), HERE
+    assert places.due and places.look(*carpet.seen(really)) is None and not places.due  # the first place he knows
+    for k in range(8):  # each turn carries him 5 cm further back than he reckons
+        way = 1 if k % 4 in (0, 3) else -1
+        leash.moved(Step(turn_deg=12.0 * way), 3, 6.0, True, 36.0 * way)
+        really = really.then(At(0.0, 0.0, 36.0 * way)).then(At(-0.05 if k < 4 else 0.05, 0.01, 0.0))
+        assert places.due
+        got = places.look(*carpet.seen(really, lean=k % 3))
+        assert got["off_cm"] > 3 and near(leash.at, really) and leash.walked <= 3 and not places.due
+    assert 2 < len(places.known) < 9
+
+
+def test_set_down_by_hand_he_begins_anew(carpet, leash):
+    places = Places(leash)
+    places.look(*carpet.seen(HERE))
+    leash.moved(Step(0.05), 4, 4.0, True, 0.0)
+    leash.reset()
+    assert places.due and places.look(*carpet.seen(At(1.0, 1.0, 120.0))) is None
+    assert leash.at == HERE and len(places.known) == 1
+    leash.moved(Step(0.05), 2, 2.0, True, 0.0)
+    places.look(*carpet.seen(At(1.0, 1.0, 120.0).then(At(0.13, 0.0, 0.0))))
+    assert near(leash.at, At(0.13, 0.0, 0.0))
+
+
+def test_what_lies_in_front_of_him_now_does_not_carry_him_off(carpet, leash):
+    """Somebody has put another carpet there. He goes by his steps, and knows the old place no more after a while."""
+    places, other = Places(leash), Carpet(3)
+    places.look(*carpet.seen(HERE))
+    old = places.known[0]
+    for _ in range(MISSES):
+        leash.moved(Step(turn_deg=12.0), 1, 2.0, True, 4.0)
+        places.look(*other.seen(leash.at))
+    assert near(leash.at, At(0.0, 0.0, 4.0 * MISSES)) and old.missed and len(places.known) > 1
+    leash.moved(Step(0.05), 1, 2.0, True, 0.0)
+    assert places.look(*other.seen(At(0.08, 0.0, 16.0)))["points"] > 60  # now he knows that one
+    assert leash.at.x == pytest.approx(0.08, abs=0.02)
+
+
+def test_he_looks_once_he_stands_still_after_a_step(tony, carpet):
+    placed = bus.subscribe("placed")
+    eye, d = EyeWriter("head", 640, 480), tony.d
+    tony.c.call("tether", reset=True)
+    until(lambda: not tony.c.state()["tether"]["looking"])  # no picture yet, so no camera
+    d.leash.reset()
+    picture = carpet.seen(HERE)[0]
+
+    def look():
+        eye.write(picture, meta={"head_deg": {"pan": 0.0, "tilt": 0.0}})
+        return not d.places.due
+
+    until(look, 5, 0.05)
+    assert len(d.places.known) == 1 and placed.get(timeout=0.1) is None  # that is the place he knows
+    tony.c.run("walk_forward", 2)
+    assert tony.c.state()["tether"]["looking"] and tony.c.state()["tether"]["ahead_cm"] == 10
+    picture = carpet.seen(At(0.06, 0.01, 0.0))[0]
+    until(look, 5, 0.05)
+    told, now = placed.get(timeout=1).data, tony.c.state()["tether"]
+    assert told["job"] and told["points"] > 60 and told["off_cm"] == pytest.approx(4.1, abs=1.5)
+    assert now["ahead_cm"] == pytest.approx(6, abs=1.5) and now["walked"] <= 1 and not now["looking"]
+    eye.close()
+
+
+def test_hands_that_turn_him_wind_his_cables_too(tony):
+    until(lambda: tony.d.leash.heading is not None)
+    was = tony.d.leash.turned
+    tony.d.body.senses.heading += 70.0
+    until(lambda: tony.d.leash.turned == pytest.approx(was + 70, abs=3))
+    time.sleep(0.3)
+    assert tony.d.leash.turned == pytest.approx(was + 70, abs=3)  # counted once
+
+
+def test_when_looking_fails_his_motors_still_go_off(tony, monkeypatch):
+    def broken(*a):
+        raise RuntimeError("no such picture")
+
+    monkeypatch.setattr(tony.d.places, "look", broken)
+    eye = EyeWriter("head", 64, 48)
+    tony.c.run("walk_forward", 1)
+    until(lambda: eye.write(np.zeros((48, 64, 3), np.uint8)) and not tony.d.places.due, 5, 0.05)
+    until(lambda: not any(tony.puppet.servos.on.values()), 5)
+    eye.close()
