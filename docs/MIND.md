@@ -87,7 +87,12 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   agent keeps no sound and deletes transcripts after a day.
 - **Hearing.** Transcription is `scribe_v3_live`, with the names Teddy and Tony as hints; turn taking is set to eager,
   and the model starts thinking before it is sure that a sentence is over. The agent keeps the words to itself until the
-  turn is over, so a second transcription reads along for "stop" and for words that are not for him (docs/COMPANION.md).
+  turn is over, so a second transcription reads along for "stop", for words that are not for him, and for whoever talks
+  over him (docs/COMPANION.md).
+- **Several moves in one breath.** "Wave, then bow, then turn left" is one `act` with the rest in `then`. The next one
+  starts when tonyd reports the one before it as done; a stop, a failure or another `act` ends the row.
+- **What the prompt leaves out.** The factory's recordings (nobody has written down what they look like), most of a row
+  of moves he dreamed up, and all but four of the lessons about his own servos. He can `recall` those.
 - **When the model is slow or gone.** If it has not begun to answer after 2 s, ElevenLabs asks the other one by itself.
   If ElevenLabs does not have it any more, the agent gets the other one and he keeps his voice.
 - **When ElevenLabs is out of reach** nobody else speaks for him (owner, 2026-12-22). Somebody who talks to him hears "I

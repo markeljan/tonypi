@@ -212,6 +212,20 @@ def test_engine_doubts_words_for_somebody_else_while_they_are_said():
     assert fx.kinds() == ["doubt", "attention", "doubt", "doubt"]
 
 
+def test_a_television_does_not_talk_over_him():
+    c = Clock()
+    e = CompanionEngine(Fx(), clock=c)
+    assert e.talked_over("No, not like") and e.talked_over("That is wrong")
+    assert not e.talked_over("Sarah, did you take")
+    c.t += 60
+    e.on_utterance("and now the weather for the weekend with sunny spells in the north")
+    e.on_utterance("Teddy, how are you?")
+    assert not e.talked_over("Heavy rain is") and not e.talked_over("No, not like")
+    assert e.talked_over("Teddy, not like that") and e.talked_over("Turn around") and e.talked_over("Stop.")
+    c.t += 700  # nothing more was heard of it
+    assert e.talked_over("No, not like")
+
+
 def test_engine_startle_pauses_only_a_moving_body():
     c, fx = Clock(), Fx()
     e = CompanionEngine(fx, clock=c)
@@ -230,6 +244,8 @@ def test_engine_reacts_to_people_with_rate_limited_notices():
     c, fx = Clock(), Fx()
     e = CompanionEngine(fx, clock=c, orient=True)
     assert not e.someone_near(900)
+    e.on_percept(Percept(summary="An empty couch.", t=c.t))
+    c.t += 400
     e.on_percept(Percept(people=[{"facing": True, "x": 0.9, "distance_m": 1.5, "gesture": "none"}],
                          summary="A man is standing by the couch.", t=c.t))
     assert ("wake", "someone arrived") in fx.calls and fx.kinds().count("notice") == 1
@@ -242,6 +258,31 @@ def test_engine_reacts_to_people_with_rate_limited_notices():
     e.on_percept(Percept(people=[{"facing": True, "x": 0.5, "distance_m": 1.0, "gesture": "waving"}], t=c.t))
     assert fx.kinds().count("notice") == 2 and "waving" in fx.calls[-1][1]
     assert judge("what's that", e.social, c.t).addressed == "yes"  # someone facing and waving: plain words count
+
+
+def test_somebody_who_was_there_all_along_does_not_arrive():
+    c, fx = Clock(), Fx()
+    e = CompanionEngine(fx, clock=c)
+    legs = Percept(people=[{"facing": False, "x": 0.5}], summary="Legs under a desk.")
+    e.on_percept(legs)  # they were here when he woke up
+    assert e.on_motion(Motion(0.2, 0.5, 0.5))
+    e.on_percept(legs)
+    c.t += 119
+    assert e.on_motion(Motion(0.0, 0.5, 0.5)) is None
+    c.t += 2
+    assert "still there" in e.on_motion(Motion(0.0, 0.5, 0.5))
+    c.t += 600
+    assert e.on_motion(Motion(0.0, 0.5, 0.5)) is None  # once is enough
+    e.on_percept(legs)  # they moved a foot after ten minutes
+    assert fx.calls == []
+    e.on_percept(Percept(summary="A desk."))
+    c.t += 200
+    e.on_percept(legs)  # somebody who fetched a glass of water
+    assert fx.calls == []
+    e.on_percept(Percept(summary="A desk."))
+    c.t += 301
+    e.on_percept(legs)
+    assert fx.kinds() == ["wake", "notice"]
 
 
 def test_engine_tells_what_tonyd_feels_and_lets_no_move_start_in_somebodys_hands():

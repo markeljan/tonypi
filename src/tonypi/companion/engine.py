@@ -20,7 +20,8 @@ import os
 import time
 from typing import Protocol
 
-from tonypi.companion.attention import STOP_ANY, STOP_WORDS, Social, Verdict, is_question, judge
+from tonypi.companion.attention import (IMPERATIVE, NAME_EDGE, STOP_ANY, STOP_WORDS, Social, Verdict, is_question,
+                                        judge)
 from tonypi.companion.hearing import Hearing
 from tonypi.companion.sight import Motion, MotionDetector, Percept, bearing
 
@@ -33,6 +34,10 @@ GESTURES = ("wav", "point", "beckon", "call")
 HELD_S = 0.5  # tonyd forgets that he is held the moment a move of his own starts
 DOUBT_WORDS = 3  # an utterance is judged from this many words on, while it is still being said
 EARLY_S = 6.0  # what the first words led to belongs to the utterance that ends within this time
+STILL_S = 120.0  # nothing has moved for so long since he saw somebody: one more look whether they are still there
+GONE_S = 300.0  # somebody who was away for so long arrives, when a look in between showed nobody
+LONG_GONE_S = 1800.0  # ... and when no look did: legs under a desk that have not moved for a while are no arrival
+OTHERS_S = 600.0  # a television that was heard is taken to be on for so long
 NEVER = -1e9
 
 
@@ -56,6 +61,7 @@ class CompanionEngine:
         self.hearing = Hearing(clock=clock)
         self.social = Social()
         self.held_t = NEVER  # somebody had him in their hands
+        self.others_t = NEVER  # people talked, and not to him
         self.motion = MotionDetector()
         self.early_stop_t = NEVER  # the first words of an utterance stopped the body
         self.early_doubt_t = NEVER  # ... were probably not for him
@@ -63,6 +69,9 @@ class CompanionEngine:
         self.last_notice_t = NEVER
         self.notices: dict[str, float] = {}
         self.last_look_t = NEVER
+        self.born_t = clock()  # whoever is here then has not arrived
+        self.nobody_t = NEVER  # when a look last showed nobody
+        self.asked_still = False  # he has looked whether they are still there
         self.last_orient_t = NEVER
         self.last_percept: Percept | None = None
         self.events: collections.deque[dict] = collections.deque(maxlen=100)  # for status / debugging
@@ -144,6 +153,7 @@ class CompanionEngine:
                 if self.hearing.salient() or self.recently_engaged():
                     self._wake("someone started talking")
                 else:
+                    self.others_t = self.clock()
                     self._event("onset ignored", why="like the background talk")
             elif ev == "startle" and self.startle and self._body().get("busy"):
                 self._stop("startled by a sudden loud sound", latch=False)
@@ -161,6 +171,16 @@ class CompanionEngine:
             if v.addressed != "yes" and v.against:
                 self.early_doubt_t = self.clock()
                 self.fx.attention(v, early=True)
+
+    def talked_over(self, text: str) -> bool:
+        """Somebody talks while Tony does: to him, as far as the first words tell? With a television on, that takes his
+        name, a stop or a command."""
+        now = self.clock()
+        self.social.tony_spoke_t = now  # he is at it
+        if now - self.others_t < OTHERS_S:
+            return bool(NAME_EDGE.search(text) or IMPERATIVE.search(text))
+        v = judge(text, self.social, now, ambient_db=self.hearing.ambient_db)
+        return v.addressed == "yes" or not v.against
 
     def on_utterance(self, text: str, source: str = "mic", replayed_stop: bool = False) -> Verdict:
         """One finished utterance. source: mic (the voice session), local_asr, phone_mic, typed.
@@ -184,6 +204,7 @@ class CompanionEngine:
             self.social.addressed_t, self.social.ambient_since = now, None
             self.hearing.dishabituate()
         elif v.addressed == "no":
+            self.others_t = now
             if seg is not None:
                 self.hearing.habituate(seg)
             if self.social.ambient_since is None:
@@ -231,11 +252,14 @@ class CompanionEngine:
             self._notice("dark", "Everything went dark: someone may have covered my eyes, or the lights went off.")
             return None
         if m.fraction < 0.03:
-            return None
+            if self.asked_still or not (self.last_percept and self.last_percept.people) or now - self.last_look_t < STILL_S:
+                return None
+            self.last_look_t, self.asked_still = now, True
+            return "nothing has moved for a while: is somebody still there?"
         if m.fraction >= 0.06:
             self._orient(bearing(float(self._body().get("head_pan") or 0.0), m.cx))
         if now - self.last_look_t >= self.look_gap_s:
-            self.last_look_t = now
+            self.last_look_t, self.asked_still = now, False
             return f"something moved ({m.fraction:.0%} of the view)"
         return None
 
@@ -243,9 +267,12 @@ class CompanionEngine:
         """What a look saw. True: worth telling the brain, which has been done."""
         now = self.clock()
         s = self.social
-        prev_person_t = s.person_t
+        away_s = now - max(s.person_t, self.born_t)
+        arrived = bool(p.people) and away_s > (GONE_S if self.nobody_t >= s.person_t else LONG_GONE_S)
         self.last_percept = p
-        if p.people:
+        if not p.people:
+            self.nobody_t = now
+        else:
             s.person_t = now
             if p.facing:
                 s.facing_t = now
@@ -256,7 +283,7 @@ class CompanionEngine:
             if "x" in target:
                 self._orient(bearing(float(self._body().get("head_pan") or p.head_pan or 0.0), float(target["x"])))
         self._event("look", people=len(p.people), facing=p.facing, gesture=p.gesture, summary=p.summary[:80])
-        if p.people and now - prev_person_t > 90.0:
+        if arrived:
             self._wake("someone arrived")
             return self._notice("arrival", f"Someone is here: {p.summary}")
         if s.gesture_t == now:

@@ -456,10 +456,12 @@ class Memory:
 
     # ---- what is on his mind ----------------------------------------------------------------------------------------
 
-    def working(self, budget: int = 12_000, now: float | None = None, ids: bool = False, talk: int = 14) -> str:
+    def working(self, budget: int = 12_000, now: float | None = None, ids: bool = False, talk: int = 14,
+                own: int = 1000) -> str:
         """What he has in mind right now, as text for a prompt: his human, others, promises, what he learned about
         himself, lately, and the last things said. The parts that change least come first, so a provider's prompt cache
-        keeps working. ids=True marks each note with its id (for the observer)."""
+        keeps working. ids=True marks each note with its id (for the observer). own: at most so many lessons about
+        himself; most of them are about servos and simulations, and no help in a conversation."""
         now = time.time() if now is None else now
         recent = self._talk(now, talk, ids)
         room = budget - len(recent)
@@ -467,6 +469,10 @@ class Memory:
         for n in sorted(self.notes(), key=lambda n: -strength(n, now)):
             if strength(n, now) < FADED:
                 break
+            if _own(n):
+                own -= 1
+                if own < 0:
+                    continue
             size += len(n["text"]) + 24
             if size > room:
                 break
@@ -566,11 +572,18 @@ class Memory:
 # ---- rows to text ---------------------------------------------------------------------------------------------------
 
 _WHO = {"heard": "human", "said": "you"}
+
+
+def _own(n: dict) -> bool:
+    """About himself. So is a "fact" about his human that rests on nothing but his own words."""
+    return n["kind"] == "lesson" or n["kind"] in ("fact", "habit") and (
+        n["about"] == "self" or n["about"] == "human" and n["source"] == "self")
+
+
 _SECTIONS = (
-    ("Your human", lambda n: n["about"] == "human" and n["kind"] in ("fact", "habit")),
+    ("Your human", lambda n: n["about"] == "human" and n["kind"] in ("fact", "habit") and not _own(n)),
     ("People, places and things", lambda n: n["about"] not in ("human", "self") and n["kind"] in ("fact", "habit")),
-    ("What you have learned about yourself", lambda n: n["kind"] == "lesson" or n["about"] == "self"
-     and n["kind"] in ("fact", "habit")),
+    ("What you have learned about yourself", _own),
     ("Promises", lambda n: n["kind"] == "promise"),
     ("Lately", lambda n: True),
 )

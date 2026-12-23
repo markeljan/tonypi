@@ -78,8 +78,14 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
   stop", "Tony, freeze") stops tonyd at once on the partial transcript, with the latch. Background voices count too.
   Safety wins over attention. For 3 s after a pause without a latch (below) he counts as moving: the word may come a
   moment after the shout.
-- **While he talks** the microphone is muted, because he would hear himself: nobody hears "stop" then. His sentences are
-  short, and a hand on him pauses a move that starts.
+- **While he talks** his own voice fills his microphone: on the robot it is 54 dB over the quiet room. So the
+  conversation gets silence, and only the second pair of ears hears on, with his voice taken out as far as WebRTC's echo
+  canceller can (`audio.Echo`). A stop counts as ever. For two words or more that are meant for him he stops talking,
+  and the conversation is played what was said from its first word. A single word ("yes") waits until he has finished.
+  His own words, should his ears make them out, are recognised by comparing them with what he is saying. If a
+  television was heard in the last ten minutes, only his name, a stop or a command interrupts him.
+- What is much quieter than he is goes with his voice: of test sentences 15 to 30 dB over the quiet room none was
+  understood (2026-12-23). How loud one has to be is not measured yet. A hand on him still pauses a move that starts.
 - **Idle:** a stop judged *yes* stops tonyd and latches. A doubtful one goes to the voice like any words, with the note.
 - **Startle:** a sudden shout (≥ 26 dB over the floor from quiet, held ≥ 140 ms; servo clicks don't qualify) pauses
   a moving body. It does not latch.
@@ -93,7 +99,7 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
 ## Hearing (no model)
 
 Hearing is an energy voice detector over 20 ms chunks. The noise floor falls fast and rises slowly, and freezes while
-someone talks. Muted chunks (half duplex) and Tony's own voice are ignored.
+someone talks. What comes in while Tony talks himself is ignored here.
 
 - **Onset:** 9 dB over the floor for 160 ms. The offset comes after 0.6 s of quiet.
 - **Habituation:** segments judged *no* teach the engine the background level, for example a TV. After that, an
@@ -117,7 +123,10 @@ with the last frame.
 - **Over 3 % changed:** a cloud look, at most one every 8 s with Google's model, one a minute through a subscription.
   The model is the `look` job in `mind/models.py`, with a strict JSON schema. It returns the people present (facing,
   x, distance, gesture), a one-line summary and anything notable.
-- **A person appears after 90 s with nobody:** the voice wakes and gets "Someone is here: …".
+- **Somebody arrives:** the voice wakes and gets "Someone is here: …". That is somebody who comes after 5 minutes in
+  which a look has shown nobody, or after half an hour without such a look. Whoever is there when the program starts,
+  and legs under a desk that move again after a while, are no arrival. Two minutes after he last saw somebody and
+  nothing has moved since, he looks once more whether they are still there.
 - **Waving, pointing or beckoning:** the voice wakes and gets a notice.
 - **A dark frame:** "Everything went dark".
 - Notices are rate-limited: at least 12 s apart, and 45 s apart for the same kind.

@@ -32,7 +32,7 @@ was measured in October with codex-cli 0.166.0 and `gpt-live-1-codex`.
   - Mic: `arecord` on plughw:CARD=Device,DEV=0 at 16 kHz s16 mono, into an aiortc track. aiortc's Opus encoder should resample to 48 kHz itself [U].
   - Speaker: resample the 48 kHz frames to mono and pipe them to `aplay`.
   - aiortc 1.15.0 worked in a scratch venv. It still has to be added to the tonypi venv.
-- **One process owns the USB card in both directions.** There is no echo cancellation, so the model may hear Tony's own speech [U, test this]. Session `expires_at` was about 2 h after start.
+- **One process owns the USB card in both directions.** The model gets silence while Tony talks, or it would hear his own speech. Session `expires_at` was about 2 h after start.
 
 ## 3. Tools, delegation, barge-in
 - **GPT-Live has no function tools; it delegates** [V].

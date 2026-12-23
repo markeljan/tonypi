@@ -34,7 +34,7 @@ import numpy as np
 
 from tonypi import local_models, switch
 from tonypi.companion import CompanionEngine
-from tonypi.companion.attention import STOP_ANY, Verdict
+from tonypi.companion.attention import STOP_ANY, STOP_WORDS, Verdict
 from tonypi.companion.sight import look
 from tonypi.core import bus
 from tonypi.core.feed import BodyFeed, BodyState, Eye
@@ -43,7 +43,7 @@ from tonypi.mind.loop import Mind
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.voice import eleven, sock
 from tonypi.voice.audio import CHUNK_S, MIC_RATE, NEVER, Audio, resample
-from tonypi.voice.live import LiveBrain
+from tonypi.voice.live import LiveBrain, part_of
 
 log = logging.getLogger("tonypi.voice")
 
@@ -61,6 +61,7 @@ WAKE_FAILS_LOCAL = 2  # failed starts in a row before the local ears take over
 CANNOT_EVERY_S = 300  # somebody who goes on talking to him hears only this often that he can't answer
 BODY_POLL_S = 0.05
 EARS_STAY_S = 10  # the second pair of ears goes this long after it was last needed
+READ_LATE_S = 0.6  # ... and has read every word this long after it was said
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
 LOOK_GAP_S = {"gemini": 8, "anthropic": 8}  # between two looks by a model; a subscription's route gets a minute
 SOMEONE_NEAR_S = 900
@@ -100,6 +101,8 @@ class Hub:
         self.senses = False  # the engine hears the microphone: a voice may go to sleep, somebody talking wakes it
         self.wakes = 0  # times the engine woke the voice (status, tests)
         self.last_heard_t = self.last_wake_t = self.last_stop_t = self.last_switch_t = self.last_cannot_t = NEVER
+        self.answering = ""  # the last words he got to answer
+        self.word_over_t = NEVER  # somebody said a word while he talked
         self.last_stop_latched = False
         self.unlatching: threading.Thread | None = None
         self.wake_failures = self.brain_failures = 0  # in a row
@@ -171,6 +174,37 @@ class Hub:
     def _hear(self, chunk: bytes) -> None:
         """Every 20 ms: the engine's ears. Muted chunks and his own voice are not the world."""
         self.engine.on_mic(chunk, deaf=self.audio.talking or not any(chunk[:64]))
+        if self.word_over_t > NEVER and (now := time.monotonic()) > self.audio.voice_until:  # he has finished
+            if (ago := now - self.word_over_t) < 1:
+                self.let_in(ago + 1)
+            self.word_over_t = NEVER
+
+    def reads(self, text: str) -> None:
+        """What the second pair of ears makes out so far. It hears on while he talks; his own words do not count."""
+        if self.live.own_words(text):
+            return
+        if self.audio.talking and self.live.talk and self.audio.let_in_t < self.audio.began_t:
+            self._over_him(text)
+        self.engine.on_partial(text)
+
+    def _over_him(self, text: str) -> None:
+        """Somebody talks while he does. At a stop, or at more than a word, he is quiet and listens. A single word ("yes")
+        waits until he has finished."""
+        stop, words, now = STOP_WORDS.match(text), len(text.split()), time.monotonic()
+        if now - self.audio.began_t < READ_LATE_S or now - self.last_heard_t < 2 and part_of(text, self.answering):
+            return  # it was said before he began
+        if not stop and not self.engine.talked_over(text):
+            return
+        if not stop and words == 1 and now < self.audio.voice_until:
+            self.word_over_t = now
+            return
+        log.info("somebody talks over him: %r", text)
+        self.live.talk.interrupted()
+        self.let_in(0.6 + 0.35 * words)
+
+    def let_in(self, seconds: float) -> None:
+        self.word_over_t = NEVER
+        self.audio.let_in(min(seconds, 2.0), self.live.replay()["speed"])
 
     def hearing(self, so_far: str) -> None:
         """The words of somebody who is still talking: "stop" counts at once."""
@@ -180,7 +214,7 @@ class Hub:
     def heard(self, text: str) -> Verdict | None:
         """A whole utterance. Returns whether it was for him (None: it was for this service)."""
         self.last_heard_t = time.monotonic()
-        text = " ".join(text.split())
+        self.answering = text = " ".join(text.split())
         if (target := parse_switch(text)) is not None:
             self.switch_brain(target)
             return None
@@ -456,7 +490,7 @@ class Hub:
                 continue
             t0 = time.monotonic()
             try:
-                await eleven.read_along(self.audio, self.engine.on_partial, needed)
+                await eleven.read_along(self.audio, self.reads, needed)
             except Exception as e:
                 broke = 1 if time.monotonic() - t0 > 10 else min(broke + 1, 7)
                 log.warning("nobody reads along (%s: %s)", type(e).__name__, e)

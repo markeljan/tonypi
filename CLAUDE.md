@@ -158,7 +158,8 @@ voice: an agent in the owner's ElevenLabs workspace that the code makes and keep
 for him (owner, 2026-12-22): out of reach, he says so with one stored sentence. GPT-Live on the ChatGPT login (`codex.py`,
 docs/GPT_LIVE.md) and Google's voice (`gemini_live.py`) are for a Tony without the key, or for `TONYPI_MODEL_VOICE`. Socket
 `/run/tonypi/voice.sock` (`VoiceClient`): say, text (typed request), status, models, tasks, ping, record, inject (a WAV as if
-the user spoke; tests). Half duplex by default (mic silenced while he talks: no echo cancellation). `tools/voice_check.py`
+the user spoke; tests). While he talks the conversation gets silence; only `read_along` hears on, without his own voice
+(`audio.Echo`), and he stops for whoever talks over him loudly enough (docs/COMPANION.md). `tools/voice_check.py`
 talks to the real voice without a robot and prints how quickly it answers.
 **No wake word** (owner, 2026-12-09; docs/COMPANION.md): the companion engine (`src/tonypi/companion/`) runs the mic, head
 camera and what tonyd feels all the time, opens the voice when someone starts talking (held mic replayed; it closes after

@@ -14,8 +14,8 @@ is speech for), `docs/GPT_LIVE.md` (the ChatGPT voice).
   cannot wait for that.
 - `live.py`: the deep half: Codex thread L, the `tony_*` tools, background workers, the autonomy host. `think` in a fast
   voice ends up here. `autonomy.py` is the scheduler for my own goals.
-- `audio.py`: microphone, speaker, half duplex, the replay of what was said before a voice was up. `client.py`: the
-  voice.sock client.
+- `audio.py`: microphone, speaker, my own voice taken out of what I hear while I talk, the replay of what was said before
+  a voice was up or while I talked. `client.py`: the voice.sock client.
 
 ## Prompts
 - `soul.md` (root of the repository) comes first in every prompt except `live_voice.md`. The character is there and
