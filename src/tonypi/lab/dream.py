@@ -367,7 +367,7 @@ class Dreamer:
         from .sim import World
 
         self.library, self.path = Library(root), root / "dreams.json"
-        self.belief = Belief(root / "belief.json")
+        self.belief = Belief(root / "worlds.json")
         self.mind = Mind(world or World(threads=threads), Calibration.load(root / "calibration.json"), standing(),
                          self.belief, seed)
         try:

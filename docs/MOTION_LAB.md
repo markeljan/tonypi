@@ -7,7 +7,7 @@ text/image/voice, move runner, learning, calibration, console).
 
 Code: `src/tonypi/lab/`. CLI: `tonypi-lab`. Services: `tonypi-lab.service` (the simulator for everybody, port 8770 and
 `/run/tonypi/lab.sock`) and `tonypi-dream.service` (docs/CORE.md, "Imagination"). Data: `~/.local/share/tonypi/lab/`
-(`calibration.json`, `moves/`, `reports/`, `trials.jsonl`, `poses.json`, `belief.json`, `dreams.json`, `token`).
+(`calibration.json`, `moves/`, `reports/`, `trials.jsonl`, `poses.json`, `worlds.json`, `dreams.json`, `token`).
 
 ## Quick start
 
@@ -165,7 +165,7 @@ changes and not only their numbers, `tony.js` has to follow.
 
 The MuJoCo model is PAB47's TonyPi Pro with the corrections of `motion/body_model.py`, which come from pictures and
 recordings of Tony. Friction and the servos' torque are still estimates. A pass is a model prediction, not proof; the lab
-records the sim-to-real gap of every body run, and `belief.json` moves toward the worlds that predicted his real moves best
+records the sim-to-real gap of every body run, and `worlds.json` moves toward the worlds that predicted his real moves best
 (`twin.py`). How stiffly his servos hold came out of four recorded get-ups: 2.7 times the model's 12 N·m/rad, give or take
 0.5. `tools/measure_body.py` measures it in a minute, and a few everyday moves narrow it down too (Dreams tab, or
 `LabClient().call("world")`); the three should agree.

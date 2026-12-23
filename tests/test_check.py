@@ -53,12 +53,12 @@ def test_lying_down_is_not_falling_down(world, tmp_path):
 
 
 def test_belief_moves_towards_the_world_he_is_in(tmp_path):
-    belief, true = Belief(tmp_path / "belief.json"), 0.55  # a slippery floor
+    belief, true = Belief(tmp_path / "worlds.json"), 0.55  # a slippery floor
     guess = belief.summary()["friction"]
     for _ in range(12):
         idx, worlds = belief.suspects(48)
         belief.learn(idx, np.array([(w.friction - true) / 0.1 for w in worlds]))
-    now = Belief(tmp_path / "belief.json").summary()  # and he remembers it
+    now = Belief(tmp_path / "worlds.json").summary()  # and he remembers it
     assert now["moves_seen"] == 12 and abs(now["friction"]["believes"] - true) < 0.1
     assert now["friction"]["give_or_take"] < guess["give_or_take"] and set(FIELDS) < set(now)
     likely = [w.friction for w in belief.worlds(40, seed=1)]

@@ -113,8 +113,10 @@ def test_lying_down_is_no_fall_and_the_twin_begins_before_the_first_frame(lab, t
     twin.close()
 
 
-def test_he_learns_how_stiffly_his_servos_hold(world):
-    """The same moves in a hidden world; all he gets to know is what the body feed says."""
+@pytest.mark.parametrize("late", [0.01, 0.04])
+def test_he_learns_how_stiffly_his_servos_hold(world, late):
+    """The same moves in a hidden world; all he gets to know is what the body feed says, and that is always late: by the
+    way over the servo bus and back, and by what a servo itself may take to start."""
     from tonypi.core.feed import BODY_DTYPE
     from tonypi.lab.calibration import Calibration
     from tonypi.lab.moves import compile_move
@@ -133,7 +135,8 @@ def test_he_learns_how_stiffly_his_servos_hold(world):
         c = compile_move(read_file(REPO_DATA_DIR / "moves" / f"{name}.json")["move"], cal, stand)
         felt = p.run(start, [Program.of(c["frames_deg"], p.dt)], [hidden], [model], settle_s=0.0)
         rows[:] = [np.zeros(felt.state.shape[1], BODY_DTYPE)]
-        rows[0]["mono"], rows[0]["up"], rows[0]["tilt"] = np.arange(len(rows[0])) * p.dt, felt.up[0], felt.tilt[0]
+        rows[0]["mono"], rows[0]["up"], rows[0]["tilt"] = np.arange(len(rows[0])) * p.dt + late, felt.up[0], felt.tilt[0]
+        rows[0]["mono"][0] = 0  # how he stood when it began
         rows[0]["joints"] = [[round(cal.to_pulse(s, a)) for s, a in zip(SIDS, now)] for now in np.degrees(felt.joints[0])]
         rows[0]["goals"] = [round(cal.to_pulse(s, stand[s])) for s in SIDS]
         twin.ahead({"job": job, "move": name, "frames": [[f["ms"], f["pos"]] for f in c["raw_frames"]]}, 0.0)
