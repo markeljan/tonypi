@@ -38,6 +38,7 @@ class Pulse:
         self.path, self.look, self.warn = path, look, warn
         self.rested: deque[tuple[float, float]] = deque()  # (when, volts) of the minutes at rest
         self.per_hour: float | None = None  # volts; + = he is being charged
+        self.draining = False  # plugged in, and his battery goes down all the same
         self.warned = -1e9
         self.sent: dict[str, str] = {}  # what each network port had sent a minute ago
         self._over = threading.Event()
@@ -68,8 +69,9 @@ class Pulse:
             self.rested.popleft()
         self.per_hour = trend(self.rested)
         self._write(volts, last.servo_c, rested)
-        if (last.plugged_in and volts and volts < NOT_FULL_V and self.per_hour is not None and self.per_hour < NOT_CHARGING
-                and now - self.warned > AGAIN_S):
+        self.draining = bool(last.plugged_in and volts and volts < NOT_FULL_V
+                             and self.per_hour is not None and self.per_hour < NOT_CHARGING)
+        if self.draining and now - self.warned > AGAIN_S:
             self.warned = now
             self.warn(f"I am plugged in, but my battery is still going down. It is at {volts:.1f} volts. "
                       "Can you look at my charger?")

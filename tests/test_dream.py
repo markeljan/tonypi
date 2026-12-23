@@ -79,6 +79,19 @@ def test_an_idea_keeps_the_leg_that_carries_him(world):
     assert {mind.vary(kick, kick.copy(leg="")).leg for _ in range(300)} >= {"", "left", "right"}
 
 
+def test_he_does_not_dream_his_battery_away(monkeypatch):
+    from types import SimpleNamespace
+
+    from tonypi.core.feed import BodyState, flags
+    from tonypi.lab import dream
+
+    monkeypatch.setattr(dream, "cpu_celsius", lambda: 40.0)
+    why = lambda s: dream.Dreamer.why_not(SimpleNamespace(feed=SimpleNamespace(latest=lambda max_age: s)))  # noqa: E731
+    assert why(BodyState(battery_mv=12_100)) is None
+    for s in (BodyState(battery_mv=11_050), BodyState(battery_mv=12_100, flags=flags(draining=True))):
+        assert why(s) == "saving the battery"
+
+
 def test_dreams_leave_a_warm_computer_time_to_cool(monkeypatch):
     from tonypi.lab import dream
 

@@ -555,7 +555,8 @@ class Tonyd:
             temps=tuple(s.temp[i] or 0 for i in IDS), head=(head.neck.angle["pan"], head.neck.angle["tilt"]),
             battery_mv=b.board.battery_mv or 0,
             flags=flags(busy=job is not None, latched=self.stop_latched, lying=tilt > LYING_DEG, asleep=b.asleep,
-                        falling=b.abort_reason == "tilt" and job is not None, held=self.touch.held, limp=not goals),
+                        falling=b.abort_reason == "tilt" and job is not None, held=self.touch.held, limp=not goals,
+                        draining=self.pulse.draining),
             mode_id=("active", "awake", "resting").index(self.mode), idle_s=max(0.0, now - self.last_life),
             job=job.id if job else 0, move=(b.motor.playing or job.move) if job else ""))
 

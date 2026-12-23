@@ -429,7 +429,7 @@ class Dreamer:
             return "his body is not there"
         if s.busy or s.mode == "active":
             return "he is busy"
-        if s.battery_mv and s.battery_mv < 11_100:
+        if s.battery_mv and s.battery_mv < 11_100 or s.draining:
             return "saving the battery"
         if (hot := cpu_celsius()) > HOT_C:
             return f"the computer is hot ({hot:.0f} C)"

@@ -28,10 +28,13 @@ def falling(v, per_hour, n):
 
 def test_he_says_that_his_charger_does_not_charge(pulse):
     minutes(pulse, falling(12.29, 0.25, 24))
-    assert pulse.per_hour is None and not pulse.said  # too early to know
+    assert pulse.per_hour is None and not pulse.said and not pulse.draining  # too early to know
     minutes(pulse, falling(12.19, 0.25, 90), start=24 * 60)
     assert pulse.per_hour == pytest.approx(-0.25, abs=0.01)
     assert len(pulse.said) == 1 and "charger" in pulse.said[0]  # once is enough for hours
+    assert pulse.draining
+    minutes(pulse, falling(11.9, -0.3, 60), start=114 * 60)  # somebody has looked at it
+    assert not pulse.draining
 
 
 @pytest.mark.parametrize("volts, how", [
@@ -43,7 +46,7 @@ def test_he_says_that_his_charger_does_not_charge(pulse):
 ])
 def test_no_word_about_the_charger(pulse, volts, how):
     minutes(pulse, volts, **how)
-    assert not pulse.said
+    assert not pulse.said and not pulse.draining
 
 
 def test_a_move_now_and_then_does_not_hide_it(pulse):
