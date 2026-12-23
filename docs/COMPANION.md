@@ -116,6 +116,10 @@ tonyd feels it (`tonyd/touch.py`): lifted, tilted, turned, a limb moved while th
 event wakes the voice, except set-down, and reaches it as a rate-limited `<senses>` line, for example "Someone is
 moving my left arm." `held` in the body's state says that he is in somebody's hands.
 
+What is wrong with his body (`warn`: battery, charger, heat, camera, neck, a fall, his computer went off) he says when
+somebody is there who can help: seen, heard talking to him or felt in the last 150 s, and nobody in the middle of a
+sentence. Until then it waits, the newest of each kind with its time. He does not talk into an empty room at night.
+
 ## Sight
 
 Every second (`TONYPI_SIGHT_S`), the engine takes a tonyd snapshot, downsizes it to 80×60 grayscale and compares it
