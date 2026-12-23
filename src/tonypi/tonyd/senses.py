@@ -63,6 +63,7 @@ class Senses:
         self.step = list(GYRO_STEP)
         self._slow: list[float] | None = None  # slow averages of the accelerometer and the gyro
         self._calm = SURE_S  # seconds without a change
+        self._between = [0, 0, 0]  # readings in a row that the coarse axis cannot give
         self.moving = False  # a motion is playing (set by the player)
         self.still_since = 0.0
         self.peak: float | None = None  # highest tilt since reset_peaks (fused; accelerometer alone)
@@ -108,7 +109,9 @@ class Senses:
             self.rot[i] += self.gyro[i] * dt
         if self.up is not None:  # around the vertical, + = left; within about 1 degree of what the camera saw
             self.heading += sum(u * g for u, g in zip(self.up, self.gyro)) * dt
-        if max(abs(x) for x in self.gyro) > STILL_DPS:
+        # one step of the coarse axis says little, its average over the last tenth of a second does
+        turns = [self._slow[3 + i] - self.bias[i] if step and not rest else self.gyro[i] for i, step in enumerate(self.step)]
+        if max(map(abs, turns)) > STILL_DPS:
             self.still_since = sample.t
         tilt, raw = self.tilt, self.tilt_raw
         if tilt is not None and (self.peak is None or tilt > self.peak):
@@ -122,15 +125,18 @@ class Senses:
     def _at_rest(self, dt: float) -> bool:
         """Has nothing turned or shaken him for a moment? The gyro alone cannot tell, its zero points drift."""
         for i, step in enumerate(self.step):
-            if step and abs(self.gyro_raw[i] / step - round(self.gyro_raw[i] / step)) > 0.05:
-                self.step[i], self.bias[i] = 0.0, GYRO_BIAS0[i]  # a board without this fault
+            between = step and abs(self.gyro_raw[i] / step - round(self.gyro_raw[i] / step)) > 0.05
+            self._between[i] = self._between[i] + 1 if between else 0
+            if self._between[i] > 10:  # a board without this fault, not one broken frame
+                self.step[i], self.bias[i] = 0.0, GYRO_BIAS0[i]
         now = (*self.acc, *self.gyro_raw)
         slow = self._slow or now
         limits = [CALM_G] * 3 + [1.5 * step or CALM_DPS for step in self.step]
         calm = all(abs(x - s) < limit for x, s, limit in zip(now, slow, limits))
         self._slow = [s + 0.1 * (x - s) for x, s in zip(now, slow)]
         self._calm = self._calm + dt if calm else 0.0
-        off = max(abs(g - b) - step / 2 for g, b, step in zip(self.gyro_raw, self.bias, self.step))
+        half = 1 if (self.tilt or 0) > 60 else 2  # who lies cannot tip over: there a whole step off is nothing yet
+        off = max(abs(g - b) - step / half for g, b, step in zip(self.gyro_raw, self.bias, self.step))
         # something turns him slowly and evenly, or a zero point has moved: nobody turns him that evenly for two seconds
         return self._calm >= REST_S and (off < 2.0 or (self._calm >= SURE_S and not self.moving))
 

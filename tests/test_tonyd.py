@@ -4,6 +4,7 @@ import contextlib
 import json
 import math
 import os
+import random
 import subprocess
 import sys
 import threading
@@ -482,6 +483,27 @@ def test_a_fine_gyro_is_taken_at_its_word():
     s.moving = True
     assert on_his_board(s, 1.0, lambda t: 20 * (t - 6.0), zero=3.0, coarse=False) < 0.5  # he tips evenly: no rest
     assert s.gyro[1] == pytest.approx(-20, abs=0.5)
+
+
+def test_lying_he_is_still_although_his_coarse_gyro_flickers():
+    s, rnd = senses(), random.Random(1)
+    on_his_board(s, 1.5, lambda t: max(0.0, 180 * (t - 1)), zero=7.9)  # onto his face; lying it reads 15.6
+    s.bias[1] = 0.3  # the fall confused it
+    on_his_board(s, 1.3, lambda t: 90.0, zero=7.9)
+    assert s.still_for() > 0.8
+    for _ in range(150):  # he rocks a little, and now and then it reads one step
+        s.on_imu(NS(t=s.t + 0.01, accel=(rnd.uniform(-0.04, 0.04), 0.0, 1.0),
+                    gyro=(rnd.uniform(-3, 1), 15.625 * (rnd.random() < 0.15), -0.37)))
+    assert s.still_for() > 1
+
+
+def test_one_broken_frame_does_not_make_a_fine_gyro():
+    s = senses()
+    on_his_board(s, 1.0, zero=9.0)
+    s.on_imu(NS(t=s.t + 0.01, accel=(-1.0, 0.0, 0.0), gyro=(-1.05, 3.3, -0.37)))
+    assert s.step[1] == 15.625
+    on_his_board(s, 1.0, zero=9.0)
+    assert s.tilt < 0.5
 
 
 def test_joint_positions_are_ready_without_waiting(tony):
