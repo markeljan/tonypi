@@ -65,6 +65,9 @@ class Body:
         return [{"name": f.stem, "ok": True, "description": json.loads(f.read_text()).get("description", "")}
                 for f in sorted(SHIPPED.glob("*.json"))]
 
+    def asides(self) -> list[str]:
+        return []
+
     def tools(self) -> dict:
         return {}
 
@@ -134,7 +137,8 @@ def make(brain: Brain, route: models.Route, address: str, log):
     async def timed(call_id: str, name: str, args: dict | None) -> None:
         brain.note("acts", f"{name}({', '.join(str(v) for v in (args or {}).values())})")
         await call(call_id, name, args)
-    talk.call, talk.body = timed, Body()
+    talk.call = timed
+    talk.body = talk.hands.body = Body()
     talk.look_at = lambda *a: {"you_see": "A shelf with about ten books, a small cactus and a photo frame."}
     return talk
 

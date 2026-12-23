@@ -43,7 +43,8 @@ giving it the voice.
 
 **The quick half** is one live conversation with a model that hears the room and speaks in his voice. It moves the
 body by itself (`act`, `stop`, `look`), sees (`see`), feels (`feel`), remembers (`recall`, `remember`, `forget`) and
-lets the lab try out moves (`daydream`). It answers in less than a second and never waits for the deep half.
+lets the lab try out moves (`daydream`). It answers in less than a second and never waits for the deep half. Small
+gestures go with what he says; no model picks them (`voice/hands.py`).
 
 **The deep half** gets what needs looking up, working out or time, through `think`. The quick half goes on talking;
 the answer is spoken when it comes. It is a Codex thread with a shell, the web, the robot's and the phone's tools,

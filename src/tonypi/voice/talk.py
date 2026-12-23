@@ -23,6 +23,7 @@ from tonypi.mind import tools as memory_tools
 from tonypi.mind.memory import working_memory
 from tonypi.mind.tools import Tool
 from tonypi.voice.audio import NEVER
+from tonypi.voice.hands import Hands
 
 log = logging.getLogger("tonypi.voice.talk")
 
@@ -116,6 +117,7 @@ class Talk:
     def __init__(self, brain, route: models.Route) -> None:
         self.brain, self.hub, self.audio, self.route = brain, brain.hub, brain.audio, route
         self.body = BodyClient()
+        self.hands = Hands(self.body, lambda: self.audio.voice_until - time.monotonic())
         self.over = asyncio.Event()  # it ended, whoever ended it
         self.calls = 0  # tool calls being answered
         self.jobs: set[int] = set()  # moves this conversation started
@@ -156,6 +158,7 @@ class Talk:
     async def close(self) -> None:
         self.over.set()
         self._was_said()
+        self.hands.end()
         for t in list(self._tasks):
             t.cancel()
         try:
@@ -215,6 +218,7 @@ class Talk:
     def cut_off(self, text: str | None = None) -> None:
         """Somebody talked over him: stop, and only `text` of the answer was heard (None: nobody knows how much)."""
         self.audio.speaker.cut()
+        self.hands.end()
         if text is not None:
             self.saying = text.strip()
             self._was_said()
@@ -228,6 +232,7 @@ class Talk:
         self.cut_off(" ".join(words))
 
     async def _until_heard(self, text: str) -> None:
+        self.hands.begin(text)
         await asyncio.sleep(0.3)  # the sound may come a moment after the words
         while self.audio.talking:
             await asyncio.sleep(0.05)

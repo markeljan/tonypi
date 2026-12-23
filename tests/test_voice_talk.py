@@ -16,6 +16,8 @@ from google.genai import types
 
 from tonypi.core import bus
 from tonypi.core.client import BodyClient
+from tonypi.lab.calibration import Calibration
+from tonypi.lab.moves import standing
 from tonypi.mind.memory import memory
 from tonypi.mind.models import Route
 from tonypi.voice import eleven
@@ -516,6 +518,27 @@ def test_what_does_not_interrupt_him(house, words):
             await h.somebody_says(words, seconds=1.8)
             await asyncio.sleep(0.5)
             assert h.hub.audio.speaker.queue and h.eleven.heard_s == before and not h.hub.audio.replaying
+    asyncio.run(run())
+
+
+def test_he_talks_with_his_hands_and_they_come_down_when_he_is_interrupted(house, monkeypatch):
+    monkeypatch.setattr("tonypi.voice.hands.CHANCE", (1.0,))
+    monkeypatch.setattr(BodyClient, "asides", lambda self: ["talk_beat_left", "talk_beat_right"])  # the longest: 2.1 s
+
+    async def run():
+        async with house() as h:
+            body = h.tony.d
+            monkeypatch.setattr(body.touch, "feed", lambda *a: [])  # joints that jump to their place feel like hands
+            body.touch.held = False
+            await tells_a_story(h)
+            await soon(lambda: body.current is None)
+            await soon(lambda: body.current)  # the next gesture begins
+            assert not h.hub.body_now().busy  # it is by the way: he can be asked for a move at any time
+            await h.somebody_says("Teddy, what time is it?", lambda e: e.speaks("Late."), 1.5)
+            await soon(lambda: said()[1:] == ["Late."] and body.current is None)
+            arms = {sid: Calibration().to_pulse(sid, deg) for sid, deg in standing().items() if sid in (8, 16)}
+            assert body.latest.skill == "stand" and {s: goal for s, goal, _ in h.tony.moves() if s in arms} == arms
+            assert not any("stand" in m.get("text", "") for m in h.eleven.got)  # and nobody makes words about it
     asyncio.run(run())
 
 
