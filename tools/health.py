@@ -67,8 +67,8 @@ def lab() -> str:
     w = LabClient().call("world", timeout=5)
     k, off = w["stiffness"], w["soles_off_mm"]
     if off is not None and off > SOLES_OFF_MM:
-        raise Wrong(f"his joint zeros are wrong: he stands, but his soles are {off} mm from lying flat (docs/MOTION_LAB.md)")
-    return (f"has compared {w['moves_seen']} real moves; servo stiffness {k['believes']} give or take {k['give_or_take']}"
+        raise Wrong(f"joint zeros: he stands, but his soles are {off} mm from lying flat (docs/MOTION_LAB.md)")
+    return (f"has compared {w['moves_seen']} real moves, servo stiffness {k['believes']} give or take {k['give_or_take']}"
             + ("" if off is None else f"; soles flat within {off} mm"))
 
 
