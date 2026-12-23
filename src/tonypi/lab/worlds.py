@@ -59,10 +59,13 @@ def sample(n: int, seed: int = 0) -> list[Variant]:
 
 
 class Belief:
-    """A few dozen candidate worlds, each as likely as his real moves make it (a particle filter)."""
+    """A few dozen candidate worlds, each as likely as his real moves make it (a particle filter).
 
-    def __init__(self, path: Path | None = None, n: int = 64, seed: int = 0) -> None:
-        self.path, self.rng = path, np.random.default_rng(seed)
+    centre: how far in front the model itself has its weight (Physics.centre_mm). `ahead` counts from there, so what he
+    has learned about his weight stays true when somebody corrects the model."""
+
+    def __init__(self, path: Path | None = None, n: int = 64, seed: int = 0, centre: float = 0.0) -> None:
+        self.path, self.centre, self.rng = path, centre, np.random.default_rng(seed)
         self.rows, self.seen = prior(n, self.rng), 0
         self.weights = np.full(n, 1 / n)
         self._read = None
@@ -77,8 +80,10 @@ class Belief:
             got, self._read = json.loads(self.path.read_text()), now
             if set(got["fields"]) <= set(FIELDS):
                 rows = prior(len(got["rows"]), self.rng)  # what the file does not know yet stays the first guess
-                rows[:, [list(FIELDS).index(f) for f in got["fields"]]] = got["rows"]
-                self.rows, self.weights, self.seen = rows, np.array(got["weights"]), got["seen"]
+                known = [k for k, f in enumerate(got["fields"]) if f != "ahead" or "centre" in got]
+                rows[:, [list(FIELDS).index(got["fields"][k]) for k in known]] = np.array(got["rows"])[:, known]
+                rows[:, list(FIELDS).index("ahead")] += got.get("centre", self.centre) - self.centre
+                self.rows, self.weights, self.seen = np.clip(rows, LOW, HIGH), np.array(got["weights"]), got["seen"]
         except (OSError, ValueError, KeyError, TypeError):
             pass  # nothing learned yet, or a damaged file: the guess stands
 
@@ -115,8 +120,8 @@ class Belief:
 
     def save(self) -> None:
         if self.path is not None:
-            keep(self.path, json.dumps({"fields": list(FIELDS), "seen": self.seen, "rows": self.rows.round(4).tolist(),
-                                        "weights": self.weights.round(7).tolist()}))
+            keep(self.path, json.dumps({"fields": list(FIELDS), "centre": self.centre, "seen": self.seen,
+                                        "rows": self.rows.round(4).tolist(), "weights": self.weights.round(7).tolist()}))
             self._read = self.path.stat().st_mtime_ns
 
     def summary(self) -> dict:

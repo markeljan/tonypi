@@ -149,6 +149,12 @@ def test_belief_moves_towards_the_world_he_is_in(tmp_path):
     (tmp_path / "old.json").write_text(json.dumps(old))
     then = Belief(tmp_path / "old.json").summary()
     assert then["friction"] == now["friction"] and then["soft"]["believes"] == pytest.approx(FIELDS["soft"][0], abs=0.03)
+    ahead = lambda **kw: Belief(tmp_path / "worlds.json", **kw).summary()["ahead"]["believes"]  # noqa: E731
+    assert ahead(centre=4.0) == pytest.approx(ahead() - 4, abs=0.2)  # the model has been put right: he is as he was
+    unsaid = {k: v for k, v in json.loads((tmp_path / "worlds.json").read_text()).items() if k != "centre"}
+    unsaid["rows"] = [row[:-1] + [20.0] for row in unsaid["rows"]]
+    (tmp_path / "worlds.json").write_text(json.dumps(unsaid))
+    assert abs(ahead()) < 3  # 20 mm in front of what? Nobody knows any more
     likely = [w.friction for w in belief.worlds(40, seed=1)]
     assert np.mean(likely) < 0.8 and max(likely) > 0.75  # some worlds still come from the first guess
     assert belief.worlds(40, seed=1) == belief.worlds(40, seed=1) and sample(4, 2) == sample(4, 2)

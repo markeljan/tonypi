@@ -403,10 +403,10 @@ class Dreamer:
     def __init__(self, root: Path, threads: int = 2, world=None, seed: int | None = None) -> None:
         from .sim import World
 
+        world = world or World(threads=threads)
         self.library, self.path = Library(root), root / "dreams.json"
-        self.belief, self.taken = Belief(root / "worlds.json"), None
-        self.mind = Mind(world or World(threads=threads), Calibration.load(root / "calibration.json"), standing(),
-                         self.belief, seed)
+        self.belief, self.taken = Belief(root / "worlds.json", centre=world.physics.centre_mm), None
+        self.mind = Mind(world, Calibration.load(root / "calibration.json"), standing(), self.belief, seed)
         try:
             self.mind.recall(own := json.loads(self.path.read_text()))
             self.taken = own.get("taken")

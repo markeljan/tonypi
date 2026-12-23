@@ -9,7 +9,10 @@ does, in a few dozen of the worlds Tony may be in, and publishes
 
 Then the worlds that went like the real one become more likely (worlds.Belief): where he leaned and turned the same way
 and his joints gave way as much, moment by moment. So every move he makes teaches him how stiffly his servos hold, how
-slippery his floor is and how much he leans, and the gate and his dreams use that. A surprise above 3 (standard
+slippery his floor is, how much he leans and where his weight sits, and the gate and his dreams use that. A walk is
+steered, so every world does it in its own rhythm and there are no moments to compare. But how far each joint gives way
+on average while he walks says where his weight sits better than anything else: two steps on the spot are enough to know
+it to 3 mm. A surprise above 3 (standard
 deviations) means that no world explains it: somebody held him, a cable, a broken servo. The second after a move counts
 too, because that is when a weak Tony on a soft floor tips over: slowly, with the last pose already reached.
 
@@ -59,7 +62,7 @@ class Twin:
         self.lab, self.p, self.jobs = lab, lab.world.physics, {}
         self.over: dict | None = None  # the job that is over, for as long as he may still tip over
         self.every = max(1, round(0.01 / self.p.dt))  # simulation steps between two moments that are kept
-        self._sub = bus.subscribe("moving", "moved")
+        self._sub = bus.subscribe("moving", "moved", "falling")
         threading.Thread(target=self._loop, name="twin", daemon=True).start()
 
     def close(self) -> None:
@@ -72,6 +75,10 @@ class Twin:
                 if ev is not None and ev.topic == "moving":
                     self.ahead(ev.data, ev.mono)  # first, because it is about to happen
                     self.learn(ev.mono)
+                    continue
+                if ev is not None and ev.topic == "falling":
+                    self.learn(ev.mono)
+                    self.falls(ev.mono)
                     continue
                 self.learn()
                 if ev is not None:
@@ -98,8 +105,8 @@ class Twin:
         models = [self.p.variant(w) for w in worlds]
         n = len(worlds)
         return {"idx": idx, "worlds": worlds, "models": models, "state": self.p.settle(q, worlds, models, seconds=0.2),
-                "goal": np.degrees(q), "tilt": np.zeros(n), "turn": np.zeros(n), "parts": [], "down": False, "to_floor": False,
-                "hold": None, "ends": None}
+                "goal": np.degrees(q), "tilt": np.zeros(n), "turn": np.zeros(n), "parts": [], "walks": [], "down": False,
+                "to_floor": False, "hold": None, "ends": None, "felt": None}
 
     def ahead(self, d: dict, began: float) -> None:
         job = self.jobs.get(d["job"])
@@ -138,9 +145,30 @@ class Twin:
             if left > 0:
                 bus.publish("foreseen", {"job": d["job"], "move": d["move"], "p_fall": round(float(fell.mean()), 2),
                                          "in_s": round(left, 2), **self._expects(job)})
-        if "gait" not in d:  # every world walks in its own rhythm: there is no moment to compare
+        if "gait" in d:
+            job["walks"].append((began, *self._walked(trace)))
+        else:
             k = slice(None, None, self.every)
             job["parts"].append((began, trace.up[:, k], np.degrees(trace.joints[:, k])))
+
+    def _walked(self, trace) -> tuple[np.ndarray, np.ndarray]:
+        """How he leans in every world of a walk [world, 2] and how far his joints give way [world, 16], in degrees and
+        on average for as long as he is upright."""
+        lean, gives = [], []
+        for up, q, tilt, told in zip(trace.up, trace.joints, trace.tilt, trace.programs):
+            tips = np.flatnonzero(tilt[:told.ends[-1]] > gate.UPRIGHT_DEG)
+            n = max(1, np.searchsorted(told.ends, tips[0])) if len(tips) else len(told.ends)  # frames
+            lean.append(up[:told.ends[n - 1], 1:].mean(0))
+            gives.append(q[:told.ends[n - 1]].mean(0) - told.goals[:n].mean(0))
+        return np.degrees(lean), np.degrees(gives)
+
+    def falls(self, when: float) -> None:
+        """His servos have just let go. What he felt until then is what tells why, and when he is up again and the job
+        is over, the feed no longer knows it."""
+        job = next(reversed(self.jobs.values()), None)
+        if job is not None and not job["down"] and job["felt"] is None:
+            rows = self.lab.feed.window(KEEP_S)
+            job["felt"] = rows[rows["mono"] <= when]
 
     def _fell(self, job: dict) -> np.ndarray:
         """In which worlds he fell. Lying down on purpose is no fall."""
@@ -176,7 +204,7 @@ class Twin:
         job, self.over = self.over, None
         if job is None:
             return
-        rows = self.lab.feed.window(KEEP_S)
+        rows = self.lab.feed.window(KEEP_S) if job["felt"] is None else job["felt"]
         rows = rows[rows["mono"] <= min(until, job["until"])]
         d, fell, real_fell, after = job["d"], self._fell(job), job["fell"], rows["mono"] > job["ended"]
         if (rows["flags"][after] & HELD).any():
@@ -204,19 +232,37 @@ class Twin:
         """How far every world was from what the body felt: how he leaned on average (his joints are a little off, and
         the floor slopes), and the course of the move, how his joints gave way and how he rocked. Squares, about 1 for a
         right world. And the delay (seconds) at which its course fits best."""
-        n = len(job["worlds"])
-        rows = rows[rows["mono"] > job["parts"][0][0]] if job["parts"] else rows[:0]  # before that he may have got up
+        n, starts = len(job["worlds"]), sorted(part[0] for part in job["parts"] + job["walks"])
+        rows = rows[rows["mono"] > starts[0]] if starts else rows  # before that he may have got up
         fallen = np.flatnonzero(rows["tilt"] > FALL_DEG)
         rows = rows[:fallen[0]] if len(fallen) else rows
         real, dt = self._degrees(rows["joints"]), self.p.dt
+        looks = []  # (how many readings, lean, course, delay)
+        for began, lean, gives in job["walks"]:
+            here = (rows["mono"] > began) & (rows["mono"] <= min([t for t in starts if t > began], default=job["ended"]))
+            tips = np.flatnonzero(here & (rows["tilt"] > gate.UPRIGHT_DEG))
+            here[tips[0] if len(tips) else len(here):] = False
+            gave = real[here] - self._degrees(rows["goals"][here])
+            if np.isfinite(gave).any(0).all():
+                felt = np.degrees(rows["up"][here, 1:].mean(0))
+                looks.append((here.sum(), ((lean - felt) ** 2).sum(-1) / LEAN_SD ** 2,
+                              ((gives - np.nanmean(gave, 0)) ** 2).mean(-1) / JOINT_SD ** 2, np.zeros(n)))
         parts = []
         for began, up, angles in job["parts"]:
             since = rows["mono"] - began
             here = (since > 0) & (since < up.shape[1] * self.every * dt)
             read = since[here, None] - rows["joint_age"][here] - READING_S - COMMAND_S * np.arange(1, 17)
             parts.append((since[here], up[..., 1:], rows["up"][here, 1:], read, angles, real[here]))
-        if not sum(len(p[0]) for p in parts):
+        if many := sum(len(p[0]) for p in parts):
+            looks.append((many, *self._moments(parts, n)))
+        if not looks:
             return np.zeros(n), np.zeros(n), np.zeros(n)
+        weights, *numbers = zip(*looks)
+        return tuple(np.average(np.nan_to_num(x, nan=100.0), axis=0, weights=weights) for x in numbers)
+
+    def _moments(self, parts: list, n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The same for parts of a move that every world does in the same rhythm, moment by moment."""
+        dt = self.p.dt
         moment = lambda t, late: np.maximum((t - late) / dt - 1, 0) / self.every  # noqa: E731  the first is one step in
         fits = []
         for late in LATE_S:

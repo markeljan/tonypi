@@ -52,7 +52,7 @@ class Lab:
         self.robot = robot or NoRobot()
         self._cal = cal or Calibration.load(root / "calibration.json")
         self.library = Library(root)
-        self.belief = Belief(root / "worlds.json")
+        self.belief = Belief(root / "worlds.json", centre=world.physics.centre_mm)
         self.feed = BodyFeed() if self.robot.available else None
         self.live = LiveSim(world, self.body) if live else None
         self.listeners: list = []

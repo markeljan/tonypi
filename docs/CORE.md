@@ -183,14 +183,17 @@ No brain is needed for these and none can switch them off:
   steps, a little off and a little late. Whatever steers by it is tried with that.
 - **Twin** (`lab/twin.py`): at every `moving` it plays the same frames ahead of him in the 32 likeliest worlds. It knows
   0.25 to 0.5 s after a move starts how it will probably end. It only tells (`foreseen`, `compared`); it stops nothing.
-  Afterwards it compares every joint and his balance with each of those worlds, moment by moment (walks: only the turn and
-  whether he fell), at the delay that suits each world best: a command and a reading take their time on the servo bus,
-  and a late joint looks like a soft one. The second after a move counts too: with weak servos or on a deep carpet he
+  Afterwards it compares every joint and his balance with each of those worlds, moment by moment, at the delay that suits
+  each world best: a command and a reading take their time on the servo bus, and a late joint looks like a soft one. A walk
+  has a rhythm of its own in every world, so there it compares the turn, how he leaned and how far each joint gave way
+  under him on average. When he falls, what counts is what he felt until his servos let go. The second after a move counts too: with weak servos or on a deep carpet he
   tips over slowly, when the last pose is long reached. Not when something else began in it, or somebody took him.
   That is how he learns his own body. In four hidden worlds on the simulated board
   (`--world`) he knew after 24 moves how stiffly his servos hold and how strong they are to within 8 %, and roughly how
-  far he leans. His weight and how slippery the floor is hardly show in such moves: there the guess stays a guess, as wide
-  as before. `compared` also says how late his servos were (`late_ms`).
+  far he leans. How heavy he is and how slippery the floor is hardly show in such moves: there the guess stays a guess,
+  as wide as before. **Where his weight sits** (`ahead`) shows when he walks: a few steps and he knows it to 3 to 5 mm,
+  without a scale (2026-12-23, hidden bodies from 9 mm further back to 22 mm further in front). `worlds.json` keeps where
+  the model had its weight then (`centre`), so this stays true when somebody corrects the model. `compared` also says how late his servos were (`late_ms`).
 - **Recorder** (`lab/recorder.py`): the body feed of every move, from half a second before it until he has stood still for
   three seconds, with the frames he was given: `~/.local/share/tonypi/recordings/<time>-<move>.npz`, and `-fell` when he
   fell. The last 60 stay and 400 falls, about 100 KB each. `rows, about = recorder.read(path)`: which way he tipped first,

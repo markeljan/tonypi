@@ -192,6 +192,6 @@ prediction, not proof; the lab records the sim-to-real gap of every body run, an
 predicted his real moves best
 (`twin.py`). How stiffly his servos hold came out of four recorded get-ups: 2.7 times the model's 12 N·m/rad, give or take
 0.5. `tools/measure_body.py` measures it in a minute, and a few everyday moves narrow it down too (Dreams tab, or
-`LabClient().call("world")`); the three should agree.
+`LabClient().call("world")`); the three should agree. How far his weight sits in front of the model's, a few steps show.
 Simulated servos may lag more than real LX servos on fast moves (the "simulated lag" warning). Head and gripper
 channels are not part of moves yet.

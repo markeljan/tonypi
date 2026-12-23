@@ -235,11 +235,52 @@ def test_a_fall_in_the_second_after_a_move_counts(world, tmp_path, then, fell):
     twin.close()
 
 
+def on_the_feed(felt, cal, late):
+    """What the body feed says of a simulated move that begins at 0: how he stood, and then every step of it."""
+    from tonypi.core.feed import BODY_DTYPE
+    from tonypi.lab.physics import SIDS
+
+    counts = lambda rad: np.array([[round(cal.to_pulse(s, a)) for s, a in zip(SIDS, q)] for q in np.degrees(rad)])  # noqa: E731
+    now, told, steps = np.zeros(felt.state.shape[1], BODY_DTYPE), felt.programs[0], np.arange(felt.state.shape[1])
+    now["mono"], now["up"], now["tilt"] = steps * felt.p.dt + late, felt.up[0], felt.tilt[0]
+    now["joints"] = counts(felt.joints[0])
+    now["goals"] = counts(told.goals)[np.minimum(np.searchsorted(told.ends, steps, side="right"), len(told.ends) - 1)]
+    stand = standing()
+    now["mono"][0], now["goals"][0] = 0, [round(cal.to_pulse(s, stand[s])) for s in SIDS]
+    return now
+
+
+@pytest.mark.parametrize("ahead", [-9.0, 13.0])
+def test_he_learns_from_a_few_steps_where_his_weight_sits(world, ahead, tmp_path):
+    """Every world walks in its own rhythm, but how far the joints give way under him says it."""
+    from tonypi.lab.physics import SIDS
+    from tonypi.lab.sim import controller
+    from tonypi.lab.twin import Twin
+    from tonypi.lab.worlds import variant
+    from tonypi.motion import gait
+
+    lab = fed(world, tmp_path, rows := [])
+    p, cal, stand, rng = world.physics, lab.cal, standing(), np.random.default_rng(1)
+    twin, before = Twin(lab), lab.belief.summary()["ahead"]
+    for job, walk in enumerate(["turn_left", "turn_right", "walk_forward"] * 2):
+        hidden = variant([ahead if name == "ahead" else typical for name, (typical, _) in FIELDS.items()], rng)
+        model = p.variant(hidden)
+        start = p.settle(np.radians([stand[s] for s in SIDS]), [hidden], [model], seconds=0.5)
+        felt = p.steer(start, [controller(gait.MOVES[walk](1), cal)], [hidden], [model], gait.FRAME_S, settle_s=0.0)
+        rows[:] = [on_the_feed(felt, cal, 0.02)]
+        twin.ahead({"job": job, "move": walk, "gait": walk, "count": 1}, 0.0)
+        twin.after({"job": job, "move": walk, "result": "done", "max_tilt_deg": float(felt.tilt.max()),
+                    "turn_deg": float(felt.yaw()[0, -1])}, rows[0]["mono"][-1])
+        twin.learn()
+    twin.close()
+    now = lab.belief.summary()["ahead"]
+    assert before["give_or_take"] > 6 and abs(now["believes"] - ahead) < 5 and now["give_or_take"] < 5
+
+
 @pytest.mark.parametrize("late", [0.01, 0.04])
 def test_he_learns_how_stiffly_his_servos_hold(world, late, tmp_path):
     """The same moves in a hidden world; all he gets to know is what the body feed says, and that is always late: by the
     way over the servo bus and back, and by what a servo itself may take to start."""
-    from tonypi.core.feed import BODY_DTYPE
     from tonypi.lab.moves import compile_move
     from tonypi.lab.physics import SIDS, Program
     from tonypi.lab.twin import Twin
@@ -255,11 +296,7 @@ def test_he_learns_how_stiffly_his_servos_hold(world, late, tmp_path):
     for job, name in enumerate(["bow", "crouch"] * 6):
         c = compile_move(read_file(REPO_DATA_DIR / "moves" / f"{name}.json")["move"], cal, stand)
         felt = p.run(start, [Program.of(c["frames_deg"], p.dt)], [hidden], [model], settle_s=0.0)
-        rows[:] = [np.zeros(felt.state.shape[1], BODY_DTYPE)]
-        rows[0]["mono"], rows[0]["up"], rows[0]["tilt"] = np.arange(len(rows[0])) * p.dt + late, felt.up[0], felt.tilt[0]
-        rows[0]["mono"][0] = 0  # how he stood when it began
-        rows[0]["joints"] = [[round(cal.to_pulse(s, a)) for s, a in zip(SIDS, now)] for now in np.degrees(felt.joints[0])]
-        rows[0]["goals"] = [round(cal.to_pulse(s, stand[s])) for s in SIDS]
+        rows[:] = [on_the_feed(felt, cal, late)]
         twin.ahead({"job": job, "move": name, "frames": [[f["ms"], f["pos"]] for f in c["raw_frames"]]}, 0.0)
         done = {"job": job, "move": name, "result": "done", "max_tilt_deg": float(felt.tilt.max()), "turn_deg": 0.0}
         twin.after(done, rows[0]["mono"][-1])

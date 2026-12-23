@@ -226,6 +226,14 @@ class Physics:
         mj.mj_forward(m, d)
 
     @functools.cached_property
+    def centre_mm(self) -> float:
+        """How far in front of his torso's middle the model has its weight, standing straight."""
+        d = self.mj.MjData(self.model)
+        self.mj.mj_resetDataKeyframe(self.model, d, self.home)
+        self.mj.mj_forward(self.model, d)
+        return round(-1000 * float(d.subtree_com[0][1] - d.qpos[1]), 2)
+
+    @functools.cached_property
     def _hulls(self) -> dict[int, np.ndarray]:
         """The corners of each mesh."""
         m = self.model
