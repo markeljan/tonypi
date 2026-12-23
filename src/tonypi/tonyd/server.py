@@ -382,6 +382,8 @@ class Tonyd:
             if job.everyday:
                 job.params |= {"recoveries": body.report.recoveries, "got_up_first": body.report.got_up_first,
                                "completed_segments": body.report.segments}
+            if body.motor.caught:
+                job.params["caught"] = {str(i): n for i, n in body.motor.caught.items()}
             job.max_tilt_deg = None if s.peak is None else round(s.peak, 1)
             job.max_tilt_raw_deg = None if s.peak_raw is None else round(s.peak_raw, 1)
             heading, rot = body.zero

@@ -120,11 +120,12 @@ class Physical:
         from tonypi.lab.calibration import Calibration
         from tonypi.lab.physics import LYING, SIDS, Physics, Variant
         from tonypi.lab.sim import model_path
+        from tonypi.lab.worlds import FIELDS
 
         self.np, self.sids, self.lying = np, SIDS, LYING
         self.cal = cal or Calibration()
         self.p = Physics(model_path(), threads=1)
-        self.model = self._powered = self.p.variant(Variant())
+        self.model = self._powered = self.p.variant(Variant(stiffness=FIELDS["stiffness"][0]))
         self._off: list[int] = []
         self.d = self.p.mj.MjData(self.model)
         self.sign = np.array([self.cal.joint(s)["sign"] for s in SIDS], float)

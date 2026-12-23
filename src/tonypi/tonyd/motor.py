@@ -3,6 +3,9 @@
 An LX servo carries out a timed move on its own, so not sending the next frame does not stop the current one (a stop
 used to take as long as the frame lasted, 0.56 s on average). `halt` tells the servos themselves, from whatever thread
 asks, and under one lock with every move, so nothing can follow it.
+
+A joint that stays far from its target is caught on something, or its servo has stopped pushing. It is let go for a
+moment and told again: the right arm of the one get-up that failed on the real Tony hung half way until the end.
 """
 
 from __future__ import annotations
@@ -15,6 +18,9 @@ from tonypi.motion.library import Motion, move_ms
 
 IDS = tuple(range(1, 17))
 FAR_COUNTS = 40  # a joint this far (10 degrees) from what it was told is told again: a frame was lost, or it is blocked
+CAUGHT_COUNTS, CAUGHT_S = 62, 0.2  # this far off (15 degrees) and this long after it should have arrived ...
+CAUGHT_READINGS = 3  # ... in so many readings in a row, a joint is caught
+LET_GO_S, LET_GO_TIMES, AGAIN_MS = 0.2, 2, 300  # it goes limp this long, at most so often in a job, then tries again
 
 
 class Motor:
@@ -25,6 +31,12 @@ class Motor:
         self._holding: dict[int, int] = {}  # what each servo itself still goes to or holds on to, raw counts
         self.transform: Callable[[dict[int, int]], dict[int, int]] = lambda targets: targets  # trim + soft limits
         self.tick: Callable[[], None] = lambda: None  # called at least 10 times a second while something plays
+        self.caught: dict[int, int] = {}  # in this job: joint -> how often it was let go
+        self.may_let_go: Callable[[int], bool] = lambda sid: True
+        self.on_caught: Callable[[int, int, int], None] = lambda sid, at, goal: None
+        self._due: dict[int, float] = {}  # when each joint should have arrived
+        self._late: dict[int, tuple[float, int]] = {}  # time of the last reading that was far off, how many in a row
+        self._loose: dict[int, float] = {}  # let go until then
         self._halted = threading.Event()
         self._lock = threading.Lock()  # a move and a halt never cross
 
@@ -44,12 +56,13 @@ class Motor:
             if freeze and self.goals:
                 self.board.stop(IDS)
                 self._holding = {}
+            self._loose = {}
 
     def limp(self) -> None:
         """All torque off. Safe in any pose: nothing is carried, and the next move turns it back on."""
         with self._lock:
             self.board.torque(IDS, on=False)
-            self.goals, self._holding = {}, {}
+            self.goals, self._holding, self._loose = {}, {}, {}
 
     def torque(self, ids, on: bool) -> None:
         """For some joints only: limp, or holding where they are now. Whatever they were told before is forgotten."""
@@ -57,12 +70,13 @@ class Motor:
             self.board.torque(ids, on=on)
             self.goals = {i: p for i, p in self.goals.items() if i not in ids}
             self._holding = {i: p for i, p in self._holding.items() if i not in ids}
+            self._loose = {i: t for i, t in self._loose.items() if i not in ids}
 
     def _news(self, raw: dict[int, int]) -> dict[int, int]:
-        """The targets that a servo does not hold on to already."""
+        """The targets that a servo does not hold on to already. One that is let go hears its own a moment later."""
         at = self.senses.raw if self.senses is not None else {}
-        return {i: p for i, p in raw.items()
-                if self._holding.get(i) != p or at.get(i) is None or abs(at[i] - p) > FAR_COUNTS}
+        return {i: p for i, p in raw.items() if i not in self._loose
+                and (self._holding.get(i) != p or at.get(i) is None or abs(at[i] - p) > FAR_COUNTS)}
 
     def send(self, ms: int, targets: dict[int, int]) -> bool:
         with self._lock:
@@ -71,19 +85,50 @@ class Motor:
             raw = self.transform(targets)
             if news := self._news(raw):
                 self.board.move(move_ms(ms), news)
+            due = time.monotonic() + move_ms(ms) / 1000
+            self._due |= {i: due for i, p in raw.items() if self._holding.get(i) != p}
             self._holding |= raw
             self.goals = {**self.goals, **targets}
         return True
+
+    def _free(self, now: float) -> None:
+        """Let go of a joint that is caught, and tell it again a moment later."""
+        with self._lock:
+            if self._halted.is_set() or self.senses is None:
+                return
+            for i in [i for i, t in self._loose.items() if now >= t]:
+                self._again(i, now)
+            for i, goal in self._holding.items():
+                at, t = self.senses.raw[i], self.senses.raw_t[i]
+                before, n = self._late.get(i, (0.0, 0))
+                if i in self._loose or t == before:
+                    continue
+                far = at is not None and abs(at - goal) > CAUGHT_COUNTS and t > self._due.get(i, now) + CAUGHT_S
+                self._late[i] = t, n + 1 if far else 0
+                if far and n + 1 >= CAUGHT_READINGS and self.caught.get(i, 0) < LET_GO_TIMES and self.may_let_go(i):
+                    self.board.torque([i], on=False)
+                    self._loose[i] = now + LET_GO_S
+                    self.caught[i] = self.caught.get(i, 0) + 1
+                    self.on_caught(i, at, goal)
+
+    def _again(self, i: int, now: float) -> None:
+        del self._loose[i]
+        self.board.move(AGAIN_MS, {i: self._holding[i]})
+        self._due[i] = now + AGAIN_MS / 1000
 
     def _wait(self, until: float) -> bool:
         while (left := until - time.monotonic()) > 0:
             if self._halted.wait(min(left, 0.1)):
                 return False
             self.tick()
+            self._free(time.monotonic())
         return not self._halted.is_set()
 
     def _begin(self, name: str | None) -> None:
         self.playing = name
+        with self._lock:  # no joint stays limp behind the back of the next move
+            for i in list(self._loose):
+                self._again(i, time.monotonic())
         if self.senses is not None:
             self.senses.moving = name is not None
 

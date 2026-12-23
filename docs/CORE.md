@@ -68,6 +68,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `lying`, `recoveries` (falls on the way that he got up from), `got_up_first` (he was lying when it began; lean and turn count from his feet on), `label` |
 | `falling` | tonyd | He gave a move up because he falls: `tilt`, `ahead` (where the tilt is heading), `move` |
 | `fell`, `recovered` | tonyd | `tilt`, `up`; `tries`, `moves` |
+| `caught` | tonyd | A joint hung on something and was let go for a moment: `servo`, `joint`, `at`, `goal`, `times` (in this job) |
 | `stopped` | tonyd | `latched` |
 | `looked` | tonyd | A look has arrived: `ok`, `pan`, `tilt`, `seen` (the camera agrees), `why`, `turn_body_deg` |
 | `mode` | tonyd | `mode` (active, awake, resting), `idle_s` |
@@ -93,6 +94,9 @@ No brain is needed for these and none can switch them off:
   fall (fast, with a hit, then still within 3 s). Not when he slowly sagged down, not in somebody's hands, and not after
   any `stop`, latched or not, or after joints were switched off by hand, until somebody asks him for a move. If he cannot,
   he says why (`warn`). `TONYPI_SELF_RIGHT=0` turns it off.
+- **A joint that is caught**: more than 15° from where it should have arrived a while ago (three readings in a row), it goes
+  limp for 0.2 s and is told again, at most twice in a job. Arms at any time, legs only while he lies. The job's record
+  counts it (`params.caught`).
 - **Limits**: hot servos, an empty battery, a silent IMU, changed servo settings, the charger's cable.
 - **Torque off** 1.5 s after the last job. Every move of the library begins and ends in the stand, which stays up limp.
   Also when the daemon is told to end (`systemctl stop`): a move in progress is cancelled and he goes limp, because from

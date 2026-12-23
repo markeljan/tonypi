@@ -80,6 +80,37 @@ def test_a_command_and_a_stop_reach_the_servos_at_once(tony):
     assert 500 < where < 900 and tony.puppet.pos[8] == where  # it stands still halfway, it does not finish the frame
 
 
+def catch(puppet, sid: int, at: float, times: int):
+    """The joint hangs at `at` until its servo has let go this often."""
+    advance, was_on, freed = puppet.advance, [False], [0]
+
+    def step(t):
+        on = puppet.servos.on[sid]
+        freed[0] += was_on[0] and not on
+        was_on[0] = on
+        advance(t)
+        if freed[0] < times and puppet.pos[sid] > at:
+            puppet.pos[sid] = at
+
+    puppet.advance = step
+
+
+@pytest.mark.parametrize("sid,times", [(15, 1), (15, 2), (15, 3), (3, 1)])
+def test_a_joint_that_is_caught_is_let_go_for_a_moment(tony, sid, times):
+    """The right arm of the one get-up that failed on the real Tony hung half way. A leg carries him: not that one."""
+    catch(tony.puppet, sid, 560, times)
+    told = bus.subscribe("caught")
+    long = [{"ms": 300, "pos": {**STAND, str(sid): 800}}] + [{"ms": 700, "pos": {**STAND, str(sid): 800}}] * 3
+    job = tony.c.play(long)
+    arrived = sid == 15 and times <= 2
+    assert job["state"] == "done" and abs(tony.puppet.pos[sid] - (800 if arrived else 560)) < 5
+    assert job["params"].get("caught") == ({"15": min(times, 2)} if sid == 15 else None)
+    events = [ev.data for ev in iter(lambda: told.get(0.2), None)]
+    assert [(ev["joint"], ev["goal"], ev["times"]) for ev in events] == [
+        ("right shoulder", 800, n + 1) for n in range(min(times, 2) if sid == 15 else 0)]
+    assert tony.torque() == 16  # nothing stays limp behind his back
+
+
 def test_idle_relaxes_torque_but_never_early(tony, monkeypatch):
     """Going limp right as a step ends once dropped Tony mid-sway."""
     monkeypatch.setattr(server, "IDLE_RELAX_S", 0.6)

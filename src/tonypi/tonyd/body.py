@@ -63,6 +63,7 @@ DANCES = [f"dance{i}" for i in range(1, 10)]
 JOINT_NAMES = {1: "left ankle", 2: "left ankle", 3: "left knee", 4: "left hip", 5: "left hip", 6: "left elbow",
                7: "left shoulder", 8: "left shoulder", 9: "right ankle", 10: "right ankle", 11: "right knee",
                12: "right hip", 13: "right hip", 14: "right elbow", 15: "right shoulder", 16: "right shoulder"}
+ARMS = (6, 7, 8, 14, 15, 16)
 
 
 @dataclass
@@ -92,6 +93,8 @@ class Body:
         self.senses = Senses(self.board, self.studio.user_dir / "accelerometer.json")
         self.motor = Motor(self.board, self.senses)
         self.motor.tick = self._check_imu
+        self.motor.may_let_go = lambda sid: sid in ARMS or self.lying()  # legs carry him, and a loaded one may lag
+        self.motor.on_caught = self._caught
         self.book = MoveBook(self.studio, self.joints)
         self.cancelled = threading.Event()
         self.abort_reason: str | None = None  # which guard ended the last motion
@@ -183,11 +186,16 @@ class Body:
         if reason == "tilt":
             self.notify("falling", tilt=round(self.senses.tilt or 0, 1), ahead=round(self.senses.ahead, 1), move=during)
 
+    def _caught(self, sid: int, at: int, goal: int) -> None:
+        log.warning("servo %d (%s) is caught at %d on its way to %d: letting go for a moment", sid, JOINT_NAMES[sid], at, goal)
+        self.notify("caught", servo=sid, joint=JOINT_NAMES[sid], at=at, goal=goal, times=self.motor.caught[sid])
+
     # ---- control ----------------------------------------------------------------------------------------------------
 
     def begin(self) -> None:
         """A new job may move. Only its worker calls this, never a recovery."""
         self.cancelled.clear()
+        self.motor.caught = {}
         self.motor.ready()
         self.abort_reason = None
         self.count_from_here()
