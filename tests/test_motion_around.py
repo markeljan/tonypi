@@ -97,7 +97,7 @@ class Body:
         if move in self.refuse:
             raise BodyError("the cable is too short")
         self.jobs += 1
-        if move == "stand":
+        if move in ("stand", "ready"):
             self.tilt = 1.0
             return {"id": self.jobs, "state": "done"}
         self.did.append((move, count))

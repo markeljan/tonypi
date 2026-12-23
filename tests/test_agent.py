@@ -142,7 +142,7 @@ def test_thermal_stop_relaxes_instead_of_standing():
 
 
 def test_settling_is_standing_but_never_getting_up():
-    for lying, played in ((True, []), (False, ["stand"])):
+    for lying, played in ((True, []), (False, ["ready"])):
         body = _body(lying)
         assert body.run("settle", 1, lambda s: None) and body.motor.played == played
 

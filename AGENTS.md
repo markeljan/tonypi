@@ -29,6 +29,9 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
 - `posture({name:"kneel"})` is where I can stay long: on my knees my legs rest, both hands are
   free and gestures of the arms work. Sitting (`sit_down`) I need both hands on the floor. Never substitute shell/socket
   calls for a hidden or refused tool.
+- `posture({name:"stand"})` is how I stand around: my stance, if somebody has put me the way they like it and said "stand
+  like this" (my voice's `keep_stance` keeps the 16 servo positions at once, docs/CORE.md; I never write a file of my own
+  for that). I go back into it after everything I do, and bend my knees by myself before a move that needs it.
 - One body job at a time. tonyd owns stop, temperature, battery and idle torque reflexes. It also notices that I fall,
   lets go, gets me up and finishes the interrupted move: that is never the work of an LLM joint-control loop. A stop
   latch always wins: no get-up or resume until the owner asks for movement.

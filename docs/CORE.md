@@ -43,6 +43,7 @@ tony.aside("talk_open_left")                  # a gesture by the way, while he t
 tony.look_around()                            # he turns left, right and back (25 s): the whole room as one wide picture
 tony.turn(-45); tony.face()                   # to the right by his gyro; to whoever looks at him ("look at me")
 tony.come(); tony.go_back()                   # "come here" and "go back to your place"; "why" says what kept him from it
+tony.keep_stance(); tony.forget_stance()      # "stand like this", with him as somebody has put him; and back again
 ```
 
 A gesture by the way is one that was made for it (tag `talk`; `asides()` lists them) or an everyday one of the arms
@@ -54,6 +55,20 @@ ends one early. `voice/hands.py` uses them.
 How he is right now: `state()["posture"]` is standing, kneeling, sitting, lying, leaning or, half way between two of
 them, nothing. The feed carries `kneeling` and `sitting` as flags, and `context()` says it in words. On his knees
 (`act("kneel")`) his legs are off and his arms do every gesture; whatever needs his feet gets him up first.
+
+**How he stands around** (`tonyd/stance.py`). Every checked move begins and ends with bent knees, because from there he can
+walk, squat and catch himself: that pose is called `ready`. Who puts him on his feet as they like it and says "stand like
+this" (`keep_stance()`) gives him a *stance*: the 16 servo counts he stands there with, limp, in `stance.json`. From then
+on `stand` means the stance. He goes into it by the way (no job, no event) when he is done and before his motors let go;
+gestures of the arms leave his legs in it, and whatever needs his feet gets him `ready` first. A program that needs bent
+knees asks for `act("ready")`, with `hold_s` to keep them bent until its next move; `state()["in_stance"]` says where he is.
+
+- Nothing moves when he is told, so it also works after a stop. "Like this" means the pose before his own gestures of the
+  last minute, unless hands have moved him since: on 2026-12-23 he talked with his hands while he said yes, and his legs
+  went back to the old stand.
+- He does not go into it after a stop, in somebody's hands, or while somebody holds the robot lock.
+- When he falls out of it twice in ten minutes, all by himself, it is put aside and he says so (`warn`, kind `stance`).
+  The file lists every stance he was ever shown, and one that is not wanted any more says why in `off`.
 
 ## How long things take
 
@@ -130,7 +145,7 @@ No brain is needed for these and none can switch them off:
   interrupted part of the move once more. As soon as his feet carry him both ankles balance (docs/MOVES.md). A newer
   request ends any other move at once, but a get-up is finished first: half way up nothing else can begin.
 - **Getting up by himself**, after a fall while he had nothing to do: five times in ten minutes at most, and only after a real
-  fall (fast, with a hit, then still within 3 s). Not when he slowly sagged down, not in somebody's hands, and not after
+  fall (fast, with a hit, then still within 3 s), also when he leans on something and is not flat on the floor. Not when he slowly sagged down, not in somebody's hands, and not after
   any `stop`, latched or not, or after joints were switched off by hand, until somebody asks him for a move. If he cannot,
   he says why (`warn`). `TONYPI_SELF_RIGHT=0` turns it off.
 - **A joint that is caught**: more than 15° from where it should have arrived a while ago (three readings in a row), it goes
@@ -150,8 +165,9 @@ No brain is needed for these and none can switch them off:
   [7661](https://github.com/raspberrypi/linux/issues/7661)). `tonypi-net.service` (`provision/files/tonypi-net-check`,
   root) sees that nothing leaves, switches the port off and on, starts its driver anew if that does not help, and tells
   him (`warn`, kind `network`). `tools/update.sh` keeps it up to date but never turns it on: that is up to the owner.
-- **Torque off** 1.5 s after the last job. Every move of the library begins and ends in the stand, which stays up limp.
-  Out of any other pose, the low squat of `rest` too, he takes the stand first (`movebook._from_here`).
+- **Torque off** 1.5 s after the last job. Every move of the library begins and ends with bent knees (`ready`), which stays
+  up limp; if he has a stance, he goes into it first. Out of any other pose, the low squat of `rest` too, he gets ready
+  before a move (`movebook._from_here`).
   Also when the daemon is told to end (`systemctl stop`): a move in progress is cancelled and he goes limp, because from
   then on nobody watches his servos.
 
@@ -160,6 +176,7 @@ No brain is needed for these and none can switch them off:
 - **Physics** (`lab/physics.py`): MuJoCo rollouts on all cores, many worlds at once, about 400 times real time in bulk.
 - **Worlds** (`lab/worlds.py`): nobody knows Tony's exact weight, his servos' stiffness or how soft and slippery his carpet
   is, so a move has to hold up in many likely worlds. `Belief` weighs 64 of them by how well they predicted his real moves.
+  `ahead` is how many millimetres all of his weight sits further in front than the model has it.
 - **Feeler** (`lab/feel.py`): tonyd's own senses, fed with what his balance sensor would say in such a world: in coarse
   steps, a little off and a little late. Whatever steers by it is tried with that.
 - **Twin** (`lab/twin.py`): at every `moving` it plays the same frames ahead of him in the 32 likeliest worlds. It knows

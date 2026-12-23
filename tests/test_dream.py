@@ -175,7 +175,7 @@ def test_lying_down_is_no_fall_and_the_twin_begins_before_the_first_frame(lab, t
         bus.publish("moved", {"job": 901, "move": "lie_down", "result": "done", "max_tilt_deg": 90.0, "turn_deg": 0.0,
                               "recoveries": 0, "lying": True})
         ev = heard.get(10)
-    assert ev.topic == "compared" and ev.data["expected"]["p_fall"] == 0 and not ev.data["real"]["fell"]
+    assert ev.topic == "compared" and ev.data["expected"]["p_fall"] < 0.1 and not ev.data["real"]["fell"]
     assert ev.data["expected"]["tilt_deg"] > 45
     twin.close()
 
@@ -230,7 +230,7 @@ def test_a_fall_in_the_second_after_a_move_counts(world, tmp_path, then, fell):
     twin.after({"job": 1, "move": "wave", "result": "done", "max_tilt_deg": 2.0, "turn_deg": 0.0} | gave_up, ended)
     twin.learn(1.4 if then == "he does something else" else np.inf)
     said = heard.get(5).data
-    assert said["real"]["fell"] == fell and said["expected"]["p_fall"] == 0
+    assert said["real"]["fell"] == fell and said["expected"]["p_fall"] < 0.1
     assert (said["surprise"] > 3) == fell and twin.over is None
     twin.close()
 

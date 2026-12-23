@@ -78,7 +78,7 @@ def test_gentle_things_first_and_only_beyond_what_his_body_has_done(lab):
     assert plan(lab.library) == [("crouch_4cm", "crouch"), ("lean_forward_10deg", "lean_forward"),
                                  ("left_foot_up_2cm", "left_foot_up"), ("crouch_10cm", "crouch")]
     rows, over = lab.practise()
-    assert lab.did == ["stand", "crouch_4cm", "lean_forward_10deg", "left_foot_up_2cm", "crouch_10cm"]
+    assert lab.did == ["ready", "crouch_4cm", "lean_forward_10deg", "left_foot_up_2cm", "crouch_10cm"]
     assert all(r["worked"] and not r["gone"] for r in rows) and rows[0]["says"] == "Do crouch_4cm"
     assert (over["worked"], over["tried"], over["why"]) == (4, 4, "I have tried them all")
     assert plan(lab.library) == []  # nothing is left beyond the farthest that worked
@@ -88,7 +88,7 @@ def test_what_tips_him_over_twice_is_no_move_of_his(lab):
     lab.dreamt("crouch_4cm"), lab.dreamt("crouch_6cm"), lab.dreamt("lean_back_10deg")
     lab.ends["crouch_4cm"] = ["tips", "tips"]
     rows, over = lab.practise()
-    assert lab.did == ["stand", "crouch_4cm", "stand", "lean_back_10deg"]  # the farther one would not work either
+    assert lab.did == ["ready", "crouch_4cm", "ready", "lean_back_10deg"]  # the farther one would not work either
     assert [(r["worked"], r["gone"], r["why"]) for r in rows] == [(False, False, "it tipped me over"), (True, False, None)]
     assert lab.library.get("crouch_4cm")["trials"] == {"ok": 0, "failed": 1} and over["worked"] == 1
     lab.dreamt("lean_back_20deg")
@@ -102,7 +102,7 @@ def test_he_gives_up_what_does_not_work_in_his_head_any_more(lab):
     lab.dreamt("crouch_4cm"), lab.dreamt("lean_back_10deg")
     lab.ends |= {"crouch_4cm": ["refused", "ok"], "lean_back_10deg": ["refused", "refused"]}
     rows, _ = lab.practise()  # the first time it may be only because of the way he stands
-    assert lab.did == ["stand", "crouch_4cm", "stand", "crouch_4cm", "lean_back_10deg", "stand", "lean_back_10deg"]
+    assert lab.did == ["ready", "crouch_4cm", "ready", "crouch_4cm", "lean_back_10deg", "ready", "lean_back_10deg"]
     assert [(r["worked"], r["gone"]) for r in rows] == [(True, False), (False, True)]
 
 
@@ -142,4 +142,4 @@ def test_who_wants_his_body_gets_it_after_the_move_that_is_running(lab):
     assert begun.wait(5)
     threading.Timer(0.1, go.set).start()
     round_.give_way()
-    assert not round_.is_alive() and lab.did == ["stand", "crouch_4cm"]
+    assert not round_.is_alive() and lab.did == ["ready", "crouch_4cm"]

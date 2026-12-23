@@ -8,7 +8,7 @@ servos/camera and reflexes. The HTTP MCP service defaults to the everyday profil
 | `move` | `direction`: forward, backward, turn_left, turn_right, side_left, side_right; `steps=1`, `wait=true` |
 | `turn` | `to`: left, right, somebody; `degrees=90` (10..360), counted by his gyro and right to about 9; somebody: he looks ahead, left and right for people and turns to who looks at him (up to 40 s) |
 | `go` | `to`: somebody ("come here": he walks up to 70 cm, looking again after each short walk) or my_place (where his cables were laid out). On his cables only as far as they reach, and to somebody only where the desk camera sees free floor (docs/HOME.md). Up to two minutes |
-| `posture` | `name`: stand, squat, rest (a low squat that stays up with the motors off), kneel (both hands free, legs off), sit_down (needs his hands), lie_down; `wait=true` |
+| `posture` | `name`: stand (as somebody has shown him, or else with bent knees: docs/CORE.md, "How he stands around"), squat, rest (a low squat that stays up with the motors off), kneel (both hands free, legs off), sit_down (needs his hands), lie_down; `wait=true` |
 | `get_up` | `wait=true`; tonyd chooses the get-up from how he lies |
 | `gesture` | a `name` from `status`, `wait=true` |
 | `look` | `pan_deg=0` (-20..20, the rest is for the body), `tilt_deg=0` (-40..25); goes in small checked steps, returns at once |

@@ -115,7 +115,9 @@ before `tools/bench.py`** or anything else that opens the board.
   he gets up by himself, but not after any `stop` or in somebody's hands (`TONYPI_SELF_RIGHT=0` turns this off); temperature,
   battery and IMU guards; **torque off 1.5 s after the last job** in whatever pose it ended (end in the stand or `rest`); 20 s
   watchdog with `warn` events.
-- Every everyday move begins and ends in `motion/gait.stand()`: knees bent, he keeps standing with the motors off.
+- Every everyday move begins and ends in `motion/gait.stand()`, called `ready`: knees bent, he keeps standing with the motors
+  off. `stand` is how he stands around: the same, or the **stance** somebody gave him with their hands and "stand like this"
+  (`tonyd/stance.py`, `stance.json` in the user dir, op `stance`). He goes into it after every move, before the motors go off.
 - Head: tilt −40..25 (+ = up), pan ±20 (+ = left) and **off without `TONYPI_PAN=1`** (its servo ran into its stop once). Looks go in
   small steps that the camera checks. The camera (30 fps, `TONYPI_CAMERA_FPS`) goes to shared memory; `snapshot` writes
   `/run/tonypi/snap-NNNNNN.jpg`. Startup does not move the head. See `docs/CAMERA_HEAD.md`. Camera unplugged / back → `warn`.

@@ -50,7 +50,7 @@ class FakeTonyd:
             self.lying = not self.get_up_works
         elif skill == "lie_down":
             self.lying = True
-        elif skill not in ("settle", "stand") and not (kw.get("label") or "").startswith("sweep"):
+        elif skill not in ("settle", "stand", "ready") and not (kw.get("label") or "").startswith("sweep"):
             fell = self.falls.pop(0) if self.falls else False
             self.lying = self.lying or fell
             if self.cancel:
@@ -253,7 +253,7 @@ def test_a_move_of_the_library_is_measured_the_everyday_way(lab):
     t = lab.tonyd
     t.library, t.falls = ["walk_forward", "stand", "get_up_back", "lie_down"], [False, True, False]
     r = lab.batch({"skill": "walk_forward", "objective": "walk", "guard_tilt_deg": 25}, 3)
-    assert t.everyday == ["stand", "walk_forward"] * 3 + ["stand"] == [s for s, _, _ in t.ran]  # tonyd got him up
+    assert t.everyday == ["ready", "walk_forward"] * 3 + ["ready"] == [s for s, _, _ in t.ran]  # tonyd got him up
     assert [x["verdict"] for x in r["trials"]] == ["ok", "fell", "ok"] and r["guard_tilt_deg"] == 40  # tonyd's own
     rows = _ledger(lab)
     assert rows[0]["content_digest"] == "d-walk_forward x1" and rows[0]["metrics"]["comparison_reasons"] == [
@@ -262,11 +262,11 @@ def test_a_move_of_the_library_is_measured_the_everyday_way(lab):
     t.call = lambda op, **kw: {"details": skills} if op == "skills" else call(op, **kw)
     t.everyday.clear()
     r = lab.batch({"skill": "get_up", "setup": "lie_down", "objective": "recover"}, 1)
-    assert t.everyday == ["lie_down", "get_up", "stand"] and r["trials"][0]["verdict"] == "ok"  # he was meant to lie
+    assert t.everyday == ["lie_down", "get_up", "ready"] and r["trials"][0]["verdict"] == "ok"  # he was meant to lie
     skills["walk_forward"] = {"motions": ["*mine"], "source": "user"}
     t.everyday.clear()
     lab.batch({"skill": "walk_forward", "objective": "walk"}, 1)
-    assert t.everyday == ["stand", "stand"] and t.ran[-2][0] == "walk_forward"  # a brain's own version of it: raw
+    assert t.everyday == ["ready", "ready"] and t.ran[-2][0] == "walk_forward"  # a brain's own version of it: raw
 
 
 def test_stuck_on_the_floor_stops_after_two_get_ups(lab):

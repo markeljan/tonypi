@@ -6,7 +6,7 @@ shown and what it still has to confirm.
 
 | Move | Where | How it was made |
 |---|---|---|
-| `stand` | `data/moves/`, the same pose as `motion/gait.py` `stand()` | Computed: centre of mass over the middle of the soles |
+| `stand`, also called `ready` | `data/moves/`, the same pose as `motion/gait.py` `stand()`. Once somebody has shown him how to stand, only `ready` means this one (docs/CORE.md) | Computed: centre of mass over the middle of the soles |
 | `rest` | `data/moves/` | Down into a low squat that stays up with the motors off; `stand` brings him back up |
 | `lie_down`, `lie_down_front` | `data/moves/` | Onto his hands first, then gently on his back or his front |
 | `kneel`, `sit_down` | `data/moves/` | Down onto his knees, where both hands are free, or onto his seat, where he needs them |

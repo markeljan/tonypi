@@ -295,7 +295,7 @@ def test_a_sagged_body_just_straightens_up(everyday):
 
     scripted(robot, calls, play)
     assert robot.perform("get_up", 1, quiet)
-    assert [names[0] for names, _ in calls] == ["stand"]
+    assert [names[0] for names, _ in calls] == ["ready"]
 
 
 def test_everyday_guard_scope_clears_on_preflight_exception(everyday):
