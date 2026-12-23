@@ -7,6 +7,7 @@ const GROUPS = [["own", "Made up by himself"], ["greet", "Say hello"], ["feeling
   ["point", "Point"], ["walk", "Walk"], ["rest", "Lie down"], ["recover", "Get up"], ["legs", "Legs"], ["arms", "Arms"]];
 const START = { get_up_back: "on_back", get_up_front: "face_down" };  // everything else is imagined from the stand
 const APART = 0.25;  // the real one stands this far to the left of the imagined one, in metres
+const FAR = /^(.+)_(\d+)(cm|deg)$/;  // what he dreamed up: crouch_4cm
 const words = (name) => name.replaceAll("_", " ");
 
 // ---- the room ----------------------------------------------------------------------------------------------------
@@ -57,6 +58,8 @@ const NEWS = {
   moved: (e) => { doing = null; return e.result === "done" ? null : e.result === "failed" ? `${words(e.move)} did not work out. ${e.error || ""}` : null; },
   dreaming: (e) => e.state === "thinking" ? `He is daydreaming${e.about ? ` about ${words(e.about)}` : ""}.` : null,
   dreamed: (e) => `He made up a new move: ${e.says}.`,
+  practising: (e) => e.state === "rests" ? `He rests. "${e.why}."` : e.state === "begins" ? "He practises what he has dreamed." : null,
+  practised: (e) => `${e.says}: ${e.worked ? "it works" : e.gone ? "it does not work, he gives it up" : "it did not work yet"}. That was ${e.n} of ${e.of}.`,
   falling: () => "He is falling.", fell: () => "He fell, and gets up.", recovered: () => "He is on his feet again.",
   warn: (e) => e.text, foreseen: (e) => `He expects to fall in ${e.in_s} s.` };
 
@@ -79,6 +82,10 @@ function onEvent(e) {
   if (e.event === "robot") state = e.state || null;
   else if (NEWS[e.event]) { news = NEWS[e.event](e); clearTimeout(forget); forget = setTimeout(() => { news = null; describe(); }, 8000); }
   else return;
+  if (e.event === "practising" && e.state === "over") {
+    tell(`He tried ${e.tried} moves and ${e.worked} worked. "${e.why}."`);
+    api("/api/can").then((can) => shelf(can.moves));
+  }
   describe();
 }
 $("stop").onclick = () => api(state?.stop_latched ? "/api/unlatch" : "/api/stop", {})
@@ -87,7 +94,7 @@ $("stop").onclick = () => api(state?.stop_latched ? "/api/unlatch" : "/api/stop"
 // ---- moves --------------------------------------------------------------------------------------------------------
 let picked = null, turn = 0;
 function tell(text, offer = false) {
-  $("verdict").hidden = !text; $("outcome").textContent = text || ""; $("real").hidden = !offer; $("real").disabled = false;
+  $("verdict").hidden = !text; $("outcome").textContent = (text || "").replace(/^\w*Error: /, ""); $("real").hidden = !offer; $("real").disabled = false;
 }
 function went({ forward_m: ahead, left_m: left, yaw_deg: turn }) {  // of a walk
   if (ahead === undefined) return "";
@@ -95,10 +102,13 @@ function went({ forward_m: ahead, left_m: left, yaw_deg: turn }) {  // of a walk
   const [m, way] = Math.abs(ahead) > Math.abs(left) ? [ahead, ahead > 0 ? "forward" : "back"] : [left, `to the ${left > 0 ? "left" : "right"}`];
   return Math.abs(m) < 0.03 ? "" : `, and takes him ${Math.round(Math.abs(m) * 100)} cm ${way}`;
 }
-async function imagine(move, button) {
-  const mine = ++turn;
+function pick(move, button) {
   document.querySelectorAll("#moves [aria-pressed=true]").forEach((b) => b.setAttribute("aria-pressed", "false"));
-  button.setAttribute("aria-pressed", "true"); picked = move;
+  button?.setAttribute("aria-pressed", "true"); picked = move;
+  return ++turn;
+}
+async function imagine(move, button) {
+  const mine = pick(move, button);
   tell(`He imagines it: ${words(move.name)}`);
   try {
     const r = await api("/api/simulate", { name: move.name, start: START[move.name] || "stand", count: move.count }), lean = Math.round(r.metrics?.max_tilt_deg ?? 0);
@@ -113,6 +123,7 @@ $("real").onclick = async () => {
   const move = picked, mine = ++turn;
   $("real").disabled = true; $("outcome").textContent = `For real: ${words(move.name)}`;
   if (move === AROUND) return lookAround(mine);
+  if (move === PRACTISE) return api("/api/practise", {}).then(() => tell("")).catch((e) => tell(e.message));
   try {
     const { job, why } = await api("/api/do", { move: move.name, count: move.count });
     if (mine !== turn) return;
@@ -125,8 +136,7 @@ $("real").onclick = async () => {
 // All of him turns, because his neck cannot; what he saw is one wide picture.
 const AROUND = { name: "look around" };
 $("around").onclick = () => {
-  turn++; picked = AROUND;
-  document.querySelectorAll("#moves [aria-pressed=true]").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  pick(AROUND);
   tell(body ? "He turns himself to the left, to the right and back, which takes about 25 seconds." : "His body is not answering.", body);
 };
 async function lookAround(mine) {
@@ -140,24 +150,44 @@ async function lookAround(mine) {
   } catch (e) { if (mine === turn) tell(e.message); }
 }
 
+// What he has only dreamed so far, done by his body.
+const PRACTISE = { name: "practise" };
+async function practise() {
+  const mine = pick(PRACTISE), { moves, minutes } = await api("/api/practise");
+  if (mine !== turn) return;
+  tell(!moves.length ? "His body has done all he dreamed up. He needs new dreams first."
+    : !body ? "His body is not answering."
+    : `He does for real what he has only dreamed so far, the gentle things first: ${moves.length} moves, ${minutes} minutes at most. What tips him over twice he gives up.`,
+  body && moves.length > 0);
+}
+
 function shelf(rows) {
   const box = $("moves"), left = new Map(rows.map((m) => [m.name, m]));
   box.replaceChildren();
-  const button = (m, text) => Object.assign(document.createElement("button"), { textContent: text, title: m.description,
-    onclick: (ev) => imagine(m, ev.currentTarget) });
+  const make = (tag, text, more = {}) => Object.assign(document.createElement(tag), { textContent: text, ...more });
+  const button = (m, text) => make("button", text, { title: m.description, onclick: (ev) => imagine(m, ev.currentTarget) });
+  const far = (m) => Number(FAR.exec(m.name)[2]);
   for (const [tag, title] of GROUPS) {
-    const list = document.createElement("ul");
+    const list = document.createElement("ul"), h = make("h2", title);
     for (const m of rows) {
       if (!left.has(m.name) || !(tag === "own" ? m.own : !m.own && m.tags.includes(tag)) && !(tag === "arms" && !m.tags.length)) continue;
-      const item = document.createElement("li"), other = left.get(m.name.replace("left", "right"));
+      const item = document.createElement("li"), other = left.get(m.name.replace("left", "right")), [, kind, , unit] = m.own && FAR.exec(m.name) || [];
       left.delete(m.name);
-      if (m.name.includes("left") && other) {
-        const name = document.createElement("span"); name.textContent = words(m.name.replace(/_?left_?/, "_")).trim();
-        item.append(name, button(m, "left"), button(other, "right")); left.delete(other.name);
+      if (kind) {  // one line for each thing he dreams about: how far he gets, and what his body has done already
+        const steps = make("div", ""), same = rows.filter((r) => r.own && FAR.exec(r.name)?.[1] === kind).sort((a, b) => far(a) - far(b));
+        for (const r of same) { steps.append(Object.assign(button(r, far(r) + (r.done ? "\u2009✓" : "")), { className: r.done ? "done" : "" })); left.delete(r.name); }
+        const last = make("div", "");
+        last.append(steps.lastChild, make("span", unit === "deg" ? "°" : unit)); steps.append(last);
+        item.className = "far"; item.append(make("span", words(kind)), steps);
+      } else if (m.name.includes("left") && other) {
+        item.append(make("span", words(m.name.replace(/_?left_?/, "_")).trim()), button(m, "left"), button(other, "right")); left.delete(other.name);
       } else item.append(button(m, words(m.name)));
       list.append(item);
     }
-    if (list.children.length) { const h = document.createElement("h2"); h.textContent = title; box.append(h, list); }
+    if (!list.children.length) continue;
+    if (tag === "own") h.append(make("button", "Practise", { className: "quiet", onclick: () => practise().catch((e) => tell(e.message)) }));
+    box.append(h, list);
+    if (tag === "own" && rows.some((m) => m.own && m.done)) h.after(make("p", "✓ His body has done it."));
   }
 }
 

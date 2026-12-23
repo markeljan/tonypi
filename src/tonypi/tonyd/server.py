@@ -420,6 +420,8 @@ class Tonyd:
                                "completed_segments": body.report.segments}
             if body.motor.caught:
                 job.params["caught"] = {str(i): n for i, n in body.motor.caught.items()}
+            if body.abort_reason:
+                job.params["guard"] = body.abort_reason
             job.max_tilt_deg = None if s.peak is None else round(s.peak, 1)
             job.max_tilt_raw_deg = None if s.peak_raw is None else round(s.peak_raw, 1)
             heading, rot = body.zero

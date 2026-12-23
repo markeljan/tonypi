@@ -11,7 +11,7 @@ import time
 
 import numpy as np
 import pytest
-from conftest import needs_model
+from conftest import needs_model, until
 
 from tonypi.lab import gate
 from tonypi.lab.calibration import (
@@ -24,6 +24,7 @@ from tonypi.lab.calibration import (
     nominal_zero,
 )
 from tonypi.lab.joints import JOINTS, mirror, resolve
+from tonypi.lab.library import Library
 from tonypi.lab.moves import MoveError, compile_move, mirror_move, read_file, standing, steering, validate
 from tonypi.lab.robot import RobotError, RobotLink
 from tonypi.lab.worlds import FIELDS
@@ -63,6 +64,11 @@ def test_calibration_roundtrip_limits_and_digest(tmp_path):
     assert other.refresh() and other.digest() == cal.digest()
     with pytest.raises(ValueError):
         cal.set_joint(6, sign=2)
+
+
+@pytest.fixture(autouse=True)
+def soon(monkeypatch):
+    monkeypatch.setattr(gate, "SETTLES_S", 0.0)  # this body never tips over slowly
 
 
 class FakeRobot:
@@ -278,6 +284,26 @@ def test_executor_refuses_and_runs():
     assert robot.played[0][1]["guard_tilt_deg"] == 30 and "balance" not in robot.played[0][1]
 
 
+def test_a_move_has_worked_when_he_still_stands_a_second_later(tmp_path):
+    """And what somebody broke off has not failed."""
+    cal, library = Calibration(), Library(tmp_path)
+    library.save(ARM_UP)
+    c = compile_move(ARM_UP, cal, HOME)
+    robot = FakeRobot({s: cal.to_pulse(s, 0.0) for s in JOINTS})
+    play, preflight = robot.play, gate.preflight(robot, c)
+    for job, after, ok, broken_off in (
+            ({"state": "done"}, 2.0, True, False), ({"state": "done"}, 40.0, False, False),
+            ({"state": "failed", "params": {"guard": "tilt"}}, 2.0, False, False),
+            ({"state": "failed", "params": {"guard": "hot"}}, 2.0, False, True), ({"state": "cancelled"}, 2.0, False, True)):
+        robot.raw, robot.state_ = {s: cal.to_pulse(s, 0.0) for s in JOINTS}, dict(preflight)
+        robot.play = lambda frames, **kw: robot.state_.update(tilt_deg=after) or play(frames, **kw) | job
+        trial = gate.run_on_body(robot, c, _passed(c), cal)
+        assert (trial["ok"], trial["broken_off"]) == (ok, broken_off), job
+        library.note_trial(c["move"], trial)
+    library.note_trial(c["move"] | {"return_ms": 2000}, {"ok": True, "broken_off": False})  # another version of it
+    assert library.get("salute_low")["trials"] == {"ok": 1, "failed": 2} and len(library.trials()) == 6
+
+
 @pytest.mark.parametrize("name, legs", [("pose_crane", "left"), ("get_up_back", "both")])
 def test_the_body_balances_from_the_same_frame_on_as_in_the_simulation(name, legs):
     cal, start = Calibration(), standing()
@@ -455,6 +481,33 @@ def test_lab_end_to_end_with_fake_body(tmp_path, world):
         lab.save_move(ARM_UP | {"name": "bow"})
     with pytest.raises(ValueError, match="not saved"):
         lab.save_move({"name": "kick", "keyframes": [{"ms": 300, "pose": {"left_hip_pitch": -60}, "ease": "linear"}]})
+
+
+@needs_model
+def test_arms_that_sink_while_he_thinks_are_no_reason_to_refuse(tmp_path, world):
+    """1.5 s after a move his motors let go. What was simulated from the pose before that is simulated again."""
+    from tonypi.lab.service import Lab
+
+    robot = FakeRobot({s: Calibration().to_pulse(s, deg) for s, deg in standing().items()})
+    lab, simulate = Lab(world, robot, Calibration(), root=tmp_path, live=False), Lab.simulate
+    lab.library.save(ARM_UP)
+    sinks = []
+
+    def then_sink(*a, **k):
+        out = simulate(lab, *a, **k)
+        if sinks:
+            robot.raw[15] += sinks.pop()
+        return out
+
+    lab.simulate = then_sink
+    sinks.append(40)
+    assert lab.run_move("salute_low")["executed"] and len(robot.played) == 1
+    robot.raw[15], sinks[:] = robot.raw[15] - 40, [40]
+    assert lab.run_move("salute_low", wait=False)["executed"]
+    until(lambda: len(robot.played) == 2)
+    sinks += [40, -40]  # it does not stop: somebody moves him
+    with pytest.raises(RobotError, match="moved since the simulation"):
+        lab.run_move("salute_low")
 
 
 @needs_model
@@ -732,7 +785,7 @@ def test_the_live_page_shows_and_does_every_move_by_name(tmp_path, world, monkey
     can = {m["name"]: m for m in c.get("/api/can").json()["moves"]}
     assert can["wave_right"]["why"] == "too warm" and "nod" not in can and can["salute_low"]["own"]
     assert can["walk_forward"] == {"name": "walk_forward", "description": can["walk_forward"]["description"], "tags": ["walk"],
-                                   "count": 3, "own": False, "why": None}
+                                   "count": 3, "own": False, "done": False, "why": None}
     walk = c.post("/api/simulate", json={"name": "turn_left", "count": 3}).json()
     assert walk["passed"] and 30 < walk["metrics"]["yaw_deg"] < 60 and walk["metrics"]["max_tilt_deg"] < 25
     crane = c.post("/api/simulate", json={"name": "pose_crane", "count": 1}).json()  # on one leg: his ankle balances
@@ -742,6 +795,8 @@ def test_the_live_page_shows_and_does_every_move_by_name(tmp_path, world, monkey
             assert not compile_move(lab.resolve_move(name=name), lab.cal, lab.start_pose("stand")[0])["errors"], name
     assert c.post("/api/do", json={"move": "bow"}).json() == {"job": {"state": "done"}} and asked == ["bow"]
     assert c.post("/api/do", json={"move": "salute_low"}).json()["job"] and robot.played and asked == ["bow"]
+    assert next(m["done"] for m in c.get("/api/can").json()["moves"] if m["name"] == "salute_low")  # his body has done it
+    assert c.get("/api/practise").json() == {"moves": [], "minutes": 5}  # it is none of his dreams
     monkeypatch.setattr(BodyClient, "look_around", lambda self: {"jpeg": b"wide", "shows": "the room", "why": None})
     assert c.get("/desk/pictures/" + c.post("/api/around").json()["photo"]).content == b"wide"
     assert c.get("/eye/head.jpg").status_code == 404

@@ -31,7 +31,7 @@ def world():
 
 
 def test_what_holds_up_in_a_dream_is_kept(world, tmp_path):
-    from tonypi.lab.dream import EFFECTS, Dreamer
+    from tonypi.lab.dream import EFFECTS, Dreamer, called, what_for
 
     dreamer = Dreamer(tmp_path / "lab", world=world, seed=1)
     heard = bus.subscribe("dreamed", "skill_saved")
@@ -48,6 +48,12 @@ def test_what_holds_up_in_a_dream_is_kept(world, tmp_path):
     again = Dreamer(tmp_path / "lab", world=world, seed=2)  # he remembers after a restart
     again.close()
     assert again.mind.elites.keys() == dreamer.mind.elites.keys() and again.mind.tried == dreamer.mind.tried
+    move = again.library.get(names[0])["move"]
+    given_up = what_for(move)
+    assert called(*given_up) == names[0] and what_for(move | {"author": "claude"}) is None
+    again.library.delete(names[0])  # his body could not do it: he looks for another way
+    again.harvest(most=0)
+    assert given_up not in again.mind.elites and len(again.mind.elites) == len(dreamer.mind.elites) - 1
 
 
 def test_a_move_he_could_not_do_is_a_start_for_dreams(world, tmp_path):
@@ -196,6 +202,41 @@ def test_he_learns_how_stiffly_his_servos_hold(world, late, tmp_path):
     twin.close()
     now = belief.summary()["stiffness"]
     assert before["believes"] > 2.4 and abs(now["believes"] - 1.8) < 0.4 and now["give_or_take"] < before["give_or_take"]
+
+
+def test_his_body_practises_what_he_has_dreamed(lab, tony, monkeypatch):
+    """From the request to the counted trials, with the twin beside it. A move somebody asks for ends it."""
+    from tonypi.lab.server import open_door
+    from tonypi.lab.twin import Twin
+
+    monkeypatch.setattr(tony.d.touch, "feed", lambda *a: [])  # the fixture has just put his joints where they are ...
+    tony.d.touch.held = False  # ... and that felt like hands
+    for cm, deg in ((12, -40), (16, -60)):
+        lab.library.save({"name": f"left_hand_up_{cm}cm", "description": f"Raise the left hand {cm} cm", "author": "dream",
+                          "tags": ["dreamed", "left_hand_up"], "keyframes": [{"ms": 900, "pose": {"left_shoulder_pitch": deg}},
+                                                                             {"ms": 900, "pose": {"left_shoulder_pitch": 0}}]})
+    door, twin, body, told = open_door(lab), Twin(lab), BodyClient(), bus.subscribe("practising", "practised", "compared")
+    until(lambda: _answers(body.lab))
+    assert body.call_tool("practise", {"minutes": 1}) == {
+        "ok": True, "will_try": ["left_hand_up_12cm", "left_hand_up_16cm"], "for_minutes_at_most": 1}
+    with pytest.raises(BodyError, match="practising already"):
+        body.lab.practise()
+    heard = []
+    while not heard or heard[-1].data.get("state") != "over":
+        assert (ev := told.get(20)), heard
+        heard.append(ev)
+    assert [ev.data["worked"] for ev in heard if ev.topic == "practised"] == [True, True] and heard[-1].data["worked"] == 2
+    assert [ev.topic for ev in heard if ev.data.get("move") != "stand"] == [  # the twin has learned before the next one begins
+        "practising", "compared", "practised", "compared", "practised", "practising"]
+    assert [m["trials"]["ok"] for m in body.lab.moves()] == [1, 1] and body.lab.practise()["moves"] == []
+    for name in ("left_hand_up_12cm", "left_hand_up_16cm"):  # once more, as if they were new
+        lab.library.save(lab.library.get(name)["move"] | {"description": "again"})
+    body.lab.practise(1)
+    until(lambda: (tony.c.state()["job"] or {}).get("label") == "lab:left_hand_up_12cm")
+    assert body.act("left_hand_up_16cm", wait=True)["state"] == "done"  # it waits for the move that is running
+    assert not lab.practice.is_alive()
+    twin.close()
+    door.should_exit = True
 
 
 def _answers(client: LabClient) -> bool:

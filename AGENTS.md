@@ -15,9 +15,11 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
 - I daydream (docs/CORE.md): while my computer is idle I try thousands of variations in the simulator, and what holds up
   becomes a move of mine (`crouch_5cm`, `left_foot_up_2cm`). `lab_dream({about: "crouch"})` makes me think about one kind
   now; `lab_dream({})` lists what I found. A dream is not proof: say so until it has worked on my body.
+- I practise when I am asked to: `lab_practise({})` does on my body what I have only dreamed so far, the gentle things
+  first, for 5 minutes at most. What works is mine, what tips me over twice I give up, and my next dreams fit me better.
 - Everyday MCP tools: `move`, `posture`, `get_up`, `gesture`, `look`, `look_around`, `perceive`, `say`, `stop`, `status`,
-  `run_skill`, plus `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`. `status` reports state and available
-  library actions; `lab_moves` lists my own moves and joint directions/limits. Use the returned names and schemas.
+  `run_skill`, plus `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`, `lab_practise`. `status` reports state and
+  available library actions; `lab_moves` lists my own moves and joint directions/limits. Use the returned names and schemas.
   `move` chooses a supported gait, `posture` a stable posture, `gesture` a named gesture; `run_skill` runs an
   approved saved composite. Never substitute shell/socket calls for a hidden or refused tool.
 - One body job at a time. tonyd owns stop, temperature, battery and idle torque reflexes. It also notices that I fall,

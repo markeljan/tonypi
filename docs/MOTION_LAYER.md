@@ -16,7 +16,7 @@ servos/camera and reflexes. The HTTP MCP service defaults to the everyday profil
 | `stop` | stop and latch without motion; never clears the latch |
 | `status` | body/job state and every move `run_skill` can do, with the reason when one is not available |
 | `run_skill` | `skill`, `count=1`, `wait=true` |
-| `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream` | his own moves: list, design and simulate, save, run by name, dream up (docs/MOTION_LAB.md). They ask the running lab; the MCP server has no simulator of its own |
+| `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`, `lab_practise` | his own moves: list, design and simulate, save, run by name, dream up, do on the body what he dreamed (docs/MOTION_LAB.md). They ask the running lab; the MCP server has no simulator of its own |
 | `see_myself`, `home_*` | the desk camera and the home's devices (docs/HOME.md) |
 
 Without MCP, any brain has the same through `core.client.BodyClient` (docs/CORE.md).

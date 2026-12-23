@@ -27,6 +27,11 @@ UPRIGHT_DEG = 15
 FALL_DEG = 45  # leaning this far, he is gone
 MIN_BATTERY_MV = 10900
 MAX_TEMP_C = 70
+SETTLES_S = 1.0  # so long after its last keyframe a move still counts, in the simulator (World.evaluate) and on the body
+
+
+class Moved(RobotError):
+    """He does not stand any more as he did when the move was simulated."""
 
 
 def checks(compiled: dict, physics: dict) -> list[dict]:
@@ -114,7 +119,7 @@ def preflight(robot, compiled: dict) -> dict:
     drift = {s: (None if raw.get(s) is None else raw[s] - compiled["start_raw"][s]) for s in JOINTS}
     bad = {JOINTS[s].name: d for s, d in drift.items() if d is None or abs(d) > POSE_DRIFT_COUNTS}
     if bad:
-        raise RobotError(f"the body moved since the simulation (counts off: {bad}); simulate again from the current pose")
+        raise Moved(f"the body moved since the simulation (counts off: {bad}); simulate again from the current pose")
     return st
 
 
@@ -141,10 +146,17 @@ def run_on_body(robot, compiled: dict, report: dict, cal) -> dict:
     end_err = {JOINTS[s].name: round(cal.to_deg(s, after_raw[s]) - final[s], 1)
                for s in JOINTS if after_raw.get(s) is not None}
     sim = report["physics"]
-    real_tilt = job.get("max_tilt_deg")
+    real_tilt, to_floor = job.get("max_tilt_deg"), lim.get("objective") == "lie_down"
+    tipped = job.get("state") == "failed" and (job.get("params") or {}).get("guard") == "tilt"
+    ok = job.get("state") == "done" and bool(job.get("lying_after")) == to_floor
+    if ok and not to_floor:  # he may still be tipping over, slowly
+        time.sleep(SETTLES_S)
+        after = robot.state()
+        ok = bool(after["busy"]) or (after["tilt_deg"] or 0) <= UPRIGHT_DEG
     return {"job": {k: job.get(k) for k in ("id", "state", "seconds", "max_tilt_deg", "end_tilt_deg", "yaw_deg",
                                               "said", "lying_after", "error", "trace")},
-            "ok": job.get("state") == "done" and bool(job.get("lying_after")) == (lim.get("objective") == "lie_down"),
+            "ok": ok,
+            "broken_off": job.get("state") != "done" and not tipped,  # by somebody, heat ...: that says nothing about the move
             "t": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)),
             "battery_mv": before.get("battery_mv"),
             "sim_to_real": {"sim_max_tilt_deg": sim["max_tilt_deg"], "real_max_tilt_deg": real_tilt,

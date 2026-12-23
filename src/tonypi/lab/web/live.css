@@ -38,13 +38,21 @@ figcaption { margin-top:6px; color:var(--soft); font-size:14px; }
 .window [hidden] { display:none; }
 
 #moves { padding:22px 0 8px; }
-#moves h2 { font-size:15px; font-weight:650; margin:0 0 6px; }
+#moves h2 { font-size:15px; font-weight:650; margin:0 0 6px; display:flex; justify-content:space-between; }
+#moves h2 .quiet { font-weight:400; font-size:14px; }
+#moves p { margin:-2px 0 8px; color:var(--soft); font-size:14px; }
 #moves ul { list-style:none; padding:0; margin:0 0 20px; display:flex; flex-wrap:wrap; gap:8px; }
 #moves li { display:flex; border-radius:12px; background:var(--wall); overflow:hidden; }
 #moves li span, #moves li button { padding:8px 12px; }
 #moves li span { padding-right:4px; }
 #moves li span ~ button { padding-left:8px; padding-right:8px; color:var(--dream); font-weight:600; }
 #moves li button:last-child { padding-right:12px; }
+#moves .far { width:100%; justify-content:space-between; }
+#moves .far > span { flex:none; }
+#moves .far div { display:flex; flex-wrap:wrap; justify-content:flex-end; }
+#moves .far div span { padding-left:0; min-width:32px; color:var(--soft); }
+#moves .far button { min-width:36px; padding:8px; color:var(--dream); font-weight:600; }
+#moves .far .done { color:var(--mat); }
 #moves li button:hover { background:color-mix(in srgb, var(--dream) 14%, transparent); }
 #moves li button[aria-pressed=true] { background:var(--dream); color:var(--paper); }
 #moves li button:disabled { opacity:.45; cursor:default; }

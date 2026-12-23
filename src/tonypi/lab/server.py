@@ -39,6 +39,7 @@ from .agent import MODELS
 from .check import STEPS
 from .joints import JOINTS
 from .moves import standing
+from .practice import MINUTES, plan
 
 WEB = Path(__file__).parent / "web"
 CONSOLE_OPS = {"ping", "state", "skills", "catalog", "job", "joints", "tether", "motions", "calibration",
@@ -148,6 +149,13 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
                 return ok({"show": lab.show_dreams})
             return await call(lab.dream, b.get("about"), b.get("seconds", 60))
         return await call(lambda: lab.dreams() | {"show": lab.show_dreams, "world": lab.belief.summary()})
+
+    async def api_practise(request):
+        """What he would practise. POST {minutes}: do it."""
+        if request.method == "POST":
+            b = await body(request)
+            return await call(lambda: lab.practise(float(b.get("minutes", MINUTES))))
+        return await call(lambda: {"moves": [name for name, _ in plan(lab.library)], "minutes": MINUTES})
 
     async def api_move(request):
         name = request.path_params["name"]
@@ -444,6 +452,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         Route("/api/meshes", api_meshes), Route("/api/status", api_status),
         Route("/api/joints", api_joints), Route("/api/moves", api_moves, methods=["GET", "POST"]),
         Route("/api/dreams", api_dreams, methods=["GET", "POST"]),
+        Route("/api/practise", api_practise, methods=["GET", "POST"]),
         Route("/api/moves/{name}", api_move, methods=["GET", "DELETE"]),
         Route("/api/moves/{name}/mirror", api_mirror, methods=["POST"]),
         Route("/api/simulate", api_simulate, methods=["POST"]), Route("/api/run", api_run, methods=["POST"]),
@@ -497,6 +506,7 @@ def brain_app(lab) -> Starlette:
         "run": lambda b: lab.run_move(b["name"], b.get("wait") is not False),
         "save": lambda b: lab.save_move(b["move"], note=str(b.get("note", ""))),
         "dream": lambda b: lab.dream(b.get("about"), b.get("seconds", 60), b.get("idea")),
+        "practise": lambda b: lab.practise(float(b.get("minutes", MINUTES))),
     }
 
     async def do(request: Request) -> JSONResponse:

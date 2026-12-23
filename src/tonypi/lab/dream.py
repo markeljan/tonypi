@@ -94,6 +94,18 @@ EFFECTS = {e.name: e for e in (
 )}
 
 
+def called(effect: str, steps: int) -> str:
+    """The name of the move that does so many steps of an effect."""
+    e = EFFECTS[effect]
+    return f"{e.name}_{e.step * steps:g}{e.unit}"
+
+
+def what_for(move: dict) -> tuple[str, int] | None:
+    """The other way round: what a move he dreamed up is for, and how many steps of it he does. None: he did not dream it."""
+    e = EFFECTS.get(move["tags"][-1]) if move.get("author") == "dream" and move.get("tags") else None
+    return e and (e.name, round(float(move["name"][len(e.name) + 1:-len(e.unit)]) / e.step))
+
+
 def effects(t: Trace) -> dict[str, np.ndarray]:
     """How much of each effect every run had (at its peak, or in the end for turns and travel)."""
     feet, up, tilt = t.feet(), t.up, t.tilt
@@ -481,6 +493,8 @@ class Dreamer:
     def harvest(self, most: int = 4, ripe: int = RIPE) -> list[str]:
         """Discoveries that have stood for a while get the full check and a place in the library."""
         self.belief.refresh()
+        for key in [k for k, e in self.mind.elites.items() if e.saved and not self.library.has(called(*k))]:
+            del self.mind.elites[key]  # his body could not do it (practice.py), so he looks for another way
         found = [(k, e) for k, e in self.mind.elites.items()
                  if not e.saved and k[1] >= EFFECTS[k[0]].least and self.mind.rounds - e.round >= ripe]
         found = sorted(found, key=lambda ke: (ke[0][0] == self.about, ke[0][1]), reverse=True)[:most]
@@ -500,8 +514,8 @@ class Dreamer:
         return out
 
     def _save(self, key: tuple[str, int], e: Elite, share: float, value: float) -> str | None:
-        effect = EFFECTS[key[0]]
-        name, says = f"{effect.name}_{effect.step * key[1]:g}{effect.unit}", effect.amount(key[1])
+        effect, name = EFFECTS[key[0]], called(*key)
+        says = effect.amount(key[1])
         try:
             old = self.library.get(name)
             if old["move"]["author"] != "dream" or old["trials"]["ok"]:

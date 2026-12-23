@@ -25,6 +25,7 @@ from .joints import JOINTS, resolve, table
 from .library import BASIC, Library
 from .moves import MoveError, compile_move, mirror_move, read_file, standing, validate
 from .physics import LYING, Variant
+from .practice import MINUTES, Practice
 from .robot import NoRobot, RobotError
 from .sim import LiveSim, radians, torso_up
 from .worlds import Belief
@@ -36,7 +37,8 @@ LONGEST_S = 120  # of somebody's frames
 MEASURED = ("max_tilt_deg", "end_tilt_deg", "min_support_margin_mm", "ground_contacts", "self_collisions",
             "torque_saturation_s", "saturated_joint", "peak_joint_speed_dps", "end_tracking_error_deg", "displacement_m",
             "yaw_deg", "sim_seconds")
-TOLD = ("dreaming", "dreamed", "foreseen", "compared", "moving", "moved", "fell", "recovered", "stopped", "warn")
+TOLD = ("dreaming", "dreamed", "practising", "practised", "foreseen", "compared", "moving", "moved", "fell", "recovered",
+        "stopped", "warn")
 
 
 class LabError(ValueError):
@@ -56,7 +58,8 @@ class Lab:
         self.range_recorder = None
         self.fit_samples: list[dict] = []
         self.temp: dict[str, dict] = {}  # report id -> compiled (moves not saved)
-        self._body_lock = threading.Lock()
+        self._body_lock, self._practice_lock = threading.Lock(), threading.Lock()
+        self.practice: Practice | None = None
         self.show_dreams = True
         self._ear = bus.subscribe("dream.scene", *TOLD, on_event=self._heard) if live else None
 
@@ -291,8 +294,27 @@ class Lab:
 
     # ---- body -------------------------------------------------------------------------------------------------------
 
+    def practise(self, minutes: float = MINUTES) -> dict:
+        """He does on his body what he has only dreamed so far (practice.py), in the background. Returns what he will try."""
+        with self._practice_lock:
+            if self.practice and self.practice.is_alive():
+                raise LabError("he is practising already")
+            new = Practice(self, minutes)
+            if why := new.against():
+                raise RobotError(why)
+            if new.todo:
+                new.start()
+                self.practice = new
+        return {"moves": [name for name, _ in new.todo], "minutes": new.minutes}
+
+    def _take_over(self) -> None:
+        """Somebody asks for his body, so he stops practising."""
+        if self.practice and self.practice is not threading.current_thread():
+            self.practice.give_way()
+
     def run_report(self, report_id: str) -> dict:
         """Run a passed simulation on the body (re-checked right before submission)."""
+        self._take_over()
         report = self.library.report(report_id)
         if not self.robot.available:
             raise RobotError("no robot connected (simulator-only mode)")
@@ -308,46 +330,55 @@ class Lab:
         finally:
             self._body_lock.release()
         trial.update(move=name, report=report_id)
-        self.library.note_trial(name, trial)
+        self.library.note_trial(report["compiled"]["move"], trial)
         self.library.attach_trial(report_id, trial)
         self.emit("body", move=name, phase="done", ok=trial["ok"], sim_to_real=trial["sim_to_real"])
         return trial
 
     def try_move(self, move=None, name: str | None = None, execute: bool = False, render: bool = False) -> dict:
         """Simulate from the body's current pose; if it passes and execute is set, run it on the body at once."""
-        sim = self.simulate(move, name, start="current" if execute else "auto", render=render)
         if not execute:
-            return {"simulation": sim, "executed": False}
-        if not sim["passed"]:
-            return {"simulation": sim, "executed": False, "reason": "simulation failed; the body did not move"}
-        return {"simulation": sim, "executed": True, "body": self.run_report(sim["report_id"])}
+            return {"simulation": self.simulate(move, name, render=render), "executed": False}
+        return self._from_here(lambda report: {"body": self.run_report(report)}, move, name, render)
 
     def run_move(self, name: str, wait: bool = True) -> dict:
         """A saved move, if it holds up from where he is now. wait=False: it has begun when this returns, and tonyd's
         `moved` event says how it ended."""
-        if wait:
-            return self.try_move(name=name, execute=True)
-        sim = self.simulate(name=name, start="current")
-        if not sim["passed"]:
-            return {"simulation": sim, "executed": False, "reason": "simulation failed; the body did not move"}
-        gate.preflight(self.robot, self.library.report(sim["report_id"])["compiled"])
-
-        def play() -> None:
+        def play(report: str) -> None:
             try:
-                self.run_report(sim["report_id"])
+                self.run_report(report)
             except (RobotError, OSError, ValueError) as e:
                 log.warning("%s did not run: %s", name, e)  # run_report told the dashboard
 
-        threading.Thread(target=play, name="lab-run", daemon=True).start()
-        return {"simulation": sim, "executed": True}
+        def begin(report: str) -> dict:
+            gate.preflight(self.robot, self.library.report(report)["compiled"])
+            threading.Thread(target=play, args=(report,), name="lab-run", daemon=True).start()
+            return {}
+
+        return self.try_move(name=name, execute=True) if wait else self._from_here(begin, name=name)
+
+    def _from_here(self, run, move=None, name: str | None = None, render: bool = False) -> dict:
+        """Simulate from the pose he has now, and `run` the report if it passes. A second time when he did not stay as he
+        was: 1.5 s after a move his motors let go, and his arms sink a little."""
+        self._take_over()
+        for again in (True, False):
+            sim = self.simulate(move, name, start="current", render=render)
+            if not sim["passed"]:
+                return {"simulation": sim, "executed": False, "reason": "simulation failed; the body did not move"}
+            try:
+                return {"simulation": sim, "executed": True, **run(sim["report_id"])}
+            except gate.Moved:
+                if not again:
+                    raise
 
     def can(self) -> list[dict]:
         """Every move he can be asked for by name: name, description, tags, how many steps to ask for (`count`), whether
-        he made it up himself (`own`) and what speaks against it now (`why`)."""
+        he made it up himself (`own`) and has done it (`done`), and what speaks against it now (`why`)."""
         rows = {r["name"]: {"name": r["name"], "description": r["description"], "tags": r["tags"], "count": 1,
-                            "own": r["author"] != "basic", "why": None} for r in self.library.list()}
+                            "own": r["author"] != "basic", "done": r["trials"]["ok"] > 0, "why": None}
+                for r in self.library.list()}
         rows |= {name: {"name": name, "description": read_file(BASIC / f"{name}.json")["description"], "tags": ["walk"],
-                        "count": STEPS, "own": False, "why": None} for name in WALKS}
+                        "count": STEPS, "own": False, "done": False, "why": None} for name in WALKS}
         if self.robot.available:
             for m in self.robot.moves():
                 if m["name"] in rows:

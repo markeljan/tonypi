@@ -70,7 +70,7 @@ StepCount = Annotated[int, Field(strict=True, ge=1, le=5)]
 EVERYDAY_TOOLS = {"move", "posture", "get_up", "gesture", "look", "look_around", "perceive", "say", "stop", "status",
                   "run_skill",
                   # Motion Lab (owner, 2026-12-10): Tony designs his own moves; MuJoCo gates every body run.
-                  "lab_moves", "lab_run", "lab_try", "lab_save", "lab_dream"}
+                  "lab_moves", "lab_run", "lab_try", "lab_save", "lab_dream", "lab_practise"}
 # The desk camera and the home's devices (owner, 2026-12-22; docs/HOME.md): they ask tonypi-home, none moves the body.
 HOME_TOOLS = set(home_tools.register(mcp))
 MIND_TOOLS = set(mind_tools.register(mcp))  # his memory (docs/MIND.md)
@@ -189,6 +189,16 @@ def lab_dream(about: str | None = None, seconds: Annotated[int, Field(ge=5, le=6
     with _robot():
         got = lab.dreams()
         return got | (lab.dream(about, seconds) if about else {})
+
+
+@_tool()
+def lab_practise(minutes: Annotated[int, Field(ge=1, le=30)] = 5) -> dict:
+    """Motion Lab: do with your body what you have only dreamed so far, the gentle things first. What works is yours for
+    good, what tips you over twice you give up, and every try teaches you what your body and this floor are like, so your
+    next dreams fit them better. Returns what you will try and goes on in the background, with rests when you get warm;
+    lab_moves counts the body trials. Anything else you do with your body ends it."""
+    with _robot():
+        return lab.practise(minutes)
 
 
 @_tool()

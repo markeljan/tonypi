@@ -124,6 +124,7 @@ Every save changes the calibration digest, which invalidates older simulation re
 | Dashboard chat (Claude) | yes | yes | only when the owner armed the body |
 | Tony's brains (MCP `lab_*`, or `BodyClient.act` with the name of a move he made up) | yes | yes | yes, through the gate; hidden in no-body sessions |
 | The dreamer | yes | yes (90 % of 64 likely worlds) | never by itself |
+| Practising (`lab_practise`, Tony live, `tonypi-lab practise`) | yes | no, it gives moves up | yes, through the gate, when somebody asks for it |
 | CLI `tonypi-lab run` | yes | yes | yes, through the gate |
 | A learning brain or RoboHarness (learning profile, `simulate_motion`) | any keyframes in servo counts, unjudged | no | not from here |
 
@@ -134,6 +135,12 @@ STOP (header button or Esc) latches tonyd's stop; only the owner clears it (Unla
 - **LLM loop**: Claude drafts a move, simulates, reads the failed checks, fixes, repeats; saves what passes;
   `mirror_move` makes the other side.
 - **Daydreaming** (`dream.py`): he varies what he knows by himself; ask with `lab_dream`, the Dreams tab or `dream`.
+- **Practising** (`practice.py`): when somebody asks, his body does what he has only dreamed, the gentle things first and
+  last what tipped him over before. A move has worked when he still stands a second after it; what tips him over twice, or
+  does not hold up any more in the worlds he has come to know, he gives up. Every try teaches the twin, so the next dreams
+  fit his body and his floor better. Ask with `lab_practise`, "Practise" on Tony live or `tonypi-lab practise`. The round
+  ends after 5 minutes, at a stop, when somebody picks him up or asks for something else, on a low battery and after three
+  falls; from 62 °C on he rests in between.
 - **Numeric refinement** (`learn.py`, Learn tab or `refine_move` tool): cross-entropy search over a draft's keyframe
   angles (optionally timing), ~100–200 simulations, objectives `stability`, `reach` (body part to a point),
   `height`, `travel` (direction), `turn` (yaw). The winner is simulated again; it is never run automatically.

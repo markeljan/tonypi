@@ -102,6 +102,11 @@ class LabClient:
     def dreams(self) -> dict:
         return self.call("dreams", timeout=5)
 
+    def practise(self, minutes: float = 5) -> dict:
+        """Do on the body what he has only dreamed so far, the gentle things first (lab/practice.py). Goes on in the
+        background until the time is up or somebody asks for something else; `practised` events say how it went."""
+        return self.call("practise", timeout=30, minutes=minutes)
+
 
 class BodyClient:
     def __init__(self, sock: str | None = None) -> None:
@@ -221,8 +226,13 @@ class BodyClient:
         dream = Tool("daydream", "Work on a new move in your head while your body rests: you imagine thousands of ways, and "
                      f"one that works becomes a move of yours. You can think about: {kinds}", {
                          "about": {"type": "string", "enum": sorted(self._about)}}, ("about",), self._daydream)
+        practise = Tool("practise", "Do with your real body what you have only dreamed so far, the gentle things first. What "
+                        "works is yours, what tips you over twice you give up. Anything else you do ends it. Nothing on the "
+                        "list means: dream first.", {
+                            "minutes": {"type": "integer", "minimum": 1, "maximum": 30, "description": "At most. 5 is usual."}},
+                        (), self._practise)
         return {t.name: t for t in (
-            *([dream] if self._about else []),
+            *([dream, practise] if self._about else []),
             Tool("act", "Do something with your body, now. It starts at once and takes over from what you were doing. "
                  f"Your moves: {known}", {
                      "move": {"type": "string", "enum": sorted(can) or ["none"]},
@@ -271,6 +281,10 @@ class BodyClient:
     def _daydream(self, about: str) -> dict:
         self.lab.dream(about)
         return {"thinking_about": about, "for_about_s": 60}
+
+    def _practise(self, minutes: int = 5) -> dict:
+        got = self.lab.practise(int(minutes))
+        return {"will_try": got["moves"], "for_minutes_at_most": got["minutes"]}
 
     def _stop(self) -> dict:
         self.stop(latch=True)

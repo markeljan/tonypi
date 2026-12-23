@@ -48,6 +48,9 @@ class Library:
                     return p
         return None
 
+    def has(self, name: str) -> bool:
+        return self._path(name) is not None
+
     def own(self) -> list[dict]:
         """The moves he or a brain made up."""
         return [self._row(json.loads(p.read_text())) for p in sorted(self.moves_dir.glob("*.json"))]
@@ -111,13 +114,13 @@ class Library:
                                    "calibration": report["compiled"]["calibration"]}
                 self._write(p, row)
 
-    def note_trial(self, name: str, trial: dict) -> None:
+    def note_trial(self, move: dict, trial: dict) -> None:
+        """How it went on the body. It counts for the saved move if that is exactly this one, and if nothing else ended it."""
         with self._lock:
             with open(self.root / "trials.jsonl", "a") as f:
                 f.write(json.dumps(trial) + "\n")
-            p = self.moves_dir / f"{name}.json"
-            if p.exists():
-                row = json.loads(p.read_text())
+            p = self.moves_dir / f"{move['name']}.json"
+            if p.exists() and not trial["broken_off"] and (row := json.loads(p.read_text()))["move"] == move:
                 t = row.setdefault("trials", {"ok": 0, "failed": 0})
                 t["ok" if trial["ok"] else "failed"] += 1
                 self._write(p, row)

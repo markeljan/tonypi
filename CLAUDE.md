@@ -206,12 +206,14 @@ executor over tonyd `play`, a library of saved moves, a Claude chat agent (Opus 
 when Claude Code is signed in on the robot, else the API key) and a dashboard (3D sim stream with the measured robot as a
 ghost, chat by text/image/voice, moves, dreams, pose sliders, learning, calibration, console).
 - **For every brain:** the lab answers on `/run/tonypi/lab.sock` (`core.client.LabClient`; `BodyClient.act` finds self-made
-  moves there by name). Everyday MCP: `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream` (body ones hidden in
-  no-body sessions). These need no "arm" switch: the gate and the preflight decide.
+  moves there by name). Everyday MCP: `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`, `lab_practise` (body ones
+  hidden in no-body sessions). These need no "arm" switch: the gate and the preflight decide.
 - **Twin** (`twin.py`): simulates every real move while it runs, says how it will end (`foreseen`), compares joints and balance
   moment by moment (`compared`) and learns how stiffly the servos hold, the floor and his lean from it (`worlds.json`).
 - **Dreamer** (`dream.py`, `tonypi-dream.service`, idle CPU only): varies moves in many worlds, saves what holds up in 90 %
   of 64 of them. It never moves the body.
+- **Practice** (`practice.py`): when asked, his body does what he has only dreamed, the gentle things first; a move worked
+  when he still stands a second later, and what tips him over twice is given up.
 - **In any browser, without him** (`tools/browser_sim/build.py OUT --check`): a page with the same body, servo rule, gait,
   reflexes and all moves in MuJoCo's WebAssembly build. Build it again when moves, gait or physics change.
 The lab never clears a stop latch and holds the robot lock while a move runs.

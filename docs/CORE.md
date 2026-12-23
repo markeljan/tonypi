@@ -37,7 +37,7 @@ for ev in bus.subscribe("felt", "moved"):     # ev.topic, ev.data, ev.t, ev.src
     ...
 tony = BodyClient()
 tony.act("wave")                              # also moves he made up; those are simulated first
-tony.tool_schemas("openai")                   # act, stop, look, see, feel, daydream; or "gemini", "anthropic"
+tony.tool_schemas("openai")                   # act, stop, look, see, feel, daydream, practise; or "gemini", "anthropic"
 tony.call_tool("act", {"move": "bow"})        # {"ok": true, ...} or {"ok": false, "why": "..."}
 tony.aside("talk_open_left")                  # a gesture by the way, while he talks; BodyError = not now
 tony.look_around()                            # he turns left, right and back (25 s): the whole room as one wide picture
@@ -86,6 +86,8 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `dreaming` | the dreamer | `state` (thinking, or why not), `about`, `tried`, `knows` |
 | `dreamed`, `skill_saved` | the dreamer | A new move: `name`, `says`, `effect`, `value`, `unit`, `holds_up`; `name`, `description`, `source` |
 | `dream.ask`, `dream.scene` | lab, dreamer | A wish for the dreamer; something of a dream to look at |
+| `practising` | the lab | His body practises what he dreamed: `state` begins (`moves`: how many), rests (`why`) or over (`worked`, `tried`, `why`) |
+| `practised` | the lab | One of them is through: `name`, `says`, `worked`, `why` not, `gone` (he gives it up), `n`, `of` |
 | `heard`, `said`, `seen` | voice, mind | What he heard, said and saw |
 | `home.*`, `seen.*`, `eval.desk` | home | Devices, the desk camera, and its score of a finished job (by `job` id) |
 
@@ -143,6 +145,8 @@ No brain is needed for these and none can switch them off:
   below 11.1 V, while his charger does not charge him, and above 75 C, rests more and more from 58 C on, and thinks less and
   less when nothing new turns up. Its moves stay self-made: before one runs on the body it is simulated once more from where
   he really is.
+- **Practice** (`lab/practice.py`, `LabClient().practise()`): when somebody asks for it, his body does what he has only
+  dreamed, one move after the other (docs/MOTION_LAB.md, "Learning").
 - **Check** (`tonypi-lab check FILE`): the same worlds for the moves in `data/moves`; tonyd plays only what has passed.
 
 ## A simulated Tony

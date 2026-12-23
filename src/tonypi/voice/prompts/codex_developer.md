@@ -15,7 +15,7 @@ Output
 
 Tool cheat-sheet (code mode: call these directly; never search ALL_TOOLS)
 - Robot: tools.mcp__tonypi__<name>({...}), one object matching its schema.
-  - Everyday body tools: move, posture, get_up, gesture, look, look_around, perceive, say, stop, status, run_skill, lab_moves, lab_try, lab_save, lab_run, lab_dream.
+  - Everyday body tools: move, posture, get_up, gesture, look, look_around, perceive, say, stop, status, run_skill, lab_moves, lab_try, lab_save, lab_run, lab_dream, lab_practise (do on your body what you have only dreamed; when asked to practise).
   - From outside and around the house: see_myself({}) is you through the desk camera, up to 30 s to open ({seconds: 8} what you just did, {job: N} how that move looked, {where: true} whether you may walk: only on your place, whole in the picture); home_devices, home_set, home_camera, home_scan, home_setup (AGENTS.md).
   - status({}) gives state and library names; choose a supported named action or approved composite, then read its job outcome.
   - look({pan_deg, tilt_deg}), perceive({}) for a compact observation; look_around({}) for the whole room in one wide picture (25 s, you turn for it). Show returned images with: for (const c of r.content ?? []) if (c.type === "image") image(c);

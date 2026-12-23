@@ -10,6 +10,7 @@
     tonypi-lab check [--write] FILE.json ...                         everyday moves, each in 64 worlds (check.py)
     tonypi-lab convert RECORDING [--travels]                         one in servo counts as a move file, for `check`
     tonypi-lab dream [--seconds 60] [--about crouch]                 daydream (dream.py); without --seconds as a service
+    tonypi-lab practise [--minutes 5]                                his body does what he has only dreamed (practice.py)
     tonypi-lab refine FILE.json|NAME --objective '{"type": "stability"}'
 """
 
@@ -43,6 +44,30 @@ def build(no_robot: bool = False, sock: str | None = None, live: bool = False):
         else:
             print("tonyd not reachable: simulator-only mode", file=sys.stderr)
     return Lab(World(), robot, live=live)
+
+
+def practise(minutes: float) -> None:
+    """Begin a round and tell how it goes. It belongs to the lab, so it goes on without this program."""
+    from tonypi.core import bus
+    from tonypi.core.client import BodyError, LabClient
+
+    told = bus.subscribe("practising", "practised")
+    try:
+        todo = LabClient().practise(minutes)["moves"]
+    except BodyError as e:
+        sys.exit(str(e))
+    if not todo:
+        print("His body has done all he dreamed up.")
+    while todo and (ev := told.get()):
+        d = ev.data
+        if ev.topic == "practised":
+            how = "worked" if d["worked"] else d["why"] + (", so he gives it up" if d["gone"] else "")
+            print(f"{d['n']:3} of {d['of']}  {d['says']}: {how}", flush=True)
+        elif d["state"] == "over":
+            print(f"{d['worked']} of {d['tried']} worked. {d['why']}.")
+            break
+        elif d["state"] == "rests":
+            print(f"He rests: {d['why']}.", flush=True)
 
 
 def main(argv=None) -> None:
@@ -80,6 +105,8 @@ def main(argv=None) -> None:
     p.add_argument("--seconds", type=float, help="think for this long whatever the body does, then stop")
     p.add_argument("--about", help="one of the effects in dream.py, such as crouch or turn_left")
     p.add_argument("--threads", type=int, default=2)
+    p = sub.add_parser("practise", help="the running lab does it: `serve`, or tonypi-lab.service")
+    p.add_argument("--minutes", type=float, default=5, help="at most")
     p = sub.add_parser("refine")
     p.add_argument("move")
     p.add_argument("--objective", default='{"type": "stability"}')
@@ -121,6 +148,9 @@ def main(argv=None) -> None:
         dreamer = Dreamer(user_dir() / "lab", args.threads)
         dreamer.about = args.about
         dreamer.run(args.seconds)
+        return
+    if args.cmd == "practise":
+        practise(args.minutes)
         return
     if args.cmd == "link":
         import segno
