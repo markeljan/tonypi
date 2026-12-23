@@ -101,6 +101,9 @@ word: none, little (less than the five steps he takes at once need), plenty (35 
 lies beside his feet. `into_view` are the free ways that bring him back into the picture when its edge cuts him off: then
 one or two steps that way, and another look. It never steers him while he walks.
 
+When a look does not show him, or he stands half outside where no step of his own helps, somebody has knocked the camera
+round or put him down elsewhere. Then he says so once and asks for it to be turned (`warn`, kind `desk camera`).
+
 A look takes about 20 seconds, nearly all of it thinking (`claude-opus-5-6`, low effort; medium was no better at this), and
 up to 20 more while the camera opens: far too long to wait for before every few steps.
 So the service looks by itself when somebody begins to talk to him, and again when he has gone somewhere while he is talked

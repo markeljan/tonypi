@@ -64,6 +64,7 @@ class Home:
         self.scorer = scorer(self.desk, self.publish, settings.DATA / "moves", about=_about)
         self.ask = judge.ask_soon
         self._where: dict = {}  # the last look at where he stands
+        self._missed = ""  # what of him that look did not show
         self._path: deque[tuple] = deque(maxlen=60)  # his steps and turns: when, and as judge.carried wants them
         # since when nobody knows where he is without a new look; when the move he is in began (0 = he rests) and the last
         # one ended; when somebody talked to him, and when somebody asked where he stands
@@ -259,11 +260,22 @@ class Home:
             look = judge.where(media.jpeg(image), settings.place(), self.ask)
             self.scorer.saw(look["box"])
             self._where = {"taken": round(t, 2), **look}
+            self._miss_him(look)
             if not (found := self._known(0.0)):
                 raise NoPicture("he was taken somewhere else while we looked")
             return found
         finally:
             self._looks.release()
+
+    def _miss_him(self, look: dict) -> None:
+        """The camera was knocked round, or he was put down elsewhere: he says so once, because he may not walk then and
+        only somebody with hands can help. Where a step takes him back into the picture he needs nobody."""
+        missed = "me" if not look["visible"] else "all of me" if look["pose"] == "standing" and not (
+            look["whole"] or look["into_view"]) else ""
+        if missed and not self._missed:
+            self.publish("warn", {"kind": "desk camera", "text": f"My camera on the desk doesn't show {missed} any more, so "
+                                  "I'd rather not walk around. Can you turn it so that I'm in the picture, feet and all?"})
+        self._missed = missed
 
     def get_still(self, camera: str = "") -> tuple:
         hb = self.homebridge()

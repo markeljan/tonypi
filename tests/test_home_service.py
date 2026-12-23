@@ -304,6 +304,23 @@ def test_where_he_is_and_whether_he_may_walk(home):
     assert e.value.code == "no_model"
 
 
+def test_he_says_once_that_his_camera_does_not_show_him_any_more(home):
+    look = dict(SEEN)
+    home.ask = lambda prompt, images, schema: look
+
+    def says(**change):
+        look.update(change)
+        before = len(home.events)
+        desk.where()
+        return [d["text"] for t, d in home.events[before:] if t == "warn" and d["kind"] == "desk camera"]
+
+    assert says() == []
+    assert "doesn't show me any more" in says(visible=False, whole=False, box=[])[0] and says() == []
+    assert says(**SEEN) == [] and says(whole=False, box=[120, 770, 340, 1000]) == []  # a step back brings him into it
+    assert "show all of me" in says(box=[800, 300, 1000, 900])[0]
+    assert says(**SEEN) == [] and says(whole=False, pose="held") == []
+
+
 def test_the_last_look_is_remembered_until_he_goes_somewhere(home):
     def happens(topic, **data):
         home._on_event(SimpleNamespace(topic=topic, src="tonyd", data=data))
