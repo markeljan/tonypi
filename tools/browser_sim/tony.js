@@ -7,7 +7,7 @@ const RAD = Math.PI / 180;
 const SAME = 0.12 * RAD;  // half a servo count: a joint whose target stays is not told again
 const GUARD_TILT = 40, AHEAD = 6, HELD_OVER = 30, PENDULUM = 7;  // tonyd's fall guard, judged 100 times a second
 const UPRIGHT = 20, LYING = 60, STILL_S = 0.25, REST_S = 1.5, SMOOTH_MS = 60, SERVO_DPS = 300;
-const ARM = /elbow|shoulder/;
+const ARM = /elbow|shoulder/, LEGS = 10;  // legs off by less than this many degrees are in a pose: his weight bends them
 
 const clip = (x, limit) => Math.max(-limit, Math.min(limit, x));
 const round = (x) => { const r = Math.round(x); return Math.abs(x % 1) === 0.5 && r % 2 ? r - 1 : r; };  // as Python rounds
@@ -330,9 +330,21 @@ export class Tony {
     const row = this.moves.get(name);
     if (row.parts) return row.parts.flatMap((p) => new Array(p[0] === "*" ? count : 1).fill(p.replace("*", "")).flatMap((n) => this.segments(n, 1)));
     if (row.gait) return [() => this.toStand(), () => this.steered(new Walk(this.facts.walk, GAITS[row.gait](count, this.facts.walk.WALK.period)))];
-    const free = !!row.to && row.to !== "floor";
-    const once = () => this.recorded(frames(row.keys, row.anywhere ? this.joints : this.standing, row.to === "up"), !row.to);
-    return row.anywhere || row.raw ? [once] : new Array(free ? 1 : count).fill([() => this.toStand(), once]).flat();
+    const times = row.anywhere || row.raw || row.to === "up" ? 1 : count;
+    let here = false;
+    const first = () => (here = this.beginsHere(row)) || row.raw ? this.recorded([], true) : this.toStand();
+    const once = () => this.recorded(frames(row.keys, here ? this.joints : this.standing, row.to === "up"), !row.to);
+    return new Array(times).fill([first, once]).flat();
+  }
+
+  // Whether a move may begin where his joints are: one that names them all, when his legs are in the stand or in its first
+  // pose already. Out of the low squat of `rest` a kick would throw him over. A get-up begins on the floor, and `stand` is
+  // the way into the stand.
+  beginsHere(row) {
+    if (!row.anywhere || row.to === "up") return !!row.anywhere;
+    const near = (a, b) => a.every((v, i) => ARM.test(this.body.joints[i]) || Math.abs(v - b[i]) <= LEGS);
+    const now = this.joints, first = row.keys[0][2];
+    return near(now, this.standing) || near(now, first) || row.keys.length === 1 && near(first, this.standing);
   }
 
   // Into the pose every move begins in, unless he is in it but for what his weight bends.
