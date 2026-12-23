@@ -1,0 +1,132 @@
+#!/usr/bin/python3
+"""Keeps Tony reachable: when his network port has stopped sending, it switches the port off and on.
+
+The port of a Raspberry Pi 5 does that now and then. The cable is in, the link is up, it still hears, the log says nothing,
+and it stays like that for good (raspberrypi/linux issues 7339 and 7661, open in December 2026). Nobody reaches Tony then,
+and he reaches neither his voice nor the deep half of his mind.
+
+The sign is that nothing leaves although something should: the port's own count of sent packets stands still, even when it
+is given a frame, three times in a row. A router or an internet that does not answer is no reason to touch the port.
+"""
+
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path("/home/pi/tonypi")
+EVERY_S, LOOKS = 10.0, 3
+BACK_S = 20.0  # for the link and his address to come back
+REST_S, LONGEST_S = 300.0, 3600.0  # after a mend that did not help, doubled each time
+SILENT = 0x88B5  # an EtherType for experiments: everybody ignores it
+
+
+def run(*cmd: str) -> None:
+    done = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if done.returncode:
+        print(*cmd, "failed:", done.stderr.strip()[:200], flush=True)
+
+
+class Port:
+    def __init__(self, name: str) -> None:
+        self.name, self.dir, self.last = name, Path("/sys/class/net") / name, -1
+        self.device = (self.dir / "device").resolve()
+        self.driver = (self.device / "driver").resolve()
+
+    def read(self, what: str) -> str:
+        try:
+            return (self.dir / what).read_text().strip()
+        except OSError:  # there is no such port, or it is switched off
+            return ""
+
+    def linked(self) -> bool:
+        return self.read("carrier") == "1"
+
+    def sent(self) -> int:
+        return int(self.read("statistics/tx_packets") or 0)
+
+    def sends(self) -> bool:
+        """Whether something has left since the last look, or a frame leaves now."""
+        was, self.last = self.last, self.sent()
+        if self.last != was:
+            return True
+        try:
+            with socket.socket(socket.AF_PACKET, socket.SOCK_RAW) as s:
+                s.settimeout(1.0)
+                s.bind((self.name, 0))
+                own = bytes.fromhex(self.read("address").replace(":", ""))
+                s.send(b"\xff" * 6 + own + SILENT.to_bytes(2, "big") + bytes(46))
+        except OSError:  # its queue is full
+            pass
+        time.sleep(1.0)
+        was, self.last = self.last, self.sent()
+        return self.last != was
+
+    def routed(self) -> bool:
+        rows = [line.split() for line in Path("/proc/net/route").read_text().splitlines()]
+        return any(r[0] == self.name and r[1] == "00000000" for r in rows)
+
+    def off_and_on(self) -> None:
+        run("ip", "link", "set", self.name, "down")
+        time.sleep(2.0)
+        run("ip", "link", "set", self.name, "up")
+
+    def new_driver(self) -> None:
+        """For some people only this helped."""
+        for what in ("unbind", "bind", "bind"):
+            try:
+                (self.driver / what).write_text(self.device.name)
+            except OSError as e:
+                if what == "unbind" or self.dir.exists():
+                    continue
+                print(what, "failed:", e, flush=True)
+            time.sleep(2.0)
+
+    def works_again(self) -> bool:
+        end = time.monotonic() + BACK_S
+        while time.monotonic() < end:
+            time.sleep(1.0)
+            if self.linked() and self.routed():
+                return self.sends()
+        run("nmcli", "device", "connect", self.name)
+        return self.linked() and self.sends()
+
+
+def mend(port: Port) -> bool:
+    print(f"{port.name} has sent nothing for {EVERY_S * LOOKS:.0f} s although its cable is in (sent {port.sent()}, heard "
+          f"{port.read('statistics/rx_packets')}, Linux {os.uname().release})", flush=True)
+    for name, step in (("switched it off and on", port.off_and_on), ("restarted its driver", port.new_driver)):
+        step()
+        if port.works_again():
+            print(name + ": it sends again", flush=True)
+            return True
+        print(name + ": that did not help", flush=True)
+    return False
+
+
+def tell(text: str) -> None:
+    """Him, so that he can say what happened to him."""
+    run("runuser", "-u", "pi", "--", "env", "-C", str(REPO), str(REPO / ".venv/bin/python"), "-m", "tonypi.core.bus",
+        "warn", text, "network")
+
+
+def keep(port: Port, sleep=time.sleep) -> None:
+    silent, rest = 0, REST_S
+    while True:
+        sleep(EVERY_S)
+        silent = 0 if not port.linked() or port.sends() else silent + 1
+        if silent < LOOKS:
+            continue
+        silent = 0
+        if mend(port):
+            tell("My network port had stopped working, so I was cut off for a while. I have switched it off and on again.")
+            rest = REST_S
+        else:
+            sleep(rest)
+            rest = min(2 * rest, LONGEST_S)
+
+
+if __name__ == "__main__":
+    keep(Port(sys.argv[1] if len(sys.argv) > 1 else "eth0"))

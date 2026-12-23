@@ -4,8 +4,9 @@ An LX servo carries out a timed move on its own, so not sending the next frame d
 used to take as long as the frame lasted, 0.56 s on average). `halt` tells the servos themselves, from whatever thread
 asks, and under one lock with every move, so nothing can follow it.
 
-A joint that stays far from its target is caught on something, or its servo has stopped pushing. It is let go for a
-moment and told again: the right arm of the one get-up that failed on the real Tony hung half way until the end.
+A joint that stays far from its target and comes no closer is caught on something, or its servo has stopped pushing. It
+is let go for a moment and told again: the right arm of the one get-up that failed on the real Tony hung half way until
+the end.
 """
 
 from __future__ import annotations
@@ -17,9 +18,10 @@ from collections.abc import Callable
 from tonypi.motion.library import Motion
 
 IDS = tuple(range(1, 17))
-FAR_COUNTS = 40  # a joint this far (10 degrees) from what it was told is told again: a frame was lost, or it is blocked
-CAUGHT_COUNTS, CAUGHT_S = 62, 0.2  # this far off (15 degrees) and this long after it should have arrived ...
-CAUGHT_READINGS = 3  # ... in so many readings in a row, a joint is caught
+FAR_COUNTS, LATE_S = 40, 0.1  # so far (10 degrees) from its target when it should be there: a frame was lost, so it is
+CATCH_UP_MS = 1.2  # told again, to go there with about 200 degrees a second (this long for each count)
+CAUGHT_COUNTS, CAUGHT_S = 62, 0.2  # this far off (15 degrees), this long after it should have arrived ...
+CLOSER_COUNTS, CAUGHT_READINGS = 3, 3  # ... and no closer than at the reading before, so many times in a row: caught
 LET_GO_S, LET_GO_TIMES, AGAIN_MS = 0.2, 2, 300  # it goes limp this long, at most so often in a job, then tries again
 
 
@@ -35,7 +37,7 @@ class Motor:
         self.may_let_go: Callable[[int], bool] = lambda sid: True
         self.on_caught: Callable[[int, int, int], None] = lambda sid, at, goal: None
         self._due: dict[int, float] = {}  # when each joint should have arrived
-        self._late: dict[int, tuple[float, int]] = {}  # time of the last reading that was far off, how many in a row
+        self._late: dict[int, tuple[float, int, int]] = {}  # last reading: when, how far off, stuck so often in a row
         self._loose: dict[int, float] = {}  # let go until then
         self._halted = threading.Event()
         self._lock = threading.Lock()  # a move and a halt never cross
@@ -72,22 +74,26 @@ class Motor:
             self._holding = {i: p for i, p in self._holding.items() if i not in ids}
             self._loose = {i: t for i, t in self._loose.items() if i not in ids}
 
-    def _news(self, raw: dict[int, int]) -> dict[int, int]:
-        """The targets that a servo does not hold on to already. It starts every timed move from where the joint is, and
-        under load the joint hangs a little below its target: told the same again, it would only hold on less firmly.
-        One that is let go hears its own a moment later."""
+    def _tell(self, ms: int, raw: dict[int, int], now: float) -> None:
+        """Only what a servo does not hold on to already. It starts every timed move from where the joint is. Told the
+        same again, a joint that hangs a little below its target under load would only hold on less firmly, and one that
+        is still on its way would slow down: a pause after a fast swing once left an arm creeping. One that is let go
+        hears its own a moment later."""
         at = self.senses.raw if self.senses is not None else {}
-        return {i: p for i, p in raw.items() if i not in self._loose
-                and (self._holding.get(i) != p or at.get(i) is None or abs(at[i] - p) > FAR_COUNTS)}
+        known = {i: p for i, p in raw.items() if self._holding.get(i) == p and at.get(i) is not None}
+        if news := {i: p for i, p in raw.items() if i not in known and i not in self._loose}:
+            self.board.move(ms, news)
+        for i, p in known.items():
+            if (off := abs(at[i] - p)) > FAR_COUNTS and now > self._due.get(i, 0.0) + LATE_S and i not in self._loose:
+                self.board.move(round(CATCH_UP_MS * off), {i: p})
 
     def send(self, ms: int, targets: dict[int, int]) -> bool:
         with self._lock:
             if self._halted.is_set():
                 return False
-            raw = self.transform(targets)
-            if news := self._news(raw):
-                self.board.move(ms, news)
-            due = time.monotonic() + ms / 1000
+            raw, now = self.transform(targets), time.monotonic()
+            self._tell(ms, raw, now)
+            due = now + ms / 1000
             self._due |= {i: due for i, p in raw.items() if self._holding.get(i) != p}
             self._holding |= raw
             self.goals = {**self.goals, **targets}
@@ -102,12 +108,13 @@ class Motor:
                 self._again(i, now)
             for i, goal in self._holding.items():
                 at, t = self.senses.raw[i], self.senses.raw_t[i]
-                before, n = self._late.get(i, (0.0, 0))
-                if i in self._loose or t == before:
+                before, was_off, n = self._late.get(i, (0.0, 0, 0))
+                if i in self._loose or at is None or t == before:
                     continue
-                far = at is not None and abs(at - goal) > CAUGHT_COUNTS and t > self._due.get(i, now) + CAUGHT_S
-                self._late[i] = t, n + 1 if far else 0
-                if far and n + 1 >= CAUGHT_READINGS and self.caught.get(i, 0) < LET_GO_TIMES and self.may_let_go(i):
+                off = abs(at - goal)
+                stuck = off > max(CAUGHT_COUNTS, was_off - CLOSER_COUNTS) and t > self._due.get(i, now) + CAUGHT_S
+                self._late[i] = t, off, n + 1 if stuck else 0
+                if stuck and n + 1 >= CAUGHT_READINGS and self.caught.get(i, 0) < LET_GO_TIMES and self.may_let_go(i):
                     self.board.torque([i], on=False)
                     self._loose[i] = now + LET_GO_S
                     self.caught[i] = self.caught.get(i, 0) + 1

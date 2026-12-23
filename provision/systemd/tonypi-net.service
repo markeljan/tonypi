@@ -1,0 +1,12 @@
+[Unit]
+Description=TonyPi network port keeper (switches it off and on when it has stopped sending)
+After=NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/lib/tonypi/net-check
+Restart=always
+RestartSec=30
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

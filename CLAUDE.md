@@ -41,7 +41,9 @@ is the full hardware/service reference for Claude Code and for Teddy when he nee
   RuntimeWatchdog is off) reboots the Pi if sshd stops answering for 3 min, and the hardware resets it 15 s after the
   daemon itself stalls. When the last boot didn't end cleanly, `tonypi-bootcheck.service` tells him so
   (a `warn` event) and saves the end of that boot's log to `/var/log/tonypi/crash-*.log`. Journal is persistent;
-  earlyoom logs memory every minute; `psi=1` enables `/proc/pressure`.
+  earlyoom logs memory every minute; `psi=1` enables `/proc/pressure`. tonyd's `pulse.csv` (user dir) has a row a minute
+  about battery, heat, memory and network. `tonypi-net.service` (only where the owner turned it on) mends the Pi 5's
+  network port when it stops sending without a trace; without it, pull the cable and plug it in again (docs/CORE.md).
 - No `sudo chmod 777` hacks. Access is via groups (dialout, gpio, i2c, video, audio) + `provision/files/99-tonypi.rules`.
 
 ## Hardware facts (verified live 2026-10-28 with `tools/bench.py`)

@@ -12,7 +12,7 @@ shown and what it still has to confirm.
 | `get_up_front`, `get_up_back` | `data/moves/`, chosen by `motion/recovery.py` | Hiwonder's moves; the second one tuned in thousands of simulated falls |
 | `walk_forward`, `walk_backward`, `step_left`, `step_right`, `step_in_place`, `turn_left`, `turn_right` | `data/moves/`, steered by `motion/gait.py` `Walk` | A formula that watches the IMU 20 times a second and balances with the ankles |
 | 44 gestures | `data/moves/` | Designed for this body: arms, waving (`wave` is `wave_right`), pointing, bowing, squatting, punches, kicks, a dance. The kicks balance (`motion/balance.py`) |
-| 10 gestures for talking | `data/moves/talk_*.json`, picked by `voice/hands.py` | Small, 1.5 to 2.2 s: a hand opens, offers, beats time, weighs. No brain knows them; tonyd plays them by the way (`aside`). The tag `talk` is all a new one needs |
+| 10 gestures for talking | `data/moves/talk_*.json`, picked by `voice/hands.py` | Small, 1.5 to 2.2 s: a hand opens, offers, beats time, weighs. No brain knows them; tonyd plays them by the way (`aside`), as it does the gestures of the arms alone that he puts into his words as a sign (`SIGNS` in `voice/hands.py`). The tag `talk` is all a new one needs |
 | 10 poses and `model` | `data/moves/pose_*.json`, `model.json` | Held for a photo: hand on the hip, disco, hero, archer, teapot, victory, fly, ta-da, robot, crane. `model` goes through six of them. The ones on one leg balance |
 | Look around | `motion/neck.py` `Neck` | Small steps, each checked with the camera |
 | Hiwonder's 116 originals | `data/original/`, results in `data/original_moves.json` | Recorded by the manufacturer |
@@ -43,8 +43,8 @@ fell) and with eleven pictures the iPhone took of him then.
 7. **The floor.** Tony stands on a carpet, not on a board. Each sole has five springy pads (heel, toes, middle), and he
    sinks in: 0.7 mm in a typical world, 0.9 in the first moves on his own carpet. More about that below.
 
-With this the recordings come out as they were: Hiwonder's get-ups work in 18 of 24 (back) and 24 of 24 worlds (front) on
-a board, the failed one fails in 24 of 24, and leaning sideways he tips over where he did.
+With this the recordings come out as they were: Hiwonder's get-ups work in 18 of 24 (back) and 24 of 24 worlds (front)
+on a board, the failed one fails in 24 of 24, and leaning sideways he tips over where he did.
 
 His accelerometer showed him 3 degrees further forward than the pictures. Its z axis reads 0.05 g too high; tonyd takes
 that off and measures it again whenever he has lain still on his back and on his face.
@@ -54,7 +54,8 @@ Two traps for anyone who writes a test with it:
 - The pads of the soles are the only thing of his feet that touches the floor, with a higher contact priority than the
   floor: their friction and their softness count, not the floor's. Set them with a `Variant` (`lab/physics.py`).
 - A timed servo move starts where the joint **is**, and under load a joint hangs a little below its target. So tonyd and
-  the simulator do not send a target again that did not change, unless the joint is more than 10 degrees away from it.
+  the simulator do not send a target again that did not change (tonyd does when the joint should be there and is more
+  than 10 degrees away: then a frame was lost).
 
 "Random worlds" below are copies of Tony (`lab/worlds.py`) with other servo stiffness (32 ± 6 N·m/rad), torque (1.5 ±
 0.12 N·m), weight (± 4 %), friction (0.95 ± 0.2 times the model's), carpet (he sinks in 0.7 ± 0.35 mm, from a board to

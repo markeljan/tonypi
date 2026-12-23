@@ -12,8 +12,7 @@ running() { systemctl is-active -q "$1"; }
 
 main() {
   cd "${TONYPI_REPO:-/home/pi/tonypi}"
-  local want=${1:-main} before unit to voice= parts=() well=0 mind=provision/files/codex-live.config.toml
-  local crash=provision/files/tonypi-bootcheck
+  local want=${1:-main} before unit script to voice= parts=() well=0 files=provision/files
   before=$(git rev-parse --short HEAD)
 
   if grep -qs tonypi-voice /proc/self/cgroup; then # his own brain runs this, and it would end with the voice below
@@ -57,11 +56,14 @@ PY
     fi
   done
   sudo systemctl daemon-reload
-  to=${TONYPI_LIB:-/usr/local/lib/tonypi}/bootcheck
-  if [[ -f $to && -f $crash ]] && ! cmp -s "$crash" "$to"; then
-    sudo install -m 0755 "$crash" "$to"
-    echo "new: $to"
-  fi
+  for script in bootcheck net-check; do # the ones he has; a new one is installed by hand or by provision.sh
+    to=${TONYPI_LIB:-/usr/local/lib/tonypi}/$script
+    if [[ -f $to && -f $files/tonypi-$script ]] && ! cmp -s "$files/tonypi-$script" "$to"; then
+      sudo install -m 0755 "$files/tonypi-$script" "$to"
+      echo "new: $to"
+    fi
+  done
+  sudo systemctl try-restart tonypi-net # the keeper of his network port, where the owner has allowed it
   for unit in tonypi-tonyd tonypi-lab tonypi-dream tonypi-mcp; do
     if [[ -f provision/systemd/$unit.service ]]; then
       parts+=("$unit")
@@ -71,7 +73,8 @@ PY
     fi
   done
   sudo systemctl enable -q "${parts[@]}"
-  if ! git diff --quiet "$before" HEAD -- provision ":!provision/systemd" ":!$mind" ":!$crash"; then
+  if ! git diff --quiet "$before" HEAD -- provision ":!provision/systemd" ":!$files/codex-live.config.toml" \
+      ":!$files/tonypi-bootcheck" ":!$files/tonypi-net-check"; then
     echo "provision/ has more news than this script installs: git diff $before HEAD -- provision"
   fi
 
@@ -80,8 +83,8 @@ PY
     sudo systemctl stop tonypi-voice
   fi
   to=~/.config/tonypi/codex-live/config.toml # the settings of his deep mind, which it reads when the voice starts
-  if [[ -f $to ]] && ! cmp -s "$mind" "$to"; then
-    install -b -m 0600 "$mind" "$to"
+  if [[ -f $to ]] && ! cmp -s "$files/codex-live.config.toml" "$to"; then
+    install -b -m 0600 "$files/codex-live.config.toml" "$to"
     echo "new: $to (the old one: $to~)"
   fi
   sudo systemctl restart tonypi-tonyd

@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 from collections.abc import AsyncIterator, Callable
 from urllib.parse import urlencode
@@ -27,6 +28,7 @@ from tonypi.brain import live_dir
 from tonypi.mind import soul
 from tonypi.mind.models import Route
 from tonypi.voice.audio import MIC_RATE, NEVER, Audio, Speaker
+from tonypi.voice.hands import SIGNS, about_signs
 from tonypi.voice.talk import TOOLS, Talk
 
 log = logging.getLogger("tonypi.voice.eleven")
@@ -43,6 +45,7 @@ QUIET_S = 7  # so long the agent waits at most for more after a single word
 CANNOT = "I can't reach my mind right now."  # he carries the sound of it with him, for when nothing can be reached
 SILENT = "Stay silent. Use it whenever nothing needs saying: the words were not meant for you (a television, people talking " \
          "to each other), or silence is the better answer."
+EMOJI = re.compile("[\u2600-\u27bf\u2b00-\u2bff\u200d\ufe0f\U0001f000-\U0001faff]+\\s*")  # the voice leaves them out by itself
 EVENTS = ["conversation_initiation_metadata", "ping", "audio", "interruption", "user_transcript", "agent_response",
           "agent_response_correction", "client_tool_call", "client_error"]
 
@@ -222,6 +225,8 @@ class Account:
 
 
 class ElevenTalk(Talk):
+    MORE = about_signs()
+
     def __init__(self, brain, route: Route, account: Account) -> None:
         super().__init__(brain, route)
         self.account = account
@@ -296,16 +301,17 @@ class ElevenTalk(Talk):
             self.turn_t = time.monotonic()
         if kind == "audio":
             if int(ev["event_id"]) > self.dead and time.monotonic() - self.hush_t > HUSH_S:
+                self._signs(ev.get("alignment"))
                 self.audio.speaker.say(base64.b64decode(ev["audio_base_64"]), self.rate)
         elif kind == "ping":
             await self._send(type="pong", event_id=ev["event_id"])
         elif kind == "user_transcript":
             self.heard(ev["user_transcript"])
         elif kind == "agent_response":
-            self.says(ev["agent_response"])
+            self.says(EMOJI.sub("", ev["agent_response"]))
         elif kind == "agent_response_correction":
             if self.saying:  # else he has noted himself how far he got
-                self.cut_off(ev["corrected_agent_response"])
+                self.cut_off(EMOJI.sub("", ev["corrected_agent_response"]))
         elif kind == "interruption":
             self.dead = int(ev["event_id"])
             self.cut_off()
@@ -313,6 +319,13 @@ class ElevenTalk(Talk):
             self.go(self.call(ev["tool_call_id"], ev["tool_name"], ev.get("parameters")))
         elif kind == "client_error":
             log.warning("ElevenLabs: %s", json.dumps(m)[:500])
+
+    def _signs(self, letters: dict | None) -> None:
+        """A piece of his voice tells the time of each letter, also of the signs, which it does not say."""
+        from_now = max(0.0, self.audio.voice_until - time.monotonic())
+        for c, ms in zip(letters["chars"], letters["char_start_times_ms"]) if letters else ():
+            if c in SIGNS:
+                self.hands.show(c, from_now + ms / 1000)
 
 
 async def read_along(audio: Audio, words: Callable[[str], None], needed: Callable[[], bool]) -> None:

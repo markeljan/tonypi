@@ -42,9 +42,11 @@ tony.call_tool("act", {"move": "bow"})        # {"ok": true, ...} or {"ok": fals
 tony.aside("talk_open_left")                  # a gesture by the way, while he talks; BodyError = not now
 ```
 
-A gesture by the way (`asides()` lists them) is played only when his body has nothing else to do and he stands free: not
-told to stop, not held, not lying, no warm servo, nobody holding the robot lock. It is no job: no events, not `busy`, and
-whatever he is asked for takes over from it at once. `aside("stand")` ends one early. `voice/hands.py` uses them.
+A gesture by the way is one that was made for it (tag `talk`; `asides()` lists them) or an everyday one of the arms alone
+(tag `arms` without `legs`). It is played only when his body has nothing else to do and he stands free: not told to stop,
+not held, not lying, no warm servo, nobody holding the robot lock, no other gesture running. It is no job: no events, not
+`busy`, and whatever he is asked for takes over from it at once. `aside("stand")` ends one early. `voice/hands.py` uses
+them.
 
 ## How long things take
 
@@ -77,7 +79,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `stopped` | tonyd | `latched` |
 | `looked` | tonyd | A look has arrived: `ok`, `pan`, `tilt`, `seen` (the camera agrees), `why`, `turn_body_deg` |
 | `mode` | tonyd | `mode` (active, awake, resting), `idle_s` |
-| `warn` | tonyd, bootcheck | `text` (a sentence he can say: battery, charger, heat, camera, neck, falls, his computer went off), sometimes `kind` and `why` |
+| `warn` | tonyd, shell | `text` (a sentence he can say: battery, charger, heat, camera, neck, falls, his computer went off, his network was stuck), sometimes `kind` and `why`. From a shell script: `python -m tonypi.core.bus warn "a sentence" kind` |
 | `foreseen` | the twin | He will probably fall in a moment: `job`, `move`, `p_fall`, `in_s`, `turn_deg`, `tilt_deg` |
 | `compared` | the twin | `job`, `move`, `expected` and `real` (`turn_deg`, `tilt_deg`, fall), `surprise` (above 3: none of his worlds explains it) |
 | `dreaming` | the dreamer | `state` (thinking, or why not), `about`, `tried`, `knows` |
@@ -104,9 +106,14 @@ No brain is needed for these and none can switch them off:
   counts it (`params.caught`).
 - **Limits**: hot servos, an empty battery, a silent IMU, changed servo settings, the charger's cable.
 - **Pulse** (`tonyd/pulse.py`): one row a minute in `~/.local/share/tonypi/pulse.csv` (battery and how fast it changes at
-  rest, hottest servo, the computer's heat, load and free memory, which networks are up), written through to the card: when
-  he falls silent, the last rows say what came before. If he is plugged in and the battery goes down all the same, he says
-  so (`warn`, kind `charger`), at the earliest after 25 minutes.
+  rest, hottest servo, the computer's heat, load and free memory, which networks are up and whether one is stuck), written
+  through to the card: when he falls silent, the last rows say what came before. If he is plugged in and the battery goes
+  down all the same, he says so (`warn`, kind `charger`), at the earliest after 25 minutes.
+- **Network port**: a Raspberry Pi 5's can stop sending from one moment to the next, with the link up and nothing in the
+  log, and it stays like that ([7339](https://github.com/raspberrypi/linux/issues/7339),
+  [7661](https://github.com/raspberrypi/linux/issues/7661)). `tonypi-net.service` (`provision/files/tonypi-net-check`,
+  root) sees that nothing leaves, switches the port off and on, starts its driver anew if that does not help, and tells
+  him (`warn`, kind `network`). `tools/update.sh` keeps it up to date but never turns it on: that is up to the owner.
 - **Torque off** 1.5 s after the last job. Every move of the library begins and ends in the stand, which stays up limp.
   Also when the daemon is told to end (`systemctl stop`): a move in progress is cancelled and he goes limp, because from
   then on nobody watches his servos.
@@ -139,7 +146,9 @@ TONYPI_RUN_DIR=/tmp/tonypi-sim uv run tonypi-lab serve                        # 
 TONYPI_RUN_DIR=/tmp/tonypi-sim uv run tonypi-lab dream
 ```
 
-This is the real daemon on a simulated board with a body in MuJoCo: he sways, falls, gets up, gets warm. `--puppet`
-leaves out the physics. Everything of his lives in `TONYPI_RUN_DIR`, also what the real one keeps in
-`~/.local/share/tonypi` (`user/`: job log, self-made moves, what he learned about his body), so the two never meet. To
-give him the real one's moves and calibration, copy them there, or point `TONYPI_USER_DIR` at a copy.
+This is the real daemon on a simulated board with a body in MuJoCo: he sways, falls, gets up, gets warm. With `--world
+friction=0.6 strength=0.8 lean=2` his floor and his servos are not what he expects (the names are in `lab/worlds.py`),
+and nobody tells him: a test of whether he finds out and stays on his feet meanwhile. `--puppet` leaves out the physics.
+Everything of his lives in `TONYPI_RUN_DIR`, also what the real one keeps in `~/.local/share/tonypi` (`user/`: job log,
+self-made moves, what he learned about his body), so the two never meet. To give him the real one's moves and
+calibration, copy them there, or point `TONYPI_USER_DIR` at a copy.

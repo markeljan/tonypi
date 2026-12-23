@@ -68,6 +68,9 @@ class Body:
     def asides(self) -> list[str]:
         return []
 
+    def aside(self, move: str) -> float:
+        return 2.0
+
     def tools(self) -> dict:
         return {}
 

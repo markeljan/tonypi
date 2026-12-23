@@ -4,7 +4,8 @@ import csv
 
 import pytest
 
-from tonypi.tonyd.pulse import HEAD, KEEP_BYTES, SAMPLES, Now, Pulse, computer, trend
+from tonypi.tonyd import pulse as pulse_module
+from tonypi.tonyd.pulse import HEAD, KEEP_BYTES, SAMPLES, Now, Pulse, computer, ports, trend
 
 
 def minutes(pulse, volts, *, rests=True, plugged_in=True, start=0.0):
@@ -63,9 +64,17 @@ def test_the_file_keeps_the_last_days(pulse):
     assert (pulse.path.parent / "pulse.old.csv").stat().st_size > KEEP_BYTES
 
 
+def test_a_network_port_that_sends_nothing_is_stuck(pulse, monkeypatch):
+    sent = iter([{"eth0": "10"}, {"eth0": "25"}, {"eth0": "25", "wlan0": "7"}, {"eth0": "31", "wlan0": "9"}, {}])
+    monkeypatch.setattr(pulse_module, "ports", lambda: next(sent))
+    minutes(pulse, [12.1] * 5)
+    rows = [r["network"] for r in csv.DictReader(pulse.path.open())]
+    assert rows == ["eth0", "eth0", "eth0 stuck+wlan0", "eth0+wlan0", "none"]
+
+
 def test_nothing_known_is_no_reason_to_stop(pulse):
     pulse.beat(0.0, [Now(None, None, False, True)] * SAMPLES)
     assert list(csv.DictReader(pulse.path.open()))[0]["volts"] == ""
     assert trend([]) is None
-    heat, load, free, network = computer()
-    assert (heat is None or heat > 0) and load >= 0 and free > 0 and network
+    heat, load, free = computer()
+    assert (heat is None or heat > 0) and load >= 0 and free > 0 and "lo" not in ports()

@@ -16,8 +16,9 @@ is speech for), `docs/GPT_LIVE.md` (the ChatGPT voice).
   voice ends up here. `autonomy.py` is the scheduler for my own goals.
 - `audio.py`: microphone, speaker, my own voice taken out of what I hear while I talk, the replay of what was said before
   a voice was up or while I talked. `client.py`: the voice.sock client.
-- `hands.py`: small gestures of my hands while I talk, without a model. My body plays them only when it has nothing else
-  to do. `TONYPI_HANDS=0` turns them off.
+- `hands.py`: my arms while I talk: small gestures without a model, and the ones with a meaning, which my own voice
+  writes into its words as a sign ("👋 Goodnight.") and does not say. My body plays them only when it has nothing else to
+  do. `TONYPI_HANDS=0` turns them off.
 
 ## Prompts
 - `soul.md` (root of the repository) comes first in every prompt except `live_voice.md`. The character is there and
