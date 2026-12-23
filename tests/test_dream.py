@@ -30,9 +30,11 @@ def world():
     return World(threads=3)
 
 
-def test_what_holds_up_in_a_dream_is_kept(world, tmp_path):
+def test_what_holds_up_in_a_dream_is_kept(world, tmp_path, monkeypatch):
     from tonypi.lab.dream import EFFECTS, Dreamer, called, what_for
 
+    (tmp_path / "none.json").write_text('{"made": null, "dreams": []}')
+    monkeypatch.setattr("tonypi.lab.dream.GIVEN", tmp_path / "none.json")  # all that is found is his own
     dreamer = Dreamer(tmp_path / "lab", world=world, seed=1)
     heard = bus.subscribe("dreamed", "skill_saved")
     dreamer.about = "crouch"
@@ -54,6 +56,32 @@ def test_what_holds_up_in_a_dream_is_kept(world, tmp_path):
     again.library.delete(names[0])  # his body could not do it: he looks for another way
     again.harvest(most=0)
     assert given_up not in again.mind.elites and len(again.mind.elites) == len(dreamer.mind.elites) - 1
+
+
+def test_he_takes_over_once_what_a_faster_computer_dreamed(world, tmp_path):
+    """All of it is there to practise at once, nothing of his own gets lost, and what he gave up does not come back."""
+    from tonypi.lab.dream import EFFECTS, GIVEN, Dreamer, called, what_for
+    from tonypi.lab.practice import plan
+
+    given = json.loads(GIVEN.read_text())["dreams"]
+    assert len(given) > 50 and all(r["share"] >= 0.9 and not EFFECTS[r["effect"]].travels for r in given)
+    assert all(what_for(r["move"]) == (r["effect"], r["step"]) for r in given)
+    lab, heard = tmp_path / "lab", bus.subscribe("dreamed", "skill_saved")
+    (lab / "moves").mkdir(parents=True)
+    his, other = (next(r["move"] for r in given if r["effect"] == e) for e in ("crouch", "lean_back"))
+    his = his | {"description": "His own way to crouch"}
+    (lab / "moves" / f"{his['name']}.json").write_text(json.dumps({"move": his, "trials": {"ok": 3, "failed": 0}}))
+    first = Dreamer(lab, world=world, seed=1)
+    first.close()
+    assert {r["name"] for r in first.library.own()} == {called(r["effect"], r["step"]) for r in given}
+    assert first.library.get(his["name"])["move"] == his and first.library.get(other["name"])["move"] == other
+    assert len(first.mind.elites) == len(given) - 1 and heard.get(0.1) is None  # no news: nobody has to hear it all
+    assert len(plan(first.library)) > 20
+    first.library.delete(other["name"])  # his body could not do it
+    again = Dreamer(lab, world=world, seed=1)
+    again.close()
+    again.harvest(most=0)
+    assert not again.library.has(other["name"]) and what_for(other) not in again.mind.elites
 
 
 def test_a_move_he_could_not_do_is_a_start_for_dreams(world, tmp_path):

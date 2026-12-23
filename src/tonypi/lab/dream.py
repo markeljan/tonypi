@@ -11,7 +11,8 @@ in 64 of them. It is saved under a name that says what it does, `crouch_4cm`, `t
 only through the lab's gate, like every self-made move. Better ones replace it until it has worked on the real body.
 
 `Dreamer` is a process of its own (tonypi-dream.service, `tonypi-lab dream`) that gets only the computing time nobody
-else wants. It thinks while tonyd says that he is idle, less often the longer nothing new turns up. Events:
+else wants. It thinks while tonyd says that he is idle, less often the longer nothing new turns up. A faster computer can
+dream for him too: `pass_on` writes what it found into data/dreams.json, and every Tony takes that over once. Events:
 
     dream.ask   {"about": "crouch" or null, "seconds": 60, "idea": a move or null}   think about this now
     dreaming    {"state": "thinking" or why not, "about", "tried", "knows"}
@@ -34,6 +35,7 @@ import numpy as np
 
 from tonypi.core import bus
 from tonypi.core.feed import BodyFeed
+from tonypi.motion.library import REPO_DATA_DIR
 
 from . import gate
 from .calibration import Calibration
@@ -45,6 +47,7 @@ from .reach import ARM, LEG, ROW, Reach, mirrored
 from .worlds import Belief, sample
 
 log = logging.getLogger(__name__)
+GIVEN = REPO_DATA_DIR / "dreams.json"  # what he dreamed on a faster computer
 GRID_MS = 60  # all timings are multiples of this: moves that change frames together simulate fastest
 KIDS, KEYFRAMES = 48, 6  # moves tried per round, keyframes a move may grow to
 AT_ONCE = 64  # moves simulated side by side: more would need a lot of memory
@@ -400,13 +403,15 @@ class Dreamer:
         from .sim import World
 
         self.library, self.path = Library(root), root / "dreams.json"
-        self.belief = Belief(root / "worlds.json")
+        self.belief, self.taken = Belief(root / "worlds.json"), None
         self.mind = Mind(world or World(threads=threads), Calibration.load(root / "calibration.json"), standing(),
                          self.belief, seed)
         try:
-            self.mind.recall(json.loads(self.path.read_text()))
+            self.mind.recall(own := json.loads(self.path.read_text()))
+            self.taken = own.get("taken")
         except (OSError, ValueError, KeyError, TypeError):
             pass  # nothing dreamed yet
+        self._take(json.loads(GIVEN.read_text()))
         for move in moves_he_knows(self.library, root.parent / "moves"):
             try:
                 self.mind.ideas.append(self.mind.idea_of(move))
@@ -421,6 +426,28 @@ class Dreamer:
         self.running = False
         self._wake.set()
         self._ear.close()
+
+    def _take(self, given: dict) -> None:
+        """Once, what he dreamed on a faster computer. What he has of his own stays as it is."""
+        if given["made"] == self.taken:
+            return
+        for r in given["dreams"]:
+            key, move = (r["effect"], r["step"]), r["move"]
+            if key in self.mind.elites or self.library.has(move["name"]):
+                continue
+            try:
+                self.mind.elites[key] = Elite(self.mind.idea_of(move), r["value"], r["quality"], r["share"], saved=True)
+            except MoveError as e:  # his joints as measured do not go that far
+                log.info("%s is nothing for him: %s", move["name"], e)
+                continue
+            self.library.save(move, note=f"dreamed on a faster computer: {_holds_up(r['share'])}; came from {r['from']}")
+        self.taken = given["made"]
+        self._write()
+
+    def _write(self) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.mind.to_json() | {"taken": self.taken}))
+        tmp.replace(self.path)
 
     def _ask(self, ev) -> None:
         self._asked.put(ev.data)
@@ -508,9 +535,7 @@ class Dreamer:
                 e.share, e.saved = share, True
                 if name := self._save(key, e, share, value):
                     out.append(name)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.mind.to_json()))
-        tmp.replace(self.path)
+        self._write()
         return out
 
     def _save(self, key: tuple[str, int], e: Elite, share: float, value: float) -> str | None:
@@ -522,15 +547,42 @@ class Dreamer:
                 return None  # somebody else's, or one that has worked on the real body
         except MoveError:
             old = None
-        holds = f"{round(share * FINAL_WORLDS)} of {FINAL_WORLDS}"
         self.library.save(self.mind.move_of(e.idea, name, effect, says[0].upper() + says[1:]),
-                          note=f"dreamed: holds up in {holds} likely worlds; came from {e.idea.origin or 'nothing'}")
+                          note=f"dreamed: {_holds_up(share)}; came from {e.idea.origin or 'nothing'}")
         if old is None:  # a better way to do what he could do already is no news
             bus.publish("dreamed", {"name": name, "effect": effect.name, "value": round(value, 1), "unit": effect.unit,
-                                    "says": says, "holds_up": holds, "from": e.idea.origin})
+                                    "says": says, "holds_up": _of_all(share), "from": e.idea.origin})
             bus.publish("skill_saved", {"name": name, "description": says, "source": "dream"})
-        log.info("dreamed %s%s: %s (%s worlds, from %s)", name, "" if old is None else " again, better", says, holds, e.idea.origin)
+        log.info("dreamed %s%s: %s (%s, from %s)", name, "" if old is None else " again, better", says,
+                 _holds_up(share), e.idea.origin)
         return name
+
+
+def _of_all(share: float) -> str:
+    return f"{round(share * FINAL_WORLDS)} of {FINAL_WORLDS}"
+
+
+def _holds_up(share: float) -> str:
+    return f"holds up in {_of_all(share)} likely worlds"
+
+
+def pass_on(root: Path, out: Path = GIVEN, threads: int = 4) -> int:
+    """Writes what was dreamed in this lab for every Tony, as far as it holds up once more in FINAL_WORLDS that nobody knows
+    yet: the best of thousands was also lucky, and another Tony stands on another floor. Without what takes him somewhere:
+    his steered walks do that better. Returns how many."""
+    dreamer = Dreamer(root, threads)
+    dreamer.close()
+    mind, tried, rows = dreamer.mind, dreamer.mind.tried, []
+    mind.belief = None
+    found = [(k, e) for k, e in mind.elites.items() if e.saved and not EFFECTS[k[0]].travels]
+    for (key, e), share, value in zip(found, *mind.shares([(EFFECTS[k[0]], e.idea) for k, e in found], FINAL_WORLDS)):
+        if share >= HOLDS_UP:
+            rows.append({"effect": key[0], "step": key[1], "value": round(value, 1), "quality": round(e.quality, 2),
+                         "share": round(share, 3), "from": e.idea.origin, "move": dreamer.library.get(called(*key))["move"]})
+    rows.sort(key=lambda r: ([*EFFECTS].index(r["effect"]), r["step"]))
+    made = time.strftime("%Y-%m-%d %H:%M")
+    out.write_text(f'{{"made": "{made}", "tried": {tried}, "dreams": [\n' + ",\n".join(map(json.dumps, rows)) + "\n]}\n")
+    return len(rows)
 
 
 def cpu_celsius() -> float:

@@ -3,13 +3,12 @@
 
     uv run python tools/browser_sim/build.py OUT            # writes the whole page into the folder OUT
     uv run python tools/browser_sim/build.py OUT --check    # and plays every move in Python and in the page's code (node)
-    uv run python tools/browser_sim/build.py OUT --dreams ~/.local/share/tonypi/lab      # with what he dreamed up himself
 
 Everything in it comes from the lab: the body (lab/physics.py `build`), the worlds (lab/worlds.py), the moves (data/moves),
-the numbers of the gait and of his balance (motion/gait.py, motion/balance.py, lab/feel.py). Run it again after any of
-these changed. tony.js is the page's copy of the servo rule, the gait, his balance and the get-up reflex; `--check` says
-when it no longer does the same as Python. MuJoCo itself is its official build for browsers, fetched from npm in the
-version Python has here.
+what he dreamed up (data/dreams.json), the numbers of the gait and of his balance (motion/gait.py, motion/balance.py,
+lab/feel.py). Run it again after any of these changed. tony.js is the page's copy of the servo rule, the gait, his balance
+and the get-up reflex; `--check` says when it no longer does the same as Python. MuJoCo itself is its official build for
+browsers, fetched from npm in the version Python has here.
 """
 
 from __future__ import annotations
@@ -26,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -257,15 +257,14 @@ def everyday() -> list[dict]:
     return [for_the_page(path) for path in sorted((REPO_DATA_DIR / "moves").glob("*.json"))]
 
 
-def dreamed(world: World, lab: Path) -> list[dict]:
-    """Of the moves he dreamed up (lab/dream.py) the farthest he gets with each thing he dreams about: the lowest crouch,
-    the highest foot. Each has to hold up in 64 worlds like an everyday move, else the next one does."""
-    rows, found = [], [(dream.what_for(lab_moves.read_file(path)["move"]), path) for path in (lab / "moves").glob("*.json")]
-    for name in dream.EFFECTS:
-        for _, path in sorted([(what[1], path) for what, path in found if what and what[0] == name], reverse=True):
-            if (got := check.everyday(world, path, Calibration()))["ok"]:
-                rows.append(for_the_page(path) | {"held": [got["passed"], got["worlds"]]})
-                break
+def dreamed(folder: Path) -> list[dict]:
+    """Of what he dreamed up (data/dreams.json) the farthest he gets with each thing he dreams about: the lowest crouch, the
+    highest foot. Leaves them in the folder as move files."""
+    rows, best = [], {r["effect"]: r for r in json.loads(dream.GIVEN.read_text())["dreams"]}  # they stand there in this order
+    for r in best.values():
+        path, n = folder / f"{r['move']['name']}.json", dream.FINAL_WORLDS
+        path.write_text(json.dumps({"move": r["move"], "verified": {"passed": round(r["share"] * n), "worlds": n}}))
+        rows.append(for_the_page(path))
     return rows
 
 
@@ -335,13 +334,13 @@ def in_python(physics: Physics, name: str, path: Path) -> dict:
             "seconds": len(trace.qpos[0]) * physics.dt}
 
 
-def compare(out: Path, lab: Path | None = None) -> int:
+def compare(out: Path, dreams: Path) -> int:
     """Prints where the page and the lab differ. Rolling over the floor is chaotic: there only the end counts."""
     got = json.loads(subprocess.run(["node", str(HERE / "check.mjs"), str(out)], stdout=subprocess.PIPE, check=True).stdout)
     physics, wrong = Physics(model_path()), 0
     for name, js in got.items():
         path = REPO_DATA_DIR / "moves" / f"{name}.json"
-        py = in_python(physics, name, path if path.exists() or lab is None else lab / "moves" / path.name)
+        py = in_python(physics, name, dream if (dream := dreams / path.name).exists() else path)
         rough = max(py["tilt"], js["tilt"]) > 45
         far = math.hypot(py["forward"] - js["forward"], py["left"] - js["left"])
         bad = [k for k, limit in {"tilt": 180 if rough else 2.0, "end": 25 if rough else 1.5, "turn": 180 if rough else 4}.items()
@@ -380,8 +379,8 @@ def licences(model: Path) -> str:
         "What is built into MuJoCo": mujoco["LICENSES_THIRD_PARTY.md"]}.items()) + "\n"
 
 
-def write(out: Path, lab: Path | None = None) -> None:
-    """lab: the folder of a lab whose dreams come along."""
+def write(out: Path, dreams: Path) -> None:
+    """dreams: a folder that gets those of his dreams which are on the page, as move files."""
     import mujoco as mj
 
     out.mkdir(parents=True, exist_ok=True)
@@ -403,13 +402,13 @@ def write(out: Path, lab: Path | None = None) -> None:
         "recovery": {"side_lean": SIDE_LEAN, "tries": TRIES, "upright_deg": UPRIGHT_DEG,
                      "off_his_soles_deg": OFF_HIS_SOLES_DEG},
         "stand": [round(lab_moves.standing()[s], 3) for s in SIDS],
-        "dreamed": json.loads((lab / "dreams.json").read_text())["tried"] if lab else 0,  # variations he tried for them
+        "dreamed": json.loads(dream.GIVEN.read_text())["tried"],  # variations he tried for them
     }
     dump = lambda name, data: (out / name).write_text(data)  # noqa: E731
     lines = lambda rows: "[\n" + ",\n".join(json.dumps(r, separators=(",", ":")) for r in rows) + "\n]\n"  # noqa: E731
     dump("facts.json", json.dumps(facts, indent=1))
     dump("body.json", json.dumps({"mjb": base64.b64encode(binary.tobytes()).decode()}))  # as text: not every host serves an .mjb
-    dump("moves.json", lines(everyday() + (dreamed(world, lab) if lab else [])))
+    dump("moves.json", lines(everyday() + dreamed(dreams)))
     dump("originals.json", lines(originals()))
     dump("looks.json", lines(looks(world, model)))
     if not (out / "mujoco.wasm").exists():
@@ -428,13 +427,13 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("out", type=Path)
     p.add_argument("--check", action="store_true")
-    p.add_argument("--dreams", type=Path, metavar="LAB", help="a lab's folder: the best of what he dreamed up comes along")
     args = p.parse_args()
-    write(args.out.resolve(), args.dreams)
-    size = sum(f.stat().st_size for f in args.out.iterdir())
-    print(f"{args.out}: {len(list(args.out.iterdir()))} files, {size / 1e6:.1f} MB")
-    if args.check:
-        sys.exit(compare(args.out.resolve(), args.dreams) > 0)
+    with tempfile.TemporaryDirectory() as dreams:
+        write(args.out.resolve(), Path(dreams))
+        size = sum(f.stat().st_size for f in args.out.iterdir())
+        print(f"{args.out}: {len(list(args.out.iterdir()))} files, {size / 1e6:.1f} MB")
+        if args.check:
+            sys.exit(compare(args.out.resolve(), Path(dreams)) > 0)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@
     tonypi-lab check [--write] FILE.json ...                         everyday moves, each in 64 worlds (check.py)
     tonypi-lab convert RECORDING [--travels]                         one in servo counts as a move file, for `check`
     tonypi-lab dream [--seconds 60] [--about crouch]                 daydream (dream.py); without --seconds as a service
+    tonypi-lab dream --pass-on                                       what was dreamed here, for every Tony (data/dreams.json)
     tonypi-lab practise [--minutes 5]                                his body does what he has only dreamed (practice.py)
     tonypi-lab refine FILE.json|NAME --objective '{"type": "stability"}'
 """
@@ -105,6 +106,7 @@ def main(argv=None) -> None:
     p.add_argument("--seconds", type=float, help="think for this long whatever the body does, then stop")
     p.add_argument("--about", help="one of the effects in dream.py, such as crouch or turn_left")
     p.add_argument("--threads", type=int, default=2)
+    p.add_argument("--pass-on", action="store_true", help="no new dreams: put the best of the old ones into data/dreams.json")
     p = sub.add_parser("practise", help="the running lab does it: `serve`, or tonypi-lab.service")
     p.add_argument("--minutes", type=float, default=5, help="at most")
     p = sub.add_parser("refine")
@@ -141,10 +143,13 @@ def main(argv=None) -> None:
 
         from tonypi.core.paths import user_dir
 
-        from .dream import Dreamer, lowest_priority
+        from .dream import Dreamer, lowest_priority, pass_on
 
         logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
         lowest_priority()
+        if args.pass_on:
+            print(pass_on(user_dir() / "lab", threads=args.threads), "moves for every Tony")
+            return
         dreamer = Dreamer(user_dir() / "lab", args.threads)
         dreamer.about = args.about
         dreamer.run(args.seconds)

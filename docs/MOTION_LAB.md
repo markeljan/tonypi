@@ -139,6 +139,9 @@ STOP (header button or Esc) latches tonyd's stop; only the owner clears it (Unla
 - **LLM loop**: Claude drafts a move, simulates, reads the failed checks, fixes, repeats; saves what passes;
   `mirror_move` makes the other side.
 - **Daydreaming** (`dream.py`): he varies what he knows by himself; ask with `lab_dream`, the Dreams tab or `dream`.
+  A faster computer can do it for him: let `tonypi-lab dream --seconds 7200` run there, then `tonypi-lab dream --pass-on`.
+  That writes into `data/dreams.json` what holds up in 64 more worlds, and every Tony puts it into his library once, for
+  his body to practise. Two hours of a computer with four cores on 2026-12-23: 63,546 variations, 57 moves.
 - **Practising** (`practice.py`): when somebody asks, his body does what he has only dreamed, the gentle things first and
   last what tipped him over before. A move has worked when he still stands a second after it; what tips him over twice, or
   does not hold up any more in the worlds he has come to know, he gives up. Every try teaches the twin, so the next dreams
@@ -169,7 +172,6 @@ network; any web server can hand it out:
 
 ```bash
 uv run python tools/browser_sim/build.py OUT --check
-uv run python tools/browser_sim/build.py OUT --dreams ~/.local/share/tonypi/lab    # with the best of what he dreamed up
 python3 -m http.server -d OUT 8000            # http://localhost:8000
 ```
 
@@ -178,8 +180,9 @@ button throws balls, another shows a move in eight random worlds at once, and th
 strength and gravity can be changed. On his knees he gestures, for anything else he gets up first, as tonyd does it.
 Nothing on the page reaches the real Tony.
 `--check` (needs node) plays every move in Python and in the page's code and names those that end differently. Build the
-folder again after a change to `data/moves`, `motion/gait.py`, `motion/balance.py`, `lab/physics.py`, `lab/worlds.py`,
-`lab/feel.py` or `tonyd/senses.py`; when their logic changes and not only their numbers, `tony.js` has to follow.
+folder again after a change to `data/moves`, `data/dreams.json`, `motion/gait.py`, `motion/balance.py`, `lab/physics.py`,
+`lab/worlds.py`, `lab/feel.py` or `tonyd/senses.py`; when their logic changes and not only their numbers, `tony.js` has to
+follow.
 
 ## Limits of the model
 
