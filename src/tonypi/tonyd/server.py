@@ -474,7 +474,7 @@ class Tonyd:
             if (g := s.up) is not None:  # upright: gravity along -X; pitch toward +Z (his back), roll sideways
                 row["pitch"] = round(math.degrees(math.atan2(g[2], -g[0])), 1)
                 row["roll"] = round(math.degrees(math.atan2(g[1], -g[0])), 1)
-                row["gyro"] = [round(v + b, 1) for v, b in zip(s.gyro, s.bias)]
+                row["gyro"] = [round(v, 1) for v in s.gyro_raw]
             rows.append(row)
         try:
             TRACE_DIR.mkdir(parents=True, exist_ok=True)

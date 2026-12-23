@@ -22,18 +22,24 @@ import math
 import threading
 import time
 
-from tonypi.hal.proto import BusCmd
+from tonypi.hal.proto import GYRO_STEP, BusCmd
 
 log = logging.getLogger(__name__)
 
 IDS = tuple(range(1, 17))
-# Heading: the gyro's turn about the vertical (`up`), + = left. Checked 2026-10-29 against the camera's shift: within
-# about 1 degree. The bias is learned while nothing plays and the gyro is still; integration runs the rest of the time
-# (a step keeps rotating after its keyframes end).
-GYRO_BIAS0 = (-1.05, 0.14, -0.37)  # measured 2026-10-28; refined live
+GYRO_BIAS0 = (-1.05, 0.14, -0.37)  # zero points measured 2026-10-28; refined live
 # Tilt = gravity direction from a complementary filter: the gyro carries it through fast moves (arm swings shake the
 # torso and spike the accelerometer), the accelerometer pulls it back with time constant ~1 / (100 Hz * TILT_K).
-TILT_K, TILT_K_JOLT = 0.01, 0.002  # per sample (tau ~1 s); JOLT when |accel| is far from 1 g (impacts, swings)
+TILT_K, TILT_K_JOLT, TILT_K_REST = 0.01, 0.002, 0.1  # per sample; JOLT when |accel| is far from 1 g (impacts, swings)
+# The gyro's pitch axis comes in steps of 15.6 degrees/s (proto.GYRO_STEP) and its zero point drifts as he warms up, so
+# at rest it reads 0 at one time and 15.6 at another. The first filter believed that: in October an upright Tony seemed
+# to lean by more than 5 degrees in 12 % of his samples at rest, by 15 at worst. Hence two rules: at rest nothing turns,
+# whatever the gyro says; and while he moves his pitch keeps closer to the accelerometer, which also shows the zero
+# point (a proportional and an integral gain, strong enough to settle in about a second, damped enough not to swing).
+COARSE_K, ZERO_K = 0.02, 0.03  # per sample: degrees, and degrees/s of zero point, per degree off
+OFF_MAX, ZERO_MAX = 5.0, 12.0  # degrees off that count at most (jolts); degrees/s
+# At rest: for this long no accelerometer axis (g) and no gyro axis (degrees/s) differed from its own slow average.
+REST_S, SURE_S, CALM_G, CALM_DPS = 0.15, 2.0, 0.02, 1.5
 PENDULUM = 7.0  # 1/s = sqrt(g / height of his centre of mass)
 STILL_DPS = 6.0  # every gyro axis below this = not moving
 SWEEP_S = 0.2  # a round of position reads this often while nothing moves
@@ -47,12 +53,16 @@ class Senses:
         self.up: list[float] | None = None  # unit vector, board axes; upright = (-1, 0, 0)
         self.t: float | None = None  # monotonic time of the last IMU sample
         self.acc = (0.0, 0.0, 0.0)  # g
-        self.gyro = (0.0, 0.0, 0.0)  # deg/s, bias removed
+        self.gyro = (0.0, 0.0, 0.0)  # deg/s, zero point removed, 0 at rest
+        self.gyro_raw = (0.0, 0.0, 0.0)  # as the board sends it
         self.ahead = 0.0  # where the lean is going, degrees
         self.tilt_rate = 0.0  # deg/s, + = tipping over further
         self.heading = 0.0  # degrees since start, + = left; drifts slowly, use differences
         self.rot = [0.0, 0.0, 0.0]  # the same integral on all three gyro axes (gait analysis)
         self.bias = list(GYRO_BIAS0)
+        self.step = list(GYRO_STEP)
+        self._slow: list[float] | None = None  # slow averages of the accelerometer and the gyro
+        self._calm = SURE_S  # seconds without a change
         self.moving = False  # a motion is playing (set by the player)
         self.still_since = 0.0
         self.peak: float | None = None  # highest tilt since reset_peaks (fused; accelerometer alone)
@@ -84,19 +94,20 @@ class Senses:
 
     def on_imu(self, sample) -> None:
         prev, self.t = self.t, sample.t
-        dt = None if prev is None else sample.t - prev
-        self.acc = sample.accel
-        g, bias = sample.gyro, self.bias
-        self._fuse(sample.accel, g, dt)
-        if not self.moving and all(abs(g[i] - bias[i]) < 2.0 for i in range(3)):
-            for i in range(3):  # still: what the gyro says now is bias
-                bias[i] += 0.01 * (g[i] - bias[i])
-        elif dt is not None and 0 < dt < 0.1:
-            for i in range(3):
-                self.rot[i] += (g[i] - bias[i]) * dt
-            if self.up is not None:  # around the vertical, however he leans
-                self.heading += sum(u * (g[i] - bias[i]) for i, u in enumerate(self.up)) * dt
-        self.gyro = (g[0] - bias[0], g[1] - bias[1], g[2] - bias[2])
+        dt = 0.0 if prev is None else sample.t - prev
+        dt = dt if 0 < dt < 0.1 else 0.0  # after a gap there is nothing to add up
+        self.acc, self.gyro_raw = sample.accel, sample.gyro
+        rest = self._at_rest(dt)
+        if rest and not self.moving:
+            for i, g in enumerate(sample.gyro):  # what it says now is its zero point, give or take half a step
+                near = min(g + self.step[i] / 2, max(g - self.step[i] / 2, self.bias[i]))
+                self.bias[i] += 0.01 * (near - self.bias[i])
+        self.gyro = (0.0, 0.0, 0.0) if rest else tuple(g - b for g, b in zip(sample.gyro, self.bias))
+        self._fuse(dt, rest)
+        for i in range(3):
+            self.rot[i] += self.gyro[i] * dt
+        if self.up is not None:  # around the vertical, + = left; within about 1 degree of what the camera saw
+            self.heading += sum(u * g for u, g in zip(self.up, self.gyro)) * dt
         if max(abs(x) for x in self.gyro) > STILL_DPS:
             self.still_since = sample.t
         tilt, raw = self.tilt, self.tilt_raw
@@ -108,20 +119,43 @@ class Senses:
         for fn in self.on_sample:
             fn()
 
-    def _fuse(self, a, gyro, dt: float | None) -> None:
+    def _at_rest(self, dt: float) -> bool:
+        """Has nothing turned or shaken him for a moment? The gyro alone cannot tell, its zero points drift."""
+        for i, step in enumerate(self.step):
+            if step and abs(self.gyro_raw[i] / step - round(self.gyro_raw[i] / step)) > 0.05:
+                self.step[i], self.bias[i] = 0.0, GYRO_BIAS0[i]  # a board without this fault
+        now = (*self.acc, *self.gyro_raw)
+        slow = self._slow or now
+        limits = [CALM_G] * 3 + [1.5 * step or CALM_DPS for step in self.step]
+        calm = all(abs(x - s) < limit for x, s, limit in zip(now, slow, limits))
+        self._slow = [s + 0.1 * (x - s) for x, s in zip(now, slow)]
+        self._calm = self._calm + dt if calm else 0.0
+        off = max(abs(g - b) - step / 2 for g, b, step in zip(self.gyro_raw, self.bias, self.step))
+        # something turns him slowly and evenly, or a zero point has moved: nobody turns him that evenly for two seconds
+        return self._calm >= REST_S and (off < 2.0 or (self._calm >= SURE_S and not self.moving))
+
+    def _fuse(self, dt: float, rest: bool) -> None:
+        a, v = self.acc, self.up
         n = math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
         if n < 0.2:
             return
-        v = self.up
-        if v is None or dt is None or not 0 < dt < 0.1:
-            self.up = [x / n for x in a]
+        a = [x / n for x in a]
+        if v is None or not dt:
+            self.up = a
             self.tilt_rate, self.ahead = 0.0, self.tilt or 0.0
             return
-        w = [math.radians(gyro[i] - self.bias[i]) for i in range(3)]
+        w = [math.radians(g) for g in self.gyro]
         # a world-fixed vector seen from the rotating body: dv/dt = -w x v
         d = (w[2] * v[1] - w[1] * v[2], w[0] * v[2] - w[2] * v[0], w[1] * v[0] - w[0] * v[1])
-        k = TILT_K if abs(n - 1.0) < 0.15 else TILT_K_JOLT
-        mix = [(1 - k) * (v[i] + d[i] * dt) + k * a[i] / n for i in range(3)]
+        steady = abs(n - 1.0) < 0.15
+        k = TILT_K_REST if rest else TILT_K if steady else TILT_K_JOLT
+        mix = [(1 - k) * (v[i] + d[i] * dt) + k * a[i] for i in range(3)]
+        if self.step[1] and steady and not rest:
+            off = max(-OFF_MAX, min(OFF_MAX, math.degrees(a[0] * v[2] - a[2] * v[0])))  # against the accelerometer
+            self.bias[1] = max(-ZERO_MAX, min(ZERO_MAX, self.bias[1] + ZERO_K * off))
+            turn = math.radians(COARSE_K * off)
+            mix[0] += turn * v[2]
+            mix[2] -= turn * v[0]
         m = math.sqrt(sum(x * x for x in mix)) or 1.0
         self.up = v = [x / m for x in mix]
         lean = math.hypot(v[1], v[2])

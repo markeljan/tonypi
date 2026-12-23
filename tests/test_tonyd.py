@@ -435,6 +435,55 @@ def test_fused_tilt_ignores_short_accelerometer_spikes_but_follows_real_leans():
     assert ahead - lean == pytest.approx(90 / 7, abs=2) and rate == pytest.approx(90, abs=5)  # it sees where he is going
 
 
+def on_his_board(s, seconds, pitch=lambda t: 0.0, zero=0.0, coarse=True):
+    """What Tony's sensor sends while he pitches (degrees, + = forward): the y axis in steps, its zero point off."""
+    worst = 0.0
+    for _ in range(round(seconds * 100)):
+        t = s.t = (s.t or 0.0)
+        a, rate = math.radians(pitch(t + 0.01)), -(pitch(t + 0.01) - pitch(t)) / 0.01 + zero
+        gyro = (-1.05, 15.625 * round(rate / 15.625) if coarse else rate, -0.37)
+        s.on_imu(NS(t=t + 0.01, accel=(-math.cos(a), 0.0, math.sin(a)), gyro=gyro))
+        worst = max(worst, abs(math.degrees(math.atan2(s.up[2], -s.up[0])) - math.degrees(a)))
+    return worst
+
+
+@pytest.mark.parametrize("zero", [0.0, 7.0, 9.0, -11.0])
+def test_standing_still_he_does_not_seem_to_lean_whatever_his_coarse_gyro_reads(zero):
+    s = senses()
+    on_his_board(s, 1.0, zero=2.8)
+    s.moving = zero < 0  # also while a motion plays that only holds him
+    on_his_board(s, 3.0, zero=zero)  # it warmed up: 9 reads as 15.6 all the time
+    assert on_his_board(s, 2.0, zero=zero) < 0.5 and s.ahead < 0.5
+    assert s.gyro == (0.0, 0.0, 0.0) and s.still_for() > 1.9  # so a fall is over when it is over, and he gets up
+    assert s.heading == 0.0 and s.bias[0] == pytest.approx(-1.05) and s.bias[2] == pytest.approx(-0.37)
+
+
+def test_zero_points_that_have_moved_far_are_found_at_rest():
+    s, t = senses(), 0.0
+    for _ in range(900):
+        t += 0.01
+        s.on_imu(NS(t=t, accel=(-1.0, 0.0, 0.0), gyro=(4.0, 15.625, -5.0)))
+    assert s.tilt < 0.1 and s.bias[0] == pytest.approx(4.0, abs=0.1) and s.bias[2] == pytest.approx(-5.0, abs=0.1)
+    assert 7.7 < s.bias[1] < 8.0  # half a step: the least that reads as 15.6
+
+
+def test_while_he_moves_he_learns_the_zero_point_of_the_coarse_axis():
+    s, sway = senses(), lambda t: 8 * math.sin(4.5 * t)
+    on_his_board(s, 1.0, zero=6.0)
+    s.moving = True
+    on_his_board(s, 6.0, sway, zero=6.0)
+    assert on_his_board(s, 3.0, sway, zero=6.0) < 2.0 and s.bias[1] == pytest.approx(6.0, abs=2.5)
+
+
+def test_a_fine_gyro_is_taken_at_its_word():
+    s = senses()
+    on_his_board(s, 6.0, zero=3.0, coarse=False)
+    assert s.step == [0.0, 0.0, 0.0] and s.bias[1] == pytest.approx(3.0, abs=0.1)
+    s.moving = True
+    assert on_his_board(s, 1.0, lambda t: 20 * (t - 6.0), zero=3.0, coarse=False) < 0.5  # he tips evenly: no rest
+    assert s.gyro[1] == pytest.approx(-20, abs=0.5)
+
+
 def test_joint_positions_are_ready_without_waiting(tony):
     t = time.monotonic()
     got = tony.body.joints()

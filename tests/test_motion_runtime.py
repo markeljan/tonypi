@@ -544,8 +544,10 @@ def knock_over(tony, monkeypatch, hit=2.5, seconds=0.4):
     tony.puppet.tip(88, seconds)
 
 
-def test_he_gets_up_after_a_fall_nobody_asked_about(library, monkeypatch):
+@pytest.mark.parametrize("zero", [2.8, 9.0])
+def test_he_gets_up_after_a_fall_nobody_asked_about(library, monkeypatch, zero):
     tony = library
+    tony.board.gyro_zero[1] = zero  # 9: warmed up, his pitch gyro says 15.6 degrees/s while he lies still
     knock_over(tony, monkeypatch)
     until(lambda: tony.c.state()["busy"], 5)
     assert tony.d.current.label == "reflex" and tony.d.current.skill == "get_up" and tony.body.senses.still_for() >= 1

@@ -52,3 +52,13 @@ def test_falling_over_shows_in_the_imu(wired):
     e.body.tip(-90, 0.2)
     time.sleep(0.3)
     assert b.imu.accel[2] == pytest.approx(1, abs=0.01)  # face down: +Z
+
+
+def test_the_pitch_gyro_comes_in_steps_like_on_tony(wired):
+    e, b = wired
+    seen = []
+    b.imu_listeners.append(lambda sample: seen.append(sample.gyro))
+    e.body.tip(-90, 0.3)
+    time.sleep(0.4)
+    assert len({y for _, y, _ in seen}) > 5 and all(y % 15.625 == 0 for _, y, _ in seen)
+    assert {round(x, 2) for x, _, _ in seen} == {-1.05}
