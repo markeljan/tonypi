@@ -289,8 +289,8 @@ What it took, all of it from the simulator:
 
 `recovery.py` looks at which side is down and picks the move. `get_up_front` is Hiwonder's own, which never failed on
 Tony; `get_up_back` is theirs, tuned. In 1280 simulated falls on carpets (64 random worlds with each of 20 seeds) he
-came back to his feet 1265 times: 1235 times with the first try or because he had caught himself, 28 with the second, 2
-with the third. In the other 15 something is far off: his weight by more than 2 cm, the floor by 4 to 6 degrees, both
+came back to his feet 1264 times: 1233 times with the first try or because he had caught himself, 29 with the second, 2
+with the third. In the other 16 something is far off: his weight by more than 2 cm, the floor by 4 to 6 degrees, both
 ankles by 3 to 6, or the servos have 70 % of their strength.
 Falls onto his side need nothing special, either move also turns him over. What had kept him on his back in 1 % of the
 falls was the push with both arms (the fifth keyframe): servos at three quarters of their strength need 0.8 s for it,
@@ -305,6 +305,11 @@ CAD's weight: the first try worked in 90 of 100 falls without the ankles and in 
 degrees off in 75 and 96. In the stand he has now they matter less, 95 and 96.5 of 100, because he comes up in the middle
 of his soles. More than 40 degrees from where he should lean the ankles do nothing: then he falls, and that is the
 business of tonyd's reflex.
+
+The last step goes straight to the stand. Hiwonder's came up with straight knees, bent them again within 0.4 s and then
+put the hips right, and his soles rocked for it: by 2.2 degrees from his front and 1.9 from his back, on average over the
+random carpets. Teddy found this out by himself on 23 December and also the cure (his branch `live-task/1223-t29-get-up`,
+still with the stand from before). Now it is 1.5 and 1.2 degrees, his body sways less, and he gets up as often as before.
 
 A joint that hangs somewhere (the right arm did, in the one get-up that failed on the real Tony) is let go for a moment
 and told again (`tonyd/motor.py`).
