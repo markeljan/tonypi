@@ -760,7 +760,8 @@ class Tonyd:
         self.looked, job = now, self.recent[-1]["id"] if self.recent else None
         head = frame.meta.get("head_deg") or {}
         try:
-            at = self.places.look(frame.bgr, stood[0], head.get("pan") or 0.0, head.get("tilt") or 0.0)
+            at = self.places.look(frame.bgr, stood[0], head.get("pan") or 0.0, head.get("tilt") or 0.0,
+                                  self.body.book.degrees(s.positions()))
         except Exception:
             self.places.blind()  # not again before the next step
             raise

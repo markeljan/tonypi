@@ -122,6 +122,7 @@ goes wrong: on one and the same carpet a turn of 40 degrees carries him 3 cm fur
 So he looks. Once he stands still for 0.3 s after steps, a turn or a fall, he takes the floor out of the picture of his own
 camera, as if seen from straight above, and compares it with how it looked from places he knows (`tonyd/place.py`). The
 first of them is where his cables were laid out. That takes 20 to 60 ms on a PC, and `tether.looking` is true until it is done.
+Where his lens is, he reckons from his legs: with straight knees it is a centimetre higher and 2.5 further back.
 On the simulated Tony, with a drawn room in front of his eyes (three kinds of carpet, the whole daemon each time):
 
 | | reckoned only | with a look |
@@ -131,8 +132,9 @@ On the simulated Tony, with a drawn room in front of his eyes (three kinds of ca
 | "Go back to your place" ends so far from it | up to 13 cm | 1 to 4 cm |
 
 On a carpet without any pattern he recognizes two of three places and is 2 cm off on average, 10 at worst. In the dark, or
-with somebody's feet in front of him, he recognizes nothing and the reckoning goes on alone. **On the real carpet it has
-not been tried yet**: the event `placed` tells how it goes there.
+with somebody's feet in front of him, he recognizes nothing and the reckoning goes on alone. On the real carpet he
+recognized it after both turns that he looked at (2026-12-23), 1.7 and 1.9 cm from where he had reckoned; the event
+`placed` tells how it goes on.
 
 ## Reflexes (tonyd)
 

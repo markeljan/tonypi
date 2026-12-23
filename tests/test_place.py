@@ -11,10 +11,12 @@ from tonypi.core import bus
 from tonypi.core.feed import EyeWriter
 from tonypi.tonyd import place
 from tonypi.tonyd.leash import At, Leash, Step
-from tonypi.tonyd.place import LENS_AHEAD, LENS_UP, MISSES, Places, between, floor
+from tonypi.tonyd.place import MISSES, Places, between, floor, seen_from
 
 cv2 = pytest.importorskip("cv2")
 HERE = At()
+STRAIGHT = dict(place.gait.stand(), **{f"{side}_{j}": a for side in ("left", "right")  # a stance somebody has shown him
+                                       for j, a in (("hip_pitch", 3.0), ("knee", 12.0), ("ankle_pitch", -10.0))})
 
 
 class Carpet:
@@ -27,12 +29,12 @@ class Carpet:
         pixels = np.stack(np.meshgrid(np.arange(640.0), np.arange(480.0)), -1).reshape(-1, 2)
         self.rays, self.rng = place.neck.Lens.load().rays(pixels), rng
 
-    def seen(self, at: At, lean: float = 0.0, light: float = 1.0, head=(0.0, 0.0)) -> tuple[np.ndarray, tuple]:
+    def seen(self, at: At, lean: float = 0.0, light: float = 1.0, head=(0.0, 0.0), joints=None) -> tuple[np.ndarray, tuple]:
         """The picture, and what his balance sensor says when he leans forward so many degrees."""
         up = (-math.cos(math.radians(lean)), 0.0, math.sin(math.radians(lean)))  # as the board has its axes
-        rays = self.rays @ (place.neck.attitude(up) @ place.neck.axes(*head)).T
-        far = np.where(rays[:, 2] < -0.02, -LENS_UP / np.minimum(rays[:, 2], -0.02), 0.0)
-        ahead, left = far * rays[:, 0] + LENS_AHEAD + LENS_UP * math.sin(math.radians(lean)), far * rays[:, 1]
+        rays, lens = self.rays @ (place.neck.attitude(up) @ place.neck.axes(*head)).T, seen_from(up, *head, joints)
+        far = np.where(rays[:, 2] < -0.02, -lens[2] / np.minimum(rays[:, 2], -0.02), 0.0)
+        ahead, left = far * rays[:, 0] + lens[0], far * rays[:, 1] + lens[1]
         c, s = math.cos(math.radians(at.turned)), math.sin(math.radians(at.turned))
         x, y = at.x + c * ahead - s * left, at.y + s * ahead + c * left
         u, v = ((k / 0.004 % 1023).astype(np.float32).reshape(480, 640) for k in (x, y))
@@ -61,6 +63,33 @@ def test_he_sees_how_far_he_has_come(carpet, there):
     before, now = floor(*carpet.seen(HERE)), floor(*carpet.seen(there, lean=2.0, light=0.8, head=head), *head)
     got, points = between(before, now, there.turned + 3)  # the gyro is a little off
     assert near(got, there) and points > 60
+
+
+def test_with_straight_knees_he_sees_the_same_carpet_from_higher_up(carpet):
+    there = At(-0.05, 0.03, 20.0)
+    before, (picture, up) = floor(*carpet.seen(HERE)), carpet.seen(there, lean=-5.0, joints=STRAIGHT)
+    got, points = between(before, floor(picture, up, joints=STRAIGHT), 20.0)
+    assert near(got, there, cm=1.0) and points > 60
+    assert seen_from(up, joints=STRAIGHT) - seen_from((-1, 0, 0)) == pytest.approx((-0.025, 0.0, 0.012), abs=0.003)
+
+
+def test_where_his_lens_is_fits_the_model():
+    """The same legs in MuJoCo: from the middle between his soles to the axis his head nods about."""
+    mujoco = pytest.importorskip("mujoco")
+    from tonypi.lab.joints import JOINTS
+    from tonypi.lab.model import repository
+    from tonypi.motion import body_model
+
+    if not (path := repository() / "model" / "scene.xml").exists():
+        pytest.skip("the model is not here")
+    m = body_model.load_model(path)
+    for joints in (place.gait.stand(), STRAIGHT):
+        d = mujoco.MjData(m)
+        for j in JOINTS.values():
+            d.joint(j.sim).qpos[:] = math.radians(joints[j.name])
+        mujoco.mj_kinematics(m, d)
+        x, y, z = d.joint("head_tilt").xanchor - (d.site("l_ankle_roll_site").xpos + d.site("r_ankle_roll_site").xpos) / 2
+        assert seen_from((-1, 0, 0), joints=joints) == pytest.approx((-y + 0.028, x, z + 0.013), abs=0.003)
 
 
 def test_a_full_circle_is_a_full_circle(carpet):

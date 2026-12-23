@@ -14,10 +14,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from tonypi.motion import neck
+from tonypi.motion import gait, neck
 from tonypi.tonyd.leash import DOUBT_M, At, Leash
 
-LENS_UP, LENS_AHEAD = 0.353, 0.05  # metres above the floor when he stands, and ahead of the middle between his feet
+# metres, from the model: from the axis his hips roll about to the one his head nods about (ahead, left, up), and from
+# there to the lens (right, down, ahead as the head looks)
+NECK, EYE = (0.009, 0.0, 0.125), (0.0, -0.013, 0.028)
 CELL = 0.005  # metres of floor per pixel of the picture from above
 NEAR, FAR, ASIDE = 0.3, 1.7, 1.0  # metres from the lens; further out a pixel of his camera is too much floor
 EDGE = 1.3  # further out than this (squared, in focal lengths) the lens data is not to be trusted
@@ -42,6 +44,7 @@ class Floor:
 
     at: np.ndarray
     looks: np.ndarray
+    lens: np.ndarray  # where he saw them from: ahead and to the left as above, and metres above the floor
 
 
 @dataclass
@@ -72,12 +75,12 @@ class Places:
         if self.laid != self.leash.laid:
             self.known, self.last, self.laid = [], None, self.leash.laid
 
-    def look(self, bgr: np.ndarray, up, pan: float = 0.0, tilt: float = 0.0) -> dict | None:
-        """This is what he sees now, standing still: up as his balance sensor has it, the angles of his head in degrees.
-        Puts the reckoning right and says where he is, or None when he recognizes nothing."""
+    def look(self, bgr: np.ndarray, up, pan: float = 0.0, tilt: float = 0.0, joints: dict | None = None) -> dict | None:
+        """This is what he sees now, standing still: up as his balance sensor has it, the angles of his head and of his
+        joints in degrees. Puts the reckoning right and says where he is, or None when he recognizes nothing."""
         self._anew()
         leash = self.leash
-        was, walked, now, got = leash.at, leash.walked, floor(bgr, up, pan, tilt), None
+        was, walked, now, got = leash.at, leash.walked, floor(bgr, up, pan, tilt, joints), None
         far = lambda p: math.dist(was[:2], p.at[:2]) / REACH_M + abs(was.turned - p.at.turned) / REACH_DEG  # noqa: E731
         near = sorted((p for p in self.known if far(p) < 1.2), key=lambda p: p.doubt + 5 * p.missed + 3 * far(p))
         for p in near[:TRIES] if now else ():
@@ -115,13 +118,28 @@ def _far(a: At, b: At, metres: float, degrees: float) -> bool:
 # ---- pictures ---------------------------------------------------------------------------------------------------------
 
 
-def floor(bgr: np.ndarray, up, pan: float = 0.0, tilt: float = 0.0) -> Floor | None:
+def seen_from(up, pan: float = 0.0, tilt: float = 0.0, joints: dict | None = None) -> np.ndarray:
+    """Where his lens is: metres ahead of the middle between his soles, to its left, and above the floor. With straight
+    knees that is a centimetre higher and two or three further back than with bent ones. Joints unknown: bent ones."""
+    if not joints or None in joints.values():
+        joints = gait.stand()
+    legs = []
+    for side in ("left", "right"):
+        hip, knee, ankle = np.radians([joints[f"{side}_{j}"] for j in ("hip_pitch", "knee", "ankle_pitch")])
+        foot = hip + knee + ankle
+        links = np.array([(gait.HIP_LINK, 0), (gait.THIGH, hip), (gait.SHANK, hip + knee), (gait.FOOT_LINK + gait.SOLE_DOWN, foot),
+                          (gait.SOLE_BACK, foot + math.pi / 2)])  # mm, and how far each points backward instead of down
+        legs.append((links[:, 0] @ np.sin(links[:, 1]), 0.0, links[:, 0] @ np.cos(links[:, 1])))
+    return neck.attitude(up) @ (np.mean(legs, 0) / 1000 + NECK + neck.axes(pan, tilt) @ EYE)
+
+
+def floor(bgr: np.ndarray, up, pan: float = 0.0, tilt: float = 0.0, joints: dict | None = None) -> Floor | None:
     """The floor in this picture. None when there is too little to see on it."""
     import cv2
 
-    lens, stands = neck.Lens.load(), neck.attitude(up)
+    lens, stands, here = neck.Lens.load(), neck.attitude(up), seen_from(up, pan, tilt, joints)
     size = round(2 * ASIDE / CELL), round((FAR - NEAR) / CELL)  # columns from his left to his right, rows from far to near
-    from_above = [[0, -CELL, FAR], [-CELL, 0, ASIDE], [0, 0, -LENS_UP]]  # column, row, 1 -> metres ahead, left, up of the lens
+    from_above = [[0, -CELL, FAR], [-CELL, 0, ASIDE], [0, 0, -here[2]]]  # column, row, 1 -> metres ahead, left, up of the lens
     sees = (stands @ neck.axes(pan, tilt)).T @ from_above  # the same, but right, down, ahead as the lens looks
     u, v = cv2.initUndistortRectifyMap(lens.matrix, lens.distortion, np.linalg.inv(sees), np.eye(3), size, cv2.CV_32FC1)
     col, row = np.meshgrid(*map(np.arange, size), sparse=True)
@@ -139,8 +157,7 @@ def floor(bgr: np.ndarray, up, pan: float = 0.0, tilt: float = 0.0) -> Floor | N
     if len(keys) < ENOUGH:
         return None
     col, row = np.array([k.pt for k in keys]).T
-    lean = LENS_UP * stands[0, 2]  # leaning forward brings the lens forward
-    return Floor(np.stack([FAR - row * CELL + LENS_AHEAD + lean, ASIDE - col * CELL + LENS_UP * stands[1, 2]], 1), looks)
+    return Floor(np.stack([FAR - row * CELL + here[0], ASIDE - col * CELL + here[1]], 1), looks, here)
 
 
 def between(a: Floor, b: Floor, turned: float) -> tuple[At, int] | None:
@@ -152,7 +169,7 @@ def between(a: Floor, b: Floor, turned: float) -> tuple[At, int] | None:
              if len(m) == 2 and m[0].distance < 0.85 * m[1].distance]
     if len(pairs) < ENOUGH:
         return None
-    a, b = a.at[[m.queryIdx for m in pairs]], b.at[[m.trainIdx for m in pairs]]
+    lens, a, b = b.lens, a.at[[m.queryIdx for m in pairs]], b.at[[m.trainIdx for m in pairs]]
     # every two pairs say how he stood; the one most others agree with is it
     i, j = np.random.default_rng(0).integers(0, len(a), (2, 1000))
     da, db = a[j] - a[i], b[j] - b[i]
@@ -164,13 +181,13 @@ def between(a: Floor, b: Floor, turned: float) -> tuple[At, int] | None:
     turn = np.radians(turned + more)
     ways = np.c_[a[i] - _turned(b[i], turn), turn][ok]
     off = _turned(b[None], ways[:, 2:]) + ways[:, None, :2] - a
-    return _fit(a, b, ways[((off**2).sum(-1) < SAME_M**2).sum(1).argmax()])
+    return _fit(a, b, ways[((off**2).sum(-1) < SAME_M**2).sum(1).argmax()], lens)
 
 
-def _fit(a: np.ndarray, b: np.ndarray, way: np.ndarray) -> tuple[At, int] | None:
+def _fit(a: np.ndarray, b: np.ndarray, way: np.ndarray, lens: np.ndarray) -> tuple[At, int] | None:
     """The way to stand that suits all points best which agree with this one. His balance sensor is a few tenths of a
     degree off, and that shifts the far end of the floor by centimetres: so his lean may differ a little too."""
-    d, y, h = b[:, 0] - LENS_AHEAD, b[:, 1], LENS_UP
+    d, y, h = b[:, 0] - lens[0], b[:, 1] - lens[1], lens[2]
     tips = np.stack([-(d * d + h * h), -d * y, d * y, y * y + h * h], 1).reshape(-1, 2, 2) / h  # by nodding, by rolling
     x, weight = np.r_[way, 0.0, 0.0], 1 / np.hypot(1, (d / 0.8) ** 2)  # far away a pixel is more floor
     for _ in range(4):
