@@ -118,9 +118,9 @@ someone talks. What comes in while Tony talks himself is ignored here.
   onset wakes the voice only if it is 6 dB louder than that background, or if someone is engaged with Tony.
 - **Dishabituation:** speech judged *yes* resets the background.
 - **When it is his turn** the agent at ElevenLabs decides, 0.5 to 0.7 s after a sentence and after most single words.
-  After "Wait." and sometimes after "Stop." it waits up to 7 s for the rest of the sentence. So when the second pair of
-  ears has a finished word or two, and 0.6 s later nothing more, the agent gets 7 s of quiet at once and answers
-  (`Talk.no_more`).
+  After "Stop." and some others it waits up to 7 s for the rest of the sentence. So when the second pair of ears has a
+  finished word or two, and 0.6 s later nothing more, the agent gets 7 s of quiet at once and has the word 1.1 s after
+  its end (`Talk.no_more`). Only "Wait." still takes it 5 s, whatever it gets. A stop never waits for the agent.
 
 ## Touch (no model)
 
