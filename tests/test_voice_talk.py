@@ -16,7 +16,7 @@ from fake_eleven import FakeEleven, pcm
 from google.genai import types
 
 from tonypi.core import bus
-from tonypi.core.client import BodyClient
+from tonypi.core.client import BodyClient, BodyError
 from tonypi.core.feed import EyeWriter
 from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
@@ -532,6 +532,59 @@ def test_he_takes_a_video_of_whoever_asks_and_goes_on_talking(house, monkeypatch
             await h.somebody_says("Another one.", shoot)  # kept even if no model can have a look at it
             await soon(lambda: len(list(pictures.folder().glob("*.mp4"))) == 2)
             sees.cancel()
+    asyncio.run(run())
+
+
+def test_he_looks_around_and_goes_on_talking(house, monkeypatch):
+    asked, why = [], [None, "you are too hot", "turn_left was cancelled"]
+
+    def around(self):
+        time.sleep(0.6)
+        if (w := why.pop(0)) == "you are too hot":
+            raise BodyError(w)
+        return {"jpeg": b"wide", "shows": "the room from 85 degrees to the left to 85 to the right", "why": w}
+
+    def look(prompt, images, **_):
+        asked.append((prompt, images))
+        return "The door is about 30 degrees to your left."
+    monkeypatch.setattr(BodyClient, "look_around", around)
+    monkeypatch.setattr("tonypi.voice.talk.models.ask", look)
+
+    async def run():
+        async with house() as h:
+            def told(text):
+                return any(text in m.get("text", "") for m in h.eleven.got)
+
+            async def look_around(e):
+                got = (await e.calls("see", question="Where is the door?", eye="around", keep=True))["result"]
+                assert got["ok"] and not got["finished"] and "Pictures" in got["the_picture_will_be"]
+                got = (await e.calls("act", move="bow", after=True))["result"]
+                assert got["ok"] and got["then"] == ["bow"]
+                turns.set()
+            turns = asyncio.Event()
+            await h.somebody_says("Teddy, look around, where is the door? And then bow.", look_around)
+            await turns.wait()
+            assert not asked
+            await h.somebody_says("Can you hear me?", seconds=0.3)  # he listens on
+            await soon(lambda: told("You have looked around. The door is about 30 degrees to your left."))
+            (prompt, images), = asked
+            assert "85 to the right" in prompt and "Where is the door?" in prompt and images == [b"wide"]
+            await soon(lambda: h.hub.body_now().move == "bow")
+            about, = pictures.folder().glob("*.json")
+            assert json.loads(about.read_text())["seen"].startswith("I looked around. The door")
+
+            async def again(e):
+                assert (await e.calls("see", question="", eye="around"))["result"]["ok"]
+                turns.set()
+            await soon(lambda: not h.hub.body_now().busy, 8)
+            await h.somebody_says("Look around again.", again)
+            await soon(lambda: told("You could not look around. What kept you from seeing more: you are too hot"))
+            turns.clear()
+            await h.somebody_says("And once more.", again)
+            await turns.wait()
+            h.hub.live.talk.row = (None, "", [])  # he does something else meanwhile
+            await asyncio.sleep(1)
+            assert len(asked) == 1
     asyncio.run(run())
 
 

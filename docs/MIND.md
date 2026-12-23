@@ -51,6 +51,10 @@ the dashboard's page "Pictures and clips" and what is on it into his memory; ask
 and goes on talking meanwhile (`see` with `film`). For a video of a move of his own (`act` with `film`) he opens the desk
 camera before he begins.
 
+Asked to look around or to find something, he turns left, right and back, because his neck cannot (`see` with the eye
+`around`, `motion/around.py`, about 25 s). He goes on talking meanwhile, and says where things are once a model with eyes
+has seen the wide picture.
+
 His arms go with what he says (`voice/hands.py`). The small gestures no model picks. The ones with a meaning he writes
 into his own words: "👋 Goodnight." The voice leaves the sign out by itself and tells when it gets there, and his arm
 waves. A tool for this was tried first: after a tool call the model is asked again, and in 14 of 24 such answers he said
