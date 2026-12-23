@@ -9,6 +9,8 @@ shown and what it still has to confirm.
 | `stand` | `data/moves/`, the same pose as `motion/gait.py` `stand()` | Computed: centre of mass over the middle of the soles |
 | `rest` | `data/moves/` | Down into a low squat that stays up with the motors off; `stand` brings him back up |
 | `lie_down`, `lie_down_front` | `data/moves/` | Onto his hands first, then gently on his back or his front |
+| `kneel`, `sit_down` | `data/moves/` | Down onto his knees, where both hands are free, or onto his seat, where he needs them |
+| `get_up_kneeling`, `get_up_sitting` | `data/moves/`, chosen by `motion/recovery.py` | From there over his hands or over his back; the ends are those of the two get-ups below |
 | `get_up_front`, `get_up_back` | `data/moves/`, chosen by `motion/recovery.py` | Hiwonder's moves; the second one tuned in thousands of simulated falls |
 | `walk_forward`, `walk_backward`, `step_left`, `step_right`, `step_in_place`, `turn_left`, `turn_right` | `data/moves/`, steered by `motion/gait.py` `Walk` | A formula that watches the IMU 20 times a second and balances with the ankles |
 | 44 gestures | `data/moves/` | Designed for this body: arms, waving (`wave` is `wave_right`), pointing, bowing, squatting, punches, kicks, a dance. The kicks balance (`motion/balance.py`) |
@@ -196,6 +198,44 @@ him drop at 0.7 m/s. The gate knows this kind of move (`"limits": {"objective": 
 may not drop faster than 0.4 m/s. tonyd plays it without the tilt guard and does not take it for a fall. The next move
 first gets him up, so `lie_down lie_down_front stand` tries both get-ups without a fall.
 
+## Kneeling and sitting
+
+`kneel`: he bows until both hands are on the floor, lets his knees down, sits back and straightens up. There both hands
+are free and nothing has to hold him, so this is where he can talk for long without warming his knees: he stays up with
+the motors off, and every gesture of the arms works with the legs off (42 gestures in 32 random worlds each, no fall).
+A shove of 6 N from the side or 10 N from the front does not throw him over.
+
+`sit_down`: he sits back like on the way to lying and stops there, legs stretched out. Sitting he needs both hands on
+the floor: of 14 gestures 12 tipped him over backwards. So on his seat he gestures with nothing.
+
+tonyd sees from his joints and his balance sensor how he is (`motion/recovery.py` `posture`): upright on his knees his
+soles look backward, sitting they look forward. On his knees he plays a gesture of the arms with the arm joints alone.
+For everything else he first gets up, with the get-up that fits (`"after"` in its file names the way down; it is checked
+from where that left him in each world).
+
+| Move | Seconds | Worlds | Floor he needs: ahead, behind, to each side of his weight |
+|---|---|---|---|
+| `kneel` | 4.9 | 64 of 64 | 29, 7, 15 cm |
+| `get_up_kneeling` | 6.0 | 64 of 64 | 17, 32, 20 cm |
+| `sit_down` | 5.2 | 61 of 64 | 15, 34, 16 cm |
+| `get_up_sitting` | 7.2 | 61 of 61 | 29, 20, 29 cm |
+
+Afterwards he stands 10 cm (kneeling) or 5 cm (sitting) behind where he stood. In 128 other worlds 126 and 127 were back
+on their feet after both.
+
+What it took, all of it from the simulator:
+
+- On the way down he has to tip onto his hands for certain. With the knees bent all the way he sometimes stayed in a
+  low squat, and the next step threw him on his back. With the knees at 132 degrees, his bottom a little higher, he
+  always tips. Then his ankles have to bend while the hands are still down: without that step he fell forward as soon
+  as his weight was 15 mm too far in front. Like this he kneels in every world in which he can stand at all, with his
+  weight from 18 mm too far behind to 20 mm too far in front.
+- Straight up from his knees into a squat works in 96 of 100 at best, because with flat feet his arms are too short to
+  reach the floor and he has to swing over the last bit. So he goes over his hands: legs back, then feet up to the
+  hands with the knees bent backward, as in `get_up_front`.
+- From his seat he lets himself down onto his back over both arms, spread wide: 3 g when he arrives, 9 g without.
+- He cannot sit up from lying on his back: his arms are too short to push him over (0 of 32 worlds in 21 ways).
+
 ## Getting up
 
 `recovery.py` looks at which side is down and picks the move. `get_up_front` is Hiwonder's own, which never failed on
@@ -286,7 +326,7 @@ Everything else on this page still has to be tried on him. In this order, the ge
 2. `step_left` and `step_right`, then `step_in_place`, one or two at a time, as far as the desk camera says there is
    room.
 3. `lie_down`, `stand`, `lie_down_front`, `stand`, and a few seconds of rest each time he lies: both get-ups without a
-   fall, and his accelerometer measures its zero point.
+   fall, and his accelerometer measures its zero point. After that `kneel`, `wave`, `stand`, and `sit_down`, `stand`.
 4. `tools/measure_body.py`, one minute: does he stay up with the motors off, standing and resting? How stiff do the
    servos hold? (`knee_bends`: joint error against load at three depths.)
 5. The other gestures and the poses, then turning and `tools/look_around.py --watch`, then walking. The kicks and the

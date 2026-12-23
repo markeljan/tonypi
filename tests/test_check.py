@@ -9,7 +9,7 @@ from test_lab import needs_model
 
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.check import ITS_WAY, _its_way, check, from_recording, get_ups, parts
-from tonypi.lab.moves import file_digest, standing
+from tonypi.lab.moves import ends, file_digest, standing
 from tonypi.lab.physics import SIDS
 from tonypi.lab.worlds import FIELDS, Belief, sample
 from tonypi.motion.library import REPO_DATA_DIR
@@ -45,6 +45,25 @@ def test_a_good_move_is_marked_with_what_it_is_and_a_bad_one_is_not(world, tmp_p
     before = file_digest(twice)
     write(good, {"left_shoulder_pitch": -65})  # a sequence is what its parts are
     assert file_digest(twice) != before
+
+
+@needs_model
+def test_the_way_up_from_his_knees_is_checked_from_where_he_gets_down(world, tmp_path):
+    for name in ("kneel", "get_up_kneeling"):
+        move = json.loads((REPO_DATA_DIR / "moves" / f"{name}.json").read_text())
+        (tmp_path / f"{name}.json").write_text(json.dumps({k: v for k, v in move.items() if k != "verified"}))
+    down, up = tmp_path / "kneel.json", tmp_path / "get_up_kneeling.json"
+    got = check(world, [down, up], n=8, write=True)
+    assert got["kneel"]["ok"] and got["get_up_kneeling"]["ok"] and got["get_up_kneeling"]["worlds"] >= 7
+    before = file_digest(up)
+    assert ends(json.loads(down.read_text())) == "kneeling" and ends(json.loads(up.read_text())) == "standing"
+    move = json.loads(down.read_text())
+    move["keyframes"][-1]["pose"]["left_knee"] -= 20
+    down.write_text(json.dumps(move))
+    assert file_digest(up) != before  # who kneels in another way has to try getting up again
+    move["keyframes"].pop()  # he stays bent over his hands
+    down.write_text(json.dumps(move))
+    assert "ends upright" in check(world, [down], n=4)["kneel"]["why_not"]
 
 
 @needs_model

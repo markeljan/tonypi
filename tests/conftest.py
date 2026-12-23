@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from tonypi.lab.sim import model_path
+from tonypi.motion.gait import stand
 
 needs_model = pytest.mark.skipif(importlib.util.find_spec("mujoco") is None or not model_path().is_file(),
                                  reason="MuJoCo or the PAB47 model is not installed")
@@ -46,6 +47,7 @@ class FakeSenses:
         self.up, self.temp = [-1.0, 0.0, 0.0], dict.fromkeys(range(1, 17), 40)
         self.age, self.ahead, self.acc = 0.0, 0.0, (-1.0, 0.0, 0.0)
         self.heading, self.rot, self.peak = 0.0, [0.0, 0.0, 0.0], None
+        self.joints = stand()  # in degrees, by name
 
     def lie(self, z):
         """z > 0: face-down, z < 0: on his back, near 0: on his side."""
@@ -61,6 +63,10 @@ class FakeSenses:
 
     def temps(self, ids=range(1, 17)):
         return {i: self.temp[i] for i in ids}
+
+    def kneel(self):
+        self.up, legs = [-1.0, 0.0, 0.0], {"hip_pitch": -51, "knee": 143.5, "ankle_pitch": 23}
+        self.joints = stand() | {f"{side}_{joint}": deg for side in ("left", "right") for joint, deg in legs.items()}
 
     def positions(self):
         return dict.fromkeys(range(1, 17), 500)

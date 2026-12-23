@@ -144,7 +144,7 @@ class Tonyd:
         self.last_end = now  # of a job
         self.last_life = now  # job, touch, word or head command
         self.last_warn = -1e9
-        self.mode = "awake"
+        self.mode, self.posture = "awake", None  # looked at ten times a second
         self.touch = Touch()
         self.upright_t = -1e9  # last time he stood, and what happened since
         self.fall_rate = self.fall_hit = 0.0
@@ -304,11 +304,11 @@ class Tonyd:
         return job
 
     def aside(self, name: str) -> int:
-        """A small gesture by the way, while he talks: only when his body has nothing else to do and he stands free.
-        Whatever he is asked for takes over from it at once. Nobody is told about it: no events, no entry in the job
-        log, and he does not count as busy. "stand" ends one early. Returns how many milliseconds it takes; ValueError =
-        not now."""
-        generation, s, hot = self.generation, self.body.senses, self.body.hottest()
+        """A small gesture by the way, while he talks: only when his body has nothing else to do and he stands or kneels
+        free. Whatever he is asked for takes over from it at once. Nobody is told about it: no events, no entry in the
+        job log, and he does not count as busy. "stand" ends one early. Returns how many milliseconds it takes;
+        ValueError = not now."""
+        generation, hot = self.generation, self.body.hottest()
         running = self.latest if self.latest and not self.latest.finished.is_set() else None
         if name == "stand" and running is None:
             return 0
@@ -316,8 +316,8 @@ class Tonyd:
             raise ValueError(f"{name} is not a gesture for talking")
         if running and not (name == "stand" and running.aside) or time.monotonic() - self.last_end < self.hold_s:
             raise ValueError("not now: my body is busy")
-        if self.stay_down or self.touch.held or self.body.asleep or s.tilt is None or s.tilt > UPRIGHT_DEG:
-            raise ValueError("not now: I was told to stop, or I don't stand free")
+        if self.stay_down or self.touch.held or self.body.asleep or self.body.posture() not in ("standing", "kneeling"):
+            raise ValueError("not now: I was told to stop, or my hands are not free")
         if hot and hot[2] >= ASIDE_HOT_C:
             raise ValueError(f"not now: my {hot[1]} is warm")
         if reserved():
@@ -406,7 +406,7 @@ class Tonyd:
             if job.skill in GESTURES:
                 ok = self._gesture_job(job.skill)
             elif job.everyday:
-                ok = body.perform(job.skill, job.count, job.said.append)
+                ok = body.perform(job.skill, job.count, job.said.append, job.aside)
                 if ok and body.lying():
                     self.upright_t = -1e9  # he lay down, that was no fall
             elif job.frames is not None:
@@ -558,7 +558,8 @@ class Tonyd:
             battery_mv=b.board.battery_mv or 0,
             flags=flags(busy=job is not None, latched=self.stop_latched, lying=tilt > LYING_DEG, asleep=b.asleep,
                         falling=b.abort_reason == "tilt" and job is not None, held=self.touch.held, limp=not goals,
-                        draining=self.pulse.draining),
+                        draining=self.pulse.draining, kneeling=self.posture == "kneeling",
+                        sitting=self.posture == "sitting"),
             mode_id=("active", "awake", "resting").index(self.mode), idle_s=max(0.0, now - self.last_life),
             job=job.id if job else 0, move=(b.motor.playing or job.move) if job else ""))
 
@@ -599,6 +600,7 @@ class Tonyd:
 
     def _feel(self, now: float) -> None:
         s, busy = self.body.senses, self._busy()
+        self.posture = self.body.posture()
         felt = self.touch.feed(now, busy or s.moving, s.tilt, s.tilt_raw, s.heading, s.raw)
         for kind, data in felt:
             self.publish(f"felt.{kind}", **data)
@@ -679,7 +681,8 @@ class Tonyd:
         return {
             "busy": cur is not None or not self.queue.empty(), "job": cur.public() if cur else None,
             "tilt_deg": None if tilt is None else round(tilt, 1), "tilt_raw_deg": None if raw is None else round(raw, 1),
-            "heading_deg": self.heading(), "lying": b.lying(), "asleep": b.asleep, "held": self.touch.held,
+            "heading_deg": self.heading(), "posture": b.posture(), "lying": b.lying(), "asleep": b.asleep,
+            "held": self.touch.held,
             "battery_mv": b.board.battery_mv, "battery_per_hour": trend and round(trend, 2),  # volts; None: not known yet
             "imu_age_s": None if s.t is None else round(now - s.t, 2),
             "torque_on": sum(bool(v) for v in s.torque.values()), "temps": dict(s.temp),

@@ -105,6 +105,20 @@ class FakeRobot:
         self.state_["stop_latched"] = latch
 
 
+def test_a_move_for_his_feet_is_refused_while_he_kneels():
+    """His torso is upright on his knees, so the tilt alone does not tell."""
+    from tonypi.lab.gate import preflight
+
+    move = {"name": "hand_up", "keyframes": [{"ms": 800, "pose": {"left_shoulder_pitch": -20}}]}
+    compiled = compile_move(move, cal := Calibration(), here := dict.fromkeys(JOINTS, 0.0))
+    raw = {s: cal.to_pulse(s, 0.0) for s in JOINTS}
+    with pytest.raises(RobotError, match="kneeling; get_up first"):
+        preflight(FakeRobot(raw, posture="kneeling"), compiled)
+    preflight(FakeRobot(raw, posture="standing"), compiled)
+    down_there = compile_move(move | {"limits": {"allow_ground_contact": True}}, cal, here)
+    preflight(FakeRobot(raw, posture="kneeling"), down_there)
+
+
 def test_capture_zero_range_and_sign(tmp_path):
     cal = Calibration(path=tmp_path / "c.json")
     robot = FakeRobot({s: z + s for s, z in DEFAULT_ZERO.items()})
@@ -362,8 +376,9 @@ def test_what_he_makes_up_on_one_leg_is_tried_with_the_ankle_that_will_balance(t
 
 
 @needs_model
-@pytest.mark.parametrize("name", ["get_up_front", "get_up_back"])
+@pytest.mark.parametrize("name", ["get_up_front", "get_up_back", "get_up_kneeling", "get_up_sitting"])
 def test_the_lab_shows_a_get_up_from_the_floor_to_his_feet(tmp_path, world, name):
+    """The last two begin where the move that they name in "after" ends: on his knees, on his seat."""
     from tonypi.lab.service import Lab
 
     out = Lab(world, None, Calibration(), root=tmp_path, live=False).simulate(name=name)

@@ -1,0 +1,95 @@
+{
+ "name": "sit_down",
+ "description": "sit down on the floor, legs stretched out in front, both hands beside him on the floor",
+ "symmetric": true,
+ "limits": {
+  "objective": "posture",
+  "allow_ground_contact": true
+ },
+ "tags": [
+  "legs",
+  "rest"
+ ],
+ "author": "movement thread",
+ "keyframes": [
+  {
+   "ms": 1300,
+   "pose": {
+    "left_shoulder_pitch": 0,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8.0,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -45.9,
+    "left_knee": 140.9,
+    "left_ankle_pitch": -97,
+    "left_ankle_roll": 0
+   },
+   "ease": "linear"
+  },
+  {
+   "ms": 700,
+   "pose": {
+    "left_shoulder_pitch": 63,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8.0,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -60,
+    "left_knee": 148,
+    "left_ankle_pitch": -92,
+    "left_ankle_roll": 0
+   },
+   "ease": "linear"
+  },
+  {
+   "ms": 700,
+   "pose": {
+    "left_shoulder_pitch": 63,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8.0,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -60,
+    "left_knee": 148,
+    "left_ankle_pitch": -46,
+    "left_ankle_roll": 0
+   },
+   "ease": "linear",
+   "hold_ms": 300
+  },
+  {
+   "ms": 1000,
+   "pose": {
+    "left_shoulder_pitch": 63,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8.0,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -85,
+    "left_knee": 0,
+    "left_ankle_pitch": -20,
+    "left_ankle_roll": 0
+   },
+   "ease": "linear",
+   "hold_ms": 200
+  },
+  {
+   "ms": 1000,
+   "pose": {
+    "left_shoulder_pitch": 4.0,
+    "left_shoulder_roll": 10.0,
+    "left_elbow": -8.0,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -85,
+    "left_knee": 0,
+    "left_ankle_pitch": -20,
+    "left_ankle_roll": 0
+   },
+   "ease": "linear"
+  }
+ ],
+ "verified": {
+  "digest": "a589cfadfa61ddfd428e",
+  "worlds": 64,
+  "passed": 61,
+  "tilt_deg": 64.1,
+  "t": "2026-12-23"
+ }
+}

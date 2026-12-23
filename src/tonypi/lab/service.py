@@ -23,7 +23,7 @@ from .calibration import LAB_DIR, Calibration
 from .check import STEPS, walked
 from .joints import JOINTS, resolve, table
 from .library import BASIC, Library
-from .moves import MoveError, compile_move, mirror_move, read_file, standing, validate
+from .moves import MoveError, compile_move, full_pose, mirror_move, read_file, standing, validate
 from .physics import LYING, Variant
 from .robot import NoRobot, RobotError
 from .sim import LiveSim, radians, torso_up
@@ -160,6 +160,8 @@ class Lab:
                 raise LabError("no measured body pose (robot not connected or a servo did not answer)")
             start = "stand"
         if start in ("stand", "home") and move and move["limits"].get("objective") == "recover":
+            if after := move.get("after"):  # from his knees or his seat
+                return full_pose(self.library.get(after)["move"], -1), None, f"the end of {after}"
             start = "on_back" if "back" in move["name"] else "face_down"
         poses = self.library.poses()
         if start not in poses and start not in LYING:

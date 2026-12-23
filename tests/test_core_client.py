@@ -15,7 +15,7 @@ from tonypi.core.client import BodyClient, BodyError
 from tonypi.core.feed import BodyFeed, EyeWriter
 from tonypi.core.paths import robot_lock
 from tonypi.lab.calibration import Calibration
-from tonypi.lab.moves import file_digest, move_digest, opening, read_file, standing
+from tonypi.lab.moves import file_digest, full_pose, move_digest, read_file, standing
 from tonypi.motion import around
 from tonypi.motion.library import REPO_DATA_DIR, Frame
 
@@ -137,7 +137,7 @@ def test_out_of_the_low_squat_he_stands_up_first(client, tony):
     book, cal = tony.body.book, Calibration()
     names = ("punch_left", "sway", "bow", "talk_offer_left", "stand", "rest", "get_up_back")
     before = {name: book.takes_ms(name) for name in names}
-    low = opening(read_file(REPO_DATA_DIR / "moves" / "rest.json")["move"])
+    low = full_pose(read_file(REPO_DATA_DIR / "moves" / "rest.json")["move"])
     tony.puppet.pos.update({sid: cal.to_pulse(sid, deg) for sid, deg in low.items()})
     until(lambda: tony.body.senses.positions() == tony.puppet.pos)
     longer = {name: book.takes_ms(name) - ms for name, ms in before.items()}

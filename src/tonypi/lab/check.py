@@ -8,7 +8,8 @@
 tonyd plays a move file only with `verified`, and only while it is exactly the move that was checked (its digest).
 An everyday move has to pass the gate in 9 of 10 worlds; a gait or a move with `balance` is steered in each of them. The
 get-ups have to bring him back on his feet in 19 of 20 falls within the tries tonyd gives them (motion/recovery.py
-chooses the get-up, as it does on the robot).
+chooses the get-up, as it does on the robot), and one that begins on his knees or his seat ("after" in the move) in 19
+of 20 of the worlds in which he got down there.
 """
 
 from __future__ import annotations
@@ -24,7 +25,8 @@ from tonypi.motion.recovery import TRIES, recovery
 from . import gate
 from .calibration import Calibration
 from .joints import JOINTS
-from .moves import MoveError, compile_move, file_digest, from_anywhere, read_file, standing, steering, validate
+from .moves import (MoveError, compile_move, file_digest, from_anywhere, objective_of, read_file, standing, steering,
+                    validate)
 from .physics import SIDS, Program, Variant
 from .sim import World, controller, radians
 from .worlds import sample
@@ -78,11 +80,16 @@ def joined(moves: list[dict], cal: Calibration, start: dict[int, float]) -> dict
             "frames_deg": [f for c in done for f in c["frames_deg"]], "start_deg": start}
 
 
+def _starts(n: int, seed: int) -> list[dict[int, float]]:
+    """n stands, each a little different."""
+    rng, stand = np.random.default_rng(seed), standing()
+    return [{s: stand[s] + float(e) for s, e in zip(SIDS, rng.normal(0, START_NOISE_DEG, 16))} for _ in range(n)]
+
+
 def everyday(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0) -> dict:
     """Share of worlds in which the move passes the gate, what stopped the others, and how far it carries him."""
-    rng, moves, stand = np.random.default_rng(seed), parts(path), standing()
-    starts = [{s: stand[s] + float(e) for s, e in zip(SIDS, rng.normal(0, START_NOISE_DEG, 16))} for _ in range(n)]
-    compiled = [joined(moves, cal, q) for q in starts]
+    moves = parts(path)
+    compiled = [joined(moves, cal, q) for q in _starts(n, seed)]
     if all(c["errors"] for c in compiled):
         raise MoveError(f"{path.stem}: " + "; ".join(compiled[0]["errors"][:3]))
     rows = world.judged(world.run(compiled, sample(n, seed), seed=seed))
@@ -189,16 +196,34 @@ def get_ups(world: World, paths: list[Path], cal: Calibration, n: int = WORLDS, 
             for q in paths for name in [q.stem]}
 
 
+def risen(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0) -> dict:
+    """A get-up from his knees or his seat, from wherever the move that leads there left him in each world."""
+    move = read_file(path)["move"]
+    way_down = read_file(path.with_name(f"{move['after']}.json"))["move"]
+    down = [joined([way_down], cal, q) for q in _starts(n, seed)]
+    trace = world.run(down, sample(n, seed), seed=seed)
+    there = [i for i, (c, r) in enumerate(zip(down, world.judged(trace))) if gate.passes(c, r)]
+    joints = np.degrees(trace.joints[:, -1])
+    up = [compile_move(move, cal, dict(zip(SIDS, map(float, joints[i])))) for i in there]
+    if wrong := [e for c in up for e in c["errors"]]:
+        raise MoveError(f"{path.stem}: " + "; ".join(wrong[:3]))
+    worlds, models = [trace.worlds[i] for i in there], [trace.models[i] for i in there]
+    stands, _ = _rise(world, trace.end[there], up, worlds, models, seed)
+    return {"digest": file_digest(path), "worlds": len(there), "passed": int(stands.sum()),
+            "ok": len(there) >= EVERYDAY * n and int(stands.sum()) >= STANDS_UP * len(there)}
+
+
 def check(world: World, paths: list[Path], cal: Calibration | None = None, n: int = WORLDS, seed: int = 0,
           write: bool = False) -> dict[str, dict]:
     """Every file with its result; `write` stores it in the files that are good enough."""
     paths, cal = [Path(p) for p in paths], cal or Calibration()
-    ups = [p for p in paths if "move" in read_file(p) and (read_file(p)["move"].get("limits") or {}).get("objective") == "recover"]
+    ups = [p for p in paths if (m := read_file(p).get("move")) and objective_of(m) == "recover" and not m.get("after")]
     out = get_ups(world, ups, cal, n, seed) if ups else {}
     for p in paths:
         if p not in ups:
-            out[p.stem] = (steered(world, p, cal, n, seed) if "gait" in read_file(p) else
-                           everyday(world, p, cal, n, seed))
+            row = read_file(p)
+            way = steered if "gait" in row else risen if row.get("move", {}).get("after") else everyday
+            out[p.stem] = way(world, p, cal, n, seed)
     if write:
         for p in paths:
             if (got := out[p.stem])["ok"]:

@@ -23,6 +23,7 @@ from pathlib import Path
 from tonypi.motion.library import REPO_DATA_DIR, Frame, Motion
 from tonypi.motion.recovery import recovery
 from tonypi.tonyd.leash import Step
+from tonypi.tonyd.motor import IDS
 
 log = logging.getLogger(__name__)
 SHIPPED = REPO_DATA_DIR / "moves"
@@ -72,8 +73,9 @@ def read_move(path: Path) -> dict:
 
 
 class MoveBook:
-    def __init__(self, studio, joints: Callable[[], dict], shipped: Path = SHIPPED) -> None:
-        self.studio, self._joints = studio, joints
+    def __init__(self, studio, joints: Callable[[], dict], shipped: Path = SHIPPED,
+                 kneels: Callable[[], bool] = lambda: False) -> None:
+        self.studio, self._joints, self._kneels = studio, joints, kneels
         self.own = (studio.user_dir / "moves", shipped)
 
     def _own(self, name: str) -> Path | None:
@@ -119,11 +121,18 @@ class MoveBook:
         he takes that pose first, if he is not in it."""
         from tonypi.lab.moves import standing, steering
 
-        now = self._now()
+        name, now = row["move"]["name"], self._now()
         here = self._from_here(row["move"], now)
-        first = [] if here else self._to_stand().frames
+        which = self._moved_by(name)
+        first = [] if here else self._to_stand(which).frames
         c, frames = self._frames(row["move"], now if here else standing())
-        return Motion(row["move"]["name"], first + frames[:steering(c)[0]])
+        frames = [Frame(f.ms, {i: p for i, p in f.pos.items() if i in which}) for f in frames[:steering(c)[0]]]
+        return Motion(name, first + frames)
+
+    def _moved_by(self, name: str) -> tuple[int, ...]:
+        """The joints a move is played with: all, but on his knees a gesture of the arms leaves his legs as they are,
+        and so does "stand", which ends one early."""
+        return ARMS if self._kneels() and (name == "stand" or self.is_aside(name)) else IDS
 
     def _frames(self, move: dict, start: dict[int, float]) -> tuple[dict, list[Frame]]:
         """The compiled move from that pose, and its servo frames. ValueError when he cannot play it like that."""
@@ -151,13 +160,13 @@ class MoveBook:
         """Whether a move may begin where the joints are: one that names them all, when the legs are in the stand or in
         its first pose already. Out of the low squat of `rest` a punch would throw him over. A get-up begins on the floor,
         and `stand` is the way into the stand. Balancing begins in the stand."""
-        from tonypi.lab.moves import from_anywhere, opening, standing
+        from tonypi.lab.moves import from_anywhere, full_pose, standing
 
         if (move.get("limits") or {}).get("objective") == "recover":
             return True
-        if not from_anywhere(move) or move.get("balance"):
+        if not from_anywhere(move) or move.get("balance") or self._kneels():
             return False
-        stand, first = standing(), opening(move)
+        stand, first = standing(), full_pose(move)
         near = lambda a, b: max(abs(a[i] - b[i]) for i in now if i not in ARMS) <= LEGS_DEG  # noqa: E731
         return near(now, stand) or near(now, first) or len(move["keyframes"]) == 1 and near(first, stand)
 
@@ -173,12 +182,13 @@ class MoveBook:
             out[i] = min(max(cal.to_pulse(i, deg), lo), hi) - trim.get(i, 0)
         return out
 
-    def _to_stand(self) -> Motion:
-        """Into the pose walks and moves begin in, at the pace of the checked `stand` move, the arms twice as fast. No
-        frames when he is close: his weight bends the joints a few degrees, and the next frame makes up for that."""
+    def _to_stand(self, which: tuple[int, ...] = IDS) -> Motion:
+        """Into the pose walks and moves begin in (these joints of it), at the pace of the checked `stand` move, the
+        arms twice as fast. No frames when he is close: his weight bends the joints a few degrees, and the next frame
+        makes up for that."""
         from tonypi.lab.moves import eased, standing
 
-        now, goal = self._now(), standing()
+        now, goal = ({i: deg for i, deg in pose.items() if i in which} for pose in (self._now(), standing()))
         ms = max(abs(goal[i] - now[i]) * (8 if i in ARMS else 16) for i in goal)
         return Motion("stand", [Frame(t, self._counts(pose)) for t, pose in eased(now, goal, round(ms))] if ms > SOON_MS else [])
 
@@ -252,19 +262,28 @@ class MoveBook:
     def takes_ms(self, name: str) -> int:
         """How long a move takes from where he is now, standing up first included."""
         ms, move = sum(m.duration_ms for m in self.resolve(name)), self._row(name).get("move")
-        return ms if move is None or self._from_here(move, self._now()) else ms + self._to_stand().duration_ms
+        if move is not None and not self._from_here(move, self._now()):
+            ms += self._to_stand(self._moved_by(name)).duration_ms
+        return ms
 
-    def ends_lying(self, name: str) -> bool:
-        from tonypi.lab.moves import lies_down
+    def ends(self, name: str) -> str:
+        """How he is after it: "standing", "lying", "kneeling" or "sitting"."""
+        from tonypi.lab.moves import ends
 
-        return name == "lie_down" or lies_down(self._row(name).get("move") or {})
+        return ends(self._row(name).get("move") or {})
+
+    def near_the_floor(self, name: str) -> bool:
+        """On the way down or up he leans as far as it takes: that is no fall."""
+        return bool((self._row(name).get("move") or {}).get("limits", {}).get("objective"))
 
     def _tags(self, name: str) -> list[str]:
         return (self._row(name).get("move") or {}).get("tags") or []
 
     def is_aside(self, name: str) -> bool:
         """A gesture that tonyd may play by the way while he talks (`Tonyd.aside`): the ones made for it, and the everyday
-        ones of the arms alone."""
+        ones of the arms alone. On his knees he does these without getting up."""
+        if parts := self._row(name).get("sequence"):  # "wave" is "wave_right"
+            return all(self.is_aside(part.lstrip("*")) for part in parts)
         tags = self._tags(name)
         return "talk" in tags or "arms" in tags and "legs" not in tags
 

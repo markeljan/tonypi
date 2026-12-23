@@ -1,0 +1,148 @@
+{
+ "name": "get_up_kneeling",
+ "description": "from his knees over both hands onto his feet",
+ "symmetric": true,
+ "limits": {
+  "objective": "recover",
+  "allow_ground_contact": true,
+  "max_tilt_deg": 45
+ },
+ "after": "kneel",
+ "balance": "both",
+ "balance_from": 6,
+ "tags": [
+  "recover"
+ ],
+ "author": "movement thread; the end is Hiwonder's MIT licensed TonyPi action group stand_up_front",
+ "keyframes": [
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": -55,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8.0,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -81,
+    "left_knee": 150,
+    "left_ankle_pitch": 0,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": -85.3,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8.0,
+    "left_hip_roll": 0,
+    "left_hip_pitch": 1.4,
+    "left_knee": -0.1,
+    "left_ankle_pitch": 3.1,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 500,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": 61.6,
+    "left_knee": -73.0,
+    "left_hip_pitch": -79.6,
+    "left_elbow": 8.2,
+    "left_shoulder_roll": -8.4,
+    "left_shoulder_pitch": -122.2
+   }
+  },
+  {
+   "ms": 500,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": 61.6,
+    "left_knee": -73.0,
+    "left_hip_pitch": -79.6,
+    "left_elbow": 8.2,
+    "left_shoulder_roll": -8.4,
+    "left_shoulder_pitch": -122.2
+   }
+  },
+  {
+   "ms": 500,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": 67.9,
+    "left_knee": -73.0,
+    "left_hip_pitch": -58.6,
+    "left_elbow": 8.2,
+    "left_shoulder_roll": -8.4,
+    "left_shoulder_pitch": -83.8
+   }
+  },
+  {
+   "ms": 800,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": 61.6,
+    "left_knee": -67.8,
+    "left_hip_pitch": -22.6,
+    "left_elbow": 8.2,
+    "left_shoulder_roll": -8.4,
+    "left_shoulder_pitch": -77.2
+   }
+  },
+  {
+   "ms": 1000,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": 3.1,
+    "left_knee": -0.1,
+    "left_hip_pitch": 1.4,
+    "left_elbow": -0.8,
+    "left_shoulder_roll": 9.6,
+    "left_shoulder_pitch": 3.7
+   }
+  },
+  {
+   "ms": 400,
+   "ease": "linear",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": -22.1,
+    "left_knee": 47.0,
+    "left_hip_pitch": -21.0,
+    "left_elbow": -9.8,
+    "left_shoulder_roll": 9.6,
+    "left_shoulder_pitch": 3.7
+   }
+  },
+  {
+   "ms": 500,
+   "pose": {
+    "left_shoulder_pitch": 4.0,
+    "left_shoulder_roll": 10.0,
+    "left_elbow": -8.0,
+    "left_hip_roll": -0.2,
+    "left_hip_pitch": -13.4,
+    "left_knee": 45.8,
+    "left_ankle_pitch": -32.4,
+    "left_ankle_roll": 0.2
+   }
+  }
+ ],
+ "verified": {
+  "digest": "1ebf558428205e8be47d",
+  "worlds": 64,
+  "passed": 64,
+  "t": "2026-12-23"
+ }
+}

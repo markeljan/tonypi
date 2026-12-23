@@ -13,10 +13,10 @@ from tonypi import config
 from tonypi.core import bus
 from tonypi.motion.gait import stand
 from tonypi.motion.library import Frame, Motion
-from tonypi.motion.recovery import TRIES
+from tonypi.motion.recovery import TRIES, recovery
 from tonypi.tonyd import body as body_module
 from tonypi.tonyd import server, touch
-from tonypi.tonyd.body import EVERYDAY_TILT, Body
+from tonypi.tonyd.body import EVERYDAY_TILT, POSTURE_TILT, Body
 from tonypi.tonyd.leash import Leash, Step
 from tonypi.tonyd.motor import IDS
 from tonypi.tonyd.server import Tonyd
@@ -33,13 +33,14 @@ def everyday(tmp_path):
                                   limp=lambda: robot.limps.append(True), ready=lambda: None)
     robot.board = SimpleNamespace(battery_mv=11500)
     robot.studio = SimpleNamespace(calibration=lambda: {"trim": {}, "limits": {}}, user_dir=tmp_path)
-    robot.notify = lambda topic, **data: None
+    robot.notify, robot.in_hands = lambda topic, **data: None, lambda: False
     robot._eeprom_t = time.monotonic()  # just checked
     robot._sleep = lambda s: not robot.cancelled.is_set()
     names = {"walk_forward": ["start", "step", "end"]}
     motion = lambda n: Motion(n, [Frame(20, {1: 500})])  # noqa: E731
     robot.book = SimpleNamespace(resolve=lambda name, count=1: [motion(n) for n in names.get(name, [name])],
-                                 ends_lying=lambda name: name == "lie_down", degrees=lambda raw: stand(),
+                                 ends=lambda name: {"lie_down": "lying", "kneel": "kneeling"}.get(name, "standing"),
+                                 is_aside=lambda name: name == "wave", degrees=lambda raw: robot.senses.joints,
                                  step=lambda name: Step(0.05) if name == "walk_forward" else None,
                                  recovery=lambda state: ["get_up_front" if state.up[2] > 0 else "get_up_back"]
                                  if abs(state.up[2]) > 0.35 else None)
@@ -94,6 +95,38 @@ def test_everyday_runs_resolved_segments_with_tilt_guard(everyday):
     robot, calls = everyday
     assert robot.perform("walk_forward", 1, quiet)
     assert calls == [(["start"], 40), (["step"], 40), (["end"], 40)] and robot.report.segments == 3
+
+
+def test_on_his_knees_he_gestures_and_gets_up_before_anything_else(everyday):
+    robot, calls = everyday
+    said, told = [], []
+    robot.notify = lambda topic, **data: told.append(topic)
+    robot.book.recovery = recovery
+
+    def moved(name):
+        robot.senses.kneel() if name == "kneel" else None
+        if name in ("get_up_kneeling", "stand"):
+            robot.senses.joints = stand()
+        return True
+
+    scripted(robot, calls, moved)
+    assert robot.perform("kneel", 1, said.append) and calls == [(["kneel"], POSTURE_TILT)]
+    assert robot.posture() == "kneeling" and not robot.lying() and not robot.on_his_feet()
+    assert robot.perform("wave", 1, said.append) and calls[1:] == [(["wave"], 40)] and robot.posture() == "kneeling"
+    assert robot.perform("kneel", 1, said.append) and len(calls) == 2 and "already on my knees" in said[0]
+    assert robot.perform("walk_forward", 1, said.append)
+    assert [names[0] for names, _ in calls[2:]] == ["get_up_kneeling", "start", "step", "end"]
+    assert robot.report.got_up_first and robot.report.recoveries == 0 and "fell" not in told
+    robot.senses.kneel()
+    calls.clear()
+    assert robot.perform("stand", 1, said.append, aside=True) and calls == [(["stand"], 40)]  # only his arms come down
+    robot.senses.kneel()
+    calls.clear()
+    assert robot.perform("stand", 1, said.append) and calls[0][0] == ["get_up_kneeling"]
+    robot.senses.kneel()
+    robot.in_hands = lambda: True
+    with pytest.raises(ValueError, match="holding"):
+        robot.perform("walk_forward", 1, said.append)
 
 
 def test_lying_down_has_no_tilt_guard_and_is_done_once(everyday):

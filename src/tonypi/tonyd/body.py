@@ -24,7 +24,7 @@ from tonypi.hal.board import Board
 from tonypi.hal.proto import BusCmd
 from tonypi.motion.balance import LEGS, felt, lean
 from tonypi.motion.library import Motion
-from tonypi.motion.recovery import TRIES
+from tonypi.motion.recovery import TRIES, posture
 from tonypi.tonyd.motor import IDS, Motor
 from tonypi.tonyd.movebook import Later, MoveBook, Steered
 from tonypi.tonyd.senses import Senses
@@ -38,6 +38,7 @@ HOT_STOP_C = 83  # stop a running motion (servo self-protects at 85)
 EVERYDAY_HOT_C, EVERYDAY_MV = 70, 10_900  # everyday moves need every servo below and the battery at or above this
 LOW_BATTERY_MV = 10_500
 EVERYDAY_TILT = 40  # guard angle of everyday moves
+POSTURE_TILT = 80  # ... and on the way to his knees or his seat, over his hands (up to 65 in the simulator)
 SAG_COUNTS = 40  # a joint under power may be this far from its target (10 degrees); further away something blocks it
 FALL_HOLD_S = 0.3  # the tilt guard trips after this long past its angle ...
 FALL_AHEAD_DEG = 6  # ... or at once (3 samples) when the lean is heading this far past it (senses.ahead)
@@ -51,6 +52,8 @@ JOINT_NAMES = {1: "left ankle", 2: "left ankle", 3: "left knee", 4: "left hip", 
                7: "left shoulder", 8: "left shoulder", 9: "right ankle", 10: "right ankle", 11: "right knee",
                12: "right hip", 13: "right hip", 14: "right elbow", 15: "right shoulder", 16: "right shoulder"}
 ARMS = (6, 7, 8, 14, 15, 16)
+ALREADY = {"lying": "I'm already lying down.", "kneeling": "I'm already on my knees.",
+           "sitting": "I'm already sitting."}
 
 
 @dataclass
@@ -83,7 +86,7 @@ class Body:
         self.motor.tick = self._check_imu
         self.motor.may_let_go = lambda sid: sid in ARMS or self.lying()  # legs carry him, and a loaded one may lag
         self.motor.on_caught = self._caught
-        self.book = MoveBook(self.studio, self.joints)
+        self.book = MoveBook(self.studio, self.joints, kneels=lambda: self.posture() == "kneeling")
         self.cancelled = threading.Event()
         self.overtaken = False  # by a newer job; while he gets up that one waits until he stands
         self.rising = False
@@ -121,13 +124,23 @@ class Body:
     def lying(self) -> bool:
         return (self.senses.tilt or 0) > LYING_DEG
 
+    def posture(self) -> str | None:
+        """"standing", "kneeling", "sitting" or "lying", as he is now and not what he did last: with the motors off
+        anybody can put him on his feet. "leaning" is in between, None without a sense of balance."""
+        s = self.senses
+        if s.tilt is None:
+            return None
+        if s.tilt > UPRIGHT_DEG:
+            return "lying" if s.tilt > LYING_DEG else "leaning"
+        return posture({"up": s.up, "joints": self.book.degrees(s.positions())})
+
     def on_his_feet(self) -> bool:
         """Upright, or bent by nothing but his own pose, as in the middle of a bow: a foot is flat on the floor."""
         s = self.senses
         if s.tilt is None or s.tilt > EVERYDAY_TILT:
             return False
         if s.tilt <= UPRIGHT_DEG:
-            return True
+            return self.posture() == "standing"
         pose = self.book.degrees(s.positions())
         return None not in pose.values() and any(math.dist(felt(s)[:2], lean(pose, leg)) <= UPRIGHT_DEG for leg in LEGS["both"])
 
@@ -253,7 +266,7 @@ class Body:
                 if isinstance(m, Motion) and not m.frames:
                     continue
                 log.info("motion %s", m.name)
-                self.notify("moving", job=self.job, move=m.name, to_floor=self.book.ends_lying(m.name),
+                self.notify("moving", job=self.job, move=m.name, to_floor=self.book.near_the_floor(m.name),
                             **(m.plan if isinstance(m, Steered) else {"frames": [[f.ms, f.pos] for f in m.frames]}))
                 if not (self.motor.control(m.name, functools.partial(m.step, self.senses)) if isinstance(m, Steered)
                         else self.motor.play(m)):
@@ -298,43 +311,43 @@ class Body:
                              "ones all moves were made with: no everyday moves before somebody has looked at that")
         self._eeprom_t = time.monotonic()
 
-    def perform(self, action: str, count: int, say: Say) -> bool:
-        """An everyday job. False when it was cancelled or did not work out; ValueError when it may not start."""
+    def perform(self, action: str, count: int, say: Say, aside: bool = False) -> bool:
+        """An everyday job. False when it was cancelled or did not work out; ValueError when it may not start. aside: a
+        gesture by the way, for which he never gets up."""
         self.report = Report()
         self._everyday = True
         try:
             self.ready()
             self.check_eeprom()
-            return self._perform(action, count, say)
+            return self._perform(action, count, say, aside)
         finally:
             self._everyday = False
 
-    def _perform(self, action: str, count: int, say: Say) -> bool:
+    def _perform(self, action: str, count: int, say: Say, aside: bool) -> bool:
         """One fall recovery per job, never after a stop, heat or an empty battery. A segment that was finished is not
         repeated after a fall; the interrupted one is tried once more."""
-        s = self.senses
-        if action in ("get_up", "get_up_front", "get_up_back"):
-            if action != "get_up" and (not self.lying() or (action == "get_up_front") != (s.up[2] > 0)):
-                raise ValueError("get-up precondition does not match measured orientation")
+        if action.startswith("get_up"):
+            if action != "get_up" and [action] != self.book.recovery(self._lying_state(0)):
+                raise ValueError("this get-up does not fit how he is on the floor")
             return self.recover(say)
-        moves = self.book.resolve(action, count)
-        to_floor = self.book.ends_lying(action)
-        if to_floor and self.lying():
-            say("I'm already lying down.")
+        moves, now, ends = self.book.resolve(action, count), self.posture(), self.book.ends(action)
+        if now == ends != "standing":
+            say(ALREADY[ends])
             return True
-        recovered = False
-        if not self.on_his_feet():
-            if not self.lying():  # leaning somewhere in between: on his own arm perhaps, or in somebody's hands
-                if self.in_hands():
-                    raise ValueError("I can't begin while somebody is holding me")
-                if not self._wait_still(PROPPED_S):
-                    return False
+        to_floor, recovered = ends == "lying", False
+        arms_alone = now == "kneeling" and (aside or self.book.is_aside(action))  # there his hands are free
+        if not self.on_his_feet() and not arms_alone:
+            if now != "lying" and self.in_hands():
+                raise ValueError("I can't begin while somebody is holding me")
+            if now == "leaning" and not self._wait_still(PROPPED_S):  # on his own arm perhaps
+                return False
             if not self.recover(say):
                 return False
-            recovered = self.report.got_up_first = bool(self.report.rose)
+            self.report.got_up_first = bool(self.report.rose)
+            recovered = self.report.got_up_first and now == "lying"
             self.count_from_here()
         self.asleep = False
-        guard = None if to_floor else EVERYDAY_TILT
+        guard = {"standing": EVERYDAY_TILT, "lying": None}.get(ends, POSTURE_TILT)
         for move in moves:
             self.ready()
             ok = self._motions([move], say, guard)
@@ -373,10 +386,10 @@ class Body:
             tilt = self.senses.tilt
             if tilt is None:
                 raise ValueError("unknown orientation; cannot select get-up")
-            if tilt <= UPRIGHT_DEG:
+            if self.posture() == "standing":
                 return True
             names = self.book.recovery(self._lying_state(attempt))
-            if names and attempt == 0:
+            if names and attempt == 0 and tilt > UPRIGHT_DEG:  # not from his knees
                 self.notify("fell", tilt=round(tilt, 1), up=[round(x, 2) for x in self.senses.up])
             if not names and tilt <= LYING_DEG:  # sagged against his own joint stops, not lying: straighten up
                 names = ["stand"]
@@ -388,7 +401,7 @@ class Body:
                     return False
             if not self._sleep(0.4):  # the balance estimate follows the last pose within this time
                 return False
-            if self.senses.tilt is not None and self.senses.tilt <= UPRIGHT_DEG:
+            if self.posture() == "standing":
                 self.report.rose += names
                 self.notify("recovered", tries=attempt + 1, moves=names)
                 return True
@@ -423,7 +436,7 @@ class Body:
             return self.sleep(say)
         self.asleep = False  # any body move re-enables torque; getting up first is the brain's call
         if action == "settle":
-            return self.lying() or self._motions(self.book.resolve("stand"), say)
+            return self.posture() in ALREADY or self._motions(self.book.resolve("stand"), say)
         names = []
         for n in self.studio.skills()[action]["motions"]:
             names += [n[1:]] * count if n.startswith("*") else [n]
@@ -440,9 +453,10 @@ class Body:
         return not balance or self._motions([self.book.balancing(Motion(name, frames[k:]), balance)], say, guard_tilt)
 
     def sleep(self, say: Say) -> bool:
-        """Lie down, then switch all servo torque off (they cool down; the agent keeps listening)."""
+        """Lie down, then switch all servo torque off (they cool down; the agent keeps listening). On his knees or his
+        seat he carries nothing either and stays there."""
         try:
-            lay = self.lying() or self._motions(self.book.resolve("lie_down"), say)
+            lay = self.posture() in ALREADY or self._motions(self.book.resolve("lie_down"), say)
         finally:
             self.relax()  # even if lying down was refused or interrupted
         if not lay:

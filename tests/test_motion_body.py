@@ -138,7 +138,8 @@ def test_no_move_when_up_blind_or_out_of_tries(state):
 
 def _pose(*left, right=None):
     names = ("hip_pitch", "knee", "ankle_pitch", "hip_roll", "ankle_roll")
-    return {f"{side}_{n}": v for side, leg in (("left", left), ("right", right or left)) for n, v in zip(names, (*leg, 0, 0))}
+    legs = {"left": left, "right": right or left}
+    return {f"{side}_{n}": v for side, leg in legs.items() for n, v in zip(names, (*leg, 0, 0))}
 
 
 @pytest.mark.parametrize("joints,up,now", [

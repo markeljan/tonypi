@@ -105,11 +105,16 @@ def move(direction: Literal["forward", "backward", "turn_left", "turn_right", "s
     return _execute(names[direction], steps, wait)
 
 
+Posture = Literal["stand", "squat", "rest", "kneel", "sit_down", "lie_down"]
+
+
 @_tool()
-def posture(name: Literal["stand", "squat", "rest", "lie_down"], wait: StrictBool = True) -> dict:
-    """stand; squat: down and up again; rest: down into a low squat that stays up with the motors off; lie_down."""
-    if name not in ("stand", "squat", "rest", "lie_down"):
-        raise ToolError("unknown posture; use stand, squat, rest, lie_down")
+def posture(name: Posture, wait: StrictBool = True) -> dict:
+    """stand; squat: down and up again; rest: down into a low squat that stays up with the motors off; kneel: down on
+    his knees, where his legs rest and his arms are free for every gesture; sit_down: on the floor, both hands beside
+    him; lie_down. From any of them he gets up by himself before he does something else."""
+    if name not in get_args(Posture):
+        raise ToolError("unknown posture; use " + ", ".join(get_args(Posture)))
     return _execute(name, 1, wait)
 
 
@@ -268,8 +273,9 @@ def wait_motion(timeout_s: float = 3.0, job_id: int | None = None) -> dict:
                         job = tonyd.job(job_id)
                     except TonydError:  # nothing finished yet since tonyd started
                         job = None
-                return {"busy": st["busy"], "job": job, "tilt_deg": st["tilt_deg"], "lying": st["lying"],
-                        "heading_deg": st.get("heading_deg"), "stop_latched": st.get("stop_latched")}
+                return {"busy": st["busy"], "job": job, "tilt_deg": st["tilt_deg"], "posture": st.get("posture"),
+                        "lying": st["lying"], "heading_deg": st.get("heading_deg"),
+                        "stop_latched": st.get("stop_latched")}
             time.sleep(0.2)
 
 
@@ -292,8 +298,8 @@ def stop() -> dict:
 
 @_tool()
 def get_state() -> dict:
-    """Posture (tilt, lying, asleep), battery mV, servo temperatures (degrees C), current skill, head angle,
-    camera status."""
+    """Posture (standing, kneeling, sitting, lying or leaning; tilt, asleep), battery mV, servo temperatures (degrees
+    C), current skill, head angle, camera status."""
     with _robot():
         return tonyd.state(fresh=True)
 

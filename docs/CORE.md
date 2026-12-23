@@ -43,11 +43,15 @@ tony.aside("talk_open_left")                  # a gesture by the way, while he t
 tony.look_around()                            # he turns left, right and back (25 s): the whole room as one wide picture
 ```
 
-A gesture by the way is one that was made for it (tag `talk`; `asides()` lists them) or an everyday one of the arms alone
-(tag `arms` without `legs`). It is played only when his body has nothing else to do and he stands free: not told to stop,
-not held, not lying, no warm servo, nobody holding the robot lock, no other gesture running. It is no job: no events, not
-`busy`, and whatever he is asked for takes over from it at once. `aside("stand")` ends one early. `voice/hands.py` uses
-them.
+A gesture by the way is one that was made for it (tag `talk`; `asides()` lists them) or an everyday one of the arms
+alone (tag `arms` without `legs`). It is played only when his body has nothing else to do and he stands or kneels free:
+not told to stop, not held, not sitting or lying, no warm servo, nobody holding the robot lock, no other gesture
+running. It is no job: no events, not `busy`, and whatever he is asked for takes over from it at once. `aside("stand")`
+ends one early. `voice/hands.py` uses them.
+
+How he is right now: `state()["posture"]` is standing, kneeling, sitting, lying, leaning or, half way between two of
+them, nothing. The feed carries `kneeling` and `sitting` as flags, and `context()` says it in words. On his knees
+(`act("kneel")`) his legs are off and his arms do every gesture; whatever needs his feet gets him up first.
 
 ## How long things take
 

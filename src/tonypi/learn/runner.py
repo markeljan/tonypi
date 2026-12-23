@@ -61,6 +61,11 @@ def learn_dir() -> Path:
     return Path(tonypi.brain.LEARN_DIR)
 
 
+def _down(st: dict) -> bool:
+    """Lying, on his knees or on his seat: he has to get up before a trial."""
+    return bool(st.get("lying")) or st.get("posture") in ("kneeling", "sitting")
+
+
 def _hot(st: dict) -> tuple | None:
     h = st.get("hottest")
     return tuple(h) if h and h[2] is not None and h[2] >= MAX_HOT_C else None
@@ -248,7 +253,7 @@ class Lab:
         return self.tonyd.run(skill, count, timeout=timeout, **kw)
 
     def _get_up(self) -> dict:
-        """get_up at most GET_UP_TRIES times; raises LabError when Tony is still lying after that."""
+        """get_up at most GET_UP_TRIES times; raises LabError when Tony is still on the floor after that."""
         for _ in range(GET_UP_TRIES):
             self._check()
             job = self._do("get_up")
@@ -256,9 +261,9 @@ class Lab:
                 raise Interrupted("get_up was cancelled (stop, or another brain moved)")
             self.sleep(TAIL_S)
             st = self._state()
-            if not st.get("lying"):
+            if not _down(st):
                 return st
-        raise LabError(f"still lying after {GET_UP_TRIES} get_up attempts: stopped (check with the camera/phone "
+        raise LabError(f"still on the floor after {GET_UP_TRIES} get_up attempts: stopped (check with the camera/phone "
                        "what is in the way before trying again)")
 
     def preflight(self, get_up: bool = True) -> dict:
@@ -276,7 +281,7 @@ class Lab:
         if hot := _hot(st):
             raise LabError(f"servo {hot[0]} ({hot[1]}) is at {hot[2]} C (>= {MAX_HOT_C}): let it cool, do "
                            "non-body work")
-        if get_up and st.get("lying"):
+        if get_up and _down(st):
             st = self._get_up()
         return st
 

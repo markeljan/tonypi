@@ -164,7 +164,7 @@ class RingReader:
 
 UNKNOWN = 0xFFFF  # a joint that has not been read yet, or has no target (limp)
 MODES = ("active", "awake", "resting")
-FLAGS = ("busy", "latched", "lying", "asleep", "falling", "held", "limp", "draining")
+FLAGS = ("busy", "latched", "lying", "asleep", "falling", "held", "limp", "draining", "kneeling", "sitting")
 
 # (field, struct code, how many). The struct layout and the numpy dtype both come from this table.
 _BODY = (("seq", "Q", 1), ("t", "d", 1), ("mono", "d", 1), ("acc", "f", 3), ("gyro", "f", 3), ("up", "f", 3),
@@ -219,6 +219,8 @@ class BodyState:
     held = property(lambda s: bool(s.flags & 32), doc="somebody is handling him")
     limp = property(lambda s: bool(s.flags & 64), doc="servo torque is off")
     draining = property(lambda s: bool(s.flags & 128), doc="plugged in, and his battery goes down all the same")
+    kneeling = property(lambda s: bool(s.flags & 256), doc="on his knees: both hands are free, his legs carry nothing")
+    sitting = property(lambda s: bool(s.flags & 512), doc="on the floor, both hands beside him")
 
     def to_dict(self) -> dict:
         """Everything as plain JSON values."""
