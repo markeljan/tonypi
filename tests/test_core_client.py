@@ -330,7 +330,7 @@ def test_a_move_begins_standing_whatever_came_before(client, tony):
 @pytest.mark.parametrize("name", ["get_up_back", "get_up_front"])
 def test_a_get_up_is_played_as_it_is_until_his_feet_carry_him_and_then_steered(client, tony, name):
     row = json.loads((REPO_DATA_DIR / "moves" / f"{name}.json").read_text())
-    ms, k = [key["ms"] for key in row["keyframes"]], row["balance_from"]
+    ms, k = [key["ms"] + key.get("hold_ms", 0) for key in row["keyframes"]], row["balance_from"]
     floor, rest = tony.body.book.resolve(name)
     before, steered = floor.make().frames, rest.make()
     assert [f.ms for f in before] == ms[:k]
