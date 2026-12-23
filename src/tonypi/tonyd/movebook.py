@@ -187,12 +187,13 @@ class MoveBook:
 
         return Steered(name, self._follow(gait.MOVES[name](count)), {"gait": name, "count": count})
 
-    def balancing(self, motion: Motion, legs: str) -> Steered:
-        """The same, and on top of it the ankles of these legs answer the balance sensor (motion/balance.py)."""
+    def balancing(self, motion: Motion, legs: str, start: dict[int, float] | None = None) -> Steered:
+        """The same, and on top of it the ankles of these legs answer the balance sensor (motion/balance.py). It goes on
+        from `start` (degrees), or else from where the joints are now."""
         from tonypi.lab.moves import balanced
 
         cal, trim, frames = self._calibration(), self.studio.calibration()["trim"], []
-        pose = start = self._now("held")
+        pose = start = start or self._now("held")
         for f in motion.frames:
             pose = pose | {i: cal.to_deg(i, p + trim.get(i, 0)) for i, p in f.pos.items()}
             frames.append({"ms": f.ms, "pose": pose})
@@ -200,11 +201,13 @@ class MoveBook:
                        {"frames": [[f.ms, f.pos] for f in motion.frames], "balance": legs})
 
     def _balanced(self, move: dict) -> Steered:
-        """The part of a move in which his ankles balance: all of it, or the end of a get-up."""
+        """The part of a move in which his ankles balance: all of it, or the end of a get-up. That goes on from the last
+        frame before it, as in the simulator."""
         from tonypi.lab.moves import standing, steering
 
         c, frames = self._frames(move, standing())
-        return self.balancing(Motion(move["name"], frames[steering(c)[0]:]), move["balance"])
+        k = steering(c)[0]
+        return self.balancing(Motion(move["name"], frames[k:]), move["balance"], c["frames_deg"][k - 1]["pose"] if k else None)
 
     def _follow(self, walk) -> Callable[[object, float], dict[int, int] | None]:
         started = False

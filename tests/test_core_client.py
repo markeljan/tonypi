@@ -228,8 +228,11 @@ def test_a_get_up_is_played_as_it_is_until_his_feet_carry_him_and_then_steered(c
     row = json.loads((REPO_DATA_DIR / "moves" / f"{name}.json").read_text())
     ms, k = [key["ms"] for key in row["keyframes"]], row["balance_from"]
     floor, rest = tony.body.book.resolve(name)
-    assert [f.ms for f in floor.make().frames] == ms[:k]
-    plan = rest.make().plan  # what the twin hears
+    before, steered = floor.make().frames, rest.make()
+    assert [f.ms for f in before] == ms[:k]
+    first = steered.step(tony.body.senses, 0.005)
+    assert first == pytest.approx(before[-1].pos, abs=15)  # it goes on from there, wherever the joints are by then
+    plan = steered.plan  # what the twin hears
     assert plan["balance"] == "both" and sum(t for t, _ in plan["frames"]) == sum(ms[k:])
     assert plan["frames"][-1][1] == pytest.approx(STANDING, abs=1)
     assert next(m["ms"] for m in client.moves() if m["name"] == name) == sum(ms)

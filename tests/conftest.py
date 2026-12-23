@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import math
 import shutil
@@ -8,6 +9,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from tonypi.lab.sim import model_path
+
+needs_model = pytest.mark.skipif(importlib.util.find_spec("mujoco") is None or not model_path().is_file(),
+                                 reason="MuJoCo or the PAB47 model is not installed")
 
 
 @pytest.fixture(autouse=True)

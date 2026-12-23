@@ -11,6 +11,7 @@ import time
 
 import numpy as np
 import pytest
+from conftest import needs_model
 
 from tonypi.lab import gate
 from tonypi.lab.calibration import (
@@ -32,20 +33,6 @@ from tonypi.motion.library import REPO_DATA_DIR
 HOME = {s: 0.0 for s in JOINTS}
 ARM_UP = {"name": "salute_low", "keyframes": [{"ms": 1500, "pose": {"left_shoulder_pitch": -150}, "hold_ms": 400}],
           "return_to_start": True, "return_ms": 1500}
-
-
-def _model():
-    try:
-        import mujoco  # noqa: F401
-
-        from tonypi.lab.sim import model_path
-    except ImportError:
-        return None
-    p = model_path()
-    return p if p.is_file() else None
-
-
-needs_model = pytest.mark.skipif(_model() is None, reason="MuJoCo or the PAB47 model is not installed")
 
 
 # ---- joints & calibration ----------------------------------------------------------------------------------------
@@ -308,8 +295,6 @@ def test_robotlink_subtracts_trim_and_refuses_tonyd_clamp():
 
 @pytest.fixture(scope="module")
 def world():
-    if _model() is None:
-        pytest.skip("no model")
     from tonypi.lab.sim import World
 
     return World()

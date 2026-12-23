@@ -211,9 +211,8 @@ class Body:
         return not self.cancelled.wait(s)
 
     def _motions(self, names: list, say: Say, guard_tilt: float | None = None) -> bool:
-        motions = [self.studio.load_motion(n) if isinstance(n, str) else n.make() if isinstance(n, Later) else n
-                   for n in names]
-        ids = IDS if any(isinstance(m, Steered) for m in motions) else tuple(sorted(
+        motions = [self.studio.load_motion(n) if isinstance(n, str) else n for n in names]
+        ids = IDS if not all(isinstance(m, Motion) for m in motions) else tuple(sorted(
             {i for m in motions for f in m.frames for i in f.pos if i <= 16}))
         self.temps(ids)  # at most 5 s old
         hot = self.hottest(ids)
@@ -231,6 +230,8 @@ class Body:
         self._guard = Guard(ids, guard_tilt, self._everyday)
         try:
             for m in motions:
+                if isinstance(m, Later):
+                    m = m.make()  # not before: it begins where his joints are by now
                 if isinstance(m, Motion) and not m.frames:
                     continue
                 log.info("motion %s", m.name)

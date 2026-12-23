@@ -14,7 +14,7 @@ from types import SimpleNamespace as NS
 
 import numpy as np
 import pytest
-from conftest import STAND, frames, until
+from conftest import STAND, frames, needs_model, until
 
 from tonypi.agent.brain import ACTIONS
 from tonypi.core import bus
@@ -183,18 +183,37 @@ def test_told_to_end_in_the_middle_of_a_move_he_goes_limp(tony, caplog):
     assert not {"servo-reader", "worker", "housekeeping", "postman", "neck"} & {t.name for t in threading.enumerate()}
 
 
-def test_a_simulated_tony_keeps_to_his_own_folder_and_systemctl_stop_ends_him_without_an_error(tmp_path):
-    p = subprocess.Popen([sys.executable, "-m", "tonypi.tonyd.server", "--sim", "--puppet"], text=True,
-                         stderr=subprocess.PIPE, env={**os.environ, "HOME": str(tmp_path)})
+@contextlib.contextmanager
+def simulated(*args: str, **env: str):
+    """The daemon as a program of its own, like on the robot: its process and a client."""
+    p = subprocess.Popen([sys.executable, "-m", "tonypi.tonyd.server", "--sim", *args], text=True, stderr=subprocess.PIPE,
+                         env={**os.environ, **env})
     try:
         until((run_dir() / "tonyd.sock").exists, 20)
         with contextlib.closing(TonydClient()) as c:
-            assert c.play(frames(520, 500))["state"] == "done"
+            yield p, c
+    finally:
+        p.kill()
+
+
+def test_a_simulated_tony_keeps_to_his_own_folder_and_systemctl_stop_ends_him_without_an_error(tmp_path):
+    with simulated("--puppet", HOME=str(tmp_path)) as (p, c):
+        assert c.play(frames(520, 500))["state"] == "done"
         p.terminate()
         assert "Traceback" not in p.communicate(timeout=10)[1] and p.returncode == 0
         assert len((run_dir() / "user/jobs.jsonl").read_text().splitlines()) == 1 and not list(tmp_path.iterdir())
-    finally:
-        p.kill()
+
+
+@needs_model
+@pytest.mark.parametrize("start", ["on_back", "face_down", "on_side"])
+def test_asked_to_stand_he_gets_up_from_the_floor(start):
+    """Everything at once, with a body in MuJoCo on a carpet. On 2026-12-23 every part passed its own tests and he could
+    not get up: half way he was told his lying pose again."""
+    with simulated("--start", start) as (_, c):
+        until(lambda: c.state()["lying"])
+        job = c.call("act", move="stand", wait=True, timeout=60)["job"]
+        assert job["state"] == "done" and job["params"]["got_up_first"], job
+        assert c.state()["tilt_deg"] < 10
 
 
 def test_torque_left_on_by_somebody_is_switched_off(tony, monkeypatch):

@@ -102,6 +102,7 @@ class Job:
     everyday: bool = False  # verified library moves with bounded recovery
     aside: bool = field(default=False, repr=False)  # a gesture by the way (Tonyd.aside): nobody is told about it
     in_hands: bool = field(default=False, repr=False)  # somebody was handling him when it was asked for
+    step: Step = field(default=Step(), repr=False)  # how far one count takes him
     frames: list | None = field(default=None, repr=False)  # a brain's own keyframes ("_play")
     finished: threading.Event = field(default_factory=threading.Event, repr=False)
     generation: int = field(default=0, repr=False)
@@ -250,9 +251,6 @@ class Tonyd:
             self.leash.reset()
         return self.leash.public()
 
-    def _step(self, skill: str, everyday: bool) -> Step:
-        return (everyday and self.body.book.step(skill)) or older(skill)
-
     def submit(self, skill: str, count: int = 1, frames=None, hold_s: float = 0.0, guard_tilt_deg: float | None = None,
                label: str | None = None, trace: bool = False, everyday: bool = False, since: int | None = None,
                aside: bool = False, balance: str | None = None, balance_from: int = 0) -> Job:
@@ -282,12 +280,12 @@ class Tonyd:
             raise ValueError(f"{skill} is a move of the library, ask for it with `act`; `run` knows {', '.join(known)}")
         if self.stop_latched:
             raise ValueError("stopped by the user (stop latch): don't move again until they ask for a move")
-        steps = max(1, min(MAX_COUNT, int(count)))
-        self.leash.check(self._step(skill, everyday), steps)
+        steps, step = max(1, min(MAX_COUNT, int(count))), (everyday and self.body.book.step(skill)) or older(skill)
+        self.leash.check(step, steps)
         job = Job(next(self.ids), skill, steps, hold_s=max(0.0, min(120.0, float(hold_s or 0))), frames=frames,
                   guard_tilt_deg=None if guard_tilt_deg is None else max(5.0, min(120.0, float(guard_tilt_deg))),
                   label=None if label is None else str(label)[:80], params=params, want_trace=bool(trace),
-                  everyday=everyday, in_hands=self.touch.held, aside=aside)
+                  everyday=everyday, in_hands=self.touch.held, step=step, aside=aside)
         with self.command_lock:
             if since not in (None, self.generation):
                 raise ValueError("overtaken by a stop or a newer command")
@@ -387,7 +385,7 @@ class Tonyd:
 
     def _play(self, job: Job) -> str:
         body, s = self.body, self.body.senses
-        self.leash.check(self._step(job.skill, job.everyday), job.count)  # again: what he did until now is known only now
+        self.leash.check(job.step, job.count)  # again: what he did until now is known only now
         job.state, job.started, job.t_start, body.job = "running", time.monotonic(), round(time.time(), 3), job.id
         hot = body.hottest()
         job.hottest_before = None if hot is None else list(hot)
@@ -446,7 +444,7 @@ class Tonyd:
             job.end_tilt_deg = None if tilt is None else round(tilt, 1)
             job.lying_after = self.body.lying()
             job.hottest_after = None if hot is None else list(hot)
-            self.leash.moved(self._step(job.skill, job.everyday), job.count, job.seconds, state == "done", job.yaw_deg or 0,
+            self.leash.moved(job.step, job.count, job.seconds, state == "done", job.yaw_deg or 0,
                              self.body.report.rose if job.everyday else [])
         job.battery_mv = self.body.board.battery_mv
         rec = job.public()
