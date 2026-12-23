@@ -549,7 +549,7 @@ def test_he_gets_up_after_a_fall_nobody_asked_about(library, monkeypatch, zero):
     tony = library
     tony.board.gyro_zero[1] = zero  # 9: warmed up, his pitch gyro says 15.6 degrees/s while he lies still
     knock_over(tony, monkeypatch)
-    until(lambda: tony.c.state()["busy"], 5)
+    until(lambda: tony.d.current, 5)
     assert tony.d.current.label == "reflex" and tony.d.current.skill == "get_up" and tony.body.senses.still_for() >= 1
     until(lambda: 620 in tony.arm())
     tony.puppet.tip(0, 0.25)

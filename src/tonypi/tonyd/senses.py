@@ -17,12 +17,14 @@ from __future__ import annotations
 import bisect
 import collections
 import itertools
+import json
 import logging
 import math
 import threading
 import time
+from pathlib import Path
 
-from tonypi.hal.proto import GYRO_STEP, BusCmd
+from tonypi.hal.proto import ACC_Z0, GYRO_STEP, BusCmd
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +42,9 @@ COARSE_K, ZERO_K = 0.02, 0.03  # per sample: degrees, and degrees/s of zero poin
 OFF_MAX, ZERO_MAX = 5.0, 12.0  # degrees off that count at most (jolts); degrees/s
 # At rest: for this long no accelerometer axis (g) and no gyro axis (degrees/s) differed from its own slow average.
 REST_S, SURE_S, CALM_G, CALM_DPS = 0.15, 2.0, 0.02, 1.5
+# Lying flat (no more than FLAT_G on x and y) the accelerometer's z axis shows all of gravity: -1 g on his back, 1 g on
+# his face, and an angle of 8 degrees changes that by only 1 %. So what both have in common is its zero point.
+FLAT_G, FLAT_S, Z0_MAX = 0.15, SURE_S + 0.5, 0.15
 PENDULUM = 7.0  # 1/s = sqrt(g / height of his centre of mass)
 STILL_DPS = 6.0  # every gyro axis below this = not moving
 SWEEP_S = 0.2  # a round of position reads this often while nothing moves
@@ -48,11 +53,14 @@ MISSES = 3  # answers missed in a row before a servo counts as silent
 
 
 class Senses:
-    def __init__(self, board) -> None:
-        self.board = board
+    def __init__(self, board, file: Path | None = None) -> None:
+        """file: where he keeps what he measured about his own accelerometer."""
+        self.board, self.file = board, file
         self.up: list[float] | None = None  # unit vector, board axes; upright = (-1, 0, 0)
         self.t: float | None = None  # monotonic time of the last IMU sample
-        self.acc = (0.0, 0.0, 0.0)  # g
+        self.acc = (0.0, 0.0, 0.0)  # g, zero point removed
+        self.acc_z0 = ACC_Z0
+        self.flat: dict[str, float] = {}  # what z read when he last lay still, "on_back" and "face_down"
         self.gyro = (0.0, 0.0, 0.0)  # deg/s, zero point removed, 0 at rest
         self.gyro_raw = (0.0, 0.0, 0.0)  # as the board sends it
         self.ahead = 0.0  # where the lean is going, degrees
@@ -79,6 +87,14 @@ class Senses:
         self._misses = dict.fromkeys(IDS, 0)
         self._silent: dict[int, float] = {}  # servos that do not answer -> when to ask again
         self._running = False
+        try:
+            self.flat = {side: float(z) for side, z in json.loads(file.read_text()).items()} if file else {}
+            self._zero_z()
+        except FileNotFoundError:
+            pass  # he has not measured it yet
+        except (OSError, ValueError, TypeError, AttributeError) as e:
+            log.warning("%s is not readable: %r", file, e)
+        self._kept = dict(self.flat)
         self._reader = threading.Thread(target=self._read_loop, name="servo-reader", daemon=True)
         board.imu_listeners.append(self.on_imu)
 
@@ -97,12 +113,16 @@ class Senses:
         prev, self.t = self.t, sample.t
         dt = 0.0 if prev is None else sample.t - prev
         dt = dt if 0 < dt < 0.1 else 0.0  # after a gap there is nothing to add up
-        self.acc, self.gyro_raw = sample.accel, sample.gyro
-        rest = self._at_rest(dt)
+        x, y, z = sample.accel
+        self.acc, self.gyro_raw = (x, y, z - self.acc_z0), sample.gyro
+        rest = self._at_rest(dt, sample.accel)
         if rest and not self.moving:
             for i, g in enumerate(sample.gyro):  # what it says now is its zero point, give or take half a step
                 near = min(g + self.step[i] / 2, max(g - self.step[i] / 2, self.bias[i]))
                 self.bias[i] += 0.01 * (near - self.bias[i])
+            if self._calm >= FLAT_S and max(map(abs, self._slow[:2])) < FLAT_G:
+                self.flat["face_down" if z > 0 else "on_back"] = self._slow[2]
+                self._zero_z()
         self.gyro = (0.0, 0.0, 0.0) if rest else tuple(g - b for g, b in zip(sample.gyro, self.bias))
         self._fuse(dt, rest)
         for i in range(3):
@@ -122,14 +142,32 @@ class Senses:
         for fn in self.on_sample:
             fn()
 
-    def _at_rest(self, dt: float) -> bool:
+    def _zero_z(self) -> None:
+        if len(self.flat) == 2 and abs(z0 := sum(self.flat.values()) / 2) < Z0_MAX:
+            self.acc_z0 = z0
+
+    def _keep(self) -> None:
+        """Save what he measured lying down, when it is news."""
+        flat = {side: round(z, 3) for side, z in dict(self.flat).items()}
+        if self.file is None or all(abs(z - self._kept.get(side, 9.0)) < 0.005 for side, z in flat.items()):
+            return
+        self._kept = flat
+        log.info("accelerometer: lying still z reads %s; its zero point is %.3f g", flat, self.acc_z0)
+        try:
+            tmp = self.file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(flat) + "\n")
+            tmp.replace(self.file)
+        except OSError as e:
+            log.warning("cannot save it: %s", e)
+
+    def _at_rest(self, dt: float, acc: tuple) -> bool:
         """Has nothing turned or shaken him for a moment? The gyro alone cannot tell, its zero points drift."""
         for i, step in enumerate(self.step):
             between = step and abs(self.gyro_raw[i] / step - round(self.gyro_raw[i] / step)) > 0.05
             self._between[i] = self._between[i] + 1 if between else 0
             if self._between[i] > 10:  # a board without this fault, not one broken frame
                 self.step[i], self.bias[i] = 0.0, GYRO_BIAS0[i]
-        now = (*self.acc, *self.gyro_raw)
+        now = (*acc, *self.gyro_raw)
         slow = self._slow or now
         limits = [CALM_G] * 3 + [1.5 * step or CALM_DPS for step in self.step]
         calm = all(abs(x - s) < limit for x, s, limit in zip(now, slow, limits))
@@ -236,6 +274,7 @@ class Senses:
                     self._ask(*next(extra))
                 if not self._running:
                     return
+            self._keep()
             rest = started + SWEEP_S - time.monotonic()
             while rest > 0 and not self.moving and self._running:
                 time.sleep(min(rest, 0.02))

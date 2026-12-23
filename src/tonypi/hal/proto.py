@@ -60,6 +60,9 @@ class PwmCmd(enum.IntEnum):
 # The gyro in the IMU frame, as Tony's board sends it: x and z are fine, but y (his pitch) comes only in multiples of
 # 15.625 degrees/s = 2000 / 128, as if its low byte were lost. 23,800 samples of 220 recordings, October 2026.
 GYRO_STEP = (0.0, 15.625, 0.0)
+# The accelerometer's z axis (toward his back) reads this much too high, in g: in October he leaned 1.2 degrees back on
+# pictures from both sides and 1.4 forward by this sensor. senses.py measures it again whenever he has lain on both sides.
+ACC_Z0 = 0.049
 
 # Reply layouts for bus servo reads: (id u8, cmd u8, success i8, payload...)
 BUS_READ_FORMATS = {

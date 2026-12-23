@@ -6,7 +6,7 @@ import pytest
 
 from tonypi.hal.board import Board
 from tonypi.hal.emulator import Emulator, Puppet
-from tonypi.hal.proto import BusCmd
+from tonypi.hal.proto import ACC_Z0, BusCmd
 
 
 @pytest.fixture
@@ -51,7 +51,7 @@ def test_falling_over_shows_in_the_imu(wired):
     e, b = wired
     e.body.tip(-90, 0.2)
     time.sleep(0.3)
-    assert b.imu.accel[2] == pytest.approx(1, abs=0.01)  # face down: +Z
+    assert b.imu.accel[2] == pytest.approx(1 + ACC_Z0, abs=0.01)  # face down: +Z, which reads too high on Tony
 
 
 def test_the_pitch_gyro_comes_in_steps_like_on_tony(wired):

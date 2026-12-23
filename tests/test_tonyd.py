@@ -20,6 +20,7 @@ from tonypi.agent.brain import ACTIONS
 from tonypi.core import bus
 from tonypi.core.feed import BodyFeed
 from tonypi.core.paths import run_dir
+from tonypi.hal.proto import ACC_Z0
 from tonypi.tonyd import server
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.tonyd.senses import Senses
@@ -393,7 +394,31 @@ def test_user_skills_reach_the_servos_with_the_trim(tony):
 
 
 def senses():
-    return Senses(NS(imu_listeners=[]))
+    s = Senses(NS(imu_listeners=[]))
+    s.acc_z0 = 0.0  # the samples below come from a perfect accelerometer
+    return s
+
+
+def test_lying_on_both_sides_he_measures_the_zero_point_of_his_accelerometer(tmp_path):
+    """2026-12-22: on pictures from both sides he leaned 1.2 degrees back, and this sensor said 1.4 forward."""
+    file, off = tmp_path / "accelerometer.json", 0.08
+    s = Senses(NS(imu_listeners=[]), file)
+
+    def rest(seconds, x, z):
+        for _ in range(round(seconds * 100)):
+            s.on_imu(NS(t=(s.t or 0.0) + 0.01, accel=(x, 0.0, z + off), gyro=(-1.05, 0.0, -0.37)))
+
+    rest(3, 0.02, -1.0)
+    rest(1, 0.12, 0.99)
+    assert s.acc_z0 == ACC_Z0  # one side and a moment on the other say nothing
+    rest(2, 0.12, 0.99)
+    assert s.acc_z0 == pytest.approx(off, abs=0.006)
+    rest(3, -1.0, 0.0)
+    assert s.tilt < 0.4 and s.flat.keys() == {"on_back", "face_down"}
+    s._keep()
+    assert Senses(NS(imu_listeners=[]), file).acc_z0 == pytest.approx(s.acc_z0, abs=0.001)
+    file.write_text("{")  # broken off: he starts all the same
+    assert Senses(NS(imu_listeners=[]), file).acc_z0 == ACC_Z0
 
 
 def test_gyro_heading_learns_bias_while_still_and_integrates_turns():

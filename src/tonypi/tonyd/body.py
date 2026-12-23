@@ -89,7 +89,7 @@ class Body:
     def __init__(self, device: str = "/dev/ttyAMA0", board=None, studio: Studio | None = None) -> None:
         self.board = board if board is not None else Board(device)
         self.studio = studio or Studio(default_skills=DEFAULT_SKILLS)
-        self.senses = Senses(self.board)
+        self.senses = Senses(self.board, self.studio.user_dir / "accelerometer.json")
         self.motor = Motor(self.board, self.senses)
         self.motor.tick = self._check_imu
         self.book = MoveBook(self.studio, self.joints)
