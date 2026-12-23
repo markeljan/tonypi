@@ -12,7 +12,8 @@ charged: after a fall he gets up, above 65 C he rests with his motors off, and t
 cannot get up, or as soon as someone says stop. It works on the simulated body too (tonyd --sim, same TONYPI_RUN_DIR).
 
 --watch: the desk camera is open all the time and says after each move how it looked. Before a move that takes him
-somewhere it has to say that he may go that way, and the round ends when he is no longer well inside his place.
+somewhere it has to say that he may go that way, before one that takes him to the floor that there is plenty of it, and
+the round ends when he is no longer well inside his place.
 
 Results in ~/.local/share/tonypi/trials/<time>/: moves.jsonl, one line per move, with what the simulator beside him had
 expected (`compared`, while tonypi-lab runs), and the whole course of each move (tools/tape.py).
@@ -31,6 +32,7 @@ from tape import Tape
 from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.check import EVERYDAY
+from tonypi.lab.moves import ends, read_file
 from tonypi.lab.robot import robot_lock
 from tonypi.motion.library import REPO_DATA_DIR, load
 from tonypi.tonyd.client import TonydClient, TonydError
@@ -39,6 +41,8 @@ from tonypi.tonyd.studio import USER_DIR
 REST_C, COOL_C, EMPTY_MV, GUARD_DEG = 65, 58, 11_000, 40
 GOES = ("walk_", "step_left", "step_right", "turn_")
 WAY = {"walk_forward": "forward", "walk_backward": "back", "step_left": "left", "step_right": "right"}
+FLOOR = {"lie_down": ("back", "left", "right"), "lie_down_front": ("forward",), "push_ups": ("forward", "left", "right"),
+         "kneel": ("forward", "back"), "sit_down": ("forward", "back")}  # more than two steps of floor there
 KEEP = ("id", "state", "error", "seconds", "max_tilt_deg", "end_tilt_deg", "lying_after", "yaw_deg", "hottest_after",
         "battery_mv", "t_start", "t_end")
 SIMULATED = json.loads((REPO_DATA_DIR / "original_moves.json").read_text())
@@ -92,13 +96,20 @@ def expected(compared: dict) -> str:
 
 
 def may_go(name: str) -> None:
-    if name.startswith(GOES):
-        at = desk.where()
-        if not at["may_walk"]:
-            raise ValueError(f"no steps now: {at['why_not']}")
-        way = WAY.get(name, "turn")
-        if way not in at["may_go"]:  # the edge of the carpet, a chair, or a cable at his foot
-            raise ValueError(f"no steps that way now: he may go {' and '.join(at['may_go']) or 'nowhere'}")
+    if not name.startswith(GOES) and name not in FLOOR:
+        return
+    at = desk.where()
+    if not at["may_walk"]:
+        raise ValueError(f"not now: {at['why_not']}")
+    if taken := [f"{side} {at['room'][side]}" for side in FLOOR.get(name, ()) if at["room"][side] != "plenty"]:
+        raise ValueError(f"not enough floor around him: {', '.join(taken)}")
+    if name.startswith(GOES) and (way := WAY.get(name, "turn")) not in at["may_go"]:  # a chair, a cable at his foot
+        raise ValueError(f"no steps that way now: he may go {' and '.join(at['may_go']) or 'nowhere'}")
+
+
+def ends_lying(name: str) -> bool:
+    file = REPO_DATA_DIR / "moves" / f"{name}.json"
+    return file.exists() and ends(read_file(file).get("move") or {}) == "lying"
 
 
 def looked(job: dict) -> dict | None:
@@ -158,7 +169,7 @@ def main() -> int:
                     may_go(name)
                 with Tape() as tape:
                     job = play(tonyd, name, int(count or 1), set() if args.original else set(own), saved)
-                    seen = tape.wait("compared", 2, job=job["id"])
+                    seen = tape.wait("compared", 4, job=job["id"])
                 tape.save(folder / f"{n + 1:03}-{name}.npz")
             except Over as e:
                 why = str(e)
@@ -167,7 +178,7 @@ def main() -> int:
                 job = {"state": "refused", "error": str(e)}
             row = {"move": name, "simulated": SIMULATED.get(name) if args.original else None}
             row |= {k: job.get(k) for k in KEEP} | {"compared": seen, "desk": None}
-            row["ok"] = row["state"] == "done" and bool(row["lying_after"]) == name.startswith("lie_down")
+            row["ok"] = row["state"] == "done" and bool(row["lying_after"]) == ends_lying(name)
             print(f"{n + 1}/{len(names)} {name:28} {row['state']:9} tilt {row['max_tilt_deg']} turn {row['yaw_deg']}"
                   f"{'' if seen is None else expected(seen)}"
                   f"{'' if row['ok'] else '  FELL' if row['lying_after'] else '  NO'}"

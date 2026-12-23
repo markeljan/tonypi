@@ -315,13 +315,15 @@ def test_bad_frames_are_refused(tony):
 
 def test_his_cables_limit_how_far_he_walks(tony):
     c = tony.c
-    assert c.call("tether")["tether"] == {"on": True, "max_steps": 10, "walked": 0, "away_cm": 0, "turned_deg": 0}
+    assert c.call("tether")["tether"] == {"on": True, "max_steps": 10, "walked": 0, "away_cm": 0, "ahead_cm": 0, "left_cm": 0,
+                                           "turned_deg": 0}
     c.run("walk_forward", 5)
     with pytest.raises(TonydError, match="tethered.* 50 cm from"):
         c.run("walk_forward", 5)
     c.run("walk_backward", 5)  # home again, and out once more
     c.run("walk_forward", 2)
-    assert c.state()["tether"] == {"on": True, "max_steps": 10, "walked": 12, "away_cm": 10, "turned_deg": 0}
+    assert c.state()["tether"] == {"on": True, "max_steps": 10, "walked": 12, "away_cm": 10, "ahead_cm": 10, "left_cm": 0,
+                                  "turned_deg": 0}
     c.call("tether", reset=True)
     assert c.state()["tether"]["away_cm"] == 0
     c.call("tether", on=False)
@@ -351,7 +353,8 @@ def test_his_cables_do_not_wind_around_him(tmp_path):
 def test_he_knows_less_and_less_where_he_is(tmp_path):
     leash, step = Leash(tmp_path / "tether.json", tmp_path / "leash.json"), Step(0.05)
     leash.moved(step, 4, 1.0, False, 0.0)  # stopped after one of four steps
-    assert leash.public() | {"on": True} == {"on": True, "max_steps": 10, "walked": 1, "away_cm": 5, "turned_deg": 0}
+    assert leash.public() | {"on": True} == {"on": True, "max_steps": 10, "walked": 1, "away_cm": 5, "ahead_cm": 5, "left_cm": 0,
+                                              "turned_deg": 0}
     leash.moved(Step(turn_deg=15), 5, 6.0, True, 90.0)
     leash.moved(step, 2, 2.0, True, 0.0)  # now to his left
     assert (round(leash.x, 2), round(leash.y, 2)) == (0.05, 0.1)
@@ -361,6 +364,14 @@ def test_he_knows_less_and_less_where_he_is(tmp_path):
     with pytest.raises(ValueError, match="not sure enough"):
         leash.check(step, 1)
     leash.check(Step(-0.05), 2)  # home
+
+
+def test_turning_often_carries_him_off(tmp_path):
+    leash = Leash(tmp_path / "tether.json", tmp_path / "leash.json")
+    for way in (1, -1) * 10:
+        leash.moved(Step(-0.004 - 0.004 * way, 0.0, 12.0 * way, 2.1), 4, 8.4, True, 48.0 * way)
+    assert leash.public() | {"on": True} == {"on": True, "max_steps": 10, "walked": 0, "away_cm": 32, "ahead_cm": -29,
+                                             "left_cm": -13, "turned_deg": 0}
 
 
 def test_after_push_ups_he_stands_a_little_ahead(tmp_path):

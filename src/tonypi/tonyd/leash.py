@@ -97,8 +97,9 @@ class Leash:
     def moved(self, step: Step, count: int, seconds: float, done: bool, turn_deg: float, rose: Sequence[str] = ()) -> None:
         """A move is over: it ran for so long, he turned so far, and these get-ups were part of it."""
         share = 1.0 if done else min(1.0, seconds / (step.seconds * count))
-        if step.walks:
+        if step.walks or step.turns:  # a turn carries him off a little too, and he turns often
             self.x, self.y = self._after(step, count * share, turn_deg / 2)
+        if step.walks:
             self.walked += count * share
         self.turned += turn_deg
         for name in rose:
@@ -120,7 +121,7 @@ class Leash:
 
     def public(self) -> dict:
         return {**self.set, "walked": round(self.walked), "away_cm": round(100 * math.hypot(self.x, self.y)),
-                "turned_deg": round(self.turned)}
+                "ahead_cm": round(100 * self.x), "left_cm": round(100 * self.y), "turned_deg": round(self.turned)}
 
 
 def _read(path: Path) -> dict:

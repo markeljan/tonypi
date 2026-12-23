@@ -83,7 +83,8 @@ class Turning:
     turn and raises BodyError when there is no room."""
 
     def __init__(self, body: BodyClient, may_turn: Callable[[], None] = lambda: None) -> None:
-        self.body, self.may_turn, self.per_count = body, may_turn, _per_count()
+        self.body, self.may_turn = body, may_turn
+        self.per_count = {way: measured(f"turn_{way}") for way in ("left", "right")}
         self._began, self._job, self._since = _now(body).heading, _now(body).job, time.monotonic()
 
     @property
@@ -162,9 +163,14 @@ def face(body: BodyClient, look: Callable[[bytes], object], x: float | None = No
     """Turn to somebody, best to one who looks at him. look(jpeg) says who is in the picture: `.people`, each with "x"
     from 0, left, to 1, right, and perhaps "facing" and "distance_m". Nobody ahead: he looks to the left and to the
     right, up to 40 s, and turns back when nobody is there. x: where in his picture he saw them a moment ago."""
-    turning, out, goal = Turning(body, may_turn), Faced(x is not None), None if x is None else bearing(x)
+    return find(Turning(body, may_turn), look, x)
+
+
+def find(turning: Turning, look: Callable[[bytes], object], x: float | None = None) -> Faced:
+    """`face`, as the beginning of something longer."""
+    out, goal = Faced(x is not None), None if x is None else turning.heading + bearing(x)
     try:
-        if goal is None and _now(body).tilt > UPRIGHT_DEG:
+        if goal is None and _now(turning.body).tilt > UPRIGHT_DEG:
             turning.act("stand")
         for stop in SEARCH if goal is None else ():
             try:
@@ -190,13 +196,11 @@ def _now(body: BodyClient):
     return s
 
 
-def _per_count() -> dict[str, float]:
-    """How far one count of each turn takes him in the simulator, degrees."""
-    out = {}
-    for way in ("left", "right"):
-        went = json.loads((REPO_DATA_DIR / "moves" / f"turn_{way}.json").read_text())["verified"]["travel"]
-        out[way] = abs(went["turn_deg"]) / went["steps"]
-    return out
+def measured(move: str) -> float:
+    """How far one count of a walk (metres) or a turn (degrees) takes him in the simulator."""
+    went = json.loads((REPO_DATA_DIR / "moves" / f"{move}.json").read_text())["verified"]["travel"]
+    far = abs(went["turn_deg"]) if move.startswith("turn") else math.hypot(went["forward_m"], went["left_m"])
+    return far / went["steps"]
 
 
 def _jpeg(view: View) -> bytes:
