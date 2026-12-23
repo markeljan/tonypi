@@ -64,6 +64,7 @@ def agent_config(voice: str, route: Route, tool_ids: list[str]) -> dict:
     return {"name": NAME, "tags": ["tonypi"], "conversation_config": {
         "agent": {"first_message": "", "language": "en", "prompt": {
             "prompt": soul.prompt("voice"), "llm": route.model, "reasoning_effort": route.effort or None,
+            "service_tier": route.tier or "standard",
             "backup_llm_config": {"preference": "override", "order": [m for m in BACKUPS if m != route.model][:1]},
             "cascade_timeout_seconds": 2,
             "temperature": None, "tool_ids": tool_ids, "ignore_default_personality": True, "built_in_tools": {

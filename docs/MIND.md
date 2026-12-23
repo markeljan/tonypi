@@ -92,7 +92,9 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   If ElevenLabs does not have it any more, the agent gets the other one and he keeps his voice.
 - **Where the words go.** To ElevenLabs. The DeepSeek model runs on
   [ElevenLabs' own computers in the United States](https://elevenlabs.io/docs/eleven-agents/customization/llm); its maker
-  gets neither the words nor the answers. With `TONYPI_MODEL_VOICE=eleven:gemini-helium:minimal` Google's model thinks.
+  gets neither the words nor the answers. `TONYPI_MODEL_VOICE` chooses another head, and its maker then gets both:
+  `eleven:gpt-6-sol:none:fast,codex:gpt-live-1.2` for OpenAI, `eleven:gemini-helium:minimal,gemini:gemini-live-1` for
+  Google.
 - **Asleep and awake.** The conversation is open only while there is something to hear. Someone talking wakes it (what
   was said meanwhile is held and played to it, so nothing is lost), and it closes after three minutes of quiet
   (`TONYPI_TALK_IDLE_S`; GPT-Live one minute, `TONYPI_VOICE_IDLE_S`).
@@ -122,7 +124,23 @@ situations (a wave, a television, a peanut allergy, an unwise plan) DeepSeek did
 move "Done." or "There." that had only just begun, in half of 40 tries. Telling it so in the tool's answer changed
 nothing; an instruction with better words to say then ("Waving.") did: 30 of 30 right.
 
-"Stop." in this table is the model's, the net behind the engine. The engine does not wait for it: in simulation it
+Is a model by OpenAI, Anthropic or Google as good? Ten of the situations again, in writing (2026-12-23). The seconds are
+what ElevenLabs reports from the words to his first sentence, without ears and mouth, from one or two answers each:
+
+| The agent thinks with | Right | He answers | After using a tool |
+|---|---|---|---|
+| **`deepseek-v41-flash-1214`, no reasoning** | **20 of 20** | **0.37** | **0.45** |
+| `gpt-6-sol`, no reasoning, fast tier | 22 of 22 | 0.71, 0.76 | 1.38, 1.57 |
+| `gpt-6.1-terra`, no reasoning, fast tier | 10 of 10 | 0.85 | 1.21 |
+| `gpt-6-luna`, low, fast tier | 9 of 9 | 1.99: it thinks first | 0.80 |
+| `gpt-6-luna`, no reasoning, fast tier | 8 of 10 | | 0.68 |
+| `claude-sonnet-5-5`, no reasoning | 7 of 9 | | 1.50 |
+| `claude-haiku-5-5`, no reasoning | 25 of 30 | 0.60 | |
+
+GPT-6 Sol is the one to take instead: as reliable, about 0.4 s later with an answer or a move and about 1 s later with a
+remark after the move.
+
+"Stop." in the first table is the model's, the net behind the engine. The engine does not wait for it: in simulation it
 stops the body within 0.8 s of the first sound, while the sentence still goes on. How early the second pair of ears
 hears the word in the real ElevenLabs has to be measured with the key.
 

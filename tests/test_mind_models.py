@@ -111,6 +111,13 @@ def test_an_owner_can_choose_the_model(tools, monkeypatch):
     assert 'model_reasoning_effort="medium"' in tools("codex")["args"]
 
 
+def test_a_route_reads_back_as_it_was_written(monkeypatch):
+    for text in ("codex:gpt-live-1.2", "eleven:gpt-6-sol:none:fast", "eleven:gemini-helium::fast"):
+        monkeypatch.setenv("TONYPI_MODEL_VOICE", text)
+        assert [str(r) for r in models.routes("voice")] == [text]
+    assert models.routes("voice")[0].tier == "fast"
+
+
 def test_pick_skips_what_is_missing(tools):
     assert models.pick("voice").via == "codex"  # no ElevenLabs key in this test
     models.health.failed(models.Route("codex", "gpt-live-1.2"), "no network")
