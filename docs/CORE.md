@@ -76,8 +76,8 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | Topic | From | Data |
 |---|---|---|
 | `felt.lifted`, `felt.tilted`, `felt.turned`, `felt.limb_moved`, `felt.set_down` | tonyd | `text` (a sentence), `deg`, `parts` |
-| `moving` | tonyd | A part of a move begins: `job`, `move`, its `frames` ([ms, servo positions]), with `balance` if the ankles of that leg (or both) balance on top of them, or `gait` and `count`; `to_floor` (he is going to lie down, that is no fall) |
-| `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `lying`, `recoveries` (falls on the way that he got up from), `got_up_first` (he was lying when it began; lean and turn count from his feet on), `label` |
+| `moving` | tonyd | A part of a move begins: `job`, `move`, its `frames` ([ms, servo positions]), with `balance` if the ankles of that leg (or both) balance on top of them, or `gait` and `count`; `to_floor` (it takes him down to the floor or up from it, so leaning far is no fall) |
+| `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `lying`, `recoveries` (falls on the way that he got up from), `got_up_first` (he was lying when it began; lean and turn count from his feet on), `guard` (what broke it off: tilt, hot, low_battery or no_imu), `label` |
 | `falling` | tonyd | He gave a move up because he falls: `tilt`, `ahead` (where the tilt is heading), `move` |
 | `fell`, `recovered` | tonyd | He lies there and did not lie down himself, told once: `tilt`, `up`; he stands again: `tries`, `moves` |
 | `caught` | tonyd | A joint hung on something and was let go for a moment: `servo`, `joint`, `at`, `goal`, `times` (in this job) |
@@ -86,7 +86,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `mode` | tonyd | `mode` (active, awake, resting), `idle_s` |
 | `warn` | tonyd, shell | `text` (a sentence he can say: battery, charger, heat, camera, neck, falls, his computer went off, his network was stuck), sometimes `kind` and `why`. From a shell script: `python -m tonypi.core.bus warn "a sentence" kind` |
 | `foreseen` | the twin | He will probably fall in a moment: `job`, `move`, `p_fall`, `in_s`, `turn_deg`, `tilt_deg` |
-| `compared` | the twin | `job`, `move`, `expected` and `real` (`turn_deg`, `tilt_deg`, fall), `surprise` (above 3: none of his worlds explains it), `late_ms` |
+| `compared` | the twin | A second after a job, or when the next one begins: `job`, `move`, `expected` and `real` (`turn_deg`, `tilt_deg`, fall), `surprise` (above 3: none of his worlds explains it), `late_ms` |
 | `dreaming` | the dreamer | `state` (thinking, or why not), `about`, `tried`, `knows` |
 | `dreamed`, `skill_saved` | the dreamer | A new move: `name`, `says`, `effect`, `value`, `unit`, `holds_up`; `name`, `description`, `source` |
 | `dream.ask`, `dream.scene` | lab, dreamer | A wish for the dreamer; something of a dream to look at |
@@ -138,7 +138,9 @@ No brain is needed for these and none can switch them off:
   0.25 to 0.5 s after a move starts how it will probably end. It only tells (`foreseen`, `compared`); it stops nothing.
   Afterwards it compares every joint and his balance with each of those worlds, moment by moment (walks: only the turn and
   whether he fell), at the delay that suits each world best: a command and a reading take their time on the servo bus,
-  and a late joint looks like a soft one. That is how he learns his own body. In four hidden worlds on the simulated board
+  and a late joint looks like a soft one. The second after a move counts too: with weak servos or on a deep carpet he
+  tips over slowly, when the last pose is long reached. Not when something else began in it, or somebody took him.
+  That is how he learns his own body. In four hidden worlds on the simulated board
   (`--world`) he knew after 24 moves how stiffly his servos hold and how strong they are to within 8 %, and roughly how
   far he leans. His weight and how slippery the floor is hardly show in such moves: there the guess stays a guess, as wide
   as before. `compared` also says how late his servos were (`late_ms`).

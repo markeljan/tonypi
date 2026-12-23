@@ -232,6 +232,10 @@ class Subscription:
             except Exception:
                 log.exception("handler of %s failed", ev.topic)
 
+    @property
+    def closed(self) -> bool:
+        return not self._open
+
     def get(self, timeout: float | None = None) -> Event | None:
         """The next event, or None after `timeout` seconds (or when closed)."""
         try:

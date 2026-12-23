@@ -468,6 +468,7 @@ class Tonyd:
             bus.publish("moved", {"move": job.move, "job": job.id, "result": job.state, "error": job.error,
                                   "t_start": job.t_start, "t_end": job.t_end, "max_tilt_deg": job.max_tilt_deg,
                                   "turn_deg": job.yaw_deg, "lying": job.lying_after, "label": job.label,
+                                  "guard": (job.params or {}).get("guard"),
                                   "recoveries": (job.params or {}).get("recoveries", 0),
                                   "got_up_first": (job.params or {}).get("got_up_first", False)}, src="tonyd")
         try:

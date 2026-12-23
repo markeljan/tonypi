@@ -169,24 +169,59 @@ def test_the_twin_balances_as_he_does(lab, tony):
     twin.close()
 
 
+def fed(world, root, rows):
+    """A lab without a body. What the body feed says is rows[0], which the test fills."""
+    from tonypi.lab.calibration import Calibration
+    from tonypi.lab.worlds import Belief
+
+    robot = SimpleNamespace(available=True, tonyd_calibration=lambda: {"trim": {}})
+    lab = Lab(world, robot, Calibration(), root=root, live=False)
+    lab.belief, lab.feed = Belief(seed=3), SimpleNamespace(window=lambda s: rows[0], latest=lambda max_age: None)
+    return lab
+
+
+@pytest.mark.parametrize("then, fell", [("he stands", False), ("he tips over", True), ("somebody takes him", False),
+                                        ("he does something else", False), ("he had given up", True)])
+def test_a_fall_in_the_second_after_a_move_counts(world, tmp_path, then, fell):
+    """With weak servos he tips over slowly, with the last pose already reached."""
+    from tonypi.core.feed import BODY_DTYPE, flags
+    from tonypi.lab.physics import SIDS
+    from tonypi.lab.twin import Twin
+
+    lab = fed(world, tmp_path, rows := [np.zeros(200, BODY_DTYPE)])  # two seconds
+    twin, heard, ended = Twin(lab), bus.subscribe("compared"), 1.0
+    now, pose = rows[0], {s: round(lab.cal.to_pulse(s, a)) for s, a in standing().items()}
+    now["mono"], now["up"], now["joints"] = np.arange(200) / 100, (-1, 0, 0), [pose[s] for s in SIDS]
+    now["goals"] = now["joints"]
+    if then not in ("he stands", "he had given up"):
+        now["tilt"][now["mono"] > 1.5] = 70
+    if then == "somebody takes him":
+        now["flags"][now["mono"] > 1.2] = flags(held=True)
+    gave_up = {"result": "failed", "guard": "tilt", "max_tilt_deg": 41.0} if then == "he had given up" else {}
+    twin.ahead({"job": 1, "move": "wave", "frames": [[1000, pose]]}, 0.0)
+    twin.after({"job": 1, "move": "wave", "result": "done", "max_tilt_deg": 2.0, "turn_deg": 0.0} | gave_up, ended)
+    twin.learn(1.4 if then == "he does something else" else np.inf)
+    said = heard.get(5).data
+    assert said["real"]["fell"] == fell and said["expected"]["p_fall"] == 0
+    assert (said["surprise"] > 3) == fell and twin.over is None
+    twin.close()
+
+
 @pytest.mark.parametrize("late", [0.01, 0.04])
 def test_he_learns_how_stiffly_his_servos_hold(world, late, tmp_path):
     """The same moves in a hidden world; all he gets to know is what the body feed says, and that is always late: by the
     way over the servo bus and back, and by what a servo itself may take to start."""
     from tonypi.core.feed import BODY_DTYPE
-    from tonypi.lab.calibration import Calibration
     from tonypi.lab.moves import compile_move
     from tonypi.lab.physics import SIDS, Program
     from tonypi.lab.twin import Twin
-    from tonypi.lab.worlds import Belief, variant
+    from tonypi.lab.worlds import variant
 
-    p, cal, stand, rows = world.physics, Calibration(), standing(), []
+    lab = fed(world, tmp_path, rows := [])
+    p, cal, belief, stand = world.physics, lab.cal, lab.belief, standing()
     hidden = variant([1.8 if name == "stiffness" else typical for name, (typical, _) in FIELDS.items()])
     model, q = p.variant(hidden), np.radians([stand[s] for s in SIDS])
-    start, belief = p.settle(q, [hidden], [model], seconds=0.5), Belief(seed=3)
-    robot = SimpleNamespace(available=True, tonyd_calibration=lambda: {"trim": {}})
-    lab = Lab(world, robot, cal, root=tmp_path, live=False)
-    lab.belief, lab.feed = belief, SimpleNamespace(window=lambda s: rows[0], latest=lambda max_age: None)
+    start = p.settle(q, [hidden], [model], seconds=0.5)
     twin = Twin(lab)
     before = belief.summary()["stiffness"]
     for job, name in enumerate(["bow", "crouch"] * 6):
@@ -198,7 +233,9 @@ def test_he_learns_how_stiffly_his_servos_hold(world, late, tmp_path):
         rows[0]["joints"] = [[round(cal.to_pulse(s, a)) for s, a in zip(SIDS, now)] for now in np.degrees(felt.joints[0])]
         rows[0]["goals"] = [round(cal.to_pulse(s, stand[s])) for s in SIDS]
         twin.ahead({"job": job, "move": name, "frames": [[f["ms"], f["pos"]] for f in c["raw_frames"]]}, 0.0)
-        twin.after({"job": job, "move": name, "result": "done", "max_tilt_deg": float(felt.tilt.max()), "turn_deg": 0.0})
+        done = {"job": job, "move": name, "result": "done", "max_tilt_deg": float(felt.tilt.max()), "turn_deg": 0.0}
+        twin.after(done, rows[0]["mono"][-1])
+        twin.learn()
     twin.close()
     now = belief.summary()["stiffness"]
     assert before["believes"] > 2.4 and abs(now["believes"] - 1.8) < 0.4 and now["give_or_take"] < before["give_or_take"]

@@ -4,12 +4,14 @@ When a move starts, tonyd publishes `moving` with its servo frames. The twin pla
 does, in a few dozen of the worlds Tony may be in, and publishes
 
     foreseen  {"job", "move", "p_fall", "in_s", "turn_deg", "tilt_deg"}     when a fall is not unlikely
-    compared  {"job", "move", "expected": {...}, "real": {...}, "surprise", "late_ms"}     when the job is over
+    compared  {"job", "move", "expected": {...}, "real": {...}, "surprise", "late_ms"}     a second after the job, or
+                                                                                           when another one begins
 
 Then the worlds that went like the real one become more likely (worlds.Belief): where he leaned and turned the same way
 and his joints gave way as much, moment by moment. So every move he makes teaches him how stiffly his servos hold, how
 slippery his floor is and how much he leans, and the gate and his dreams use that. A surprise above 3 (standard
-deviations) means that no world explains it: somebody held him, a cable, a broken servo.
+deviations) means that no world explains it: somebody held him, a cable, a broken servo. The second after a move counts
+too, because that is when a weak Tony on a soft floor tips over: slowly, with the last pose already reached.
 
 The body is always a little later than the simulator: a command crosses the servo bus, a reading comes back over it, and
 nobody knows how long a servo itself takes to start. A joint that is late looks like one that gives way, so every world
@@ -25,7 +27,7 @@ import time
 import numpy as np
 
 from tonypi.core import bus
-from tonypi.core.feed import UNKNOWN
+from tonypi.core.feed import UNKNOWN, flags
 
 from . import gate
 from .gate import FALL_DEG
@@ -42,6 +44,7 @@ COMMAND_S, READING_S = 0.00087, 0.002  # a frame reaches one servo after the oth
 LATE_S = np.arange(0, 0.0651, 0.005)  # how long the servos may take on top of that
 KEEP_S = 9.0  # tonyd keeps real samples a little longer than this
 KEEP = 4  # jobs
+HELD = flags(held=True)
 
 
 def _between(x: np.ndarray, at: np.ndarray) -> np.ndarray:
@@ -54,6 +57,7 @@ def _between(x: np.ndarray, at: np.ndarray) -> np.ndarray:
 class Twin:
     def __init__(self, lab) -> None:
         self.lab, self.p, self.jobs = lab, lab.world.physics, {}
+        self.over: dict | None = None  # the job that is over, for as long as he may still tip over
         self.every = max(1, round(0.01 / self.p.dt))  # simulation steps between two moments that are kept
         self._sub = bus.subscribe("moving", "moved")
         threading.Thread(target=self._loop, name="twin", daemon=True).start()
@@ -62,12 +66,21 @@ class Twin:
         self._sub.close()
 
     def _loop(self) -> None:
-        for ev in self._sub:
+        while not self._sub.closed:
+            ev = self._sub.get(None if self.over is None else max(0.0, self.over["until"] - time.monotonic()))
             try:
-                self.ahead(ev.data, ev.mono) if ev.topic == "moving" else self.after(ev.data)
+                if ev is not None and ev.topic == "moving":
+                    self.ahead(ev.data, ev.mono)  # first, because it is about to happen
+                    self.learn(ev.mono)
+                    continue
+                self.learn()
+                if ev is not None:
+                    self.after(ev.data, ev.mono)
             except Exception:
-                log.exception("the twin lost track of %s", ev.data.get("move"))
-                self.jobs.pop(ev.data.get("job"), None)
+                log.exception("the twin lost track of %s", ev and ev.data.get("move"))
+                self.over = None
+                if ev is not None:
+                    self.jobs.pop(ev.data.get("job"), None)
 
     # ---- before -----------------------------------------------------------------------------------------------------
 
@@ -85,7 +98,8 @@ class Twin:
         models = [self.p.variant(w) for w in worlds]
         n = len(worlds)
         return {"idx": idx, "worlds": worlds, "models": models, "state": self.p.settle(q, worlds, models, seconds=0.2),
-                "goal": np.degrees(q), "tilt": np.zeros(n), "turn": np.zeros(n), "parts": [], "down": False, "to_floor": False}
+                "goal": np.degrees(q), "tilt": np.zeros(n), "turn": np.zeros(n), "parts": [], "down": False, "to_floor": False,
+                "hold": None, "ends": None}
 
     def ahead(self, d: dict, began: float) -> None:
         job = self.jobs.get(d["job"])
@@ -115,6 +129,8 @@ class Twin:
             trace = self.p.run(job["state"], [program] * len(worlds), worlds, job["models"], settle_s=0.0)
         tilt = np.nan_to_num(trace.tilt, nan=180.0)
         job["state"], job["tilt"] = trace.end, np.maximum(job["tilt"], tilt.max(1))
+        job["hold"] = trace.final_goal - np.radians([w.offsets for w in worlds])
+        job["ends"] = None if "gait" in d else began + tilt.shape[1] * self.p.dt
         job["turn"] = job["turn"] + np.nan_to_num(trace.yaw()[:, -1])
         fell = tilt.max(1) > FALL_DEG
         if fell.mean() >= TELL and not job["to_floor"]:
@@ -138,30 +154,57 @@ class Twin:
 
     # ---- after ------------------------------------------------------------------------------------------------------
 
-    def after(self, d: dict) -> None:
+    def after(self, d: dict, ended: float) -> None:
+        """The job is over. If he stands, every world holds the last pose for another second."""
         job = self.jobs.pop(d["job"], None)
         if job is None or d.get("result") not in ("done", "failed") or d.get("max_tilt_deg") is None:
             return
-        fell = self._fell(job)
-        real_fell = not job["to_floor"] and (bool(d.get("recoveries")) or d["max_tilt_deg"] > FALL_DEG)
-        once = np.where(fell != real_fell, 20.0, 0.0)
+        job |= {"d": d, "ended": ended, "until": ended, "still": None, "fell": not job["to_floor"] and (
+            bool(d.get("recoveries")) or d["max_tilt_deg"] > FALL_DEG or d.get("guard") == "tilt")}
+        if d["result"] == "done" and not (job["fell"] or job["to_floor"] or job["down"] or job["hold"] is None):
+            began = job["ends"] or ended  # nobody knows when a walk is through but he himself
+            trace = self.p.run(job["state"], [Program(np.array([1]), q[None]) for q in job["hold"]], job["worlds"],
+                               job["models"], settle_s=max(0.0, ended - began) + gate.SETTLES_S)
+            k = slice(None, None, self.every)
+            job |= {"until": ended + gate.SETTLES_S, "still": (began, np.nan_to_num(trace.tilt, nan=180.0))}
+            if job["parts"]:
+                job["parts"].append((began, trace.up[:, k], np.degrees(trace.joints[:, k])))
+        self.over = job
+
+    def learn(self, until: float = np.inf) -> None:
+        """Compare what is over with every world. until: when something else began."""
+        job, self.over = self.over, None
+        if job is None:
+            return
+        rows = self.lab.feed.window(KEEP_S)
+        rows = rows[rows["mono"] <= min(until, job["until"])]
+        d, fell, real_fell, after = job["d"], self._fell(job), job["fell"], rows["mono"] > job["ended"]
+        if (rows["flags"][after] & HELD).any():
+            rows = rows[~after]  # somebody has picked him up: that second says nothing
+        elif after.any():
+            began, tilt = job["still"]
+            tilt = tilt[:, :1 + int((rows["mono"][-1] - began) / self.p.dt)]
+            tips = lambda x: (x.max(-1) > FALL_DEG) | (x[..., -1] > gate.UPRIGHT_DEG)  # noqa: E731
+            fell, real_fell = fell | tips(tilt), bool(tips(rows["tilt"][after]))
+        missed = fell != real_fell
+        once = np.where(missed & ~missed.all(), 20.0, 0.0)  # when he falls in none of them, that says nothing about them
         if not (real_fell or job["to_floor"]):  # how he lands is chance
             once = once + ((job["turn"] - (d.get("turn_deg") or 0.0)) / TURN_SD) ** 2
-        lean, course, late = self._off(job)
+        lean, course, late = self._off(job, rows[::5])
         once, best = once + lean, float(course.min())
         # nobody knows how good the model is, so the course counts by how much worse a world is than the best one
         self.lab.belief.learn(job["idx"], np.sqrt(once + MOMENTS * (course - best) / max(best, FLOOR)))
         expected = self._expects(job) | {"p_fall": round(float(fell.mean()), 2)}
         bus.publish("compared", {"job": d["job"], "move": d["move"], "expected": expected,
-                                 "surprise": round(float(((once + course) / 2).min()) ** 0.5, 1),
+                                 "surprise": round(float(((once + 20 * missed.all() + course) / 2).min()) ** 0.5, 1),
                                  "late_ms": round(1000 * float(late[course.argmin()])),
                                  "real": {"turn_deg": d.get("turn_deg"), "tilt_deg": d["max_tilt_deg"], "fell": real_fell}})
 
-    def _off(self, job: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def _off(self, job: dict, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """How far every world was from what the body felt: how he leaned on average (his joints are a little off, and
         the floor slopes), and the course of the move, how his joints gave way and how he rocked. Squares, about 1 for a
         right world. And the delay (seconds) at which its course fits best."""
-        rows, n = self.lab.feed.window(KEEP_S)[::5], len(job["worlds"])
+        n = len(job["worlds"])
         rows = rows[rows["mono"] > job["parts"][0][0]] if job["parts"] else rows[:0]  # before that he may have got up
         fallen = np.flatnonzero(rows["tilt"] > FALL_DEG)
         rows = rows[:fallen[0]] if len(fallen) else rows
