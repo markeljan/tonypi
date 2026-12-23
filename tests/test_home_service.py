@@ -264,7 +264,7 @@ def test_where_he_is_and_whether_he_may_walk(home):
     assert home.scorer.him == SEEN["box"]
     assert here["may_walk"] and here["why_not"] == "" and here["seen"] == SEEN["seen"] and here["taken"] > 1e9
     assert here["room"] == {"forward": "little", "right": "none", "back": "plenty", "left": "plenty"}
-    assert here["may_go"] == ["forward", "back", "left"]
+    assert here["may_go"] == ["forward", "back", "left", "turn"]
     cable = judge.where(b"", "", lambda *_: {**SEEN, "cable_at": ["right"]})  # on the picture's right: his left
     assert cable["may_walk"] and cable["room"]["left"] == "cable" and cable["may_go"] == ["forward", "back"]
     assert "the blue rug" in asked[0][0] and asked[0][1:] == (1, judge.WHERE)
@@ -275,9 +275,11 @@ def test_where_he_is_and_whether_he_may_walk(home):
     assert here["into_view"] == []
     for box, faces, ways in (([120, 770, 340, 1000], "camera", ["back"]),
                              ([0, 700, 200, 995], "away", ["forward", "right"]),
-                             ([800, 300, 1000, 900], "camera", ["right"]),
+                             ([800, 300, 1000, 900], "camera", []), ([800, 300, 1000, 900], "away", []),
                              ([0, 0, 200, 200], "unclear", []), ([], "camera", [])):
         assert judge.where(b"", "", lambda *_, c={"box": box, "faces": faces}: {**SEEN, **c})["into_view"] == ways
+    blocked = judge.where(b"", "", lambda *_: {**SEEN, "box": [0, 700, 200, 995], "cable_at": ["far"]})
+    assert blocked["into_view"] == ["left"] and "back" not in blocked["may_go"]  # out of sight, but not over a cable
     for wrong, why in (({"whole": False}, "not all of him"), ({"place": "edge"}, "at the edge"),
                        ({"pose": "lying"}, "he is lying"), ({"cables": "tight"}, "cables are tight"),
                        ({"somebody": "within his reach"}, "somebody"),

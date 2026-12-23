@@ -67,13 +67,15 @@ def ask_model(prompt: str, images: list[bytes], schema: dict) -> dict:
 
 def where(picture: bytes, place: str, ask: Callable[[str, list[bytes], dict], dict] = ask_model) -> dict:
     """WHERE, and for his next step: `may_walk` with `why_not`, and in his own directions `room` (the free floor, or a
-    cable), `may_go` (the ways he may take a step) and `into_view` (the ways that bring him back into the picture when its
-    edge cuts him off)."""
+    cable), `may_go` (the ways he may take a step, and "turn" if he may turn on the spot) and `into_view` (the free ways
+    that bring him back into the picture when its edge cuts him off)."""
     found = ask(LOOK.format(place=place), [picture], WHERE)
     his = dict(zip(AROUND.get(found["faces"], ()), ("forward", "right", "back", "left")))
     left, top, right, bottom = found["box"] if len(found["box"]) == 4 else (500, 500, 500, 500)
+    room = {d: "cable" if way in found["cable_at"] else found["space"][way] for way, d in his.items()}
     into_view = [his[way] for way, cut in (("far", bottom > 1000 - CUT or top < CUT), ("right", left < CUT),
-                                           ("left", right > 1000 - CUT)) if cut and way in his]
+                                           ("left", right > 1000 - CUT))
+                 if cut and way in his and room[his[way]] not in ("cable", "none")]
     why = [text for wrong, text in (
         (not found["visible"], "he is not in the picture"),
         (found["visible"] and not found["whole"], "not all of him is in the picture"),
@@ -82,7 +84,6 @@ def where(picture: bytes, place: str, ask: Callable[[str, list[bytes], dict], di
             found["place"], "it is unclear where his feet are")),
         (found["cables"] in ("tight", "under his feet"), f"his cables are {found['cables']}"),
         (found["somebody"] == "within his reach", "somebody is within his reach")) if wrong]
-    room = {d: "cable" if way in found["cable_at"] else found["space"][way] for way, d in his.items()}
-    may_go = [d for d, free in room.items() if free in ("little", "plenty") and not why]
-    return {**found, "room": room, "may_go": may_go, "into_view": into_view, "may_walk": not why,
+    ways = [d for d, free in room.items() if free in ("little", "plenty")] + ["turn"] * (not found["cable_at"])
+    return {**found, "room": room, "may_go": [] if why else ways, "into_view": into_view, "may_walk": not why,
             "why_not": "; ".join(why)}

@@ -121,8 +121,9 @@ def test_a_stopped_sign_in_takes_its_login_back(sign_in):
 def test_so_does_one_whose_window_was_closed(tmp_path):
     """On a real terminal, because closing one ends the input and sends a signal, one after the other."""
     program = f"""
-import json, sys
+import json, os, sys
 from pathlib import Path
+os.open(os.ttyname(0), os.O_RDWR)  # makes it the terminal of this session: closing it hangs up
 sys.path.insert(0, {str(Path(__file__).parent)!r})
 from test_home_owner import CODE, FakeHomebridge
 from tonypi.home import owner, settings
@@ -131,9 +132,10 @@ hb.restart = lambda: settings.CONFIG.with_name("after").write_text(json.dumps(hb
 owner.Homebridge.from_settings = lambda: hb
 owner.blink()
 """
-    pid, terminal = pty.fork()
-    if pid == 0:
-        os.execv(sys.executable, [sys.executable, "-c", program])
+    terminal, inside = pty.openpty()
+    window = subprocess.Popen([sys.executable, "-c", program], stdin=inside, stdout=inside, stderr=inside,
+                              start_new_session=True)
+    os.close(inside)
     for ask, answer in (("Blink email: ", "me@home.example"), ("(stays hidden): ", "s3cret"), ("Type it here: ", "")):
         said = ""
         while not said.endswith(ask):
@@ -141,7 +143,7 @@ owner.blink()
         if answer:
             os.write(terminal, f"{answer}\n".encode())
     os.close(terminal)
-    os.waitpid(pid, 0)
+    window.wait(30)
     assert json.loads((tmp_path / "after").read_text()) == {}
 
 

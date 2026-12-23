@@ -86,16 +86,16 @@ He may walk only where the camera sees him: on his place, `place` in the setting
 `tonypi-home where`) takes one picture and lets the same judge say where he is, for his next step:
 
 ```json
-{"may_walk": true, "why_not": "", "may_go": ["back", "left"], "into_view": [], "place": "on", "whole": true,
- "room": {"forward": "unclear", "right": "cable", "back": "plenty", "left": "plenty"}, "pose": "standing",
+{"may_walk": true, "why_not": "", "may_go": ["left"], "into_view": [], "place": "on", "whole": true,
+ "room": {"forward": "unclear", "right": "cable", "back": "cable", "left": "plenty"}, "pose": "standing",
  "faces": "camera", "cables": "free", "somebody": "nobody", "box": [354, 468, 536, 988], "seen": "..."}
 ```
 
 `may_walk` is about him (on his place, whole in the picture, standing, his cables loose, nobody within reach), `may_go`
-about the ways: a step only where it says so. `room` is the free floor in his own directions (none, little, plenty,
-unclear, or `cable` where one lies beside his feet), and `into_view` the ways that bring him back into the picture when
-its edge cuts him off: then one or two steps that way, and another look. A look takes some seconds, so it belongs before
-and after walking, never into it.
+about the ways: a step only where it says so, and a turn on the spot only when it says "turn" (no cable near his feet).
+`room` is the free floor in his own directions (none, little, plenty, unclear, or `cable` where one lies beside his feet),
+and `into_view` the free ways that bring him back into the picture when its edge cuts him off: then one or two steps that
+way, and another look. A look takes some seconds, so it belongs before and after walking, never into it.
 
 ## Devices
 
