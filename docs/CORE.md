@@ -42,9 +42,11 @@ tony.call_tool("act", {"move": "bow"})        # {"ok": true, ...} or {"ok": fals
 tony.aside("talk_open_left")                  # a gesture by the way, while he talks; BodyError = not now
 ```
 
-A gesture by the way (`asides()` lists them) is played only when his body has nothing else to do and he stands free: not
-told to stop, not held, not lying, no warm servo, nobody holding the robot lock. It is no job: no events, not `busy`, and
-whatever he is asked for takes over from it at once. `aside("stand")` ends one early. `voice/hands.py` uses them.
+A gesture by the way is one that was made for it (tag `talk`; `asides()` lists them) or an everyday one of the arms alone
+(tag `arms` without `legs`). It is played only when his body has nothing else to do and he stands free: not told to stop,
+not held, not lying, no warm servo, nobody holding the robot lock, no other gesture running. It is no job: no events, not
+`busy`, and whatever he is asked for takes over from it at once. `aside("stand")` ends one early. `voice/hands.py` uses
+them.
 
 ## How long things take
 

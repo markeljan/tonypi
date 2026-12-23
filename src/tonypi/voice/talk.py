@@ -113,6 +113,7 @@ class Talk:
 
     REPLAY = {"lead": 0, "speed": 3.0}  # how the held microphone goes in (audio.release_hold)
     BATCH = 2  # 20 ms chunks sent together
+    MORE = ""  # what only this voice has to be told
 
     def __init__(self, brain, route: models.Route) -> None:
         self.brain, self.hub, self.audio, self.route = brain, brain.hub, brain.audio, route
@@ -187,7 +188,7 @@ class Talk:
         """What hardly changes comes first: providers keep the beginning of a prompt in a cache."""
         now = f"It is {time.strftime('%A %d %B %Y, %H:%M')}. {self.body.context()}"
         know = working_memory(MEMORY_CHARS, ids=True, own=LESSONS)
-        return soul.prompt("voice", moves_text(self.body), f"# What you know now\n\n{know}" if know else "",
+        return soul.prompt("voice", self.MORE, moves_text(self.body), f"# What you know now\n\n{know}" if know else "",
                            f"# Now\n\n{now}" + (f" You are listening because: {why}." if why else ""))
 
     async def tell(self, text: str, answer: bool = True) -> None:

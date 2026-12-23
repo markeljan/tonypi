@@ -91,6 +91,20 @@ def test_a_gesture_by_the_way_is_in_nobodys_way(client, tony, monkeypatch):
         client.aside("talk_open_left")
 
 
+def test_a_gesture_of_the_arms_is_a_move_and_goes_by_the_way_too(client, tony, monkeypatch):
+    names = {m["name"] for m in client.moves()}
+    assert {"wave_right", "shrug", "hand_on_heart_left"} <= names - set(client.asides())  # he can be asked for them
+    monkeypatch.setattr(tony.d.touch, "feed", lambda *a: [])
+    tony.d.touch.held = False
+    for name in ("bow", "walk_forward", "lie_down", "nothing"):
+        with pytest.raises(BodyError, match="not a gesture"):
+            client.aside(name)
+    assert 3 < client.aside("wave_right") < 5
+    until(lambda: tony.d.current)
+    assert not tony.c.state()["busy"]
+    client.aside("stand")
+
+
 def test_a_model_can_use_the_body(client, tony):
     for style, key in (("openai", "parameters"), ("gemini", "parameters_json_schema"), ("anthropic", "input_schema")):
         tools = {t["name"]: t for t in client.tool_schemas(style)}
