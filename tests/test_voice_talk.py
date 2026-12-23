@@ -21,7 +21,7 @@ from tonypi.core.feed import EyeWriter
 from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import standing
-from tonypi.mind import pictures
+from tonypi.mind import models, pictures
 from tonypi.mind.memory import memory
 from tonypi.mind.models import Route
 from tonypi.voice import eleven
@@ -486,6 +486,52 @@ def test_he_takes_a_picture_and_can_forget_it(house, monkeypatch):
                 assert "1 of them with a picture" in (await e.calls("forget", what="red hat"))["result"]["result"]
                 assert not list(pictures.folder().iterdir())
             await h.somebody_says("Teddy, take a picture of me.", shoot)
+    asyncio.run(run())
+
+
+def test_he_takes_a_video_of_whoever_asks_and_goes_on_talking(house, monkeypatch):
+    av = pytest.importorskip("av")
+    looked = []
+
+    def look(prompt, images, **_):
+        looked.append(len(images))
+        if len(looked) > 1:
+            raise models.NoModel("no model for look")
+        return "Somebody dances."
+    monkeypatch.setattr("tonypi.voice.talk.models.ask", look)
+    monkeypatch.setattr("tonypi.voice.talk.VIDEO_S", (1, 2))
+
+    async def camera():
+        eye = EyeWriter("head", 640, 480)
+        while True:
+            eye.write(np.full((480, 640, 3), 99, np.uint8))
+            await asyncio.sleep(0.03)
+
+    async def run():
+        async with house() as h:
+            sees, films = asyncio.create_task(camera()), asyncio.Event()
+
+            async def shoot(e):
+                assert not (await e.calls("see", question="Am I there?", eye="desk", film=1))["result"]["ok"]
+                got = (await e.calls("see", question="What is my human doing?", film=1))["result"]
+                assert got["ok"] and "1 seconds" in got["filming"] and not got["finished"]
+                films.set()
+            await h.somebody_says("Teddy, make a video of me dancing.", shoot)
+            await films.wait()
+            await h.somebody_says("Can you see me?", seconds=0.3)  # he listens on
+            await soon(lambda: any("Your video is finished" in m.get("text", "") for m in h.eleven.got))
+            about, = pictures.folder().glob("*.json")
+            assert json.loads(about.read_text())["seen"] == "Somebody dances." and about.with_suffix(".jpg").exists()
+            with av.open(about.with_suffix(".mp4")) as f:
+                seconds = {s.type: float(s.duration * s.time_base) for s in f.streams}
+                assert seconds == pytest.approx({"video": 1, "audio": 1}, abs=0.15)
+                heard = np.concatenate([a.to_ndarray()[0] for a in f.decode(audio=0)])
+                assert np.abs(heard).max() > 0.1  # the question is on it
+            assert looked == [3] and not h.hub.audio.open_listeners[1:]
+
+            await h.somebody_says("Another one.", shoot)  # kept even if no model can have a look at it
+            await soon(lambda: len(list(pictures.folder().glob("*.mp4"))) == 2)
+            sees.cancel()
     asyncio.run(run())
 
 
