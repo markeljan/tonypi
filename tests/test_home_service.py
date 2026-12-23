@@ -139,7 +139,7 @@ def home(monkeypatch, tmp_path):
 
 def test_the_service_shows_the_desk(home):
     a = desk.get("picture")
-    assert a.data[:2] == b"\xff\xd8" and 0.2 < float(a.headers["x-age-s"]) < 2 and a.headers["x-lag"] == "assumed"
+    assert a.data[:2] == b"\xff\xd8" and 0.2 <= float(a.headers["x-age-s"]) < 2
     clip = desk.get("clip", last=1.0)
     assert b"ftyp" in clip.data[:12] and float(clip.headers["x-to"]) - float(clip.headers["x-from"]) >= 0.9
     assert desk.get("sheet", last=1.0, n=4).data[:2] == b"\xff\xd8"
@@ -182,7 +182,7 @@ def test_a_finished_move_is_scored_with_its_pictures(home):
         home._on_event(SimpleNamespace(topic="moved", src="tonyd", data={
             **move, "t_start": began + 1.0, "t_end": began + 2.5}))  # this stand-in has no delay
         found = desk.verdict(7, 15, since=began)
-    assert found["score"] == 90 and found["lag"]["source"] == "measured" and found["lag"]["seconds"] < 0.4
+    assert found["score"] == 90 and found["missed_s"] == 0
     prompt, (sheet, after) = asked[0]
     assert "His place is the carpet" in prompt and after[:2] == b"\xff\xd8" and found["place"] == "on"
     assert "wave, 2 times (raises one arm)" in prompt and "at most 4 degrees" in prompt and "-1 degrees" in prompt
@@ -206,20 +206,19 @@ def test_a_finished_move_is_scored_with_its_pictures(home):
 
 
 def test_what_the_pictures_do_not_show_is_kept_but_has_no_score(home):
-    says = {"visible": True, "did_it": "no", "score": 4, "fell": False, "seen": "He stands.", "fix": "", "him": []}
-    answers = {"nod": says, "sway": {**says, "fell": True}, "bow": {**says, "did_it": "partly", "score": 60},
-               "kick": {**says, "visible": False, "score": 0, "seen": "Only a strip of him."}}
+    says = {"visible": True, "did_it": "no", "score": 4, "fell": True, "seen": "He falls.", "fix": "", "him": []}
+    answers = {"sway": says, "kick": {**says, "visible": False, "score": 0, "seen": "Only a strip of him."},
+               "bow": {**says, "did_it": "unclear", "seen": "Somebody stands before him."}}
     home.scorer.ask = lambda prompt, images, schema: next(a for name, a in answers.items() if f"to do: {name}" in prompt)
     with desk.watching("a test"):
         began = home.desk.session.offset
-        for job, name in enumerate(answers, 1):  # nothing moves in the picture at that time: the delay is not measured
-            home.scorer.add({"job": job, "move": name, "t_start": began + 3.0, "t_end": began + 4.0})
-        nod, sway, bow, kick = (desk.verdict(job, 15, since=began) for job in range(1, 5))
-    assert nod["lag"]["source"] == "assumed" and nod["score"] is None and "another moment" in nod["no_verdict"]
-    assert (sway["did_it"], sway["score"], bow["score"]) == ("no", 4, 60)  # he fell in them, or did it: that is the move
-    assert (kick["score"], kick["did_it"], kick["visible"]) == (None, "unclear", False)
-    assert kick["no_verdict"].endswith("Only a strip of him.") and desk.get("sheet", job=4).data[:2] == b"\xff\xd8"
-    assert [d["text"] != "" for t, d in home.events if t == "eval.desk"] == [False, True, True, False]
+        for job, name in enumerate(answers, 1):
+            home.scorer.add({"job": job, "move": name, "t_start": began + 1.0, "t_end": began + 2.0})
+        sway, kick, bow = (desk.verdict(job, 15, since=began) for job in range(1, 4))
+    assert (sway["did_it"], sway["score"], "no_verdict" in sway) == ("no", 4, False)  # the first one in this view
+    assert (kick["score"], kick["did_it"], kick["visible"], bow["score"]) == (None, "unclear", False, None)
+    assert kick["no_verdict"].endswith("Only a strip of him.") and desk.get("sheet", job=2).data[:2] == b"\xff\xd8"
+    assert [d["text"] != "" for t, d in home.events if t == "eval.desk"] == [True, False, False]
 
 
 def test_a_move_that_fell_into_a_hole_is_not_judged_and_a_small_hole_is_told(home):
@@ -392,7 +391,7 @@ def test_the_agents_tools(home):
         return out.content if hasattr(out, "content") else out[0] if isinstance(out, tuple) else out
 
     text, picture = call("see_myself")
-    assert "estimated" in text.text and picture.type == "image"
+    assert text.text.endswith(" s ago.") and picture.type == "image"
     home.ask = lambda *asked: {**SEEN, "place": "edge"}
     assert '"why_not": "he is at the edge of his place"' in call("see_myself", where=True)[0].text
     assert [c.type for c in call("home_camera", show="video", seconds=1)] == ["text", "image"]
@@ -466,7 +465,7 @@ def test_the_album_shows_what_is_kept_and_nothing_else(monkeypatch, tmp_path):
         base.with_suffix(".photo.jpg").write_bytes(b"photo")
         base.with_suffix(".mp4").write_bytes(b"0123456789")
         base.with_suffix(".json").write_text(json.dumps({
-            "job": n, "move": name, "t_start": 5.0, "score": 80, "lag": {}, "clip": str(base.with_suffix(".mp4")),
+            "job": n, "move": name, "t_start": 5.0, "score": 80, "clip": str(base.with_suffix(".mp4")),
             "photo": str(base.with_suffix(".photo.jpg"))}))
     (folder / "20261222-230002-job2.json").write_text("{ half a file")
     (tmp_path / "secret.jpg").write_bytes(b"no")

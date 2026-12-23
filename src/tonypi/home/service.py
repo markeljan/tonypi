@@ -223,7 +223,7 @@ class Home:
     def get_picture(self, camera: str = "", wait: float = 45.0) -> tuple:
         eye = self._looking(camera, max(LOOK_S, wait))
         f = eye.frame(wait)
-        return "image/jpeg", media.jpeg(f.image), _headers(f, eye)
+        return "image/jpeg", media.jpeg(f.image), _headers(f)
 
     def get_where(self, wait: float = 45.0, max_age_s: float = 0.0) -> dict:
         """Where Tony is, for his next step (judge.where), and how old that look is (age_s). A new one takes some seconds:
@@ -372,8 +372,8 @@ def asdict_camera(c: hap.Camera) -> dict:
     return {"name": c.name, "maker": c.maker, "model": c.model, "battery": c.battery, "sound": c.has_microphone}
 
 
-def _headers(f: Frame, eye: LiveEye) -> dict:
-    return {"X-Taken": f"{f.t:.2f}", "X-Age-S": f"{time.time() - f.t:.1f}", "X-Lag": eye.lag.lag.source}
+def _headers(f: Frame) -> dict:
+    return {"X-Taken": f"{f.t:.2f}", "X-Age-S": f"{time.time() - f.t:.1f}"}
 
 
 def _no_secrets(block: dict) -> dict:

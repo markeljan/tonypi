@@ -69,15 +69,15 @@ among the pictures and videos that he took when somebody asked him to (`~/.local
 
 ```json
 {"job": 12, "move": "wave", "visible": true, "did_it": "yes", "score": 88, "fell": false, "seen": "...", "fix": "...",
- "lag": {"seconds": 0.3, "source": "measured"}, "sheet": "...jpg", "clip": "...mp4"}
+ "missed_s": 0.0, "sheet": "...jpg", "clip": "...mp4"}
 ```
 
-How late the picture is, Tony measures: he knows when his body moved, so the shift that lines up the movement in the
-picture with that of the body is the delay (`sync.py`, 0.2 to 0.4 s in every view so far). Somebody who moves beside him
-can spoil that. Then the last delay is taken, and a "no" does not count unless the pictures show him falling: they might
-be of another moment. There is no score (`null`) either when he is not in the picture, when what matters is not to be
-seen, or when more than half of the move never arrived; `no_verdict` says why. `missed_s` says how much did not arrive, and
-the judge is told when. Sound that never arrived is silence in clips, so everything after it stays in time.
+There is no score (`null`) when he is not in the picture, when what matters is not to be seen, or when more than half of
+the move never arrived; `no_verdict` says why. `missed_s` says how much did not arrive, and the judge is told when. Sound
+that never arrived is silence in clips, so everything after it stays in time.
+
+A picture is 0.1 to 0.3 s old when it arrives (22 moves in 5 views, compared with the clock of his body; once 1.1 s, in a
+view full of holes), so 0.2 s are taken off everywhere (`EyeConfig.lag_s`). Another camera may need another number.
 
 The judge also gets the whole view after the move and says whether all of him is in it (`whole`) and where his feet are
 (`place`: on his place, at its edge, off it).
@@ -165,8 +165,7 @@ On Tony with the real camera, a Blink Mini (`owl`) on USB power (2026-12-22): fi
 1920x1080 at 23 pictures/s with 0 packets lost, 193 kbit/s, sound at 24 kHz.
 
 With Homebridge 2.6 and a stand-in camera that is 3.2 s late and hangs up after 35 s (2026-12-22): first picture after
-7.5 s, 0 of 2,000 packets lost, reopened by itself with a gap of 11 s, a clip in 0.2 s, the delay measured as 3.45 s,
-device changes within 0.3 s.
+7.5 s, 0 of 2,000 packets lost, reopened by itself with a gap of 11 s, a clip in 0.2 s, device changes within 0.3 s.
 
 Its sound is 0.2 to 0.4 s late (compared twice with Tony's own microphone). A view ended after 301 s, and the next one
 showed its first picture 7 s later. In 50 s the picture came late 17 times by 0.4 to 2 s and caught up again; once 3.5 s

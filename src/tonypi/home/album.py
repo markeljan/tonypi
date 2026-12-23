@@ -5,7 +5,6 @@ folder (<name>.jpg, for a video its first picture and <name>.mp4, and <name>.jso
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -15,6 +14,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
+from tonypi.core.files import kept
 from tonypi.core.paths import user_dir
 
 from . import settings
@@ -44,10 +44,8 @@ def app() -> Starlette:
 
 def _read(folder: Path) -> Iterator[tuple[str, dict]]:
     for f in sorted(folder.glob("*.json"), reverse=True):
-        try:
-            yield f.stem, json.loads(f.read_text())
-        except (OSError, ValueError):
-            continue  # being written just now
+        if found := kept(f):
+            yield f.stem, found
 
 
 def _files(folder: Path) -> Callable[[Request], Response]:

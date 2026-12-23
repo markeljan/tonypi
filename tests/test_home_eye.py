@@ -73,15 +73,14 @@ def test_one_session_for_everyone_that_opens_on_demand_and_closes_by_itself(make
     until(lambda: camera.streams[0].stopped)
     until(lambda: eye.status()["state"] == "off")
     assert events == ["opening", "live", "off"]
-    assert frames[0][1]["live"] and frames[0][1]["lag"] == "assumed" and frames[0][0].t < frames[0][0].arrived
+    assert frames[0][1]["live"] and frames[0][0].t < frames[0][0].arrived
 
 
-def test_a_move_can_be_cut_out_afterwards_and_measures_the_delay(make):
+def test_a_move_can_be_cut_out_afterwards(make):
     eye = make(Camera(film(12, ((4.0, 6.0),))))  # the pictures say 1000 s + film time, and he moves at 4..6
+    eye.cfg.lag_s = 3.0  # by his own clock he moved 3 s earlier
     eye.watch(30)
     until(lambda: eye.session and eye.session.pictures == 120)
-    lag = eye.moved(1001.0, 1003.0)  # his body says he moved 3 s earlier
-    assert lag["source"] == "measured" and lag["seconds"] == pytest.approx(3.0, abs=0.15)
     clip = eye.clip(1001.0, 1003.0)
     assert clip.t0 == pytest.approx(1001.0, abs=0.25) and clip.t1 == pytest.approx(1003.0, abs=0.25) and clip.mp4
     shots = eye.frames(1001.0, 1003.0, 5)
@@ -101,7 +100,7 @@ def test_holes_in_the_picture_are_known(make):
     eye = make(Camera([p for p in film(12, ((4.0, 6.0),)) if not 4.45 < p[0] < 5.55 and not 8.0 < p[0] < 8.35]))
     eye.watch(30)
     until(lambda: eye.session and eye.session.pictures == 106)
-    late = eye.lag.lag.seconds
+    late = eye.cfg.lag_s
     (a, b), = eye.holes(1003 - late, 1010 - late)
     assert (a + late, b + late) == pytest.approx((1004.4, 1005.6)) and eye.status()["session"]["missed_s"] == 1.2
     assert eye.holes(1005 - late, 1006 - late) == [(1005 - late, b)] and eye.holes(1006 - late, 1008 - late) == []
@@ -182,7 +181,7 @@ def test_a_stream_over_the_network(make):
     s = eye.status()["session"]
     assert s["lost"] == 0 and s["pictures"] >= 10 and s["offset"] + 0.2 < time.time()
     first = eye.frame(1)
-    assert first.arrived - (first.t + eye.lag.lag.seconds) < 0.3  # the time comes from the stream, not from jitter
+    assert first.arrived - (first.t + eye.cfg.lag_s) < 0.3  # the time comes from the stream, not from jitter
     eye.release()
     until(lambda: not camera.busy)  # the camera was told that we are done
 

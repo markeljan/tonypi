@@ -11,7 +11,6 @@ This is evidence for scoring, never input for a control loop.
 from __future__ import annotations
 
 import itertools
-import json
 import logging
 import threading
 import time
@@ -22,9 +21,10 @@ from pathlib import Path
 
 import numpy as np
 
+from tonypi.core.files import keep, kept
+
 from . import media
 from .rtp import AccessUnit
-from .sync import LagEstimator
 
 log = logging.getLogger("tonypi.home.eye")
 
@@ -39,6 +39,7 @@ class NoPicture(RuntimeError):
 class EyeConfig:
     width: int = 960  # of the pictures handed out; clips keep the camera's own size
     fps: float = 10.0  # at most this many pictures a second are handed out
+    lag_s: float = 0.2  # so old is a picture when it arrives: 0.1 to 0.3 s from a Blink Mini, compared with 22 of his moves
     ring_s: float = 240.0
     ring_bytes: int = 64 << 20
     linger_s: float = 20.0  # after the last watch: reopening costs seconds and another cloud session
@@ -106,7 +107,6 @@ class LiveEye:
                  on_event: Callable[[str, dict], None] | None = None, state_file: Path | None = None) -> None:
         self.name, self.open_stream, self.cfg = name, open_stream, config or EyeConfig()
         self.on_frame, self.on_event, self.state_file = on_frame, on_event, state_file
-        self.lag = LagEstimator()
         self.sessions: deque[Session] = deque(maxlen=20)
         self.session: Session | None = None
         self.problem = ""
@@ -117,7 +117,6 @@ class LiveEye:
         self._ring: deque[Picture] = deque()
         self._ring_size = 0
         self._sound: deque[tuple[Session, float, str, bytes]] = deque()
-        self._motion: deque[tuple[Session, int, float]] = deque(maxlen=12_000)
         self._incoming: deque[AccessUnit] = deque()
         self._failures, self._retry_at = 0, 0.0
         self._today = self._load_today()
@@ -181,7 +180,7 @@ class LiveEye:
                 "picture_age_s": round(now - f.arrived, 2) if f and s and f.session == s.n else None,
                 "watching": [{"who": k, "why": w, "for_s": round(t - now)} for k, (t, w) in self._watching().items()],
                 "retry_in_s": round(left) if left > 0 and self._watches else None,
-                "lag": asdict(self.lag.lag), "session": asdict(s) if s else None,
+                "session": asdict(s) if s else None,
                 "today": {"minutes": round(self._today["seconds"] / 60, 1), "limit": self.cfg.daily_minutes,
                           "sessions": self._today["sessions"]},
                 "recent": [asdict(x) for x in list(self.sessions)[-5:]],
@@ -204,7 +203,7 @@ class LiveEye:
         """Wait until the picture has come as far as t. It stops for a second or two at times and then catches up."""
         def come() -> bool:
             s, newest = self.session, self._ring[-1] if self._ring else None
-            return bool(s and newest and newest.session == s.n and s.at(newest.ts) - self.lag.lag.seconds >= t)
+            return bool(s and newest and newest.session == s.n and s.at(newest.ts) - self.cfg.lag_s >= t)
         with self._cond:
             return self._cond.wait_for(come, max(0.0, wait_s))
 
@@ -215,7 +214,7 @@ class LiveEye:
             newest = self._ring[-1] if self._ring else None
         if s is None or newest is None or newest.session != s.n:
             raise NoPicture(self.problem or f"nobody was watching the {self.name} camera")
-        t1 = s.at(newest.ts) - self.lag.lag.seconds
+        t1 = s.at(newest.ts) - self.cfg.lag_s
         return t1 - seconds, t1
 
     def record(self, seconds: float, wait_s: float = 45.0) -> tuple[float, float]:
@@ -227,7 +226,7 @@ class LiveEye:
 
     def _part(self, t0: float, t1: float) -> tuple[Session, list[Picture]]:
         """The pictures taken from t0 to t1, from the keyframe before, all of one session."""
-        a0, a1 = t0 + self.lag.lag.seconds, t1 + self.lag.lag.seconds
+        a0, a1 = t0 + self.cfg.lag_s, t1 + self.cfg.lag_s
         with self._cond:
             ring = list(self._ring)
             known = {x.n: x for x in [*self.sessions, self.session] if x}
@@ -249,7 +248,7 @@ class LiveEye:
         if not times:
             return self.problem or f"nobody was watching the {self.name} camera then"
         if a1 > times[-1]:
-            return f"that has not arrived yet (the picture runs {self.lag.lag.seconds:.1f} s behind)"
+            return "that has not arrived yet"
         if a0 < times[0]:
             return f"that is gone: only the last {time.time() - times[0]:.0f} s are kept"
         return f"the {self.name} camera was between two live views then"
@@ -257,7 +256,7 @@ class LiveEye:
     def clip(self, t0: float, t1: float, sound: bool = True) -> Clip:
         """An MP4 of what the camera saw from t0 to t1 (epoch seconds). It starts at the keyframe before t0."""
         s, part = self._part(t0, t1)
-        lag, first, last = self.lag.lag.seconds, s.at(part[0].ts), s.at(part[-1].ts)
+        lag, first, last = self.cfg.lag_s, s.at(part[0].ts), s.at(part[-1].ts)
         heard = self._heard(first - 0.2, last + 0.2, s) if sound else []
         samples = media.pcm([(x[1], x[3]) for x in heard], heard[0][2], s.sound_rate) if heard else None
         data = media.mp4([(p.ts, p.key, p.data) for p in part], s.size, samples, heard[0][1] - first if heard else 0)
@@ -267,7 +266,7 @@ class LiveEye:
     def frames(self, t0: float, t1: float, n: int = 9, width: int = 960) -> list[tuple[float, np.ndarray]]:
         """n pictures spread evenly over what the camera saw from t0 to t1."""
         s, part = self._part(t0, t1)
-        lag = self.lag.lag.seconds
+        lag = self.cfg.lag_s
         wanted = [p.ts for p in part if s.at(p.ts) >= t0 + lag] or [part[-1].ts]
         picks = {wanted[round(i)] for i in np.linspace(0, len(wanted) - 1, min(n, len(wanted)))}
         decoder, out = media.VideoDecoder(), []
@@ -278,7 +277,7 @@ class LiveEye:
     def holes(self, t0: float, t1: float) -> list[tuple[float, float]]:
         """When between t0 and t1 no picture came."""
         s, part = self._part(t0, t1)
-        lag = self.lag.lag.seconds
+        lag = self.cfg.lag_s
         times = [t0, *(t for p in part if t0 < (t := s.at(p.ts) - lag) < t1), t1]
         return [(a, b) for a, b in itertools.pairwise(times) if b - a > HOLE_S]
 
@@ -290,18 +289,12 @@ class LiveEye:
 
     def sound(self, t0: float, t1: float) -> tuple[np.ndarray, int]:
         """What the camera heard from t0 to t1: 16-bit mono samples and their rate, silent where nothing arrived."""
-        lag = self.lag.lag.seconds
+        lag = self.cfg.lag_s
         heard = self._heard(t0 + lag, t1 + lag)
         if not heard:
             raise NoPicture("no sound arrived in that time (sound must be on for this camera in the Blink app and in "
                             "the plugin's settings)")
         return media.pcm([(x[1], x[3]) for x in heard], heard[0][2], heard[0][0].sound_rate, t0 + lag)
-
-    def moved(self, t0: float, t1: float) -> dict:
-        """Tony's body moved from t0 to t1 (epoch seconds): use it to measure how far the picture runs behind."""
-        with self._cond:
-            motion = [(s.at(ts), share) for s, ts, share in self._motion]
-        return asdict(self.lag.moved(t0, t1, motion))
 
     # ---- the session ---------------------------------------------------------------------------------------------
 
@@ -367,7 +360,6 @@ class LiveEye:
             self._incoming.clear()
             self._idle_since = 0.0
             self._set_state("opening")
-        self.lag.new_session()
         try:
             stream = self.open_stream(self._on_video, self._on_audio)
         except Exception as e:
@@ -411,7 +403,7 @@ class LiveEye:
     def _watch_stream(self, s: Session, stream) -> str:
         """Decode and hand out pictures until the session is over; the reason it ended."""
         cfg, decoder = self.cfg, media.VideoDecoder()
-        fine = coarse = None
+        fine = None
         changed_at = next_out = asked_at = 0.0  # changed_at: the last picture that differs from the one before
         while True:
             with self._cond:
@@ -451,13 +443,11 @@ class LiveEye:
                         if s.size == stream.placeholder:
                             return "still"
                     s.pictures += 1
-                    was_fine, was_coarse = fine, coarse
-                    fine, coarse = media.luma(f, 2).copy(), media.luma(f, max(1, f.width // 160)).astype(np.int16)
-                    if was_fine is None or was_fine.shape != fine.shape:
+                    was, fine = fine, media.luma(f, 2).copy()
+                    if was is None or was.shape != fine.shape:
                         continue  # one picture proves nothing: a camera's next one differs, a placeholder's does not
-                    if not np.array_equal(was_fine, fine):
+                    if not np.array_equal(was, fine):
                         changed_at = t
-                    self._motion.append((s, ts, float((np.abs(coarse - was_coarse) > 12).mean())))
                     if t - changed_at > cfg.still_s and s.live_s < cfg.still_s:
                         return "still"
                     if t - changed_at > 2.0:
@@ -488,27 +478,23 @@ class LiveEye:
         return s.at(ts) - next((x.at(p.ts) for x in self.sessions if x.n == p.session), 0.0) > self.cfg.ring_s
 
     def _hand_out(self, s: Session, t: float, now: float, picture) -> None:
-        image, lag = media.bgr(picture, self.cfg.width), self.lag.lag
+        image = media.bgr(picture, self.cfg.width)
         with self._cond:
             last = self._latest
-            f = Frame(t - lag.seconds, now, last.seq + 1 if last else 1, s.n, image)
+            f = Frame(t - self.cfg.lag_s, now, last.seq + 1 if last else 1, s.n, image)
             if last and last.session == s.n:
                 s.live_s += min(1.0, max(0.0, f.t - last.t))
             self._latest, self.problem = f, ""
             self._set_state("live")
             self._cond.notify_all()
         if self.on_frame:
-            self.on_frame(f, {"live": True, "lag_s": lag.seconds, "lag": lag.source, "session": s.n,
-                              "camera_size": list(s.size)})
+            self.on_frame(f, {"live": True, "session": s.n, "camera_size": list(s.size)})
 
     # ---- the daily budget ----------------------------------------------------------------------------------------
 
     def _load_today(self) -> dict:
         fresh = {"day": _day(), "seconds": 0.0, "sessions": 0, "count": 0}
-        try:
-            old = json.loads(self.state_file.read_text()) if self.state_file else {}
-        except (OSError, ValueError):
-            old = {}
+        old = kept(self.state_file, {}) if self.state_file else {}
         fresh["count"] = int(old.get("count", 0))
         return {**fresh, **old} if old.get("day") == fresh["day"] else fresh
 
@@ -519,10 +505,7 @@ class LiveEye:
     def _save_today(self) -> None:
         if self.state_file:
             try:
-                self.state_file.parent.mkdir(parents=True, exist_ok=True)
-                tmp = self.state_file.with_suffix(".tmp")
-                tmp.write_text(json.dumps(self._today))
-                tmp.replace(self.state_file)
+                keep(self.state_file, self._today)
             except OSError as e:
                 log.warning("could not save %s: %s", self.state_file, e)
 

@@ -56,8 +56,7 @@ def register(mcp) -> tuple[str, ...]:
             return [f"The desk camera's last {seconds:g} s in reading order; each picture says its second.",
                     Image(data=a.data, format="jpeg")]
         a = ask(desk.get, "picture")
-        about = "measured" if a.headers.get("x-lag") == "measured" else "estimated"
-        return [f"Live from the desk camera, taken {a.headers['x-age-s']} s ago ({about}).",
+        return [f"Live from the desk camera, taken {a.headers['x-age-s']} s ago.",
                 Image(data=a.data, format="jpeg")]
 
     @mcp.tool()
