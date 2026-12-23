@@ -12,11 +12,10 @@ const model = mj.MjModel.from_binary_path("tony.mjb", files), facts = read("fact
 const rows = [...read("moves.json"), ...read("originals.json").map((r) => ({ ...r, raw: 1, name: `original/${r.name}` }))];
 const moves = new Map(rows.map((r) => [r.name, r])), out = {};
 const tony = new Tony(mj, model, facts, moves, { reflexes: false });
-for (const { name, to } of rows) {
+for (const { name, begins } of rows) {
   if (only.length && !only.includes(name)) continue;
-  const lying = { get_up_back: "on_back", get_up_front: "face_down", "original/stand_up_back": "on_back", "original/stand_up_front": "face_down" }[name];
-  tony.put(lying || "stand");
-  if (lying) tony.start({ name, count: 1 }); else tony.play(name, moves.get(name).gait ? 2 : 1);
+  tony.put(begins || "stand");
+  if (begins) tony.start({ name, count: 1 }); else tony.play(name, moves.get(name).gait ? 2 : 1);
   let tilt = 0;
   const [x, y] = tony.place, heading = tony.senses.heading, t = performance.now();
   while (tony.state === "moving" && tony.n < 30000) { tony.step(); tilt = Math.max(tilt, tony.tilt); }

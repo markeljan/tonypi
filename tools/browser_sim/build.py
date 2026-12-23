@@ -3,6 +3,7 @@
 
     uv run python tools/browser_sim/build.py OUT            # writes the whole page into the folder OUT
     uv run python tools/browser_sim/build.py OUT --check    # and plays every move in Python and in the page's code (node)
+    uv run python tools/browser_sim/build.py OUT --dreams ~/.local/share/tonypi/lab      # with what he dreamed up himself
 
 Everything in it comes from the lab: the body (lab/physics.py `build`), the worlds (lab/worlds.py), the moves (data/moves),
 the numbers of the gait and of his balance (motion/gait.py, motion/balance.py, lab/feel.py). Run it again after any of
@@ -31,7 +32,7 @@ from pathlib import Path
 import numpy as np
 
 from tonypi.hal.proto import GYRO_STEP
-from tonypi.lab import check, feel, worlds
+from tonypi.lab import check, dream, feel, worlds
 from tonypi.lab import moves as lab_moves
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.joints import JOINTS
@@ -39,7 +40,7 @@ from tonypi.lab.physics import LIMP_FRICTION, LYING, MIDDLE, SIDS, SPRING, SPRIN
 from tonypi.lab.sim import World, model_path
 from tonypi.motion import balance, gait
 from tonypi.motion.library import ORIGINAL_DIR, REPO_DATA_DIR
-from tonypi.motion.recovery import SIDE_LEAN, TRIES, UPRIGHT_DEG
+from tonypi.motion.recovery import OFF_HIS_SOLES_DEG, SIDE_LEAN, TRIES, UPRIGHT_DEG
 from tonypi.tonyd import senses
 
 HERE = Path(__file__).resolve().parent
@@ -49,7 +50,9 @@ VENDOR = ROOT / "src/tonypi/lab/web/vendor"
 BALLS, BALL_R, BALL_KG = 3, 0.033, 0.11
 TYPICAL = worlds.variant([typical for typical, _ in worlds.FIELDS.values()])  # the world his real servos are like
 CREASE = math.cos(math.radians(35))  # edges sharper than this stay sharp in the picture
-FROM_THE_FLOOR = {"get_up_back": "on_back", "get_up_front": "face_down", "stand_up_back": "on_back", "stand_up_front": "face_down"}
+DOWN = {"kneeling": "kneel", "sitting": "sit_down"}  # how he can be, and the move that takes him there
+BEGINS = {"get_up_back": "on_back", "get_up_front": "face_down", "get_up_kneeling": "kneeling", "get_up_sitting": "sitting",
+          "stand_up_back": "on_back", "stand_up_front": "face_down"}  # every other move begins standing
 
 
 # ---- the body -------------------------------------------------------------------------------------------------------
@@ -71,14 +74,19 @@ def body_spec(path: Path):
     return spec
 
 
-def starts(physics: Physics, model) -> dict:
-    """Where he can begin: standing, on his back, on his face. Settled in the typical world."""
-    pose = np.radians([lab_moves.standing()[s] for s in SIDS])
-    here, out = [physics.variant(TYPICAL)], {}
-    for name, up in {"stand": None, **{k: LYING[k] for k in ("on_back", "face_down")}}.items():
-        end = physics.settle(pose, [TYPICAL], here, up=up, seconds=1.0)[0]
-        out[name] = [round(float(v), 5) for v in end[physics.q0:physics.v0]]
-    return out
+def settled(physics: Physics, model, how: str | None = None) -> np.ndarray:
+    """His state after a second of rest in the typical world: standing, or as in BEGINS."""
+    pose = lab_moves.standing()
+    if how in DOWN:
+        pose = lab_moves.full_pose(lab_moves.read_file(REPO_DATA_DIR / "moves" / f"{DOWN[how]}.json")["move"], -1)
+    return physics.settle(np.radians([pose[s] for s in SIDS]), [TYPICAL], [model], up=LYING.get(how), seconds=1.0)
+
+
+def starts(physics: Physics) -> dict:
+    """Where he can begin."""
+    model = physics.variant(TYPICAL)
+    return {name: [round(float(v), 5) for v in settled(physics, model, name)[0][physics.q0:physics.v0]]
+            for name in ("stand", *sorted(set(BEGINS.values())))}
 
 
 def body_facts(physics: Physics, model) -> dict:
@@ -99,7 +107,7 @@ def body_facts(physics: Physics, model) -> dict:
         "ball_radius": BALL_R, "sensors": sensors, "nq": physics.model.nq, "sole_half": physics.sole_half[:2].tolist(),
         "pads": [ids(mj.mjtObj.mjOBJ_GEOM, [physics.model.geom(int(g)).name for g in foot]) for foot in physics.pads],
         "carpet": {"springy": SPRINGY, "spring": SPRING, "middle": MIDDLE},
-        "limp_friction": LIMP_FRICTION, "starts": starts(physics, model),
+        "limp_friction": LIMP_FRICTION, "starts": starts(physics),
     }
 
 
@@ -218,31 +226,45 @@ def targets(move: dict) -> list:
     return out
 
 
+def for_the_page(path: Path) -> dict:
+    """A move file as keyframes, as a gait, or as a sequence of others."""
+    row = lab_moves.read_file(path)
+    seen = row.get("verified") or {}
+    out = {"name": path.stem, "says": row.get("description") or row.get("move", {}).get("description", ""),
+           "held": [seen.get("passed"), seen.get("worlds")]}
+    if "move" in row:
+        move = row["move"]
+        out |= {"tags": move.get("tags") or [], "keys": targets(move)}
+        if move.get("balance"):
+            out["balance"] = move["balance"]
+        if move.get("balance_from"):  # so many of its keys come before his feet carry him
+            out["from"] = sum(1 + bool(k.get("hold_ms")) for k in move["keyframes"][:move["balance_from"]])
+        if lab_moves.from_anywhere(move):
+            out["anywhere"] = 1
+        if path.stem in BEGINS:
+            out |= {"to": "up", "begins": BEGINS[path.stem]}
+        elif (end := lab_moves.ends(move)) != "standing":
+            out["to"] = end
+    elif "gait" in row:
+        out |= {"tags": ["walk"], "gait": row["gait"]}
+    else:
+        out |= {"tags": [], "parts": row["sequence"]}
+    return out
+
+
 def everyday() -> list[dict]:
-    """All of data/moves, each as keyframes, as a gait, or as a sequence of others."""
-    rows = []
-    for path in sorted((REPO_DATA_DIR / "moves").glob("*.json")):
-        row = lab_moves.read_file(path)
-        seen = row.get("verified") or {}
-        out = {"name": path.stem, "says": row.get("description") or row.get("move", {}).get("description", ""),
-               "held": [seen.get("passed"), seen.get("worlds")]}
-        if "move" in row:
-            move = row["move"]
-            objective = (move.get("limits") or {}).get("objective")
-            out |= {"tags": move.get("tags") or [], "keys": targets(move)}
-            if move.get("balance"):
-                out["balance"] = move["balance"]
-            if move.get("balance_from"):  # so many of its keys come before his feet carry him
-                out["from"] = sum(1 + bool(k.get("hold_ms")) for k in move["keyframes"][:move["balance_from"]])
-            if lab_moves.from_anywhere(move):
-                out["anywhere"] = 1
-            if objective:
-                out["to"] = {"recover": "up", "lie_down": "floor"}[objective]
-        elif "gait" in row:
-            out |= {"tags": ["walk"], "gait": row["gait"]}
-        else:
-            out |= {"tags": [], "parts": row["sequence"]}
-        rows.append(out)
+    return [for_the_page(path) for path in sorted((REPO_DATA_DIR / "moves").glob("*.json"))]
+
+
+def dreamed(world: World, lab: Path) -> list[dict]:
+    """Of the moves he dreamed up (lab/dream.py) the farthest he gets with each thing he dreams about: the lowest crouch,
+    the highest foot. Each has to hold up in 64 worlds like an everyday move, else the next one does."""
+    rows, found = [], [(dream.what_for(lab_moves.read_file(path)["move"]), path) for path in (lab / "moves").glob("*.json")]
+    for name in dream.EFFECTS:
+        for _, path in sorted([(what[1], path) for what, path in found if what and what[0] == name], reverse=True):
+            if (got := check.everyday(world, path, Calibration()))["ok"]:
+                rows.append(for_the_page(path) | {"held": [got["passed"], got["worlds"]]})
+                break
     return rows
 
 
@@ -250,6 +272,7 @@ def originals() -> list[dict]:
     """Hiwonder's 116 recordings, in degrees, with how many of 24 worlds they end on his feet in."""
     cal, tried = Calibration(), json.loads((REPO_DATA_DIR / "original_moves.json").read_text())
     return [{"name": name, "held": [int(n) for n in row["stays_up"].split("/")], "seconds": row["seconds"],
+             **({"to": "up", "begins": BEGINS[name]} if name in BEGINS else {"to": "lying"} if name == "lie_down" else {}),
              "keys": [[f["ms"], 0, [round(cal.to_deg(s, f["pos"][str(s)]), 2) for s in SIDS]]
                       for f in json.loads((ORIGINAL_DIR / f"{name}.json").read_text())["frames"]]}
             for name, row in tried.items()]
@@ -281,12 +304,10 @@ def balancing() -> tuple[dict, dict]:
 # ---- does the page do the same as the lab? --------------------------------------------------------------------------
 
 
-def in_python(physics: Physics, name: str) -> dict:
-    """The same move from the same start in the same world, as the lab plays it."""
-    path = REPO_DATA_DIR / "moves" / f"{name}.json"
-    pose, how = np.radians([lab_moves.standing()[s] for s in SIDS]), FROM_THE_FLOOR.get(name.removeprefix("original/"))
+def in_python(physics: Physics, name: str, path: Path) -> dict:
+    """The same move from the same start in the same world, as the lab plays it. path: its file, if it is no original."""
     model = physics.variant(TYPICAL)
-    begin = physics.settle(pose, [TYPICAL], [model], up=LYING.get(how), seconds=1.0)
+    begin = settled(physics, model, BEGINS.get(name.removeprefix("original/")))
     row = lab_moves.read_file(path) if path.exists() else {}
     played, steered, trace = [], None, None
     if "gait" in row:
@@ -313,12 +334,13 @@ def in_python(physics: Physics, name: str) -> dict:
             "seconds": len(trace.qpos[0]) * physics.dt}
 
 
-def compare(out: Path) -> int:
+def compare(out: Path, lab: Path | None = None) -> int:
     """Prints where the page and the lab differ. Rolling over the floor is chaotic: there only the end counts."""
     got = json.loads(subprocess.run(["node", str(HERE / "check.mjs"), str(out)], stdout=subprocess.PIPE, check=True).stdout)
     physics, wrong = Physics(model_path()), 0
     for name, js in got.items():
-        py = in_python(physics, name)
+        path = REPO_DATA_DIR / "moves" / f"{name}.json"
+        py = in_python(physics, name, path if path.exists() or lab is None else lab / "moves" / path.name)
         rough = max(py["tilt"], js["tilt"]) > 45
         far = math.hypot(py["forward"] - js["forward"], py["left"] - js["left"])
         bad = [k for k, limit in {"tilt": 180 if rough else 2.0, "end": 25 if rough else 1.5, "turn": 180 if rough else 4}.items()
@@ -357,7 +379,8 @@ def licences(model: Path) -> str:
         "What is built into MuJoCo": mujoco["LICENSES_THIRD_PARTY.md"]}.items()) + "\n"
 
 
-def write(out: Path) -> None:
+def write(out: Path, lab: Path | None = None) -> None:
+    """lab: the folder of a lab whose dreams come along."""
     import mujoco as mj
 
     out.mkdir(parents=True, exist_ok=True)
@@ -376,14 +399,16 @@ def write(out: Path) -> None:
         "gaits": gaits(), "feel": felt, "balance": ankle,
         "worlds": {"typical": usual, "fields": worlds.FIELDS, "low": worlds.LOW.tolist(),
                    "high": worlds.HIGH.tolist(), "joint_error_deg": worlds.JOINT_ERROR_DEG, "slope_deg": worlds.SLOPE_DEG},
-        "recovery": {"side_lean": SIDE_LEAN, "tries": TRIES, "upright_deg": UPRIGHT_DEG},
+        "recovery": {"side_lean": SIDE_LEAN, "tries": TRIES, "upright_deg": UPRIGHT_DEG,
+                     "off_his_soles_deg": OFF_HIS_SOLES_DEG},
         "stand": [round(lab_moves.standing()[s], 3) for s in SIDS],
+        "dreamed": json.loads((lab / "dreams.json").read_text())["tried"] if lab else 0,  # variations he tried for them
     }
     dump = lambda name, data: (out / name).write_text(data)  # noqa: E731
     lines = lambda rows: "[\n" + ",\n".join(json.dumps(r, separators=(",", ":")) for r in rows) + "\n]\n"  # noqa: E731
     dump("facts.json", json.dumps(facts, indent=1))
     dump("body.json", json.dumps({"mjb": base64.b64encode(binary.tobytes()).decode()}))  # as text: not every host serves an .mjb
-    dump("moves.json", lines(everyday()))
+    dump("moves.json", lines(everyday() + (dreamed(world, lab) if lab else [])))
     dump("originals.json", lines(originals()))
     dump("looks.json", lines(looks(world, model)))
     if not (out / "mujoco.wasm").exists():
@@ -402,12 +427,13 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("out", type=Path)
     p.add_argument("--check", action="store_true")
+    p.add_argument("--dreams", type=Path, metavar="LAB", help="a lab's folder: the best of what he dreamed up comes along")
     args = p.parse_args()
-    write(args.out.resolve())
+    write(args.out.resolve(), args.dreams)
     size = sum(f.stat().st_size for f in args.out.iterdir())
     print(f"{args.out}: {len(list(args.out.iterdir()))} files, {size / 1e6:.1f} MB")
     if args.check:
-        sys.exit(compare(args.out.resolve()) > 0)
+        sys.exit(compare(args.out.resolve(), args.dreams) > 0)
 
 
 if __name__ == "__main__":

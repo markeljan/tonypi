@@ -5,14 +5,18 @@ import { Tony, anyWorld } from "./tony.js";
 
 const $ = (id) => document.getElementById(id);
 const css = (name) => { $("says").style.setProperty("outline-color", `var(${name})`); return getComputedStyle($("says")).outlineColor; };  // as rgb()
-const words = (name) => /^\d+$/.test(name) ? `dance ${name}` : name.replaceAll("_", " ");
+const CALLED = { push_ups: "push-ups", lie_down_front: "lie down on his front", get_up_back: "get up from his back", get_up_front: "get up from his front",
+  get_up_kneeling: "get up from his knees", get_up_sitting: "get up from his seat" };
+const words = (name) => CALLED[name] || (/^\d+$/.test(name) ? `dance ${name}` : name.replaceAll("_", " ").replace(/(\d)cm$/, "$1 cm").replace(/deg$/, "°"));
 const title = (text) => text[0].toUpperCase() + text.slice(1);
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const GROUPS = [["greet", "Say hello"], ["feeling", "Show a feeling"], ["fun", "Have fun"], ["pose", "Pose"], ["walk", "Walk"],
-  ["point", "Point"], ["talk", "While he talks"], ["rest", "Lie down"], ["recover", "Get up"], ["legs", "Legs"], ["arms", "Arms"],
-  ["original", "Hiwonder's 116"]];
+  ["dreamed", "Dreamed up by himself"], ["point", "Point"], ["talk", "While he talks"], ["rest", "Down to the floor"], ["recover", "Get up"],
+  ["legs", "Legs"], ["arms", "Arms"], ["original", "Hiwonder's 116"]];
+const ABOUT = {
+  original: () => "The recordings he came with. A number says in how many of 24 worlds he ends on his feet, where it is not nearly all.",
+  dreamed: (facts) => `He varied his moves ${facts.dreamed.toLocaleString("en")} times in his head. This is the farthest he got with each, and it works on other floors too.` };
 const COUNT = { walk: 4 };  // steps at a tap
-const LYING = { get_up_back: "on_back", get_up_front: "face_down" };
 const HINT = "Push him with a tap, pull him by a hand, or tap the rug and he walks there.";
 const FELL_DEG = 30;
 const PUSH_N = 15;  // a tap rocks him by about 10 degrees; two in a row can tip him over
@@ -193,7 +197,7 @@ function geometry(pieces) {
 
 const groupOf = (row) => row.raw ? "original" : (GROUPS.find(([tag]) => row.tags.includes(tag)) || ["arms"])[0];
 
-function list(rows, choose) {
+function list(rows, choose, facts) {
   const named = new Map(rows.map((r) => [r.name, r])), sections = new Map();
   for (const [tag, text] of GROUPS) {
     const mine = rows.filter((r) => groupOf(r) === tag && !r.parts && r.name !== "original/0");
@@ -219,9 +223,9 @@ function list(rows, choose) {
     }
     const section = document.createElement("section"), h = document.createElement("h2"), tab = document.createElement("button");
     h.textContent = text; section.append(h, ul); $("moves").append(section);
-    if (tag === "original") {
+    if (ABOUT[tag]) {
       const p = document.createElement("p");
-      p.className = "note"; p.textContent = "The recordings he came with. A number says in how many of 24 worlds he ends on his feet, where it is not nearly all.";
+      p.className = "note"; p.textContent = ABOUT[tag](facts);
       h.after(p);
     }
     tab.textContent = text; tab.onclick = () => open(tag); $("groups").append(tab);
@@ -265,9 +269,15 @@ async function main() {
     },
     done: ({ name }) => { menu.press(null); hideMark(); going = null; if (name === "go") note("He is there", ""); },
     falls: () => { menu.press(null); if (!tony.pulled) note("He falls, and lets go", "A soft Tony breaks nothing. He waits until he lies still."); hideMark(); },
-    rises: ({ name, tries }) => note(name === "stand" ? "He straightens up" : `He gets up from his ${name === "get_up_front" ? "front" : "back"}`, tries ? `Try number ${tries + 1}.` : ""),
-    up: (wish) => note("Back on his feet", wish ? `And once more: ${words(short(wish.name))}.` : ""),
-    rests: () => { if (performance.now() - news > 1200) note("He stands at ease", touched ? "His motors are off. His knees hold him." : HINT); },
+    rises: ({ name, tries }) => note(name === "stand" ? "He straightens up" : words(name).replace("get", "He gets"), tries ? `Try number ${tries + 1}.` : ""),
+    up: (wish) => note("Back on his feet", wish && moves.has(wish.name) ? `And ${wish.again ? "once more" : "now"}: ${words(short(wish.name))}.` : ""),
+    already: (how) => note({ kneeling: "He is on his knees already", sitting: "He sits already", lying: "He lies already" }[how], ""),
+    rests: () => {
+      const how = tony.posture;
+      if (how === "kneeling") note("He rests on his knees", "His motors are off, and both his hands are free: he can wave from here.");
+      else if (how === "sitting") note("He sits at ease", "His motors are off. For anything else he gets up first.");
+      else if (performance.now() - news > 1200) note("He stands at ease", touched ? "His motors are off. His knees hold him." : HINT);
+    },
     lost: () => note("That was too much for the simulator", "He starts over."),
   };
   const tony = new Tony(mj, model, facts, moves, { on: (what, detail) => HEAR[what]?.(detail) });
@@ -280,28 +290,30 @@ async function main() {
   const ghosts = { on: false, all: [], alive: false, share: 0, until: 0 };
   function haunt(name, count) {
     if (!ghosts.all.length) for (let i = 0; i < COPIES; i++) ghosts.all.push(new Tony(mj, model, facts, moves, { reflexes: "none" }));
-    const lying = LYING[name], [x, y] = tony.place, heading = tony.senses.heading;
+    const { begins, to, tags } = moves.get(name), [x, y] = tony.place, heading = tony.senses.heading;
     const from = local(camera.position), far = Math.hypot(x - from.x, y - from.y) || 1, [bx, by] = [(x - from.x) / far, (y - from.y) / far];
     const rows = view.camera.aspect < 1 ? ROWS.tall : ROWS.wide;
     ghosts.all.forEach((t, i) => {
       const [right, behind] = rows[i];
       t.fell = false; t.world({ ...anyWorld(facts), gravity: tony.v.gravity });
-      t.put(lying || "stand", [x + right * by + behind * bx, y - right * bx + behind * by, heading]);
+      t.put(begins || "stand", [x + right * by + behind * bx, y - right * bx + behind * by, heading]);
       for (let k = 0; k < 0.4 / t.dt; k++) t.step();  // he comes to rest in that world first, as in the lab
       t.start({ name, count });
     });
-    Object.assign(ghosts, { alive: true, name, until: 0, floor: moves.get(name).to === "floor" });
+    const well = { lying: tags.includes("rest") ? "lie down well" : "do it well", kneeling: "end on their knees", sitting: "sit down well" };
+    Object.assign(ghosts, { alive: true, name, until: 0, to, well: well[to] || "end on their feet" });
   }
   function haunted(passed) {
     if (!ghosts.alive) { ghosts.share = Math.max(0, ghosts.share - passed / 0.6); return; }
     ghosts.share = Math.min(1, ghosts.share + passed / 0.3);
-    for (const t of ghosts.all) if (!ghosts.floor && !LYING[ghosts.name] && !t.fell && t.tilt > 55) { t.fell = true; t.motors(false); t.state = "lying"; }
+    const { to } = ghosts;
+    for (const t of ghosts.all) if (!to && !t.fell && t.tilt > 55) { t.fell = true; t.motors(false); t.state = "lying"; }
     if (ghosts.all.some((t) => t.state === "moving")) return;
     ghosts.until += passed;
     if (ghosts.until < 0.8) return;
-    if (!ghosts.floor) for (const t of ghosts.all) t.fell ||= t.tilt > FELL_DEG;
-    const well = ghosts.all.filter((t) => (ghosts.floor ? t.tilt > 60 : !t.fell)).length;
-    note(`${well === COPIES ? "All eight" : well ? `${well} of 8` : "None of the eight"} ${ghosts.floor ? "lie down well" : "end on their feet"}`,
+    for (const t of ghosts.all) t.fell ||= to && to !== "up" ? t.posture !== to : t.tilt > FELL_DEG;
+    const well = ghosts.all.filter((t) => !t.fell).length;
+    note(`${well === COPIES ? "All eight" : well ? `${well} of 8` : "None of the eight"} ${ghosts.well}`,
       well === COPIES ? "Other floors, weaker servos, crooked joints: it still works." : "Each had another floor, other servos and joints a little off.");
     ghosts.alive = false;
   }
@@ -310,21 +322,21 @@ async function main() {
     touched = true;
     const row = moves.get(name), count = COUNT[groupOf(row)] || 1;
     if (tony.doing?.name === name) { tony.stop(); menu.press(null); return note("He stops", ""); }
-    if (LYING[name] || /original\/stand_up/.test(name)) {  // a get-up begins on the floor
+    if (row.begins && row.begins !== tony.posture) {  // a get-up begins on the floor
       const [x, y] = tony.place;
-      tony.put(LYING[name] || { "original/stand_up_back": "on_back", "original/stand_up_front": "face_down" }[name], [x, y, tony.senses.heading]);
+      tony.put(row.begins, [x, y, tony.senses.heading]);
       tony.start({ name, count: 1 });
     } else tony.play(name, count);
     if (ghosts.on) haunt(name, count);
   }
-  const menu = list(rows, choose);
+  const menu = list(rows, choose, facts);
   menu.open("greet");
   get("originals.json").then((more) => {
-    const raw = more.map((r) => ({ ...r, raw: 1, tags: [], name: `original/${r.name}`, to: r.name.startsWith("stand_up") ? "up" : r.name === "lie_down" ? "floor" : undefined }));
+    const raw = more.map((r) => ({ ...r, raw: 1, tags: [], name: `original/${r.name}` }));
     raw.forEach((r) => moves.set(r.name, r));
     const open = [...$("groups").children].findIndex((b) => b.getAttribute("aria-pressed") === "true");
     $("moves").replaceChildren(); $("groups").replaceChildren();
-    Object.assign(menu, list([...rows, ...raw], choose));
+    Object.assign(menu, list([...rows, ...raw], choose, facts));
     $("groups").children[Math.max(0, open)].click();
   }).catch(() => {});
 

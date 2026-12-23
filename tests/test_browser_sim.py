@@ -15,7 +15,9 @@ import pytest
 from tonypi.lab import feel
 from tonypi.lab import moves as lab_moves
 from tonypi.lab.calibration import Calibration
-from tonypi.motion import gait
+from tonypi.lab.joints import JOINTS
+from tonypi.lab.physics import SIDS
+from tonypi.motion import gait, recovery
 
 PAGE = Path(__file__).parents[1] / "tools" / "browser_sim"
 ASKED = [{"forward": 50, "seconds": 3.0}, {"forward": -32, "seconds": 2.0}, {"side": 25, "seconds": 2.0}, {"seconds": 1.5},
@@ -35,6 +37,10 @@ BALANCES = """
   const he = new page.Balanced(numbers, frames, leg);
   return senses.map((s) => [he.step(s, dt), he.done]);
 }"""
+POSTURES = """
+({ names, limits, seen }) => seen.map(([up, joints]) => Object.create(page.Tony.prototype, {
+  senses: { value: { up, gyro: [0, 0, 0] } }, joints: { value: names.map((n) => joints[n]) },
+  facts: { value: { recovery: limits } }, body: { value: { joints: names } } }).posture)"""
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 
@@ -120,3 +126,19 @@ def test_the_page_balances_as_he_does(name):
         if done:
             break
     assert he.done and moved > 2
+
+
+def test_the_page_tells_knees_and_seat_apart_as_he_does():
+    """Every keyframe of the ways down and up again, leaning by anything from flat on his back to flat on his face."""
+    build, names = _build(), [JOINTS[s].name for s in SIDS]
+    rows = {name: build.for_the_page(PAGE.parents[1] / "data" / "moves" / f"{name}.json")
+            for name in ("kneel", "sit_down", "lie_down", "bow", "get_up_kneeling", "get_up_sitting")}
+    seen = [([-math.cos(math.radians(lean)), 0.02, math.sin(math.radians(lean))], dict(zip(names, pose)))
+            for row in rows.values() for *_, pose in row["keys"] for lean in range(-90, 91, 10)]
+    limits = {"upright_deg": recovery.UPRIGHT_DEG, "off_his_soles_deg": recovery.OFF_HIS_SOLES_DEG}
+    there = _in_the_page(POSTURES, {"names": names, "limits": limits, "seen": seen})
+    mine = [recovery.posture({"up": up, "joints": joints}) for up, joints in seen]
+    lies = lambda how: how if how in ("standing", "kneeling", "sitting") else "lying"  # noqa: E731
+    assert there == [lies(how) for how in mine]
+    assert {"standing", "kneeling", "sitting", "lying"} == set(there)
+    assert [row.get("to") for row in rows.values()] == ["kneeling", "sitting", "lying", None, "up", "up"]

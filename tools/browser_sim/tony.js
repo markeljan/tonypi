@@ -7,6 +7,7 @@
 const RAD = Math.PI / 180;
 const SAME = 0.12 * RAD;  // half a servo count: a joint whose target stays is not told again
 const GUARD_TILT = 40, AHEAD = 6, HELD_OVER = 30, PENDULUM = 7;  // tonyd's fall guard, judged 100 times a second
+const DOWN_TILT = 85;  // the guard on the way to his knees or his seat, over his hands
 const UPRIGHT = 20, LYING = 60, STILL_S = 0.25, REST_S = 1.5, SMOOTH_MS = 60, SERVO_DPS = 300;
 const ARM = /elbow|shoulder/, LEGS = 10;  // legs off by less than this many degrees are in a pose: his weight bends them
 
@@ -370,7 +371,8 @@ export class Tony {
     });
   }
 
-  // Stands (or lies) at once where he began: "stand", "on_back", "face_down". at: [x, y, heading in degrees].
+  // Is at once as he was in the beginning: "stand", "on_back", "face_down", "kneeling" or "sitting". at: [x, y, heading in
+  // degrees].
   put(how = "stand", at = [0, 0, 0]) {
     const d = this.data, q = this.body.starts[how], turn = at[2] * RAD / 2, [c, s] = [Math.cos(turn), Math.sin(turn)];
     const balls = this.body.balls.map((b) => [Array.from(d.qpos.subarray(b.q, b.q + 7)), Array.from(d.qvel.subarray(b.v, b.v + 6))]);
@@ -415,23 +417,56 @@ export class Tony {
   get busy() { return this.state !== "standing" && this.state !== "resting"; }
   named(pose) { return Object.fromEntries(this.body.joints.map((j, i) => [j, pose[i]])); }
   get onHisFeet() {  // upright, or bent by nothing but his own pose, as in the middle of a bow
+    if (this.tilt <= UPRIGHT) return this.posture === "standing";
     const [forward, left] = felt(this.senses), flat = ([a, b]) => Math.hypot(forward - a, left - b) <= UPRIGHT;
-    return this.tilt <= UPRIGHT || this.tilt <= GUARD_TILT && ["left", "right"].some((leg) => flat(lean(this.named(this.joints), leg)));
+    return this.tilt <= GUARD_TILT && ["left", "right"].some((leg) => flat(lean(this.named(this.joints), leg)));
+  }
+  // "standing", "kneeling", "sitting" or "lying". On his knees his soles look backward, sitting they look forward.
+  get posture() {
+    const { upright_deg: upright, off_his_soles_deg: off } = this.facts.recovery;
+    if (this.tilt > upright) return "lying";
+    const [forward] = felt(this.senses), now = this.named(this.joints), soles = ["left", "right"].map((leg) => forward - lean(now, leg)[0]);
+    return Math.min(...soles) > off ? "kneeling" : Math.max(...soles) < -off ? "sitting" : "standing";
   }
 
   // ---- what he is asked -------------------------------------------------------------------------------------------
 
-  // The newest wish counts. Lying down he gets up first; a move he falls out of is tried once more.
+  // The newest wish counts. From the floor he gets up first, but on his knees his hands are free; a move he falls out of is
+  // tried once more.
   play(name, count = 1) {
-    const row = this.moves.get(name);
-    this.again = null;
-    this.wish = { name, count };
-    if (this.pulled || !this.onHisFeet) {
-      if (row.to === "up" || row.to === "floor") this.wish = null;
-      if (this.state === "standing" || this.state === "resting" || this.state === "moving") this.down();
-      return;
-    }
-    this.start(this.wish);
+    const row = this.moves.get(name), now = this.posture, wish = { name, count };
+    const there = row.to === now && row.tags.includes("rest");  // push-ups end on the floor too, but he does them again
+    this.again = this.wish = null;
+    if (now === "kneeling" && !this.pulled && (there || this.handsOnly(row))) {
+      this.start(wish, { queue: this.onHisKnees(row) });
+      if (there) this.on("already", now);
+    } else if (there && (!this.busy || this.state === "lying")) this.on("already", now);
+    else if (this.pulled || !this.onHisFeet) this.upFirst(row.to === "up" ? null : wish);
+    else this.start(wish);
+  }
+
+  upFirst(wish) {
+    this.wish = wish;
+    if (this.state === "standing" || this.state === "resting" || this.state === "moving") this.down();
+  }
+
+  // Now that he stands. A wish that needs more than its name brings what to do.
+  grant(wish, again = false) {
+    this.wish = null;
+    if (wish.go) wish.go(); else this.start(wish, { again });
+  }
+
+  handsOnly(row) {
+    if (row.parts) return row.parts.every((p) => this.handsOnly(this.moves.get(p.replace("*", ""))));
+    return row.tags.includes("talk") || row.tags.includes("arms") && !row.tags.includes("legs");
+  }
+
+  // A gesture with his arms alone, his legs stay as they lie there. Asked to kneel once more he only takes his arms down.
+  onHisKnees(row) {
+    if (row.parts) return row.parts.flatMap((p) => this.onHisKnees(this.moves.get(p.replace("*", ""))));
+    const here = this.joints, arms = (pose) => pose.map((v, i) => (ARM.test(this.body.joints[i]) ? v : here[i]));
+    const start = arms(this.standing), keys = row.to ? [] : row.keys.map(([ms, curve, pose]) => [ms, curve, arms(pose)]);
+    return [() => this.toStand(start), () => this.recorded(frames(keys, start))];
   }
 
   // queue: what to do when it is not a move from the list. again: this is already the second try.
@@ -447,16 +482,16 @@ export class Tony {
     const row = this.moves.get(name);
     if (row.parts) return row.parts.flatMap((p) => new Array(p[0] === "*" ? count : 1).fill(p.replace("*", "")).flatMap((n) => this.segments(n, 1)));
     if (row.gait) return [() => this.toStand(), () => this.steered(this.walk(row.gait, count))];
-    const times = row.anywhere || row.raw || row.to === "up" ? 1 : count;
+    const times = row.anywhere || row.raw || row.to ? 1 : count, guard = row.to ? { kneeling: DOWN_TILT, sitting: DOWN_TILT }[row.to] || 0 : GUARD_TILT;
     if (row.from) {  // a get-up: its frames as they are until his feet carry him, and he feels all the way
       let sense;
-      return [() => ({ ...this.recorded(frames(row.keys.slice(0, row.from), this.joints, true)), stepped: (sense = this.feeling()).stepped }),
-        () => ({ ...this.steered(this.balanced(row), undefined, sense), guarded: false })];
+      return [() => ({ ...this.recorded(frames(row.keys.slice(0, row.from), this.joints, true), 0), stepped: (sense = this.feeling()).stepped }),
+        () => ({ ...this.steered(this.balanced(row), undefined, sense), guard: 0 })];
     }
     if (row.balance) return new Array(times).fill([() => this.toStand(), () => this.steered(this.balanced(row))]).flat();
     let here = false;
-    const first = () => (here = this.beginsHere(row)) || row.raw ? this.recorded([], true) : this.toStand();
-    const once = () => this.recorded(frames(row.keys, here ? this.joints : this.standing, row.to === "up"), !row.to);
+    const first = () => (here = this.beginsHere(row)) || row.raw ? this.recorded([]) : this.toStand();
+    const once = () => this.recorded(frames(row.keys, here ? this.joints : this.standing, row.to === "up"), guard);
     return new Array(times).fill([first, once]).flat();
   }
 
@@ -483,15 +518,16 @@ export class Tony {
   }
 
   // Into the pose every move begins in, unless he is in it but for what his weight bends.
-  toStand() {
-    const now = this.joints, ms = Math.max(...now.map((v, i) => Math.abs(v - this.standing[i]) * (ARM.test(this.body.joints[i]) ? 8 : 16)));
-    return this.recorded(ms > 100 ? eased(now, this.standing, round(ms), true) : [], true);
+  toStand(stand = this.standing) {
+    const now = this.joints, ms = Math.max(...now.map((v, i) => Math.abs(v - stand[i]) * (ARM.test(this.body.joints[i]) ? 8 : 16)));
+    return this.recorded(ms > 100 ? eased(now, stand, round(ms), true) : []);
   }
 
-  recorded(list, guarded) {
+  // guard: leaning further than this many degrees he gives it up as a fall. 0: he may lean as he likes.
+  recorded(list, guard = GUARD_TILT) {
     let k = 0, ms = 0;
     const begun = this.n;
-    return { guarded, next: () => {
+    return { guard, next: () => {
       if (k === list.length) return null;
       ms += list[k][0];
       return { end: Math.max(begun + round(ms / 1000 / this.dt), this.n + 1), pose: list[k++][1] };
@@ -517,7 +553,7 @@ export class Tony {
   steered(walk, steer = () => {}, sense = this.feeling()) {
     const steps = round(this.facts.walk.FRAME_S / this.dt);
     walk.start(sense.now());
-    return { guarded: true, stepped: sense.stepped, next: () => {
+    return { guard: GUARD_TILT, stepped: sense.stepped, next: () => {
       const feel = sense.now();
       if (walk.done) return null;
       steer(walk);
@@ -528,7 +564,8 @@ export class Tony {
 
   // Walks to a point on the floor (metres): turns towards it first, then keeps his nose on it.
   goTo(x, y) {
-    if (!this.onHisFeet || this.pulled) return;
+    if (this.pulled) return;
+    if (!this.onHisFeet) return this.upFirst({ name: "go", go: () => this.goTo(x, y) });
     const course = () => {
       const [px, py] = this.place, dx = x - px, dy = y - py, far = Math.hypot(dx, dy);
       const off = ((Math.atan2(dx, -dy) / RAD - this.senses.heading + 540) % 360 + 360) % 360 - 180;
@@ -545,7 +582,8 @@ export class Tony {
 
   // Steered from outside: wish() says { forward, side, turn } for now, or nothing to stop.
   drive(wish) {
-    if (!this.onHisFeet || this.pulled) return;
+    if (this.pulled) return;
+    if (!this.onHisFeet) return this.upFirst({ name: "drive", go: () => this.drive(wish) });
     const steer = (walk) => { const w = wish(); if (w) walk.steer(w); else walk.finish(); };
     this.start({ name: "drive", count: 1 }, { queue: [() => this.toStand(), () => this.steered(new Walk(this.facts.walk, { turn: 0 }), steer)] });
   }
@@ -637,7 +675,9 @@ export class Tony {
     const was = this.doing, rising = this.state === "rising";
     this.idle = 0;
     if (rising) { this.state = "checking"; return; }
-    this.state = this.tilt > LYING ? "lying" : "standing";
+    const lies = this.tilt > LYING;
+    if (lies && this.reflexes === true && this.moves.get(was.name)?.to !== "lying") return this.fall();
+    this.state = lies ? "lying" : "standing";
     this.doing = this.again = null;
     this.on("done", was);
   }
@@ -648,14 +688,15 @@ export class Tony {
     if (!Number.isFinite(tilt)) { this.on("lost"); return this.put("stand"); }
     const still = !this.pulled && Math.hypot(v[0], v[1], v[2]) < 0.05 && Math.hypot(v[3], v[4], v[5]) < 0.25;
     this.stillFor = still ? this.stillFor + tick : 0;
-    if (this.state === "moving" && this.program?.guarded !== false) {
-      this.over = tilt > GUARD_TILT ? this.over + 1 : 0;
-      this.falling = this.ahead > GUARD_TILT + AHEAD && tilt > 12 ? this.falling + 1 : 0;
+    if (this.state === "moving") {
+      const guard = this.program?.guard || Infinity;
+      this.over = tilt > guard ? this.over + 1 : 0;
+      this.falling = this.ahead > guard + AHEAD && tilt > 12 ? this.falling + 1 : 0;
       if (this.falling >= 3 || this.over >= HELD_OVER) this.fall();
     } else if (this.state === "standing" || this.state === "resting") {
       if (tilt > LYING) this.down();
       else if (tilt > UPRIGHT && this.stillFor > 1) this.down();
-      else if (this.wish && tilt < UPRIGHT && !this.pulled) this.start(this.wish);
+      else if (this.wish && this.onHisFeet && !this.pulled) this.grant(this.wish);
       else if (this.state === "standing" && (this.idle += tick) > REST_S) { this.motors(false); this.told = null; this.state = "resting"; this.on("rests"); }
     } else if (this.state === "lying") {
       if (this.wish) this.down();
@@ -663,7 +704,7 @@ export class Tony {
     } else if (this.state === "down") {
       if (this.stillFor > STILL_S && !this.pulled) this.rise();
     } else if (this.state === "checking" && (this.idle += tick) > 0.4) {
-      if (tilt <= UPRIGHT) this.up();
+      if (tilt <= UPRIGHT && this.posture === "standing") this.up();
       else { this.tries++; this.down(); }
     }
   }
@@ -676,29 +717,29 @@ export class Tony {
   }
 
   down() {  // he is on the floor, or leaning on something
-    const meant = this.state === "lying" || this.moves.get(this.doing?.name)?.to === "floor";
+    const meant = this.state === "lying" || this.moves.get(this.doing?.name)?.to === "lying" || this.tilt <= UPRIGHT;
     if (this.state !== "down" && this.state !== "checking") { this.tries = 0; if (!meant) this.on("falls", this.doing); }
     this.motors(false); this.told = null;
     this.state = "down"; this.program = null; this.queue = []; this.stillFor = 0;
   }
 
   rise() {
-    const { up } = this.senses, tilt = this.tilt, { side_lean: side, tries } = this.facts.recovery;
-    if (tilt <= UPRIGHT) return this.up();
+    const { up } = this.senses, tilt = this.tilt, now = this.posture, { side_lean: side, tries } = this.facts.recovery;
+    if (tilt <= UPRIGHT && now === "standing") return this.up();
     if (this.tries >= tries) this.tries = 0;
     const flat = Math.abs(up[2]) >= side && Math.abs(up[2]) >= 0.5 * Math.abs(up[1]);
     const front = up[2] > 0 !== (!flat && this.tries % 2 === 1);
-    const name = tilt <= LYING ? "stand" : front ? "get_up_front" : "get_up_back";
+    const name = now === "kneeling" || now === "sitting" ? `get_up_${now}` : tilt <= LYING ? "stand" : front ? "get_up_front" : "get_up_back";
     this.motors(true); this.end = this.n;
     this.state = "rising"; this.program = null; this.queue = this.segments(name, 1);
     this.on("rises", { name, tries: this.tries });
   }
 
   up() {
-    const wish = this.wish || this.again;
+    const wish = this.wish || this.again, again = wish === this.again;
     this.state = "standing"; this.idle = 0; this.tries = 0; this.doing = null;
-    this.on("up", wish);
-    if (wish) this.start(wish, { again: wish === this.again });
+    this.on("up", wish && { ...wish, again });
+    if (wish) this.grant(wish, again);
   }
 
   // Everything stops where it is, and he lets go a moment later.
