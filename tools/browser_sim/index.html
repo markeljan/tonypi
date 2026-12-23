@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tony's simulator</title>
+<meta name="claude:search" content="A physics playground with a small humanoid robot called Tony, a TonyPi, running in MuJoCo in the browser. Push him, pull him by a hand, throw balls, tap the rug and he walks there, change the floor, his strength and gravity, or play any of his moves and Hiwonder's 116 original ones. He falls, gets up by himself, and can try a move in eight worlds at once. A 3D robot simulator, a ragdoll toy and a digital twin.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+  <canvas id="scene" tabindex="0" aria-label="Tony in his simulator. Arrow keys walk and turn him."></canvas>
+  <header aria-live="polite">
+    <h1 id="says">Tony wakes up</h1>
+    <p id="more">His body, his servos and his moves are on their way.</p>
+    <progress id="loading" max="1" value="0" aria-label="Loading"></progress>
+  </header>
+  <button id="about" aria-label="What is this?">?</button>
+  <section id="world" hidden aria-label="His world">
+    <div><label for="friction">Grip</label><output id="friction-is"></output><input id="friction" type="range" min="0.05" max="1.5" step="0.05"></div>
+    <div><label for="slope">Slope</label><output id="slope-is"></output><input id="slope" type="range" min="-12" max="12" step="1"></div>
+    <div><label for="strength">His strength</label><output id="strength-is"></output><input id="strength" type="range" min="0.3" max="1.2" step="0.05"></div>
+    <div><label for="gravity">Gravity</label><output id="gravity-is"></output><input id="gravity" type="range" min="0.1" max="1.5" step="0.05"></div>
+    <button id="any">A random one</button>
+    <button id="usual">The usual one</button>
+  </section>
+  <div id="tools">
+    <button id="ball">Throw a ball</button>
+    <button id="many" aria-pressed="false">Eight worlds at once</button>
+    <button id="slow" aria-pressed="false">Slow motion</button>
+    <button id="change" aria-expanded="false" aria-controls="world">Change his world</button>
+    <button id="again">Start over</button>
+  </div>
+</main>
+<aside>
+  <nav id="groups" aria-label="Kinds of moves"></nav>
+  <div id="moves"></div>
+</aside>
+<dialog id="facts" aria-labelledby="facts-title">
+  <h2 id="facts-title">Tony, imagined</h2>
+  <p>This is Tony's own simulator: his body in MuJoCo, his servos as they were measured on him, the reflexes that let him fall softly and get up, and all his moves. It runs in your browser and needs neither the robot nor a connection to him. Nothing you do here moves the real one.</p>
+  <p id="version"></p>
+  <p>Body: the TonyPi model by PAB47. The 116 original moves: Hiwonder. Physics: MuJoCo. Drawing: three.js. <a href="LICENSES.txt">Their licences</a>.</p>
+  <form method="dialog"><button>Back to Tony</button></form>
+</dialog>
+<script type="module" src="page.js"></script>
+</body>
+</html>

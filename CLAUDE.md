@@ -207,6 +207,8 @@ ghost, chat by text/image/voice, moves, dreams, pose sliders, learning, calibrat
   moment by moment (`compared`) and learns how stiffly the servos hold, the floor and his lean from it (`belief.json`).
 - **Dreamer** (`dream.py`, `tonypi-dream.service`, idle CPU only): varies moves in many worlds, saves what holds up in 90 %
   of 64 of them. It never moves the body.
+- **In any browser, without him** (`tools/browser_sim/build.py OUT --check`): a page with the same body, servo rule, gait,
+  reflexes and all moves in MuJoCo's WebAssembly build. Build it again when moves, gait or physics change.
 The lab never clears a stop latch and holds the robot lock while a move runs.
 
 ## Home (2026-12-22): Homebridge, the desk camera, the home's devices

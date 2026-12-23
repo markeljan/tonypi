@@ -1,0 +1,560 @@
+// Tony's body in the browser: the lab's MuJoCo model, driven the way tonyd drives the real one. Nothing about the page
+// is in here, so node can run it and build.py --check can compare it with the Python it was taken from:
+//   the servo rule    lab/physics.py run()          the gait         motion/gait.py Walk
+//   the keyframes     lab/moves.py eased()          the fall reflex  tonyd/body.py, tonyd/senses.py, motion/recovery.py
+
+const RAD = Math.PI / 180;
+const SAME = 0.12 * RAD;  // half a servo count: a joint whose target stays is not told again
+const GUARD_TILT = 40, AHEAD = 6, HELD_OVER = 30, PENDULUM = 7;  // tonyd's fall guard, judged 100 times a second
+const UPRIGHT = 20, LYING = 60, STILL_S = 0.25, REST_S = 1.5, SMOOTH_MS = 60, SERVO_DPS = 300;
+const ARM = /elbow|shoulder/;
+
+const clip = (x, limit) => Math.max(-limit, Math.min(limit, x));
+const round = (x) => { const r = Math.round(x); return Math.abs(x % 1) === 0.5 && r % 2 ? r - 1 : r; };  // as Python rounds
+const smooth = (x) => 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, x)));
+
+// ---- keyframes ----------------------------------------------------------------------------------------------------
+
+export function eased(from, to, ms, curve) {
+  if (!curve || ms < 2 * SMOOTH_MS) return [[ms, to]];
+  const n = Math.max(2, round(ms / SMOOTH_MS)), out = [];
+  let used = 0;
+  for (let i = 1; i <= n; i++) {
+    const f = 0.5 - 0.5 * Math.cos(Math.PI * i / n), t = round(ms * i / n);
+    out.push([t - used, to.map((b, j) => from[j] + (b - from[j]) * f)]);
+    used = t;
+  }
+  return out;
+}
+
+// Servo frames [ms, 16 degrees] of a move's keyframes. A get-up gives every joint time to reach its first pose.
+export function frames(keys, start, waits = false) {
+  const out = [];
+  let from = start;
+  keys.forEach(([ms, curve, to], k) => {
+    if (waits && !k) {
+      const need = Math.max(...to.map((v, j) => Math.abs(v - start[j]))) / SERVO_DPS;
+      ms = Math.max(ms, round(need / 0.8 * (curve ? 1.6 : 1) * 1000));
+    }
+    out.push(...eased(from, to, ms, curve));
+    from = to;
+  });
+  return out;
+}
+
+// ---- the gait -----------------------------------------------------------------------------------------------------
+
+export class Walk {
+  constructor(g, { forward = 0, side = 0, turn = null, heading = null, seconds = null } = {}) {
+    this.g = g;
+    this.want = [0, 0, 0]; this.now = [0, 0, 0];  // mm/s, mm/s, degrees/s
+    this.heading = heading === null && turn === null ? 0 : heading;
+    this.seconds = seconds;
+    this.steer({ forward, side, turn });
+    this.begin();
+  }
+
+  begin() {
+    this.phase = this.size = this.time = 0;
+    this.now = [0, 0, 0];
+    this.ending = this.done = this.arrived = false;
+    this.tries = this.g.TURN_TRIES; this.rest = 0;
+    this.roll = this.pitch = this.droll = this.dpitch = 0;
+    this.offLevel = 0;
+    this.settling = this.g.SETTLE_S; this.still = 0; this.lean = 0;
+    this.turned = this.last = null;
+  }
+
+  steer({ forward = null, side = null, turn = null, heading = null }) {
+    if (turn !== null) this.heading = null;
+    if (heading !== null) this.heading = heading;
+    [forward, side, turn].forEach((v, i) => { if (v !== null) this.want[i] = clip(v, this.limits[i]); });
+  }
+
+  finish() { this.ending = true; }
+
+  get limits() { const { WALK, SPIN } = this.g; return [WALK.max_forward, WALK.max_side, SPIN.max_turn]; }
+
+  get gait() {
+    const [f, s, t] = this.now.map((n, i) => Math.abs(n) / this.limits[i]);
+    return mix(this.g.WALK, this.g.SPIN, Math.min(1, 2 * t) * Math.max(0, 1 - 3 * (f + s)));
+  }
+
+  start(senses) { this.begin(); this.feel(senses); return this.pose(); }
+
+  step(senses, dt) {
+    this.feel(senses);
+    if (this.settling > 0 && !this.settled(dt)) return this.pose();
+    this.time += dt;
+    const g = this.gait;
+    this.offLevel = clip(this.offLevel + g.level_rate * dt * (this.pitch - g.upright), this.g.LEVEL_MAX);
+    if (this.rest > 0) { this.rest -= dt; return this.pose(); }
+    this.course();
+    const period = this.gait.period;
+    if (this.seconds !== null && this.time >= this.seconds) this.ending = true;
+    this.phase += dt / period;
+    const rate = 2 * dt / period;
+    this.size = this.ending ? Math.max(0, this.size - rate) : Math.min(1, this.size + rate);
+    this.now = this.now.map((n, i) => n + clip((this.ending ? 0 : this.want[i]) - n, this.limits[i] * rate));
+    this.done = this.ending && this.size === 0;
+    if (this.done && this.arrived && this.tries && Math.abs(this.off) > this.g.HEADING_OK) {
+      this.ending = this.done = this.arrived = false;
+      this.tries--; this.rest = 0.4; this.phase = 0;
+    }
+    return this.pose();
+  }
+
+  settled(dt) {
+    const g = this.g;
+    this.settling -= dt;
+    if (Math.abs(this.dpitch) + Math.abs(this.droll) < g.STILL_DPS) { this.still += dt; this.lean += this.pitch * dt; }
+    else this.still = this.lean = 0;
+    if (this.still < g.STILL_S - 1e-6 && this.settling > 0) return false;
+    const lean = this.still ? this.lean / this.still : this.pitch;
+    this.offLevel = clip(this.gait.level_share * (lean - this.gait.level), g.LEVEL_MAX);
+    this.settling = 0;
+    return true;
+  }
+
+  get off() { return (this.heading || 0) - (this.turned || 0); }
+
+  course() {
+    if (this.heading === null) return;
+    const off = this.off;
+    this.want[2] = this.turned === null ? 0 : clip(this.g.HEADING_GAIN * off, this.g.SPIN.max_turn);
+    if (this.ending || this.want[0] || this.want[1] || this.seconds !== null) return;
+    if (this.turned === null || Math.abs(off) < this.g.HEADING_OK) this.ending = this.arrived = true;
+    else if (this.time > 4 + Math.abs(this.heading) / 5) this.finish();
+  }
+
+  feel({ up, gyro, heading }) {
+    this.pitch = Math.atan2(up[2], -up[0]) / RAD;  // + = forward
+    this.roll = Math.atan2(up[1], -up[0]) / RAD;  // + = left
+    this.dpitch = -gyro[1]; this.droll = gyro[2];
+    const step = this.last === null ? 0 : ((heading - this.last + 540) % 360 + 360) % 360 - 180;
+    this.turned = (this.turned || 0) + step; this.last = heading;
+  }
+
+  pose() {
+    const { STAND, STAND_ARMS } = this.g, k = this.size, p = this.phase % 1, g = this.gait, s = mix(STAND, g, k);
+    const wave = clip(g.dwell * Math.sin(2 * Math.PI * (p + g.sway_lead)), 1);  // + = over the left foot
+    const body = k * (g.sway * wave - clip(g.roll_p * this.roll + g.roll_d * this.droll, 15));
+    const fix = k * clip(g.pitch_p * (this.pitch - g.upright) + g.pitch_d * this.dpitch, 12);
+    const lean = s.lean + k * g.lean_speed * this.now[0] / 100;
+    const stand = 1 - g.swing, both = Math.max(0.02, 0.5 - g.swing), travel = stand * g.period;
+    const forward = this.now[0] - k * g.creep, turn = clip(this.now[2], g.max_turn);
+    const ahead = forward * travel / (forward > 0 ? g.slip : g.back_slip), sideways = this.now[1] * travel / g.side_slip;
+    const out = s.out + k * (g.turn_wide * Math.abs(turn) / g.max_turn + g.side_wide * Math.abs(this.now[1]) / g.max_side);
+    const slide = turn * g.period / 2 * RAD * out / g.turn_slip;
+    const arm = g.arms * k * Math.sin(2 * Math.PI * p) * (this.now[0] >= 0 ? 1 : -1), pose = { ...STAND_ARMS };
+    for (const [side, name, shift] of [[1, "left", 0], [-1, "right", 0.5]]) {
+      const q = (((p + shift + stand / 2 - 0.25) % 1) + 1) % 1;  // 0..stand on the floor, then in the air
+      let at, up = 0, press = 0, spin;
+      if (q < stand) {
+        at = 0.5 - q / stand; press = Math.sin(Math.PI * q / stand);
+        spin = Math.min(0, q / both - 1) + Math.max(0, 1 - (stand - q) / both);  // slides only while both feet stand
+      } else {
+        const a = (q - stand) / g.swing;
+        at = smooth(a) - 0.5; up = g.lift * Math.sin(Math.PI * a); spin = 1 - 2 * smooth(a);
+      }
+      const j = this.leg(side, s.ahead + at * ahead + side * spin * slide, out + side * (at * sideways - body),
+        s.height + k * (g.push * press - up));
+      pose[`${name}_hip_roll`] = j.hip_roll - side * k * g.hip_out * press;
+      pose[`${name}_hip_pitch`] = j.hip_pitch + fix - lean;
+      pose[`${name}_knee`] = j.knee;
+      pose[`${name}_ankle_pitch`] = j.ankle_pitch + fix * g.ankle_share + k * this.offLevel;
+      pose[`${name}_ankle_roll`] = j.ankle_roll + side * k * g.ankle_out * press;
+    }
+    pose.left_shoulder_pitch += arm; pose.right_shoulder_pitch -= arm;
+    pose.left_shoulder_roll += k * g.arms_out; pose.right_shoulder_roll -= k * g.arms_out;
+    return pose;
+  }
+
+  leg(side, forward, out, height) {
+    const { HIP_OUT, SOLE_OUT, SOLE_DOWN, SOLE_BACK, HIP_LINK, FOOT_LINK, THIGH, SHANK } = this.g;
+    const x = side * (out - HIP_OUT - SOLE_OUT), down = height - SOLE_DOWN, length = Math.hypot(x, down);
+    const roll = -Math.asin(clip(x / length, 1)), reach = length - HIP_LINK - FOOT_LINK, back = -(forward + SOLE_BACK);
+    const c = (reach * reach + back * back - THIGH ** 2 - SHANK ** 2) / (2 * THIGH * SHANK);
+    const knee = Math.acos(Math.max(-1, Math.min(0.9998, c)));
+    const hip = Math.atan2(back, reach) - Math.atan2(SHANK * Math.sin(knee), THIGH + SHANK * Math.cos(knee));
+    return { hip_roll: roll / RAD, hip_pitch: hip / RAD, knee: knee / RAD, ankle_pitch: (-hip - knee) / RAD, ankle_roll: -roll / RAD };
+  }
+}
+
+function mix(a, b, share) {
+  if (share <= 0) return a;
+  const out = {};
+  for (const k in a) out[k] = (1 - share) * a[k] + share * b[k];
+  return out;
+}
+
+// One count is a left and a right step: about 5 cm, or 15 degrees (motion/gait.py MOVES).
+const GAITS = {
+  walk_forward: (n, t) => ({ forward: 60, seconds: n * t }), walk_backward: (n, t) => ({ forward: -45, seconds: n * t }),
+  step_left: (n, t) => ({ side: 25, seconds: n * t }), step_right: (n, t) => ({ side: -25, seconds: n * t }),
+  step_in_place: (n, t) => ({ seconds: n * t }), turn_left: (n) => ({ heading: 15 * n }), turn_right: (n) => ({ heading: -15 * n }),
+};
+
+// ---- worlds -------------------------------------------------------------------------------------------------------
+
+// A random one of the worlds the lab tries every move in (lab/worlds.py sample).
+export function anyWorld(facts, random = Math.random) {
+  const normal = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+  const { fields, low, high, joint_error_deg: loose, slope_deg: slope } = facts.worlds, got = {};
+  Object.entries(fields).forEach(([k, [typical, spread]], i) => { got[k] = Math.min(high[i], Math.max(low[i], typical + spread * normal())); });
+  const offsets = facts.body.joints.map((name) => loose * normal() + (name.endsWith("ankle_pitch") ? got.lean : name.endsWith("ankle_roll") ? got.roll : 0));
+  return { ...got, slope: [slope * normal(), slope * normal()], offsets };
+}
+
+// ---- the body -----------------------------------------------------------------------------------------------------
+
+export class Tony {
+  // moves: Map name -> row of moves.json. on(event, detail) hears what happens to him.
+  constructor(mj, base, facts, moves, { on = () => {}, reflexes = true } = {}) {
+    Object.assign(this, { mj, facts, moves, on, reflexes, body: facts.body });
+    this.model = new mj.MjModel(base); this.data = new mj.MjData(this.model);
+    const m = this.model, keep = (k) => Float64Array.from(m[k]);
+    this.dt = m.opt.timestep;
+    this.usual = Object.fromEntries(["geom_friction", "pair_friction", "actuator_gainprm", "actuator_biasprm", "actuator_forcerange",
+      "body_mass", "body_inertia", "dof_frictionloss", "dof_solimp"].map((k) => [k, keep(k)]));
+    this.g = Math.hypot(...m.opt.gravity);
+    this.standing = facts.stand; this.offsets = new Array(16).fill(0);
+    this.look = [0, 0];
+    this.world(facts.worlds.typical);
+    this.put("stand");
+  }
+
+  delete() { this.data.delete(); this.model.delete(); }
+
+  // The world he lives in: friction, mass, strength, stiffness as shares of the model's; slope in degrees; gravity as a
+  // share of the earth's; offsets: how far his joints really are from what he thinks, in degrees.
+  world(changes) {
+    const v = this.v = { friction: 1, mass: 1, strength: 1, stiffness: 1, slope: [0, 0], gravity: 1, ...this.v, ...changes };
+    const m = this.model, u = this.usual, robot = this.body.balls[0].body;
+    this.offsets = (v.offsets || new Array(16).fill(0)).map((x) => x * RAD);
+    for (let i = 0; i < u.geom_friction.length; i += 3) m.geom_friction[i] = u.geom_friction[i] * v.friction;
+    for (let i = 0; i < u.pair_friction.length; i += 5) for (const k of [i, i + 1]) m.pair_friction[k] = u.pair_friction[k] * v.friction;
+    if (m.body_mass[1] !== u.body_mass[1] * v.mass) {
+      for (let i = 0; i < robot; i++) {
+        m.body_mass[i] = u.body_mass[i] * v.mass;
+        for (let k = 3 * i; k < 3 * i + 3; k++) m.body_inertia[k] = u.body_inertia[k] * v.mass;
+      }
+      const spare = new this.mj.MjData(m);
+      this.mj.mj_setConst(m, spare);
+      spare.delete();
+    }
+    const [x, y] = v.slope.map((d) => Math.sin(d * RAD)), g = this.g * v.gravity;
+    m.opt.gravity.set([g * x, g * y, -g * Math.sqrt(1 - x * x - y * y)]);
+    this.motors(!this.limp);
+  }
+
+  // Servos on or off. Off, the joints only rub: enough to stand in the stand, which the real Tony does too.
+  motors(on) {
+    const m = this.model, u = this.usual, v = this.v, gain = m.actuator_gainprm, bias = m.actuator_biasprm;
+    const wide = gain.length / m.nu;
+    this.limp = !on;
+    this.body.act.forEach((a, i) => {
+      const at = a * wide, dof = this.body.dadr[i];
+      gain[at] = on ? u.actuator_gainprm[at] * v.stiffness : 0;
+      bias[at + 1] = on ? u.actuator_biasprm[at + 1] * v.stiffness : 0;
+      bias[at + 2] = on ? u.actuator_biasprm[at + 2] * Math.sqrt(v.stiffness) : 0;
+      for (const k of [2 * a, 2 * a + 1]) m.actuator_forcerange[k] = u.actuator_forcerange[k] * v.strength;
+      m.dof_frictionloss[dof] = on ? u.dof_frictionloss[dof] : this.body.limp_friction;
+      for (const k of [5 * dof, 5 * dof + 1]) m.dof_solimp[k] = on ? u.dof_solimp[k] : 0.9999;
+    });
+  }
+
+  // Stands (or lies) at once where he began: "stand", "on_back", "face_down". at: [x, y, heading in degrees].
+  put(how = "stand", at = [0, 0, 0]) {
+    const d = this.data, q = this.body.starts[how], turn = at[2] * RAD / 2, [c, s] = [Math.cos(turn), Math.sin(turn)];
+    const balls = this.body.balls.map((b) => [Array.from(d.qpos.subarray(b.q, b.q + 7)), Array.from(d.qvel.subarray(b.v, b.v + 6))]);
+    this.mj.mj_resetData(this.model, d);
+    d.qpos.set(q);
+    const [w, x, y, z] = q.slice(3, 7);
+    d.qpos.set([at[0], at[1], q[2], c * w - s * z, c * x - s * y, c * y + s * x, c * z + s * w]);
+    this.body.qadr.forEach((k, i) => { d.qpos[k] += this.offsets[i]; });
+    if (this.thrown) this.body.balls.forEach((b, i) => { d.qpos.set(balls[i][0], b.q); d.qvel.set(balls[i][1], b.v); });
+    this.n = this.end = this.from = 0;
+    this.told = null; this.goal = this.standing.map((x, i) => x * RAD + this.offsets[i]); this.begin = [...this.goal];
+    this.queue = []; this.program = null; this.doing = null; this.state = "standing";
+    this.idle = this.over = this.falling = this.stillFor = this.tries = 0; this.again = null; this.pulled = null;
+    this.motors(true);
+    this.aim();
+    this.mj.mj_forward(this.model, d);
+  }
+
+  // ---- what he feels ----------------------------------------------------------------------------------------------
+
+  // As tonyd's senses say it, in the axes of the board: x down, y to his right, z backward.
+  get senses() {
+    const q = this.data.qpos, v = this.data.qvel, w = q[3], x = q[4], y = q[5], z = q[6];
+    return { up: [-(1 - 2 * (x * x + y * y)), -2 * (x * z - w * y), 2 * (y * z + w * x)],
+      gyro: [-v[5] / RAD, -v[3] / RAD, v[4] / RAD], heading: Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)) / RAD };
+  }
+  get tilt() { return Math.acos(clip(-this.senses.up[0], 1)) / RAD; }
+  get ahead() {  // where the lean will end up
+    const { up: v, gyro } = this.senses, w = gyro.map((g) => g * RAD);
+    if (v[0] >= 0) return this.tilt;
+    const right = w[0] * v[2] - w[2] * v[0], back = w[1] * v[0] - w[0] * v[1];
+    return Math.asin(Math.min(1, Math.hypot(v[1] + right / PENDULUM, v[2] + back / PENDULUM))) / RAD;
+  }
+  get place() { return [this.data.qpos[0], this.data.qpos[1]]; }
+  get joints() { return this.body.qadr.map((k, i) => (this.data.qpos[k] - this.offsets[i]) / RAD); }
+  get busy() { return this.state !== "standing" && this.state !== "resting"; }
+
+  // ---- what he is asked -------------------------------------------------------------------------------------------
+
+  // The newest wish counts. Lying down he gets up first; a move he falls out of is tried once more.
+  play(name, count = 1) {
+    const row = this.moves.get(name);
+    this.again = null;
+    this.wish = { name, count };
+    if (this.pulled || this.tilt > UPRIGHT) {
+      if (row.to === "up" || row.to === "floor") this.wish = null;
+      if (this.state === "standing" || this.state === "resting" || this.state === "moving") this.down();
+      return;
+    }
+    this.start(this.wish);
+  }
+
+  // queue: what to do when it is not a move from the list. again: this is already the second try.
+  start(wish, { again = false, queue = null } = {}) {
+    this.wish = null; this.again = again || queue ? null : wish;
+    this.motors(true); this.over = this.falling = this.idle = 0;
+    this.doing = wish; this.state = "moving"; this.program = null; this.queue = queue || this.segments(wish.name, wish.count);
+    this.end = this.n;
+    this.on("moves", wish);
+  }
+
+  segments(name, count) {
+    const row = this.moves.get(name);
+    if (row.parts) return row.parts.flatMap((p) => new Array(p[0] === "*" ? count : 1).fill(p.replace("*", "")).flatMap((n) => this.segments(n, 1)));
+    if (row.gait) return [() => this.toStand(), () => this.steered(new Walk(this.facts.walk, GAITS[row.gait](count, this.facts.walk.WALK.period)))];
+    const free = !!row.to && row.to !== "floor";
+    const once = () => this.recorded(frames(row.keys, row.anywhere ? this.joints : this.standing, row.to === "up"), !row.to);
+    return row.anywhere || row.raw ? [once] : new Array(free ? 1 : count).fill([() => this.toStand(), once]).flat();
+  }
+
+  // Into the pose every move begins in, unless he is in it but for what his weight bends.
+  toStand() {
+    const now = this.joints, ms = Math.max(...now.map((v, i) => Math.abs(v - this.standing[i]) * (ARM.test(this.body.joints[i]) ? 8 : 16)));
+    return this.recorded(ms > 100 ? eased(now, this.standing, round(ms), true) : [], true);
+  }
+
+  recorded(list, guarded) {
+    let k = 0, ms = 0;
+    const begun = this.n;
+    return { guarded, next: () => {
+      if (k === list.length) return null;
+      ms += list[k][0];
+      return { end: Math.max(begun + round(ms / 1000 / this.dt), this.n + 1), pose: list[k++][1] };
+    } };
+  }
+
+  steered(walk, steer = () => {}) {
+    const { FRAME_S } = this.facts.walk, steps = round(FRAME_S / this.dt);
+    let started = false;
+    return { guarded: true, next: () => {
+      const senses = this.senses;
+      if (!started) { walk.start(senses); started = true; }
+      if (walk.done) return null;
+      steer(walk, senses);
+      const pose = walk.step(senses, FRAME_S);
+      return { end: this.n + steps, pose: this.body.joints.map((j) => pose[j]) };
+    } };
+  }
+
+  // Walks to a point on the floor (metres): turns towards it first, then keeps his nose on it.
+  goTo(x, y) {
+    if (this.tilt > UPRIGHT || this.pulled) return;
+    const course = () => {
+      const [px, py] = this.place, dx = x - px, dy = y - py, far = Math.hypot(dx, dy);
+      const off = ((Math.atan2(dx, -dy) / RAD - this.senses.heading + 540) % 360 + 360) % 360 - 180;
+      return { far, off };
+    };
+    const steer = (walk) => {
+      if (walk.ending) return;
+      const { far, off } = course(), there = far < 0.035 || (far < 0.12 && Math.abs(off) > 60);
+      if (there) return walk.finish();
+      walk.steer({ heading: (walk.turned || 0) + off, forward: walk.want[0] ? (Math.abs(off) < 45 ? 60 : 0) : Math.abs(off) < 15 ? 60 : 0 });
+    };
+    this.start({ name: "go", count: 1 }, { queue: [() => this.toStand(), () => this.steered(new Walk(this.facts.walk, { heading: course().off }), steer)] });
+  }
+
+  // Steered from outside: wish() says { forward, side, turn } for now, or nothing to stop.
+  drive(wish) {
+    if (this.tilt > UPRIGHT || this.pulled) return;
+    const steer = (walk) => { const w = wish(); if (w) walk.steer(w); else walk.finish(); };
+    this.start({ name: "drive", count: 1 }, { queue: [() => this.toStand(), () => this.steered(new Walk(this.facts.walk, { turn: 0 }), steer)] });
+  }
+
+  rest() { this.queue = []; this.program = null; this.again = this.wish = null; this.doing = null; if (this.state === "moving") this.stop(); }
+
+  // ---- what happens to him ----------------------------------------------------------------------------------------
+
+  // Somebody pulls at a point of a body part (its own frame) towards a point in the world. null lets go.
+  pull(part, point, to) {
+    this.pulled = part === null ? null : { part, point, to };
+    if (!this.pulled) this.data.xfrc_applied.fill(0);
+  }
+
+  push(part, at, force, seconds = 0.08) {
+    this.shove = { part, at, force, until: this.n + round(seconds / this.dt) };
+  }
+
+  throwBall(at, speed) {
+    const { model: m, data: d } = this, b = this.body.balls[this.thrown = ((this.thrown || 0) % this.body.balls.length) + 1, this.thrown - 1];
+    m.geom_contype[b.geom] = m.geom_conaffinity[b.geom] = m.body_contype[b.body] = m.body_conaffinity[b.body] = 1;
+    m.body_gravcomp[b.body] = 0;
+    d.qpos.set([...at, 1, 0, 0, 0], b.q); d.qvel.set([...speed, 0, 0, 0], b.v);
+    return b;
+  }
+
+  forces() {
+    const { data: d, pulled, shove } = this, f = d.xfrc_applied;
+    if (!pulled && !shove) return;
+    f.fill(0);
+    const add = (part, at, force) => {
+      const k = 6 * part, r = at.map((a, i) => a - d.xipos[3 * part + i]);
+      for (let i = 0; i < 3; i++) f[k + i] += force[i];
+      f[k + 3] += r[1] * force[2] - r[2] * force[1]; f[k + 4] += r[2] * force[0] - r[0] * force[2]; f[k + 5] += r[0] * force[1] - r[1] * force[0];
+    };
+    if (pulled) {
+      const { part, point, to } = pulled, k = 9 * part, R = d.xmat, at = [0, 1, 2].map((i) => d.xpos[3 * part + i]
+        + R[k + 3 * i] * point[0] + R[k + 3 * i + 1] * point[1] + R[k + 3 * i + 2] * point[2]);
+      const moved = pulled.last ? at.map((a, i) => (a - pulled.last[i]) / this.dt) : [0, 0, 0];
+      let force = at.map((a, i) => 180 * (to[i] - a) - 6 * moved[i]);
+      const size = Math.hypot(...force), most = 35;
+      if (size > most) force = force.map((x) => x * most / size);
+      pulled.last = at; pulled.at = at;
+      add(part, at, force);
+    }
+    if (shove) {
+      if (this.n >= shove.until) { this.shove = null; return; }
+      add(shove.part, shove.at, shove.force);
+    }
+  }
+
+  // ---- time -------------------------------------------------------------------------------------------------------
+
+  step() {
+    if (this.n >= this.end && !this.limp) this.nextFrame();
+    const d = this.data;
+    if (!this.limp) {
+      const f = Math.min(1, (this.n + 1 - this.from) / Math.max(1, this.end - this.from)), { act } = this.body;
+      for (let i = 0; i < 16; i++) d.ctrl[act[i]] = this.begin[i] + (this.goal[i] - this.begin[i]) * f;
+    }
+    this.turnHead();
+    this.forces();
+    this.mj.mj_step(this.model, d);
+    this.n++;
+    if (this.reflexes === true && this.n % 3 === 0) this.watch();
+  }
+
+  nextFrame() {
+    let got = null;
+    while (this.state === "moving" || this.state === "rising") {
+      if (!this.program) {
+        const make = this.queue.shift();
+        if (!make) { this.finished(); break; }
+        this.program = make();
+      }
+      got = this.program.next();
+      if (got) break;
+      this.program = null;
+    }
+    if (!got) return;
+    const goal = got.pose.map((v, i) => v * RAD + this.offsets[i]), { qadr } = this.body, q = this.data.qpos;
+    this.begin = goal.map((v, i) => (this.told && Math.abs(v - this.told[i]) < SAME ? v : q[qadr[i]]));
+    this.goal = this.told = goal;
+    this.from = this.n; this.end = got.end;
+  }
+
+  finished() {
+    const was = this.doing, rising = this.state === "rising";
+    this.idle = 0;
+    if (rising) { this.state = "checking"; return; }
+    this.state = this.tilt > LYING ? "lying" : "standing";
+    this.doing = this.again = null;
+    this.on("done", was);
+  }
+
+  // Tonyd's reflexes, about 100 times a second.
+  watch() {
+    const tick = 3 * this.dt, tilt = this.tilt, v = this.data.qvel;
+    if (!Number.isFinite(tilt)) { this.on("lost"); return this.put("stand"); }
+    const still = !this.pulled && Math.hypot(v[0], v[1], v[2]) < 0.05 && Math.hypot(v[3], v[4], v[5]) < 0.25;
+    this.stillFor = still ? this.stillFor + tick : 0;
+    if (this.state === "moving" && this.program?.guarded !== false) {
+      this.over = tilt > GUARD_TILT ? this.over + 1 : 0;
+      this.falling = this.ahead > GUARD_TILT + AHEAD && tilt > 12 ? this.falling + 1 : 0;
+      if (this.falling >= 3 || this.over >= HELD_OVER) this.fall();
+    } else if (this.state === "standing" || this.state === "resting") {
+      if (tilt > LYING) this.down();
+      else if (tilt > UPRIGHT && this.stillFor > 1) this.down();
+      else if (this.wish && tilt < UPRIGHT && !this.pulled) this.start(this.wish);
+      else if (this.state === "standing" && (this.idle += tick) > REST_S) { this.motors(false); this.told = null; this.state = "resting"; this.on("rests"); }
+    } else if (this.state === "lying") {
+      if (this.wish) this.down();
+      else if ((this.idle += tick) > REST_S && !this.limp) { this.motors(false); this.told = null; }
+    } else if (this.state === "down") {
+      if (this.stillFor > STILL_S && !this.pulled) this.rise();
+    } else if (this.state === "checking" && (this.idle += tick) > 0.4) {
+      if (tilt <= UPRIGHT) this.up();
+      else { this.tries++; this.down(); }
+    }
+  }
+
+  fall() {
+    this.motors(false); this.told = null;
+    this.again = this.again || null;
+    this.state = "down"; this.program = null; this.queue = []; this.tries = 0; this.stillFor = 0;
+    this.on("falls", this.doing);
+  }
+
+  down() {  // he is on the floor, or leaning on something
+    if (this.state !== "down" && this.state !== "checking") { this.tries = 0; this.on("falls", this.doing); }
+    this.motors(false); this.told = null;
+    this.state = "down"; this.program = null; this.queue = []; this.stillFor = 0;
+  }
+
+  rise() {
+    const { up } = this.senses, tilt = this.tilt, { side_lean: side, tries } = this.facts.recovery;
+    if (tilt <= UPRIGHT) return this.up();
+    if (this.tries >= tries) this.tries = 0;
+    const flat = Math.abs(up[2]) >= side && Math.abs(up[2]) >= 0.5 * Math.abs(up[1]);
+    const front = up[2] > 0 !== (!flat && this.tries % 2 === 1);
+    const name = tilt <= LYING ? "stand" : front ? "get_up_front" : "get_up_back";
+    this.motors(true); this.end = this.n;
+    this.state = "rising"; this.program = null; this.queue = this.segments(name, 1);
+    this.on("rises", { name, tries: this.tries });
+  }
+
+  up() {
+    const wish = this.wish || this.again;
+    this.state = "standing"; this.idle = 0; this.tries = 0; this.doing = null;
+    this.on("up", wish);
+    if (wish) this.start(wish, { again: wish === this.again });
+  }
+
+  // Everything stops where it is, and he lets go a moment later.
+  stop() { this.state = "standing"; this.idle = 0; this.program = null; this.queue = []; this.end = this.n; }
+
+  // ---- his head ---------------------------------------------------------------------------------------------------
+
+  aim() { this.head = [0, 0]; }
+
+  // Turns his head to a point in the world, as far as it goes, or straight ahead when it is behind him.
+  lookAt(point) {
+    if (!point) { this.look = [0, 0]; return; }
+    const d = this.data, k = 9 * this.body.torso, R = d.xmat, r = point.map((p, i) => p - d.xpos[3 * this.body.torso + i] - (i === 2 ? 0.07 : 0));
+    const [x, y, z] = [0, 1, 2].map((c) => R[k + c] * r[0] + R[k + 3 + c] * r[1] + R[k + 6 + c] * r[2]);
+    const pan = Math.atan2(x, -y);
+    this.look = Math.abs(pan) > 1.9 ? [0, 0] : [clip(pan, 35 * RAD), Math.max(-25 * RAD, Math.min(40 * RAD, -Math.atan2(z, Math.hypot(x, y))))];
+  }
+
+  turnHead() {
+    const most = 2.6 * this.dt, d = this.data;
+    this.body.head.forEach((a, i) => { this.head[i] += clip(this.look[i] - this.head[i], most); d.ctrl[a] = this.head[i]; });
+  }
+}
