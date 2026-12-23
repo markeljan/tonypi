@@ -28,7 +28,10 @@ def span(text):
 
 @pytest.mark.parametrize("text, start, end", [
     ("what did I say yesterday", "12-21 00:00", "12-22 00:00"),
-    ("where was I last night", "12-21 18:00", "12-22 05:00"),
+    ("where was I last night", "12-21 18:00", "12-22 08:00"),
+    ("what did you do overnight", "12-21 18:00", "12-22 08:00"),
+    ("how was your night", "12-21 18:00", "12-22 08:00"),
+    ("what are we doing tonight", "12-22 18:00", "12-23 08:00"),
     ("what happened this morning", "12-22 05:00", "12-22 12:00"),
     ("who came on Monday", "12-21 00:00", "12-22 00:00"),
     ("last Tuesday evening", "12-15 17:00", "12-16 00:00"),
@@ -46,6 +49,11 @@ def span(text):
 ])
 def test_time_phrases(text, start, end):
     assert span(text)[0] == (start, end)
+
+
+def test_tonight_after_midnight_is_the_night_that_has_begun():
+    got, _ = when.window("what did you do tonight", datetime(2026, 12, 22, 2, 10).timestamp())
+    assert got[0] == datetime(2026, 12, 21, 18).timestamp()
 
 
 def test_words_that_are_not_times():
@@ -98,6 +106,26 @@ def test_recall_finds_by_words_time_and_sound(m):
     assert "walnuts" in m.recall("which foods is he allergic to", now=NOW)[0]["text"]  # through the keys
     assert m.recall("zebra", now=NOW) == []
     assert "walnuts" in m.recall("what do you know about me?", now=NOW)[0]["text"]  # no words to look for: his human
+
+
+def test_a_night_of_practice_is_one_memory(m):
+    bed, morning = NOW - 17 * H, NOW - 8 * H
+    m.event("heard", "Goodnight.", t=bed)
+    for i in range(80):
+        how = "failed. He leaned too far" if i == 9 else "done (6.0 s)"
+        m.event("moved", f"{('walk forward', 'bow', 'stand')[i % 3]}: {how}", t=bed + (i + 1) * 300)
+    m.event("fell", "Fell over during bow", weight=3, t=bed + 3000)
+    m.event("felt", "Got up again", weight=2, t=bed + 3009)
+    m.event("learn", "Worked out a new move in a daydream: slow salute", weight=3, t=bed + 2 * H)
+    m.event("heard", "Good morning.", t=morning)
+    night = m.recall("what did you do last night", now=morning)
+    assert [h["text"][:20] for h in night] == ["Goodnight.", "54 moves within 7 ho", "Worked out a new mov"]
+    assert "walk forward 27, bow 27. Broken off: 1. Falls: 1" in tell(night[1], morning)
+    for words in ("what happened while I was asleep", "what have you been up to", "last night's activities"):
+        assert any(h["text"] == night[1]["text"] for h in m.recall(words, now=morning)), words
+    assert m.recall("when did you fall", now=morning)[0]["kind"] == "fell"
+    assert m.recall("the bow you did last night", now=morning)[0]["text"].startswith(("Fell over during bow", "bow:"))
+    assert not m.forget(ids=["e0"])["events"]
 
 
 def test_a_fact_that_changed_keeps_its_past(m):

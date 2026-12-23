@@ -15,6 +15,7 @@ measured against: docs/MIND.md.
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import difflib
 import functools
@@ -37,6 +38,8 @@ FADED = 0.03  # below this a note is only found by recall()
 COMMON = 4000  # a word in this many entries tells nothing apart, and ranking all of them takes time
 NOTE_MAX = 300  # characters: a note is one line
 TALK = ("heard", "said")
+MANY_MOVES = 6  # in the time asked about: then they are told as one memory
+_FALLS = "kind = 'fell' OR kind = 'felt' AND text LIKE 'Got up again%'"
 VERSION = 1
 
 _SCHEMA = """
@@ -85,6 +88,8 @@ too up us used usually ve very want was we well went were what when where which 
 would yes you your yours""".split())
 _PAST = re.compile(r"\b(used to|before|previous(ly)?|former(ly)?|original(ly)?|at first|back then|no longer|any ?more|"
                    r"(my|his|her|the|their|our) old)\b", re.I)
+_AWAY = re.compile(r"\bbeen (?:up to|doing)\b|\bwhile [\w' ]{1,30}?\b(?:asleep|sleeping|slept|away|out|gone|in bed|at work)\b|"
+                   r"\bwhen \w+ (?:was|were) (?:asleep|sleeping|away|out|gone|in bed|at work)\b", re.I)
 _NOT = re.compile(r"\b(no|not|never|without|cannot|nobody|nothing|(?:do|does|did|is|are|was|were|has|have|had|ca|wo|could|"
                   r"would|should)n['’]?t)\b", re.I)
 # Forms the stemmer cannot join: asked "did you fall?", the memory says "fell".
@@ -358,10 +363,11 @@ class Memory:
         """The k memories that best answer `query`, best first. kinds limits it to event kinds and/or note kinds;
         touch keeps the notes found from fading."""
         now, kinds = time.time() if now is None else now, tuple(kinds)
-        span, rest = when.window(query, now)
+        away = _AWAY.search(query)
+        span, rest = (self._alone(now), query[:away.start()] + query[away.end():]) if away else when.window(query, now)
         want = terms(rest)
         if not want:  # "what happened yesterday?", "what do you know about me?"
-            hits = self._during(span, k, kinds) if span else sorted(
+            hits = self._during(span, k, kinds, now) if span else sorted(
                 self.notes(kinds), key=lambda n: (n["about"] != "human", -strength(n, now)))[:k]
         else:
             want = self._heard_right(want)
@@ -373,6 +379,9 @@ class Memory:
             for h in hits:
                 h["score"] = self._score(h, rare, span, past, now)
             hits = _distinct(sorted(hits, key=lambda h: -h["score"]), k)
+            if span and len(hits) < k:  # "my moves last night": whatever else happened then
+                found = {h["id"] for h in hits}
+                hits += [h for h in self._during(span, k, kinds, now) if h["id"] not in found][:k - len(hits)]
             self._neighbours(hits)
         if touch and (ids := [int(h["id"][1:]) for h in hits if h["id"][0] == "n"]):
             self.confirm(ids, now)
@@ -418,16 +427,46 @@ class Memory:
                 s += 0.15 if past else -0.35
         return s
 
-    def _during(self, span: tuple[float, float], k: int, kinds: tuple[str, ...]) -> list[dict]:
-        """What happened in a stretch of time, when the question names nothing else."""
+    def _during(self, span: tuple[float, float], k: int, kinds: tuple[str, ...], now: float) -> list[dict]:
+        """What happened in a stretch of time, when the question names nothing else. Not the question itself."""
         only = f" AND kind IN ({','.join('?' * len(kinds))})" if kinds else ""
+        if did := [] if kinds else self._did(span):
+            only = f" AND kind != 'moved' AND NOT ({_FALLS})"
         notes = self.db.execute("SELECT * FROM notes WHERE (due >= ? AND due < ? OR due IS NULL AND kind IN "
                                 f"('event', 'day') AND t >= ? AND t < ?){only} ORDER BY weight DESC, t DESC LIMIT ?",
                                 (*span, *span, *kinds, k)).fetchall()
-        events = self.db.execute(f"SELECT * FROM events WHERE t >= ? AND t < ?{only} ORDER BY weight DESC, id DESC "
-                                 "LIMIT ?", (*span, *kinds, 3 * k)).fetchall()
-        hits = _distinct([_note(r) for r in notes] + [_event(r) for r in events], k)
+        events = self.db.execute(f"SELECT * FROM events WHERE t >= ? AND t < ?{only} AND NOT (kind IN ('heard', 'said') "
+                                 "AND t > ?) ORDER BY weight DESC, id DESC LIMIT ?",
+                                 (*span, *kinds, now - 60, 3 * k)).fetchall()
+        hits = did + _distinct([_note(r) for r in notes] + [_event(r) for r in events], k - len(did))
         return sorted(hits, key=lambda h: h.get("due") or h["t"])
+
+    def _did(self, span: tuple[float, float]) -> list[dict]:
+        """What his body did in that time as one memory, when it was a lot: a night of practice, not a hundred moves."""
+        rows = self.db.execute(f"SELECT * FROM events WHERE t >= ? AND t < ? AND (kind = 'moved' OR {_FALLS}) ORDER BY t",
+                               span).fetchall()
+        moves, broken_off, falls = collections.Counter(), 0, 0
+        for r in rows:
+            name, _, how = r["text"].partition(": ")
+            if r["kind"] == "fell":
+                falls += r["n"]
+            elif r["kind"] == "moved" and name not in ("stand", "rest"):
+                moves[name] += r["n"]
+                broken_off += 0 if how.startswith("done") else r["n"]
+        if moves.total() < MANY_MOVES:
+            return []
+        minutes = (rows[-1]["t"] - rows[0]["t"]) / 60
+        most = ", ".join(f"{name} {n}" for name, n in moves.most_common(7)) + (", and others" if len(moves) > 7 else "")
+        text = (f"{moves.total()} moves within {f'{minutes / 60:.0f} hours' if minutes > 100 else f'{minutes:.0f} minutes'}: "
+                f"{most}. Broken off: {broken_off or 'none'}. Falls: {falls or 'none'}")
+        return [{**_event(rows[0]), "id": "e0", "kind": "moved", "text": text, "n": 1}]
+
+    def _alone(self, now: float) -> tuple[float, float]:
+        """The last time that nobody said a word to him for an hour or more."""
+        said = [now - 86400, *(r[0] for r in self.db.execute(
+            "SELECT t FROM events WHERE kind = 'heard' AND t > ? AND t < ? ORDER BY t", (now - 86400, now))), now]
+        pauses = list(zip(said, said[1:]))
+        return next((p for p in reversed(pauses) if p[1] - p[0] > 3600), max(pauses, key=lambda p: p[1] - p[0]))
 
     def _heard_right(self, want: list[str]) -> list[str]:
         """Swap a word he has never come across for the closest one he knows: names arrive misheard."""

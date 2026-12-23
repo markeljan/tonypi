@@ -45,6 +45,12 @@ giving it the voice.
 body by itself (`act`, `stop`, `look`), sees (`see`), feels (`feel`), remembers (`recall`, `remember`, `forget`) and
 lets the lab try out moves (`daydream`). It answers in less than a second and never waits for the deep half.
 
+Asked for a picture, he takes it (`see` with `keep`), of what is in front of him or of himself from the desk. It goes to
+the dashboard's page "Pictures and clips" and what is on it into his memory; asked to forget it, he deletes both
+(`mind/pictures.py`). A video of somebody else he takes through his own eyes, with the sound but without his own voice,
+and goes on talking meanwhile (`see` with `film`). For a video of a move of his own (`act` with `film`) he opens the desk
+camera before he begins.
+
 His arms go with what he says (`voice/hands.py`). The small gestures no model picks. The ones with a meaning he writes
 into his own words: "👋 Goodnight." The voice leaves the sign out by itself and tells when it gets there, and his arm
 waves. A tool for this was tried first: after a tool call the model is asked again, and in 14 of 24 such answers he said
@@ -179,7 +185,8 @@ safety) never.
 
 **Remembering.** The notes that matter now and the last things said are in front of every prompt. `recall` finds the
 rest: full-text search over notes and events, "last Tuesday" turned into a time window, irregular forms ("fell" for
-"fall"), and a misheard name matched to the nearest one he knows.
+"fall"), and a misheard name matched to the nearest one he knows. Asked only about a time, he gets what happened in it, a
+hundred moves as one line with their number. "While I was asleep" is the last hour or more in which nobody said a word.
 
 **Forgetting.** "Forget what I said about Wilhelmina" really deletes: the notes, the events behind them, the search
 index and the old log files. Nothing is asked of a model.

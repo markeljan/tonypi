@@ -129,9 +129,8 @@ class Senses:
             self.rot[i] += self.gyro[i] * dt
         if self.up is not None:  # around the vertical, + = left; within about 1 degree of what the camera saw
             self.heading += sum(u * g for u, g in zip(self.up, self.gyro)) * dt
-        # one step of the coarse axis says little, its average over the last tenth of a second does
-        turns = [self._slow[3 + i] - self.bias[i] if step and not rest else self.gyro[i] for i, step in enumerate(self.step)]
-        if max(map(abs, turns)) > STILL_DPS:
+        # over the last tenth of a second: one step of the coarse axis says little, and neither does a single jolt
+        if not rest and max(abs(g - b) for g, b in zip(self._slow[3:], self.bias)) > STILL_DPS:
             self.still_since = sample.t
         tilt, raw = self.tilt, self.tilt_raw
         if tilt is not None and (self.peak is None or tilt > self.peak):

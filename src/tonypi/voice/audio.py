@@ -44,7 +44,9 @@ SPEAKER_S = 0.13  # from `say` to the air: aplay's 100 ms buffer and what waits 
 # At its full gain his own voice, a hand's breadth away, clips the microphone (18 % of the samples, 2026-12-23), and what is
 # clipped cannot be taken out. So it runs at MIC_DB, or lower should he still be too loud for it, and what is left without
 # his voice is made as loud as at MIC_DB_MAX.
-MIC_DB, MIC_DB_MAX, MIC_DB_STEP = 17, 31, 4
+MIC_DB, MIC_DB_MAX, MIC_DB_STEP = 5, 31, 4
+HISS, HISS_S = 250, 3.0  # how loud (his voice is about 2500) and how long: see `_learn_room`
+HISS_AFTER_S = 60  # since his last word: nobody is talking with him
 STALL_S = 1.5  # aplay has read nothing for this long: the USB device hangs
 STREAM_BEHIND_S = 2.0  # a live source never plays later than this
 # Half duplex: the microphone stays muted this long after his last word has left the speaker. Too short and he hears the
@@ -83,6 +85,15 @@ def mic_gain(db: int) -> bool:
     except (OSError, subprocess.SubprocessError) as e:
         log.warning("the microphone keeps its gain: %s", e)
         return False
+
+
+def hiss() -> np.ndarray:
+    """All that a voice can have in it, at once, as soft as a breath."""
+    n = int(HISS_S * OUT_RATE)
+    x = np.fft.rfft(np.random.default_rng(0).normal(0, 1, n))
+    x[:int(100 * HISS_S)] = x[int(7500 * HISS_S):] = 0
+    x = np.fft.irfft(x, n) * np.interp(np.arange(n), [0, 0.3 * OUT_RATE, n - 0.3 * OUT_RATE, n], [0, 1, 1, 0])
+    return (x * HISS / x.std()).astype(np.int16)
 
 
 def resample(x: np.ndarray, src: int, dst: int) -> np.ndarray:
@@ -213,6 +224,8 @@ class Audio:
         self.mic_listeners: list = []  # callables that get every chunk, silence while he talks
         self.open_listeners: list = []  # ... and what is left without his voice while he talks
         self.mic_db, self.louder = MIC_DB, 1.0  # the microphone's own gain, and what it is short of
+        self.mic_starts = 0
+        self.learned = 0, 0  # the starts of the microphone and of the loudspeaker since which he knows the room
         self.clipped = 0  # pieces in which he was too loud for it
         self.inject = bytearray()  # tests: takes the place of the microphone; while he talks it is added to it
         self.mic_chunks = self.sent_chunks = 0
@@ -252,6 +265,7 @@ class Audio:
             "arecord", "-q", "-D", ALSA_DEV, "-f", "S16_LE", "-r", str(MIC_RATE), "-c", "1", "-t", "raw",
             "--buffer-time=200000", "--period-time=20000",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        self.mic_starts += 1
         asyncio.create_task(drain(self.rec.stderr, "arecord"))
 
     async def _turn_down(self) -> None:
@@ -260,6 +274,17 @@ class Audio:
             log.info("he is too loud for his microphone: its gain goes from %d to %d dB", self.mic_db, db)
             self.mic_db, self.clipped, self.louder = db, 0, self.louder * 10 ** (MIC_DB_STEP / 20)
             self.echo.filter.way *= 10 ** (-MIC_DB_STEP / 20)
+
+    def _learn_room(self) -> None:
+        """What does the way from the loudspeaker to the microphone do to a sound? He hisses softly, once, whenever the sound
+        card has been opened. From his answers alone the filter would need about ten to learn it: they are short, and a
+        voice has few tones at a time. Until then he hears himself and not whoever talks over him."""
+        starts = self.mic_starts, self.speaker.starts
+        if starts != self.learned and all(starts) and not (self.speaker.failures or self.replaying) \
+                and time.monotonic() - self.speaker.until > HISS_AFTER_S:
+            self.learned = starts
+            self.echo.filter.forget()
+            self.speaker.say(hiss())
 
     async def _read_mic(self) -> None:
         """Never ends: when arecord does (device busy, USB hiccup) it is started again."""
@@ -289,6 +314,7 @@ class Audio:
             if self.clipped == 10 and self.mic_db > MIC_DB_STEP:
                 asyncio.create_task(self._turn_down())
         buf = clear = louder(self.echo.clean(buf, time.monotonic() < self.speaker.until + ECHO_GONE_S), self.louder)
+        self._learn_room()
         if talking := self.talking:
             self.began_t = self.began_t if self._talked else time.monotonic()
             buf = clear if DUPLEX else bytes(len(buf))
