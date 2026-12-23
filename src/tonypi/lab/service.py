@@ -464,6 +464,7 @@ class Lab:
         if sim:
             self.library.note_sim(m["name"], self.library.report(sim["report_id"]))
         self.emit("library", saved=m["name"])
+        bus.publish("skill_saved", {"name": m["name"], "description": m.get("description") or "", "source": "lab"})
         return out
 
     def mirror(self, name: str, new_name: str) -> dict:

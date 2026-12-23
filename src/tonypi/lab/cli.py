@@ -168,13 +168,17 @@ def main(argv=None) -> None:
         segno.make(url, error="m").terminal(compact=True)
         return
     if args.cmd == "serve":
+        from tonypi.core.paths import user_dir
+
         from .agent import MODEL, LabAgent
+        from .recorder import Recorder
         from .server import lab_token, serve
         from .twin import Twin
 
         lab = build(args.no_robot, args.tonyd, live=True)
         if lab.robot.available:
             Twin(lab)
+            Recorder(lab.feed, user_dir() / "recordings")
         agent = LabAgent(lab, model=args.model or MODEL, effort=args.effort)
         loopback = args.host in ("127.0.0.1", "localhost", "::1")
         token = os.environ.get("TONYPI_LAB_TOKEN") or (None if loopback else lab_token(lab.library.root))

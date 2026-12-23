@@ -562,6 +562,30 @@ def test_he_gets_up_before_a_move_he_made_up(tmp_path, world):
 
 
 @needs_model
+def test_he_bends_his_knees_before_a_move_he_made_up(tmp_path, world):
+    """Between two moves he stands as somebody has shown him (tonyd/stance.py), but his own moves are made for the stand."""
+    from tonypi.lab.service import READY_S, Lab
+
+    ready = {s: Calibration().to_pulse(s, deg) for s, deg in standing().items()}
+    robot, asked = FakeRobot(ready | {3: 330, 11: 625}, in_stance=True), []
+
+    def act(name, count=1, label="", hold_s=0.0):
+        asked.append((name, hold_s))
+        robot.raw.update(ready)
+        robot.state_["in_stance"] = False
+        return {"state": "done"}
+
+    robot.act = act
+    lab, told = Lab(world, robot, Calibration(), root=tmp_path, live=False), bus.subscribe("skill_saved")
+    lab.save_move(ARM_UP)
+    assert told.get(2).data["name"] == "salute_low"  # whoever keeps a list of his moves asks for it again
+    assert lab.run_move("salute_low")["executed"] and lab.run_move("salute_low")["executed"]
+    assert asked == [("ready", READY_S)] and len(robot.played) == 2
+    robot.state_["in_stance"] = True  # to look at a move nobody has to bend his knees
+    assert lab.simulate(name="salute_low", start="auto")["start"] == "pose stand" and len(asked) == 1
+
+
+@needs_model
 def test_refiner_improves_objective(tmp_path, world):
     from tonypi.lab.learn import Refiner
     from tonypi.lab.service import Lab

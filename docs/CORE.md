@@ -106,7 +106,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `foreseen` | the twin | He will probably fall in a moment: `job`, `move`, `p_fall`, `in_s`, `turn_deg`, `tilt_deg` |
 | `compared` | the twin | A second after a job, or when the next one begins: `job`, `move`, `expected` and `real` (`turn_deg`, `tilt_deg`, fall), `surprise` (above 3: none of his worlds explains it), `late_ms` |
 | `dreaming` | the dreamer | `state` (thinking, or why not), `about`, `tried`, `knows` |
-| `dreamed`, `skill_saved` | the dreamer | A new move: `name`, `says`, `effect`, `value`, `unit`, `holds_up`; `name`, `description`, `source` |
+| `dreamed`, `skill_saved` | the dreamer, the lab (`skill_saved`) | A new move: `name`, `says`, `effect`, `value`, `unit`, `holds_up`; `name`, `description`, `source` |
 | `dream.ask`, `dream.scene` | lab, dreamer | A wish for the dreamer; something of a dream to look at |
 | `practising` | the lab | His body practises what he dreamed: `state` begins (`moves`: how many), rests (`why`) or over (`worked`, `tried`, `why`) |
 | `practised` | the lab | One of them is through: `name`, `says`, `worked`, `why` not, `gone` (he gives it up), `n`, `of` |
@@ -189,6 +189,10 @@ No brain is needed for these and none can switch them off:
   (`--world`) he knew after 24 moves how stiffly his servos hold and how strong they are to within 8 %, and roughly how
   far he leans. His weight and how slippery the floor is hardly show in such moves: there the guess stays a guess, as wide
   as before. `compared` also says how late his servos were (`late_ms`).
+- **Recorder** (`lab/recorder.py`): the body feed of every move, from half a second before it until he has stood still for
+  three seconds, with the frames he was given: `~/.local/share/tonypi/recordings/<time>-<move>.npz`, and `-fell` when he
+  fell. The last 60 stay and 400 falls, about 100 KB each. `rows, about = recorder.read(path)`: which way he tipped first,
+  and which joint gave way.
 - **Dreamer** (`lab/dream.py`, `tonypi-dream.service`): varies the moves he knows, keeps the best one for every step of 21
   effects (crouch 1 cm, 2 cm ..., turn, reach, lift a foot), and builds the next ones on those. Where a foot leaves the
   floor he also tries out which ankle should keep his balance meanwhile (`motion/balance.py`). What passes the gate in
