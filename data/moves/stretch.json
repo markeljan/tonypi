@@ -1,0 +1,147 @@
+{
+ "name": "stretch",
+ "description": "a long slow stretch: both arms up, over to the left, over to the right, and down",
+ "keyframes": [
+  {
+   "ms": 1500,
+   "hold_ms": 500,
+   "pose": {
+    "left_shoulder_pitch": -158,
+    "right_shoulder_pitch": -158,
+    "left_shoulder_roll": 12,
+    "right_shoulder_roll": -12,
+    "left_elbow": 0,
+    "right_elbow": 0,
+    "left_hip_roll": -0.2,
+    "left_hip_pitch": -16.0,
+    "left_knee": 45.8,
+    "left_ankle_pitch": -29.8,
+    "left_ankle_roll": 0.2,
+    "right_hip_roll": 0.2,
+    "right_hip_pitch": -16.0,
+    "right_knee": 45.8,
+    "right_ankle_pitch": -29.8,
+    "right_ankle_roll": -0.2
+   }
+  },
+  {
+   "ms": 1000,
+   "hold_ms": 500,
+   "pose": {
+    "left_shoulder_pitch": -158,
+    "right_shoulder_pitch": -158,
+    "left_shoulder_roll": 30,
+    "right_shoulder_roll": 6,
+    "left_elbow": 0,
+    "right_elbow": 0,
+    "left_hip_roll": -0.5,
+    "left_hip_pitch": -15.9,
+    "left_knee": 45.8,
+    "left_ankle_pitch": -29.9,
+    "left_ankle_roll": -5.5,
+    "right_hip_roll": -0.1,
+    "right_hip_pitch": -15.9,
+    "right_knee": 45.8,
+    "right_ankle_pitch": -29.9,
+    "right_ankle_roll": -5.9
+   }
+  },
+  {
+   "ms": 1600,
+   "hold_ms": 500,
+   "pose": {
+    "left_shoulder_pitch": -158,
+    "right_shoulder_pitch": -158,
+    "left_shoulder_roll": -6,
+    "right_shoulder_roll": -30,
+    "left_elbow": 0,
+    "right_elbow": 0,
+    "left_hip_roll": 0.1,
+    "left_hip_pitch": -15.9,
+    "left_knee": 45.8,
+    "left_ankle_pitch": -29.9,
+    "left_ankle_roll": 5.9,
+    "right_hip_roll": 0.5,
+    "right_hip_pitch": -15.9,
+    "right_knee": 45.8,
+    "right_ankle_pitch": -29.9,
+    "right_ankle_roll": 5.5
+   }
+  },
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": -158,
+    "right_shoulder_pitch": -158,
+    "left_shoulder_roll": 12,
+    "right_shoulder_roll": -12,
+    "left_elbow": 0,
+    "right_elbow": 0,
+    "left_hip_roll": -0.2,
+    "left_hip_pitch": -16.0,
+    "left_knee": 45.8,
+    "left_ankle_pitch": -29.8,
+    "left_ankle_roll": 0.2,
+    "right_hip_roll": 0.2,
+    "right_hip_pitch": -16.0,
+    "right_knee": 45.8,
+    "right_ankle_pitch": -29.8,
+    "right_ankle_roll": -0.2
+   }
+  },
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": -90,
+    "right_shoulder_pitch": -90,
+    "left_shoulder_roll": 75,
+    "right_shoulder_roll": -75,
+    "left_elbow": 0,
+    "right_elbow": 0,
+    "left_hip_roll": -0.2,
+    "left_hip_pitch": -15.1,
+    "left_knee": 45.8,
+    "left_ankle_pitch": -30.7,
+    "left_ankle_roll": 0.2,
+    "right_hip_roll": 0.2,
+    "right_hip_pitch": -15.1,
+    "right_knee": 45.8,
+    "right_ankle_pitch": -30.7,
+    "right_ankle_roll": -0.2
+   }
+  },
+  {
+   "ms": 1000,
+   "pose": {
+    "left_shoulder_pitch": 4.0,
+    "right_shoulder_pitch": 4.0,
+    "left_shoulder_roll": 10.0,
+    "right_shoulder_roll": -10.0,
+    "left_elbow": -8.0,
+    "right_elbow": 8.0,
+    "left_hip_roll": -0.2,
+    "left_hip_pitch": -13.4,
+    "left_knee": 45.8,
+    "left_ankle_pitch": -32.4,
+    "left_ankle_roll": 0.2,
+    "right_hip_roll": 0.2,
+    "right_hip_pitch": -13.4,
+    "right_knee": 45.8,
+    "right_ankle_pitch": -32.4,
+    "right_ankle_roll": -0.2
+   }
+  }
+ ],
+ "tags": [
+  "arms",
+  "legs",
+  "feeling"
+ ],
+ "verified": {
+  "digest": "1951c4cb52454ba87652",
+  "worlds": 64,
+  "passed": 62,
+  "tilt_deg": 14.6,
+  "t": "2026-12-23"
+ }
+}

@@ -25,7 +25,7 @@ from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import standing
 from tonypi.tonyd import server
 from tonypi.tonyd.client import TonydClient, TonydError
-from tonypi.tonyd.leash import Leash, Step
+from tonypi.tonyd.leash import Leash, Step, older
 from tonypi.tonyd.senses import Senses
 from tonypi.tonyd.studio import Studio, StudioError
 
@@ -361,6 +361,13 @@ def test_he_knows_less_and_less_where_he_is(tmp_path):
     with pytest.raises(ValueError, match="not sure enough"):
         leash.check(step, 1)
     leash.check(Step(-0.05), 2)  # home
+
+
+def test_after_push_ups_he_stands_a_little_ahead(tmp_path):
+    leash = Leash(tmp_path / "tether.json", tmp_path / "leash.json")
+    leash.moved(older("push_ups"), 1, 13.0, True, 0.0)  # his feet slide back into the plank
+    leash.moved(Step(), 1, 8.0, True, 0.0, ["get_up_front"])
+    assert round(leash.x, 2) == 0.13 and round(leash.y, 2) == 0
 
 
 def test_put_on_his_feet_by_hand_he_may_walk_again(tony):

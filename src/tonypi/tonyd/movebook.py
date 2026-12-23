@@ -279,6 +279,11 @@ class MoveBook:
     def _tags(self, name: str) -> list[str]:
         return (self._row(name).get("move") or {}).get("tags") or []
 
+    def is_way_down(self, name: str) -> bool:
+        """It only takes him to the floor, so there is nothing to do when he is there already. Push-ups end on the floor
+        too, but he is asked for them for their own sake."""
+        return "rest" in self._tags(name)
+
     def is_aside(self, name: str) -> bool:
         """A gesture that tonyd may play by the way while he talks (`Tonyd.aside`): the ones made for it, and the everyday
         ones of the arms alone. On his knees he does these without getting up."""

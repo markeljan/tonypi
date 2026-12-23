@@ -78,9 +78,9 @@ were 160 from the factory files until 2026-10-29, which pulled the right arm out
 ## Motion library
 docs/MOVES.md has every move, how it was made and how sure we are of it. Everyday moves are the files in `data/moves/`
 (Motion Lab format, simulator degrees): `stand`, `rest`, `kneel` (both hands free, legs off), `sit_down`, `lie_down`,
-`lie_down_front`, a get-up from each of them, seven walks and turns, 44 gestures (wave, bow, squat, kicks, punches, a
-dance ...), 10 small ones for while he talks (`talk_*`), 10 poses for photos and `model`, which goes through six of
-them. tonyd plays one only while it carries `verified` for exactly its content, so after any change: `tonypi-lab check
+`lie_down_front`, a get-up from each of them, seven walks and turns, 51 gestures (wave, bow, squat, kicks, punches, a
+dance, `high_five`, `shake_hands` ...), `push_ups`, 10 small ones for while he talks (`talk_*`), 10 poses for photos and
+`model`, which goes through six of them. tonyd plays one only while it carries `verified` for exactly its content, so after any change: `tonypi-lab check
 --write data/moves/<name>.json` (64 random worlds, on carpets like his). Walks are steered from the IMU while they run
 (`motion/gait.py`), and a move with `"balance"` balances with the ankles of the legs that carry him
 (`motion/balance.py`: kicks, crane, the end of every get-up). `data/original/` holds Hiwonder's 116 official moves (MIT,
