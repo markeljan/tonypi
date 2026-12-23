@@ -1,0 +1,269 @@
+"""Which moves tonyd plays when asked, and their servo frames. Nothing here invents a joint angle.
+
+A name is looked up in this order:
+1. the owner's promoted moves (measured on this robot, `promoted_skills.json`)
+2. Tony's own basic moves in Motion Lab format (degrees), `~/.local/share/tonypi/moves/<name>.json` before
+   `data/moves/<name>.json`, once they carry `verified` with the digest of exactly this move
+3. the curated factory library (`data/motion_catalog.json`), the entries that passed the model check
+
+`resolve` gives the segments to play: `Motion` (keyframes), `Steered` (a gait that watches where he leans while it runs)
+or `Later`, one of these that is made from where the joints are when its turn comes: after a get-up he is somewhere else
+than when he was asked.
+
+Everything is checked as strictly as before (hashes, calibration, limits), but only once: results are kept until one of
+the files they come from changes, so a command does not wait for 20 files to be read and hashed.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import logging
+import os
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from tonypi.motion import catalog
+from tonypi.motion.library import DATA_DIR, REPO_DATA_DIR, Frame, Motion
+from tonypi.motion.recovery import recovery
+
+log = logging.getLogger(__name__)
+SHIPPED = REPO_DATA_DIR / "moves"
+MAX_COUNT = 5
+ARMS = (6, 7, 8, 14, 15, 16)
+SOON_MS = 100  # that close to a pose is in it
+
+
+@dataclass
+class Steered:
+    """Targets come one at a time, each from what the senses say right now."""
+
+    name: str
+    step: Callable[[object, float], dict[int, int] | None]  # (senses, dt) -> servo -> counts; None = done
+    count: int = 1
+
+
+@dataclass
+class Later:
+    name: str
+    make: Callable[[], Motion | Steered]
+    duration_ms: int = 0
+
+
+def stamp(*paths: Path) -> tuple:
+    """Changes when any of these files or folders does."""
+    out = []
+    for p in paths:
+        try:
+            st = os.stat(p)
+            out.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+@functools.lru_cache(maxsize=256)
+def _read(path: Path, _stamp: tuple) -> dict:
+    return json.loads(path.read_text())
+
+
+def read(path: Path) -> dict | None:
+    s = stamp(path)
+    return None if s == (None,) else _read(path, s)
+
+
+@functools.lru_cache(maxsize=256)
+def _read_move(path: Path, _stamp: tuple) -> dict:
+    from tonypi.lab.moves import read_file
+
+    return read_file(path)
+
+
+def read_move(path: Path) -> dict:
+    return _read_move(path, stamp(path))
+
+
+class MoveBook:
+    def __init__(self, studio, joints: Callable[[], dict], shipped: Path = SHIPPED) -> None:
+        self.studio, self._joints = studio, joints
+        self.own = (studio.user_dir / "moves", shipped)
+        self._library = functools.lru_cache(maxsize=256)(self._from_library)
+
+    # ---- the factory library and promoted moves ---------------------------------------------------------------------
+
+    def _files(self) -> tuple:
+        user = self.studio.user_dir
+        return stamp(catalog.MANIFEST, DATA_DIR, user / "promoted_skills.json", user / "skills.json", user / "motions",
+                     user / "calibration.json")
+
+    def _from_library(self, name: str, count: int, _stamp: tuple) -> tuple[Motion, ...] | ValueError:
+        try:
+            return tuple(catalog.resolve_skill(name, calibration=self.studio.calibration(), count=count,
+                                               user_dir=self.studio.user_dir))
+        except ValueError as e:
+            return e
+
+    def _promoted(self, name: str) -> bool:
+        return name in (read(self.studio.user_dir / "promoted_skills.json") or {})
+
+    def expected_eeprom(self) -> dict:
+        return read(catalog.MANIFEST)["hardware_calibration_snapshot"]
+
+    # ---- Tony's own basic moves -------------------------------------------------------------------------------------
+
+    def _own(self, name: str) -> Path | None:
+        """The file of an own move (lab/moves.py says what it can hold)."""
+        if name.replace("_", "").isalnum():
+            for folder in self.own:
+                if (path := folder / f"{name}.json").exists():
+                    return path
+        return None
+
+    def _row(self, name: str) -> dict:
+        path = self._own(name)
+        return {} if path is None else read_move(path)
+
+    def _checked(self, path: Path) -> bool:
+        """It passed the checks (tonypi-lab check), and it is still exactly the move that passed them."""
+        from tonypi.lab.moves import file_digest
+
+        try:
+            return read_move(path)["verified"]["digest"] == file_digest(path, read_move)
+        except (KeyError, TypeError, ValueError, OSError, ImportError) as e:
+            log.debug("%s is not verified: %r", path.stem, e)
+            return False
+
+    def _calibration(self):
+        """The Motion Lab's joint calibration (counts <-> degrees), read again when it changes."""
+        from tonypi.lab.calibration import Calibration
+
+        path = self.studio.user_dir / "lab" / "calibration.json"
+        key = stamp(path)
+        if getattr(self, "_cal", (None, None))[0] != key:
+            self._cal = (key, Calibration.load(path))
+        return self._cal[1]
+
+    def degrees(self, raw: dict) -> dict[str, float | None]:
+        from tonypi.lab.joints import JOINTS
+
+        cal = self._calibration()
+        return {JOINTS[i].name: None if raw.get(i) is None else cal.to_deg(i, raw[i]) for i in JOINTS}
+
+    def _compile(self, row: dict) -> Motion:
+        """Servo frames. A move begins where it was checked: standing. So he takes that pose first, if he is not in it."""
+        from tonypi.lab.moves import compile_move, from_anywhere, standing
+
+        cal, raw, anywhere = self._calibration(), self._joints()["raw"], from_anywhere(row["move"])
+        if any(v is None for v in raw.values()):
+            raise ValueError("not every servo answers; cannot start from an unknown pose")
+        now = {i: cal.to_deg(i, v) for i, v in raw.items()}
+        first = [] if anywhere else self._to_stand().frames
+        c = compile_move(row["move"], cal, now if anywhere else standing())
+        if c["errors"]:
+            raise ValueError("; ".join(c["errors"][:3]))
+        limits, trim = (self.studio.calibration()[k] for k in ("limits", "trim"))
+        for f in c["raw_frames"]:
+            for i, v in f["pos"].items():
+                lo, hi = limits.get(i, (0, 1000))
+                if not lo <= v <= hi:
+                    raise ValueError(f"servo {i} target {v} is outside its soft limits [{lo}, {hi}]")
+        return Motion(row["move"]["name"], first + [Frame(f["ms"], {i: v - trim.get(i, 0) for i, v in f["pos"].items()})
+                                                    for f in c["raw_frames"]])
+
+    def _counts(self, pose: dict) -> dict[int, int]:
+        """Joint angles (by name or servo) as servo counts, within the limits."""
+        from tonypi.lab.joints import resolve
+
+        cal, (limits, trim) = self._calibration(), (self.studio.calibration()[k] for k in ("limits", "trim"))
+        out = {}
+        for joint, deg in pose.items():
+            i = resolve(joint).sid if isinstance(joint, str) else joint
+            lo, hi = limits.get(i, (0, 1000))
+            out[i] = min(max(cal.to_pulse(i, deg), lo), hi) - trim.get(i, 0)
+        return out
+
+    def _to_stand(self) -> Motion:
+        """Into the pose walks and moves begin in, at the pace of the checked `stand` move, the arms twice as fast. No
+        frames when he is close: his weight bends the joints a few degrees, and the next frame makes up for that."""
+        from tonypi.lab.moves import eased, standing
+
+        cal, raw, goal = self._calibration(), self._joints()["raw"], standing()
+        if any(v is None for v in raw.values()):
+            raise ValueError("not every servo answers; cannot start from an unknown pose")
+        now = {i: cal.to_deg(i, v) for i, v in raw.items()}
+        ms = max(abs(goal[i] - now[i]) * (8 if i in ARMS else 16) for i in goal)
+        return Motion("stand", [Frame(t, self._counts(pose)) for t, pose in eased(now, goal, round(ms))] if ms > SOON_MS else [])
+
+    def _steered(self, name: str, count: int) -> Steered:
+        from tonypi.motion import gait
+
+        walk, started = gait.MOVES[name](count), False
+
+        def step(senses, dt: float) -> dict[int, int] | None:
+            nonlocal started
+            if not started:
+                walk.start(senses)
+                started = True
+            if walk.done:
+                return None
+            return self._counts(walk.step(senses, dt))
+
+        return Steered(name, step, count)
+
+    # ---- what the body asks -----------------------------------------------------------------------------------------
+
+    def resolve(self, name: str, count: int = 1) -> list[Motion | Later]:
+        """The segments to play. ValueError says why a move is not available."""
+        if type(count) is not int or not 1 <= count <= MAX_COUNT:
+            raise ValueError("count must be an integer from 1 to 5")
+        if not self._promoted(name) and (path := self._own(name)) and self._checked(path):
+            return self._segments(path, count)
+        got = self._library(name, count, self._files())
+        if isinstance(got, ValueError):
+            raise got
+        return list(got)
+
+    def _segments(self, path: Path, count: int) -> list[Motion | Later]:
+        row = read_move(path)
+        if "gait" in row:
+            return [Later("stand", self._to_stand), Later(row["gait"], lambda: self._steered(row["gait"], count))]
+        if "sequence" not in row:
+            m = row["move"]
+            ms = sum(k["ms"] + k.get("hold_ms", 0) for k in m["keyframes"]) + m.get("return_ms", 900) * bool(m.get("return_to_start"))
+            return [Later(m["name"], lambda: self._compile(row), ms)] * count
+        out = []
+        for part in row["sequence"]:  # the digest of the sequence covers its parts
+            out += self._segments(path.with_name(part.lstrip("*") + ".json"), 1) * (count if part.startswith("*") else 1)
+        return out
+
+    def ends_lying(self, name: str) -> bool:
+        from tonypi.lab.moves import lies_down
+
+        return name == "lie_down" or lies_down(self._row(name).get("move") or {})
+
+    def recovery(self, state) -> list[str] | None:
+        """The get-up for how he lies (motion/recovery.py), or None when none fits."""
+        return recovery(state)
+
+    def list(self) -> list[dict]:
+        """Every move with whether he can do it, and if not, why."""
+        rows = {name: {"description": row.get("description", ""), "source": "factory library"}
+                for name, row in read(catalog.MANIFEST)["skills"].items()}
+        for name, row in (read(self.studio.user_dir / "promoted_skills.json") or {}).items():
+            rows[name] = {"description": row.get("description", ""), "source": "promoted on this robot"}
+        for name in {path.stem for folder in self.own for path in folder.glob("*.json")}:
+            row, path = self._row(name), self._own(name)
+            if path and (name not in rows or self._checked(path)) and not self._promoted(name):
+                rows[name] = {"description": row.get("description") or row.get("move", {}).get("description", ""),
+                              "source": "basic moves", "digest": (row.get("verified") or {}).get("digest")}
+        out = []
+        for name, row in sorted(rows.items()):
+            entry = {"name": name, **row}
+            try:
+                moves = self.resolve(name, 1)
+                entry |= {"ok": True, "ms": sum(m.duration_ms for m in moves)}
+            except ValueError as e:
+                entry |= {"ok": False, "why": str(e)}
+            out.append(entry)
+        return out

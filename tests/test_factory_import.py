@@ -63,3 +63,14 @@ def test_import_rejects_unignored_repository_destination(tmp_path, monkeypatch):
         importer.import_actions(source, dest, manifest)
     report = importer.import_actions(source, tmp_path / "factory-motions", manifest)
     assert report["validated_hash_matches"] == ["synthetic"]
+
+
+def test_the_official_moves_ship_and_the_owners_own_come_first(tmp_path):
+    from tonypi.motion.library import ORIGINAL_DIR, load, read_factory
+
+    assert len(list(ORIGINAL_DIR.glob("*.json"))) == 116 and "Hiwonder" in (ORIGINAL_DIR / "LICENSE").read_text()
+    assert load("go_forward", tmp_path).frames == load("go_forward", ORIGINAL_DIR).frames
+    (tmp_path / "go_forward.json").write_text('{"name": "mine", "frames": []}')
+    assert read_factory("go_forward", tmp_path)["name"] == "mine"
+    with pytest.raises(ValueError, match="missing"):
+        load("moonwalk", tmp_path)

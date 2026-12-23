@@ -323,12 +323,14 @@ def test_claude_deliberator_uses_opus_with_structured_goals():
 
     client = SimpleNamespace(beta=SimpleNamespace(messages=Messages()))
     plan = claude_deliberator(client=client)({"request": "bring me your toy"})
-    assert sent["model"] == CLAUDE_DEFAULT_MODEL == "claude-opus-5-5"
+    assert sent["model"] == CLAUDE_DEFAULT_MODEL == "claude-opus-5-6"
     assert sent["output_config"]["format"]["type"] == "json_schema" and sent["fallbacks"] == "default"
     assert plan["goals"] == [{"kind": "approach", "target": "red_ball", "args": {"then": "wave"}}]
 
-    Messages.create = lambda self, **kw: SimpleNamespace(stop_reason="refusal", content=[])
-    assert claude_deliberator(client=client)({"request": "x"})["goals"] == []
+    for reason in ("refusal", "schema_enforcement_failed", "max_tokens"):
+        Messages.create = lambda self, **kw: SimpleNamespace(stop_reason=reason, content=[
+            SimpleNamespace(type="text", text='{"thought": "cut o')])
+        assert claude_deliberator(client=client)({"request": "x"})["goals"] == []
 
 
 def test_claude_vision_turns_labels_into_bearings(tmp_path):
@@ -348,7 +350,7 @@ def test_claude_vision_turns_labels_into_bearings(tmp_path):
             return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=text)])
 
     obs = claude_vision(client=SimpleNamespace(beta=SimpleNamespace(messages=Messages())))(str(img), 10.0)
-    assert sent["model"] == "claude-opus-5-5"
+    assert sent["model"] == "claude-opus-5-6"
     assert sent["messages"][0]["content"][0]["type"] == "image"
     assert (obs[0].feature, obs[0].bearing_deg, obs[0].distance_m) == ("red_ball", 25.0, 1.2)
     assert obs[1].bearing_deg == 10.0 and obs[1].confidence == pytest.approx(0.4)  # no distance: less sure

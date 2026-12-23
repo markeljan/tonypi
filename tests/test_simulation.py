@@ -31,6 +31,8 @@ class Robot:
             return {"details": {"walk_forward": {"motions": ["start", "*step", "end"]}, "get_up": {}}}
         if op == "motions":
             return {"motions": [{"name": n, "source": "fake"} for n in self.frames]}
+        if op == "moves":
+            return {"moves": [{"name": "stand", "source": "basic moves", "ok": True, "digest": "0"}]}
         raise AssertionError(f"unexpected robot op {op}")
 
     def state(self, **kwargs):
@@ -46,6 +48,9 @@ class Robot:
 
     def run(self, skill, count=1, **kwargs):
         return self._move("run", (skill, count), kwargs)
+
+    def act(self, move, count=1, **kwargs):
+        return self._move("act", (move, count), kwargs)
 
     def play(self, frames, **kwargs):
         return self._move("play", frames, kwargs)
@@ -193,7 +198,7 @@ def test_execute_uses_guarded_trial_and_stable_finish(simulated, real_lab):
     assert result["hardware_validated"]
     assert robot.moves[0][0] == "play"
     assert robot.moves[0][2]["guard_tilt_deg"] == 30
-    assert robot.moves[-1][1] == ("settle", 1)
+    assert robot.moves[-1][:2] == ("act", ("stand", 1))
 
 
 def test_cancelled_trial_has_no_cleanup_move(simulated, real_lab):

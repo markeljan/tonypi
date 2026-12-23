@@ -27,7 +27,7 @@
       <div class="row small">
         <label><input type="checkbox" id="showGhost" checked> real robot (blue)</label>
         <label><input type="checkbox" id="follow" checked> follow</label>
-        <button data-reset="home">reset: home</button>
+        <button data-reset="stand">reset: stand</button>
         <button data-reset="auto">reset: body pose</button>
       </div>
     </div>
@@ -41,6 +41,7 @@
     <nav id="tabs">
       <button data-tab="chat" class="active">Chat</button>
       <button data-tab="moves">Moves</button>
+      <button data-tab="dreams">Dreams</button>
       <button data-tab="pose">Pose</button>
       <button data-tab="learn">Learn</button>
       <button data-tab="cal">Calibrate</button>
@@ -50,7 +51,7 @@
 
     <div class="tab active" id="tab-chat">
       <div class="row small">
-        <select id="model"><option value="claude-opus-5-5">Opus 5.5</option><option value="claude-fable-5-2">Fable 5.2</option></select>
+        <select id="model"><option value="claude-opus-5-6">Opus 5.6</option><option value="claude-fable-5-2">Fable 5.2</option></select>
         <select id="effort"><option>low</option><option selected>medium</option><option>high</option><option>xhigh</option><option>max</option></select>
         <label><input type="checkbox" id="speakReplies"> read replies aloud</label>
         <label><input type="checkbox" id="tonySpeaks"> Tony says them</label>
@@ -85,6 +86,21 @@
       <div id="reportList" class="list"></div>
     </div>
 
+    <div class="tab" id="tab-dreams">
+      <div id="dreamNow" class="dream">…</div>
+      <div class="row small">
+        <select id="dreamAbout"></select>
+        <button id="dreamAsk" class="primary">dream about this for a minute</button>
+        <label><input type="checkbox" id="dreamShow" checked> show his dreams in the picture</label>
+      </div>
+      <h3>Moves he made up</h3>
+      <div id="dreamList" class="list"></div>
+      <h3>What he expected of real moves, and what happened</h3>
+      <table id="twinTable" class="plain"></table>
+      <h3>What he believes about his body and the floor</h3>
+      <table id="beliefTable" class="plain"></table>
+    </div>
+
     <div class="tab" id="tab-pose">
       <div class="row small">
         <button id="poseFromBody">copy body pose</button>
@@ -97,7 +113,7 @@
       <div id="sliders" class="sliders"></div>
       <h3>Head</h3>
       <div class="sliders">
-        <label>pan <input type="range" id="headPan" min="-60" max="60" value="0"></label>
+        <label>pan <input type="range" id="headPan" min="-35" max="35" value="0"></label>
         <label>tilt <input type="range" id="headTilt" min="-40" max="25" value="0"></label>
       </div>
     </div>

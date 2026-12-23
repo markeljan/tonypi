@@ -6,6 +6,8 @@
     tonypi-lab run FILE.json|NAME                                    simulate from the measured pose; run if it passes
     tonypi-lab moves | save FILE.json | mirror NAME NEW              library
     tonypi-lab calibration                                           calibration summary
+    tonypi-lab check [--write] FILE.json ...                         everyday moves, each in 64 worlds (check.py)
+    tonypi-lab dream [--seconds 60] [--about crouch]                 daydream (dream.py); without --seconds as a service
     tonypi-lab refine FILE.json|NAME --objective '{"type": "stability"}'
 """
 
@@ -48,7 +50,7 @@ def main(argv=None) -> None:
     s = sub.add_parser("serve")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8770)
-    s.add_argument("--model", default=None, help="claude-opus-5-5 (default) or claude-fable-5-2")
+    s.add_argument("--model", default=None, help="claude-opus-5-6 (default) or claude-fable-5-2")
     s.add_argument("--effort", default="medium")
     sub.add_parser("joints")
     for name in ("sim", "run"):
@@ -62,6 +64,15 @@ def main(argv=None) -> None:
     p.add_argument("name")
     p.add_argument("new_name")
     sub.add_parser("calibration")
+    p = sub.add_parser("check")
+    p.add_argument("files", nargs="+", type=Path)
+    p.add_argument("--write", action="store_true", help='store the result in the files that pass, as "verified"')
+    p.add_argument("--worlds", type=int, default=64)
+    p.add_argument("--seed", type=int, default=0)
+    p = sub.add_parser("dream")
+    p.add_argument("--seconds", type=float, help="think for this long whatever the body does, then stop")
+    p.add_argument("--about", help="one of the effects in dream.py, such as crouch or turn_left")
+    p.add_argument("--threads", type=int, default=2)
     p = sub.add_parser("refine")
     p.add_argument("move")
     p.add_argument("--objective", default='{"type": "stability"}')
@@ -71,19 +82,40 @@ def main(argv=None) -> None:
     from .sim import ensure_gl
 
     ensure_gl()
-    if args.cmd == "serve":
-        import uvicorn
+    if args.cmd == "check":
+        from .check import check
+        from .sim import World
 
+        out = check(World(), args.files, n=args.worlds, seed=args.seed, write=args.write)
+        print(json.dumps(out, indent=1))
+        sys.exit(0 if all(r["ok"] for r in out.values()) else 1)
+    if args.cmd == "dream":
+        import logging
+
+        from tonypi.core.paths import user_dir
+
+        from .dream import Dreamer, lowest_priority
+
+        logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+        lowest_priority()
+        dreamer = Dreamer(user_dir() / "lab", args.threads)
+        dreamer.about = args.about
+        dreamer.run(args.seconds)
+        return
+    if args.cmd == "serve":
         from .agent import MODEL, LabAgent
-        from .server import create_app, lab_token
+        from .server import lab_token, serve
+        from .twin import Twin
 
         lab = build(args.no_robot, args.tonyd, live=True)
+        if lab.robot.available:
+            Twin(lab)
         agent = LabAgent(lab, model=args.model or MODEL, effort=args.effort)
         loopback = args.host in ("127.0.0.1", "localhost", "::1")
         token = os.environ.get("TONYPI_LAB_TOKEN") or (None if loopback else lab_token(lab.library.root))
         url = f"http://{'127.0.0.1' if loopback else args.host}:{args.port}/" + (f"?token={token}" if token else "")
         print(f"Motion Lab: {url}  (robot: {'connected' if lab.robot.available else 'simulator only'})", flush=True)
-        uvicorn.run(create_app(lab, agent, token), host=args.host, port=args.port, log_level="warning")
+        serve(lab, agent, args.host, args.port, token)
         return
     lab = build(args.no_robot or args.cmd in ("joints", "moves", "calibration", "mirror", "save", "refine"),
                 args.tonyd)

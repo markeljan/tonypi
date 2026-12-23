@@ -1,9 +1,9 @@
-"""The simulation gate and the body executor.
+"""The judge of simulated moves, and the only way they reach the body.
 
-Nothing reaches the servos unless the exact frames were simulated from (within a few counts of) the body's current
-pose, with the current calibration, and passed every blocking check below. The executor then re-checks the body
-(stop latch, battery, temperature, posture, tether, pose drift) right before submitting through tonyd, takes the
-robot lock, and keeps tonyd's own tilt guard, stop latch and thermal stops in front of the move.
+Nothing goes to the servos unless exactly these frames were simulated from (within a few counts of) the body's pose
+right now, with the calibration in use, and passed every blocking check. `run_on_body` then looks at the real body
+once more (stop latch, battery, heat, posture, tether, pose) and plays them through tonyd, whose own guards, stop latch
+and heat limits stay in front of the move.
 """
 
 from __future__ import annotations
@@ -16,17 +16,20 @@ from .robot import RobotError, robot_lock
 MAX_SATURATION_S = 0.25
 MAX_END_TRACKING_DEG = 8.0
 END_TILT_DEG = 12.0
+STILL_M_S = 0.05
+LYING_DEG = (70, 110)
+DROP_M_S = 0.4  # lying down: faster than that he lets himself fall (Hiwonder's lie_down: 0.7)
 LOCOMOTION_M = 0.03
 LOCOMOTION_YAW_DEG = 8.0
 POSE_DRIFT_COUNTS = 25
+UPRIGHT_DEG = 15
 MIN_BATTERY_MV = 10900
 MAX_TEMP_C = 70
 
 
 def checks(compiled: dict, physics: dict) -> list[dict]:
-    lim = compiled["move"]["limits"]
-    ground_ok = lim["allow_ground_contact"]
-    rows = []
+    """Every rule with its value and limit. `physics`: a row of World.judged, or World.evaluate."""
+    lim, rows = compiled["move"]["limits"], []
 
     def add(name, ok, value, limit, block=True, why=""):
         rows.append({"check": name, "ok": bool(ok), "value": value, "limit": limit,
@@ -34,49 +37,64 @@ def checks(compiled: dict, physics: dict) -> list[dict]:
 
     add("compiles", not compiled["errors"], len(compiled["errors"]), 0, why="; ".join(compiled["errors"][:4]))
     add("finite physics", physics["finite"], physics["finite"], True)
-    add("peak torso tilt", physics["max_tilt_deg"] <= lim["max_tilt_deg"], physics["max_tilt_deg"],
-        lim["max_tilt_deg"], why="leaned further than the move allows (raise limits.max_tilt_deg only if intended)")
-    if not ground_ok:
-        add("ends upright", physics["end_tilt_deg"] <= END_TILT_DEG, physics["end_tilt_deg"], END_TILT_DEG)
+    tilt = physics["max_tilt_deg"], physics["end_tilt_deg"]
+    if lim.get("objective") == "recover":  # from the floor to his feet, whatever it takes in between
+        add("ends standing", tilt[1] <= END_TILT_DEG, tilt[1], END_TILT_DEG)
+        add("stands on both feet", physics["feet_on_ground_at_end"] == 2, physics["feet_on_ground_at_end"], 2)
+        add("nothing else on the floor at the end", not physics["end_ground_contacts"], physics["end_ground_contacts"], False)
+        add("stands still at the end", physics["end_speed_m_s"] <= STILL_M_S, physics["end_speed_m_s"], STILL_M_S)
+        return rows
+    if lim.get("objective") == "lie_down":  # from his feet to the floor
+        add("ends lying", LYING_DEG[0] <= tilt[1] <= LYING_DEG[1], tilt[1], LYING_DEG)
+        add("goes down gently", physics["drop_m_s"] <= DROP_M_S, physics["drop_m_s"], DROP_M_S,
+            why="he falls part of the way; get the hands or the seat to the floor first")
+        add("lies still at the end", physics["end_speed_m_s"] <= STILL_M_S, physics["end_speed_m_s"], STILL_M_S)
+        return rows
+    add("peak torso tilt", tilt[0] <= lim["max_tilt_deg"], tilt[0], lim["max_tilt_deg"],
+        why="leaned further than the move allows (raise limits.max_tilt_deg only if intended)")
+    if not lim["allow_ground_contact"]:
+        add("ends upright", tilt[1] <= END_TILT_DEG, tilt[1], END_TILT_DEG)
         add("only feet touch the floor", not physics["ground_contacts"], physics["ground_contacts"], [],
             why="a fall or a knee/hand down; set limits.allow_ground_contact for kneeling/sitting moves")
         add("feet on the floor at the end", physics["feet_on_ground_at_end"] >= 1, physics["feet_on_ground_at_end"], ">=1")
     add("no self-collision", not physics["self_collisions"], physics["self_collisions"], [],
         why="body parts pass through each other (arm into torso, legs crossing)")
     add("servo torque headroom", physics["torque_saturation_s"] <= MAX_SATURATION_S, physics["torque_saturation_s"],
-        MAX_SATURATION_S, why=f"{physics['saturated_joint']} at its torque limit; slower or smaller motion")
+        MAX_SATURATION_S, why=f"{physics.get('saturated_joint') or 'a joint'} at its torque limit; slower or smaller motion")
     add("reaches its final pose", physics["end_tracking_error_deg"] <= MAX_END_TRACKING_DEG,
         physics["end_tracking_error_deg"], MAX_END_TRACKING_DEG, why="a joint is blocked or overloaded at the end")
     add("no jumping", physics["airborne_s"] <= 0.05, physics["airborne_s"], 0.05)
-    travelled = physics["displacement_m"] > LOCOMOTION_M or abs(physics["yaw_deg"]) > LOCOMOTION_YAW_DEG
-    add("stays in place (or declares locomotion)", lim["locomotion"] or not travelled,
+    went = physics["displacement_m"] > LOCOMOTION_M or abs(physics["yaw_deg"]) > LOCOMOTION_YAW_DEG
+    add("stays in place (or declares locomotion)", lim["locomotion"] or not went,
         {"m": physics["displacement_m"], "yaw_deg": physics["yaw_deg"]}, {"m": LOCOMOTION_M, "yaw_deg": LOCOMOTION_YAW_DEG},
         why="the feet moved; set limits.locomotion (refused while tethered)")
     overlaps = physics.get("start_overlaps") or []
     add("start pose clear of itself", not overlaps, overlaps, [], block=False,
         why="the start pose already overlaps in the model (measured pose under a rough calibration?); "
             "tolerated unless the move presses deeper")
-    margin = physics["min_support_margin_mm"]
+    margin, lag = physics["min_support_margin_mm"], physics["keyframe_lag_deg"] or 0
     add("support margin", margin is None or margin >= 5, margin, 5, block=False,
         why="the centre of mass came close to or past the edge of the feet")
-    add("simulated lag", max(physics["keyframe_lag_deg"] or [0]) <= 25, max(physics["keyframe_lag_deg"] or [0]), 25,
-        block=False, why="the simulated servos fell behind the keyframes; the real body may lag too")
+    add("simulated lag", lag <= 25, lag, 25, block=False,
+        why="the simulated servos fell behind the keyframes; the real body may lag too")
     return rows
 
 
 def verdict(rows: list[dict]) -> dict:
     blocked = [r for r in rows if not r["ok"] and r["severity"] == "block"]
-    warned = [r for r in rows if not r["ok"] and r["severity"] == "warn"]
     return {"passed": not blocked, "blocked_by": [r["check"] for r in blocked],
-            "warnings": [r["check"] for r in warned],
+            "warnings": [r["check"] for r in rows if not r["ok"] and r["severity"] == "warn"],
             "summary": "PASS" if not blocked else "FAIL: " + "; ".join(
                 f"{r['check']} ({r['value']} vs {r['limit']}){' - ' + r['why'] if r['why'] else ''}" for r in blocked)}
 
 
+def passes(compiled: dict, physics: dict) -> bool:
+    return verdict(checks(compiled, physics))["passed"]
+
+
 def preflight(robot, compiled: dict) -> dict:
     """Everything the body must satisfy right now. Raises RobotError with the reason."""
-    st = robot.state(fresh=True)
-    lim = compiled["move"]["limits"]
+    st, lim = robot.state(), compiled["move"]["limits"]
     if st.get("stop_latched"):
         raise RobotError("stop latch is on; the owner clears it (the lab never does)")
     if st.get("busy"):
@@ -86,11 +104,11 @@ def preflight(robot, compiled: dict) -> dict:
     hottest = st.get("hottest")
     if hottest and hottest[2] is not None and hottest[2] >= MAX_TEMP_C:
         raise RobotError(f"servo {hottest[0]} at {hottest[2]} C; pause body work below {MAX_TEMP_C} C")
-    if not lim["allow_ground_contact"] and (st.get("lying") or (st.get("tilt_deg") or 0) > 15):
+    if not lim["allow_ground_contact"] and (st.get("lying") or (st.get("tilt_deg") or 0) > UPRIGHT_DEG):
         raise RobotError(f"Tony is not upright (tilt {st.get('tilt_deg')}); get_up first")
     if lim["locomotion"] and st.get("tether", {}).get("on", True):
         raise RobotError("locomotion moves are refused while the tether is on (tonyd tether accounting)")
-    raw = robot.joints_raw()
+    raw = robot.joints_held()
     drift = {s: (None if raw.get(s) is None else raw[s] - compiled["start_raw"][s]) for s in JOINTS}
     bad = {JOINTS[s].name: d for s, d in drift.items() if d is None or abs(d) > POSE_DRIFT_COUNTS}
     if bad:
@@ -108,7 +126,8 @@ def run_on_body(robot, compiled: dict, report: dict, cal) -> dict:
     with robot_lock():
         before = preflight(robot, compiled)
         t0 = time.time()
-        job = robot.play(compiled["raw_frames"], hold_s=0.6, guard_tilt_deg=min(45.0, lim["max_tilt_deg"] + 10),
+        guard = None if lim.get("objective") else min(45.0, lim["max_tilt_deg"] + 10)  # to or from the floor he tilts
+        job = robot.play(compiled["raw_frames"], hold_s=0.6, guard_tilt_deg=guard,
                          label=f"lab:{compiled['move']['name']}", trace=True,
                          timeout=compiled["duration_ms"] / 1000 + 30)
         try:
@@ -122,7 +141,7 @@ def run_on_body(robot, compiled: dict, report: dict, cal) -> dict:
     real_tilt = job.get("max_tilt_deg")
     return {"job": {k: job.get(k) for k in ("id", "state", "seconds", "max_tilt_deg", "end_tilt_deg", "yaw_deg",
                                               "said", "lying_after", "error", "trace")},
-            "ok": job.get("state") == "done" and not job.get("lying_after"),
+            "ok": job.get("state") == "done" and bool(job.get("lying_after")) == (lim.get("objective") == "lie_down"),
             "t": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)),
             "battery_mv": before.get("battery_mv"),
             "sim_to_real": {"sim_max_tilt_deg": sim["max_tilt_deg"], "real_max_tilt_deg": real_tilt,

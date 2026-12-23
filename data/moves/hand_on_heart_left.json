@@ -1,0 +1,73 @@
+{
+ "name": "hand_on_heart_left",
+ "description": "lay the left hand on the chest, meaning thank you or sorry",
+ "keyframes": [
+  {
+   "ms": 650,
+   "pose": {
+    "left_hip_roll": -0.3,
+    "left_hip_pitch": -29.8,
+    "left_knee": 63.7,
+    "left_ankle_pitch": -33.9,
+    "left_ankle_roll": 0.3,
+    "right_hip_roll": 0.3,
+    "right_hip_pitch": -29.8,
+    "right_knee": 63.7,
+    "right_ankle_pitch": -33.9,
+    "right_ankle_roll": -0.3,
+    "left_shoulder_pitch": -70,
+    "left_shoulder_roll": 22,
+    "left_elbow": -15
+   }
+  },
+  {
+   "ms": 500,
+   "pose": {
+    "left_shoulder_pitch": -65,
+    "left_shoulder_roll": 5,
+    "left_elbow": -70
+   },
+   "hold_ms": 1200
+  },
+  {
+   "ms": 500,
+   "pose": {
+    "left_shoulder_pitch": -70,
+    "left_shoulder_roll": 22,
+    "left_elbow": -15
+   }
+  },
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": 14.0,
+    "right_shoulder_pitch": 14.0,
+    "left_shoulder_roll": 17.0,
+    "right_shoulder_roll": -17.0,
+    "left_elbow": -18.0,
+    "right_elbow": 18.0,
+    "left_hip_roll": -0.3,
+    "left_hip_pitch": -29.8,
+    "left_knee": 63.7,
+    "left_ankle_pitch": -33.9,
+    "left_ankle_roll": 0.3,
+    "right_hip_roll": 0.3,
+    "right_hip_pitch": -29.8,
+    "right_knee": 63.7,
+    "right_ankle_pitch": -33.9,
+    "right_ankle_roll": -0.3
+   }
+  }
+ ],
+ "tags": [
+  "arms",
+  "feeling"
+ ],
+ "verified": {
+  "digest": "d2822772db67c9f806f8",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 11.1,
+  "t": "2026-12-22"
+ }
+}

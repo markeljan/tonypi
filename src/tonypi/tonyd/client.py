@@ -12,7 +12,7 @@ from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Callable
 
-from tonypi.tonyd import SOCK
+from tonypi.tonyd import sock_path
 
 log = logging.getLogger(__name__)
 
@@ -22,8 +22,8 @@ class TonydError(RuntimeError):
 
 
 class TonydClient:
-    def __init__(self, path: str = SOCK, on_event: Callable[[dict], None] | None = None) -> None:
-        self.path = path
+    def __init__(self, path: str | None = None, on_event: Callable[[dict], None] | None = None) -> None:
+        self.path = path or sock_path()
         self.on_event = on_event
         self._sock: socket.socket | None = None
         self._lock = threading.Lock()  # connect + send
@@ -120,6 +120,12 @@ class TonydClient:
                       wait_s=timeout, **kw)
         return r["job"]
 
+    def act(self, move: str, count: int = 1, wait: bool = True, timeout: float = 180, **kw) -> dict:
+        """A move of the library, the way he does it every day: he gets up first when he is lying, and after a fall.
+        kw: label, trace."""
+        return self.call("act", timeout=timeout + 5 if wait else 10, move=move, count=count, wait=wait, wait_s=timeout,
+                         **kw)["job"]
+
     def job(self, job_id: int | None = None) -> dict:
         """A finished job's record (tonyd keeps the last 200; all of them in jobs.jsonl). None = the last one."""
         return self.call("job", id=job_id)["job"]
@@ -139,8 +145,8 @@ class TonydClient:
     def snapshot(self) -> dict:
         return self.call("snapshot")
 
-    def scan(self, pans=(60, 0, -60), tilt_deg: float | None = None) -> dict:
-        return self.call("scan", timeout=30, pans=list(pans), tilt_deg=tilt_deg)
+    def scan(self, pans=(30, 0, -30), tilt_deg: float | None = None) -> dict:
+        return self.call("scan", timeout=60, pans=list(pans), tilt_deg=tilt_deg)
 
     def burst(self, frames: int = 4, seconds: float = 2.0) -> dict:
         return self.call("burst", timeout=float(seconds) + 15, frames=frames, seconds=seconds)

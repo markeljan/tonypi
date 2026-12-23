@@ -15,9 +15,12 @@ A move is JSON, angles in simulator degrees per named joint (see joints.MEANING 
 - `symmetric: true` copies every left/right joint to its mirror (both arms up); `mirror_of` names a saved move to
   reflect (left_arm_up -> right_arm_up), see `mirror_move`.
 - `limits`: what the simulation gate accepts: `max_tilt_deg` (default 20, up to 45), `allow_ground_contact`
-  (kneeling, sitting, lying), `locomotion` (feet may travel; refused while tethered).
+  (kneeling, sitting, lying), `locomotion` (feet may travel; refused while tethered), `objective`: "recover" for a
+  get-up, which starts on the floor, may roll and push off anywhere, and has to end standing; "lie_down" for the way
+  to the floor, which starts standing and has to end lying, without a drop.
 
-Compilation never clamps: an angle outside the calibrated range or a step faster than the servo is an error.
+Compilation never clamps: an angle outside the calibrated range or a step faster than the servo is an error (half a
+degree over is taken as rounding).
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ import hashlib
 import json
 import math
 import re
+from pathlib import Path
 
 from .calibration import Calibration
 from .joints import JOINTS, mirror, resolve
@@ -35,6 +39,8 @@ MAX_SECONDS = 60
 MAX_FRAMES = 400
 SMOOTH_STEP_MS = 60
 SPEC_SPEED_DPS = 300.0  # LX-824HV no-load ~0.2 s / 60 deg; a measured speed_dps overrides it
+ROUNDING_DEG = 0.5
+OBJECTIVES = ("stable", "recover", "lie_down")
 
 
 class MoveError(ValueError):
@@ -85,6 +91,9 @@ def validate(move: dict) -> dict:
     tilt = limits.get("max_tilt_deg", 20)
     if not isinstance(tilt, (int, float)) or not 5 <= tilt <= 45:
         raise MoveError("limits.max_tilt_deg must be 5..45")
+    objective = limits.get("objective", "stable")
+    if objective not in OBJECTIVES:
+        raise MoveError(f"limits.objective is one of {', '.join(OBJECTIVES)}")
     ret_ms = move.get("return_ms", 900)
     if not isinstance(ret_ms, (int, float)) or not 100 <= ret_ms <= 5000:
         raise MoveError("return_ms must be 100..5000")
@@ -92,9 +101,65 @@ def validate(move: dict) -> dict:
             "relative": bool(move.get("relative", False)), "symmetric": bool(move.get("symmetric", False)),
             "return_to_start": bool(move.get("return_to_start", False)), "return_ms": int(ret_ms),
             "limits": {"max_tilt_deg": float(tilt), "allow_ground_contact": bool(limits.get("allow_ground_contact", False)),
-                       "locomotion": bool(limits.get("locomotion", False))},
+                       "locomotion": bool(limits.get("locomotion", False)),
+                       **({"objective": objective} if objective != "stable" else {})},
             "tags": [str(t)[:30] for t in (move.get("tags") or [])][:10],
             "author": str(move.get("author", ""))[:80]}
+
+
+def move_digest(move: dict) -> str:
+    """Identifies what a move does (not its name or description): `verified.digest` in a move file says which exact
+    move was checked."""
+    m = validate(move)
+    what = {k: m[k] for k in ("keyframes", "relative", "symmetric", "return_to_start", "return_ms", "limits")}
+    return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:20]
+
+
+# ---- move files: data/moves/*.json, ~/.local/share/tonypi/moves/*.json -----------------------------------------------
+# {"move": {...}}                                       keyframes, as above
+# {"sequence": ["walk_start", "*walk_step", ...]}       other files of the same folder, "*" = repeated by count
+# {"gait": "walk_forward"}                              steered while it runs: motion/gait.py MOVES[name](count)
+# and beside it "verified": {"digest": ...}, "description".
+
+
+def read_file(path: Path) -> dict:
+    row = json.loads(Path(path).read_text())
+    if any(k in row for k in ("move", "sequence", "gait")):
+        return row
+    return {"move": row, **{k: row[k] for k in ("verified", "description") if k in row}}
+
+
+def file_digest(path: Path, read=read_file) -> str:
+    """Of everything that decides what he does: the angles, the parts of a sequence, the code of a gait."""
+    row = read(path)
+    if "move" in row:
+        return move_digest(row["move"])
+    if "gait" in row:
+        from tonypi.motion import body_model, gait
+
+        what = [row["gait"], *(Path(m.__file__).read_text() for m in (gait, body_model))]
+    else:
+        what = [row["sequence"], [file_digest(path.with_name(n.lstrip("*") + ".json"), read) for n in row["sequence"]]]
+    return hashlib.sha256(json.dumps(what).encode()).hexdigest()[:20]
+
+
+def standing() -> dict[int, float]:
+    """The pose every walk and every checked move begins in (motion/gait.py), by servo."""
+    from tonypi.motion import gait
+
+    return {resolve(joint).sid: deg for joint, deg in gait.stand().items()}
+
+
+def lies_down(move: dict) -> bool:
+    return (move.get("limits") or {}).get("objective") == "lie_down"
+
+
+def from_anywhere(move: dict) -> bool:
+    """It names every joint at once and does not go back to where it began, like `stand` and the get-ups: it begins
+    where the joints are. Every other move begins standing."""
+    first = move["keyframes"][0]["pose"]
+    return (not lies_down(move) and len(first) * (2 if move.get("symmetric") else 1) >= len(JOINTS)
+            and not move.get("return_to_start") and not move.get("relative"))
 
 
 def mirror_move(move: dict, name: str) -> dict:
@@ -107,7 +172,8 @@ def mirror_move(move: dict, name: str) -> dict:
     return out
 
 
-def _ease(a: dict[int, float], b: dict[int, float], ms: int, kind: str) -> list[tuple[int, dict[int, float]]]:
+def eased(a: dict[int, float], b: dict[int, float], ms: int, kind: str = "smooth") -> list[tuple[int, dict[int, float]]]:
+    """The way from a to b as servo frames: (ms, targets)."""
     if kind == "linear" or ms < 2 * SMOOTH_STEP_MS:
         return [(ms, dict(b))]
     n = max(2, round(ms / SMOOTH_STEP_MS))
@@ -144,20 +210,28 @@ def compile_move(move: dict, cal: Calibration, start_deg: dict[int, float]) -> d
     if m["return_to_start"]:
         targets.append((m["return_ms"], dict(start), "smooth"))
 
+    if m["limits"].get("objective") == "recover":  # he may have fallen while waving: the first step waits for every joint
+        ms, pose, ease = targets[0]
+        need = max(abs(v - start[s]) / (cal.joint(s).get("speed_dps") or SPEC_SPEED_DPS) for s, v in pose.items())
+        targets[0] = (max(ms, round(need / 0.8 * (1.6 if ease == "smooth" else 1.0) * 1000)), pose, ease)
+
     errors, frames_deg = [], []
+    ranges = {s: cal.limits_deg(s) for s in JOINTS}
     prev = dict(start)
     for i, (ms, pose, ease) in enumerate(targets):
-        for s, v in pose.items():
-            lo, hi = cal.limits_deg(s)
-            if not lo - 1e-6 <= v <= hi + 1e-6:
-                errors.append(f"step {i}: {JOINTS[s].name} = {v:.1f} deg is outside its calibrated range "
-                              f"[{lo:.1f}, {hi:.1f}]")
+        for s, v in list(pose.items()):
+            if v != start[s]:  # where a joint already is, it may stay
+                lo, hi = ranges[s]
+                if not lo - ROUNDING_DEG <= v <= hi + ROUNDING_DEG:
+                    errors.append(f"step {i}: {JOINTS[s].name} = {v:.1f} deg is outside its calibrated range "
+                                  f"[{lo:.1f}, {hi:.1f}]")
+                v = pose[s] = min(hi, max(lo, v))
             speed = cal.joint(s).get("speed_dps") or SPEC_SPEED_DPS
             need = abs(v - prev[s]) / (ms / 1000) * (1.6 if ease == "smooth" else 1.0)  # cosine peak = pi/2 x mean
             if need > 0.9 * speed and abs(v - prev[s]) > 2:
                 errors.append(f"step {i}: {JOINTS[s].name} must move {abs(v - prev[s]):.0f} deg in {ms} ms "
                               f"({need:.0f} deg/s) but the servo manages ~{speed:.0f} deg/s; give it more time")
-        steps = _ease(prev, pose, ms, ease)
+        steps = eased(prev, pose, ms, ease)
         frames_deg.extend((t, p, j == len(steps) - 1) for j, (t, p) in enumerate(steps))
         prev = pose
     if len(frames_deg) > MAX_FRAMES:

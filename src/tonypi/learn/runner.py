@@ -2,12 +2,13 @@
 
 One trial: preflight (tonyd idle, no stop latch, battery >= 10.9 V, hottest servo < 70 C; lying -> get_up first),
 settle to a stand, fresh state, phone recording (companion mode only), the move with a tilt guard and a label, a 1.5 s
-tail, fresh state, stop the recording, score (metrics.py), one ledger line. A fall is data: get_up (at most twice,
-then the batch stops and says so) and on to the next trial. The whole batch holds /run/lock/tonypi-robot.lock
-(non-blocking: held by someone else -> refused) and every move goes through tonyd, so stop and the temperature guard
-work as always. A cancelled job (the owner said stop, or another brain moved) ends the batch WITHOUT the closing
-settle / get_up (that would preempt the other brain's move); so does the autonomy preempt mark (tonypi.brain.
-preempt_file: the voice service ended the session this batch belongs to), checked before every move.
+tail, fresh state, stop the recording, score (metrics.py), one ledger line. A move of the library is measured the way he
+does it every day: tonyd gets him up after a fall and repeats the part, and the trial counts as a fall. After a fall in
+anything else: get_up (at most twice, then the batch stops and says so) and on to the next trial. The whole batch holds
+/run/lock/tonypi-robot.lock (non-blocking: held by someone else -> refused) and every move goes through tonyd, so stop
+and the temperature guard work as always. A cancelled job (the owner said stop, or another brain moved) ends the batch
+WITHOUT the closing settle / get_up (that would preempt the other brain's move); so does the autonomy preempt mark
+(tonypi.brain.preempt_file: the voice service ended the session this batch belongs to), checked before every move.
 Trials start standing (get_up if lying, settle) unless the spec says start "as_is" or names a `setup` skill (e.g.
 lie_down, then measure get_up with objective "recover").
 
@@ -227,11 +228,29 @@ class Lab:
             raise Interrupted("preempted: the autonomy session was ended (the owner spoke, a pause, the time cap or "
                               "a stop), so the batch stopped without moving again; the body is the owner's now")
 
+    def _skills(self) -> dict[str, dict]:
+        """Everything that can be measured by name: the moves of the library (`ok`), and other skills. A skill that a
+        brain saved under the name of a library move comes first."""
+        known = dict(self.tonyd.call("skills")["details"])
+        for move in self.tonyd.call("moves")["moves"]:
+            if move["ok"] and move["source"] != "head" and known.get(move["name"], {}).get("source") != "user":
+                known[move["name"]] = move
+        return known
+
+    def _do(self, skill: str, count: int = 1, timeout: float = 90, **kw) -> dict:
+        """One skill to the end: a move of the library the everyday way, anything else raw."""
+        known = self._skills()
+        name = "stand" if skill == "settle" else skill
+        if known.get(name, {}).get("ok") or (skill == "get_up" and known.get("get_up_back", {}).get("ok")):
+            kw = {k: v for k, v in kw.items() if k in ("label", "trace")}
+            return self.tonyd.act(name, count, timeout=timeout, **kw)
+        return self.tonyd.run(skill, count, timeout=timeout, **kw)
+
     def _get_up(self) -> dict:
         """get_up at most GET_UP_TRIES times; raises LabError when Tony is still lying after that."""
         for _ in range(GET_UP_TRIES):
             self._check()
-            job = self.tonyd.run("get_up", timeout=90)
+            job = self._do("get_up")
             if job["state"] == "cancelled":
                 raise Interrupted("get_up was cancelled (stop, or another brain moved)")
             self.sleep(TAIL_S)
@@ -265,9 +284,10 @@ class Lab:
     def _content(self, skill: str, count: int = 1) -> str | None:
         """Optional provenance enrichment; unavailable content must not prevent recording a trial."""
         try:
-            motions = self.tonyd.call("skills")["details"][skill].get("motions")
-            if not motions:
-                return None  # dynamic/builtin skills need separate content evidence
+            known = self._skills()[skill]
+            motions = known.get("motions")
+            if not motions:  # a move of the library knows what was checked; dynamic/builtin skills need other evidence
+                return known.get("digest") and f"{known['digest']} x{count}"
             frames = []
             for name in motions:
                 motion = self.tonyd.call("motion_get", name=name.lstrip("*"))
@@ -296,7 +316,8 @@ class Lab:
         start = spec.get("start") or ("as_is" if setup else "stand")
         if start not in ("stand", "as_is"):
             raise LabError('start is "stand" (get up if lying, settle) or "as_is"')
-        if setup and setup not in self.tonyd.call("skills")["details"]:
+        known = self._skills()
+        if setup and setup not in known:
             raise LabError(f"unknown setup skill {setup!r}")
         p = {"objective": objective, "count": count, "label": spec.get("label"), "hold_s": spec.get("hold_s") or 0,
              "trace": bool(spec.get("trace")), "settle": spec.get("settle", True) and start == "stand",
@@ -307,10 +328,12 @@ class Lab:
             raise LabError("give exactly one of skill, frames or base (a motion name, with gait params)")
         if spec.get("skill"):
             skill = str(spec["skill"])
-            details = self.tonyd.call("skills")["details"]
-            if skill not in details:
+            if skill not in known:
                 raise LabError(f"unknown skill {skill!r}")
-            canon = json.dumps([skill, details[skill].get("motions")], separators=(",", ":"))
+            if known[skill].get("ok") and objective != "recover":
+                p["guard"], p["hold_s"] = metrics.EVERYDAY_GUARD_DEG, 0  # tonyd's own guard; it ends in the stand
+            content = known[skill].get("motions") or known[skill].get("digest")
+            canon = json.dumps([skill, content], separators=(",", ":"))
             p.update(skill=skill, what=skill, cand=hashlib.sha1(canon.encode()).hexdigest()[:10], params=None)
         else:
             if spec.get("base"):
@@ -359,12 +382,12 @@ class Lab:
         setup = None
         if p["settle"]:
             self._check()
-            job = self.tonyd.run("settle", timeout=30)
+            job = self._do("settle", timeout=30)
             if job["state"] == "cancelled":
                 raise Interrupted("settle was cancelled (stop, or another brain moved)")
         if p.get("setup"):
             self._check()
-            job = self.tonyd.run(p["setup"], timeout=90, trace=p["trace"] or None)
+            job = self._do(p["setup"], trace=p["trace"] or None)
             setup = {"skill": p["setup"], "job": job, "trace_summary": _trace_summary(job.get("trace"))}
             if job["state"] == "cancelled":
                 raise Interrupted(f"setup {p['setup']} was cancelled (stop, or another brain moved)")
@@ -385,7 +408,7 @@ class Lab:
         kw = {"guard_tilt_deg": p["guard"], "label": exp, "trace": p["trace"] or None}
         try:
             if p["skill"]:
-                job = self.tonyd.run(p["skill"], p["count"], timeout=120, hold_s=p["hold_s"], **kw)
+                job = self._do(p["skill"], p["count"], timeout=120, hold_s=p["hold_s"], **kw)
             else:
                 job = self.tonyd.play(p["frames"], hold_s=p["hold_s"], timeout=120, **kw)
             trace_summary = _trace_summary(job.get("trace"))
@@ -456,7 +479,7 @@ class Lab:
                     stopped = "the move was cancelled (stop, or another brain moved): batch ended, no closing settle"
                     interrupted = True
                     break
-                if row["metrics"]["fell"]:
+                if row["metrics"]["fell"] and not row["metrics"]["got_up"]:
                     try:
                         self._get_up()
                     except (LabError, TonydError) as e:
@@ -473,7 +496,7 @@ class Lab:
         with contextlib.suppress(TonydError):
             st = self.tonyd.state()
             if not st.get("lying") and not st.get("stop_latched"):
-                self.tonyd.run("settle", timeout=30)
+                self._do("settle", timeout=30)
 
     @staticmethod
     def _compact(r: dict) -> dict:
@@ -625,7 +648,7 @@ class Lab:
                 st = self.preflight() if not lying else self._fit_lying()
                 started = True
                 if lying and not st.get("lying"):
-                    job = self.tonyd.run("lie_down", timeout=60)
+                    job = self._do("lie_down")
                     if job["state"] == "cancelled":
                         raise Interrupted("lie_down was cancelled (stop, or another brain moved)")
                     self.sleep(TAIL_S)
@@ -633,7 +656,7 @@ class Lab:
                         raise LabError(f"lie_down did not end lying ({job['state']})")
                 elif not lying:
                     self._check()
-                    if self.tonyd.run("stand", timeout=30)["state"] == "cancelled":
+                    if self._do("stand", timeout=30)["state"] == "cancelled":
                         raise Interrupted("stand was cancelled (stop, or another brain moved)")
                 base = {int(k): v for k, v in self.tonyd.joints()["pos"].items()}
                 for j in joints:

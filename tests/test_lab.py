@@ -9,14 +9,15 @@ import time
 import pytest
 
 from tonypi.lab import gate
-from tonypi.lab.calibration import Calibration, MODEL_RANGE_DEG, RangeRecorder, capture_zero, confirm_sign
+from tonypi.lab.calibration import Calibration, RangeRecorder, capture_zero, confirm_sign
 from tonypi.lab.joints import JOINTS, mirror, resolve
 from tonypi.lab.moves import MoveError, compile_move, mirror_move, validate
 from tonypi.lab.robot import RobotError, RobotLink
+from tonypi.motion.body_model import range_deg
 
 HOME = {s: 0.0 for s in JOINTS}
-ARM_UP = {"name": "left_arm_up", "keyframes": [{"ms": 1500, "pose": {"left_shoulder_pitch": -150}, "hold_ms": 400}],
-          "return_to_start": True}
+ARM_UP = {"name": "salute_low", "keyframes": [{"ms": 1500, "pose": {"left_shoulder_pitch": -150}, "hold_ms": 400}],
+          "return_to_start": True, "return_ms": 1500}
 
 
 def _model():
@@ -83,6 +84,8 @@ class FakeRobot:
     def joints_raw(self):
         return dict(self.raw)
 
+    joints_held = joints_raw
+
     def torque(self, ids, on, hold_s=0):
         self.torqued.append((list(ids), on))
 
@@ -123,7 +126,7 @@ def test_validate_and_compile_full_body_frames():
     assert all(set(f["pos"]) == set(JOINTS) for f in c["raw_frames"])  # all 16 joints, every frame
     assert c["frames_deg"][-1]["pose"][8] == 0.0  # returned to start
     assert any(abs(f["pose"][8] + 150) < 1e-6 for f in c["frames_deg"])
-    assert c["duration_ms"] == 1500 + 400 + 900
+    assert c["duration_ms"] == 1500 + 400 + 1500
     with pytest.raises(MoveError, match="unknown joint"):
         validate({"name": "x", "keyframes": [{"ms": 500, "pose": {"left_wrist": 3}}]})
     with pytest.raises(MoveError, match="ms"):
@@ -158,7 +161,7 @@ def test_symmetric_relative_and_mirror():
 PHYS_OK = {"finite": True, "max_tilt_deg": 3, "end_tilt_deg": 1, "ground_contacts": [], "self_collisions": [],
            "feet_on_ground_at_end": 2, "torque_saturation_s": 0.0, "saturated_joint": None,
            "end_tracking_error_deg": 0.5, "airborne_s": 0, "displacement_m": 0.0, "yaw_deg": 0.0,
-           "min_support_margin_mm": 40, "keyframe_lag_deg": [3], "end_joints_deg": {}}
+           "min_support_margin_mm": 40, "keyframe_lag_deg": 3, "end_ground_contacts": False, "end_speed_m_s": 0.0}
 
 
 def test_gate_checks():
@@ -240,8 +243,7 @@ def test_model_matches_joint_table(world):
     for sid, j in JOINTS.items():
         jid = mj.mj_name2id(m, mj.mjtObj.mjOBJ_JOINT, j.sim)
         lo, hi = np.degrees(m.jnt_range[jid])
-        r = MODEL_RANGE_DEG[j.part]
-        exp = r[j.sim[0]] if isinstance(r, dict) else r
+        exp = range_deg(j.sim)
         assert abs(lo - exp[0]) < 0.2 and abs(hi - exp[1]) < 0.2, j.name
         if j.side == "left":  # mirror sign follows from reflecting the axis across the sagittal (x) plane
             other = JOINTS[j.mirror_sid]
@@ -286,14 +288,16 @@ def test_lab_end_to_end_with_fake_body(tmp_path, world):
     lab = Lab(world, robot, cal, root=tmp_path, live=False)
     out = lab.try_move(ARM_UP, execute=True)
     assert out["executed"] and out["body"]["ok"] and out["simulation"]["start"] == "measured body pose"
-    assert lab.library.trials()[-1]["move"] == "left_arm_up"
+    assert lab.library.trials()[-1]["move"] == "salute_low"
     bad = lab.try_move({"name": "kick", "keyframes": [{"ms": 300, "pose": {"left_hip_pitch": -60}, "ease": "linear"}]},
                        execute=True)
     assert not bad["executed"] and len(robot.played) == 1
     lab.save_move(ARM_UP)
-    lab.mirror("left_arm_up", "right_arm_up")
-    names = {m["name"] for m in lab.library.list()}
-    assert {"left_arm_up", "right_arm_up", "left_arm_wave", "squat_small"} <= names  # starters + saved
+    lab.mirror("salute_low", "salute_low_right")
+    assert [m["name"] for m in lab.library.own()] == ["salute_low", "salute_low_right"]
+    assert {"salute_low", "bow", "wave_left"} <= {m["name"] for m in lab.library.list()}  # with the basic moves
+    with pytest.raises(ValueError, match="basic move"):
+        lab.save_move(ARM_UP | {"name": "bow"})
     with pytest.raises(ValueError, match="not saved"):
         lab.save_move({"name": "kick", "keyframes": [{"ms": 300, "pose": {"left_hip_pitch": -60}, "ease": "linear"}]})
 
@@ -339,14 +343,18 @@ def test_live_sim_and_mesh_payload(world):
         time.sleep(0.6)
         f = live.frame()
         assert len(f["poses"]) == 7 * len(world.visual) and f["joints"][8] < -60
-        live.set_ghost(HOME)
-        assert "ghost" in live.frame()
-        assert live.frame()["head"] is None
-        live.set_head((30.0, -20.0))  # tonyd: pan + = left, tilt + = up
+        assert "ghost" not in live.frame() and live.frame()["head"] is None
+        real = {"pose": HOME, "up": None, "heading": 90.0, "head": (30.0, -20.0)}  # pan + = left, tilt + = up
+        live.body = lambda: real
+        frame = live.frame()
+        assert len(frame["ghost"]) == len(frame["poses"]) and frame["head"]["pan"] == 30.0
         pan_adr, tilt_adr = world.head_qadr
         assert math.isclose(live.ghost.qpos[pan_adr], math.radians(30), abs_tol=1e-6)
         assert math.isclose(live.ghost.qpos[tilt_adr], math.radians(20), abs_tol=1e-6)  # model tilt + = down
-        assert live.frame()["head"]["pan"] == 30.0
+        assert math.isclose(live.ghost.qpos[3], math.cos(math.radians(45)), abs_tol=1e-6)  # turned left by 90
+        real |= {"up": (0.0, 1.0, 0.0)}  # torso frame: he faces -y, so face down
+        live.frame()
+        assert live.ghost.xpos[world.physics.torso][2] < 0.12
     finally:
         live.running = False
     payload = world.mesh_payload()
@@ -395,10 +403,86 @@ def test_agent_tool_loop_and_body_arming(tmp_path, world):
     reply = agent.chat("raise your left arm", on_event=events.append)
     assert reply.startswith("It passed")
     results = client.requests[1]["messages"][-1]["content"]
-    assert not results[0].get("is_error") and json.loads(results[0]["content"][0]["text"])["passed"]
-    assert results[1]["is_error"] and "not armed" in results[1]["content"]
+    assert not results[0]["is_error"] and json.loads(results[0]["content"][0]["text"])["passed"]
+    assert results[1]["is_error"] and "not armed" in results[1]["content"][0]["text"]
     assert not robot.played
-    assert client.requests[0]["model"] == "claude-opus-5-5" and client.requests[0]["fallbacks"] == "default"
+    assert client.requests[0]["model"] == "claude-opus-5-6" and client.requests[0]["fallbacks"] == "default"
+
+    # a call in a reply that was cut off is not run; a refused message does not stay in the way of the next one
+    client.script = [_Resp([_Block(type="tool_use", id="t3", name="stop", input={})], "max_tokens"), _Resp([], "refusal"),
+                     _Resp([_Block(type="thinking", thinking="Looking at the joints."),
+                            _Block(type="text", text="Done.")], "end_turn")]
+    said = len(agent.messages)
+    assert agent.chat("stop") == "(declined)" and len(agent.messages) == said and not robot.state_["stop_latched"]
+    assert agent.chat("again", on_event=events.append) == "Done." and len(agent.messages) == said + 2
+    assert events[-2] == {"event": "chat", "role": "note", "text": "Looking at the joints."}
+
+
+@needs_model
+def test_agent_on_the_claude_plan(tmp_path, world, monkeypatch):
+    """Claude Code runs the conversation and the tools run here; the API key is for when it can't begin at all."""
+    sdk = pytest.importorskip("claude_agent_sdk")
+    from tonypi.lab import agent as module
+    from tonypi.lab.service import Lab
+
+    turns, seen = [], []
+
+    class ClaudeCode:
+        def __init__(self, options):
+            self.options = options
+            seen.append(options)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            pass
+
+        async def query(self, prompt):
+            self.said = [m async for m in prompt][0]["message"]["content"]
+
+        async def receive_response(self):
+            for m in turns.pop(0):
+                if isinstance(m, tuple):  # a tool call, as Claude Code makes it
+                    tools = {t.name: t for t in self.options.mcp_servers["lab"]}
+                    seen.append(await tools[m[0]].handler(m[1]))
+                else:
+                    yield m
+
+    def says(*blocks, error=None):
+        return sdk.AssistantMessage(content=list(blocks), model="claude-opus-5-6", error=error)
+
+    def result(**kw):
+        return sdk.ResultMessage(**{"subtype": "success", "duration_ms": 1, "duration_api_ms": 1, "is_error": False,
+                                    "num_turns": 1, "session_id": "s1"} | kw)
+
+    monkeypatch.setattr(sdk, "ClaudeSDKClient", ClaudeCode)
+    monkeypatch.setattr(sdk, "create_sdk_mcp_server", lambda name, tools: tools)
+    monkeypatch.setattr(module, "on_plan", lambda: True)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    agent, events = module.LabAgent(Lab(world, None, Calibration(), root=tmp_path, live=False)), []
+
+    turns.append([says(sdk.TextBlock("Trying it.")), ("simulate_move", {"move": ARM_UP}), says(sdk.TextBlock("It passes.")),
+                  result()])
+    assert agent.chat("raise your left arm", on_event=events.append) == "It passes."
+    options, tool_said = seen
+    assert options.tools == [] and options.setting_sources == [] and options.env["ANTHROPIC_API_KEY"] == ""
+    assert not tool_said["is_error"] and json.loads(tool_said["content"][0]["text"])["passed"]
+    assert [e["event"] for e in events] == ["chat", "tool", "tool_result", "chat"]
+
+    turns.append([("get_move", {"name": "nothing"}), says(sdk.TextBlock("Not logged in"), error="authentication_failed"),
+                  result(is_error=True)])
+    with pytest.raises(RuntimeError, match="Not logged in"):  # it had begun: never the same work twice
+        agent.chat("and?")
+    assert seen[2].resume == "s1" and seen[3]["is_error"]
+
+    limit = [says(sdk.TextBlock("You've hit your limit"), error="rate_limit"), result(is_error=True)]
+    turns += [limit, limit]
+    with pytest.raises(module.PlanUnavailable, match="hit your limit"):
+        agent.chat("again")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "key")
+    monkeypatch.setattr(module.LabAgent, "client", FakeClaude([_Resp([_Block(type="text", text="Here.")], "end_turn")]))
+    assert agent.chat("again", on_event=events.append) == "Here." and "hit your limit" in events[-2]["text"]
 
 
 def test_dashboard_buttons_use_the_routes_methods():
@@ -436,9 +520,9 @@ def test_dashboard_api(tmp_path, world):
         assert r["passed"]
         assert "arm the body" in c.post("/api/run", json={"report_id": r["report_id"]}).json()["error"]
         assert "console ops" in c.post("/api/console", json={"op": "play"}).json()["error"]
-        assert c.post("/api/moves", json={"move": ARM_UP}).json()["saved"] == "left_arm_up"
+        assert c.post("/api/moves", json={"move": ARM_UP}).json()["saved"] == "salute_low"
         rows = {m["name"]: m for m in c.get("/api/moves").json()["moves"]}
-        assert rows["left_arm_up"]["last_sim"]["passed"]
+        assert rows["salute_low"]["last_sim"]["passed"]
         with c.websocket_connect("/ws") as ws:
             assert json.loads(ws.receive_text())["event"] in ("frame", "sim", "library")
         locked = TestClient(create_app(lab, agent, token="secret"))
@@ -449,20 +533,28 @@ def test_dashboard_api(tmp_path, world):
 
 
 @needs_model
-def test_everyday_mcp_lab_tools(tmp_path, world, monkeypatch):
+def test_everyday_mcp_lab_tools(tmp_path, world):
     from mcp.server.mcpserver.exceptions import ToolError
 
     from tonypi import mcp_server as server
+    from tonypi.lab.server import open_door
     from tonypi.lab.service import Lab
 
     cal = Calibration()
     robot = FakeRobot({s: cal.to_pulse(s, 0.0) for s in JOINTS})
-    monkeypatch.setitem(server._LAB, "lab", Lab(world, robot, cal, root=tmp_path, live=False))
-    assert any(m["name"] == "left_arm_up" for m in server.lab_moves()["moves"])
-    out = server.lab_try(ARM_UP, execute=True)
-    assert out["executed"] and robot.played
-    with pytest.raises(ToolError, match="outside its calibrated range"):
-        server.lab_save({"name": "bad", "keyframes": [{"ms": 3000, "pose": {"left_shoulder_pitch": -172}}]})
-    robot.state_["stop_latched"] = True
-    with pytest.raises(ToolError, match="latch"):
-        server.lab_run("left_arm_up")
+    with pytest.raises(ToolError, match="does not answer"):
+        server.lab_moves()
+    door = open_door(Lab(world, robot, cal, root=tmp_path, live=False))
+    try:
+        assert server.lab_moves()["moves"] == [] and "left_knee" in server.lab_moves()["stand"]
+        assert server.lab_save(ARM_UP)["saved"] == "salute_low"
+        out = server.lab_try(ARM_UP, execute=True)
+        assert out["executed"] and robot.played
+        with pytest.raises(ToolError, match="outside its calibrated range"):
+            server.lab_save({"name": "bad", "keyframes": [{"ms": 3000, "pose": {"left_shoulder_pitch": -172}}]})
+        assert "crouch" in server.lab_dream()["about"]
+        robot.state_["stop_latched"] = True
+        with pytest.raises(ToolError, match="latch"):
+            server.lab_run("salute_low")
+    finally:
+        door.should_exit = True

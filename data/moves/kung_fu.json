@@ -1,0 +1,181 @@
+{
+ "name": "kung_fu",
+ "description": "low stance, two punches, both arms out, then a salute with the fists together",
+ "keyframes": [
+  {
+   "ease": "smooth",
+   "ms": 400,
+   "pose": {
+    "left_hip_roll": -0.3,
+    "left_hip_pitch": -38,
+    "left_knee": 80.3,
+    "left_ankle_pitch": -42.3,
+    "left_ankle_roll": 0.3,
+    "right_hip_roll": 0.3,
+    "right_hip_pitch": -38,
+    "right_knee": 80.3,
+    "right_ankle_pitch": -42.3,
+    "right_ankle_roll": -0.3,
+    "left_shoulder_pitch": -28,
+    "left_shoulder_roll": 36,
+    "left_elbow": -18,
+    "right_shoulder_pitch": -28,
+    "right_shoulder_roll": -36,
+    "right_elbow": 18
+   }
+  },
+  {
+   "ease": "smooth",
+   "ms": 500,
+   "pose": {
+    "left_hip_roll": -0.3,
+    "left_hip_pitch": -56.7,
+    "left_knee": 101.7,
+    "left_ankle_pitch": -45,
+    "left_ankle_roll": 0.3,
+    "right_hip_roll": 0.3,
+    "right_hip_pitch": -56.7,
+    "right_knee": 101.7,
+    "right_ankle_pitch": -45,
+    "right_ankle_roll": -0.3,
+    "left_shoulder_pitch": -70,
+    "left_shoulder_roll": 38,
+    "left_elbow": -58,
+    "right_shoulder_pitch": -70,
+    "right_shoulder_roll": -38,
+    "right_elbow": 58
+   },
+   "hold_ms": 250
+  },
+  {
+   "ease": "linear",
+   "ms": 280,
+   "pose": {
+    "left_shoulder_pitch": -88,
+    "left_shoulder_roll": 4,
+    "left_elbow": 0,
+    "right_shoulder_pitch": -70,
+    "right_shoulder_roll": -38,
+    "right_elbow": 58
+   },
+   "hold_ms": 80
+  },
+  {
+   "ease": "linear",
+   "ms": 300,
+   "pose": {
+    "left_shoulder_pitch": -70,
+    "left_shoulder_roll": 38,
+    "left_elbow": -58,
+    "right_shoulder_pitch": -88,
+    "right_shoulder_roll": -4,
+    "right_elbow": 0
+   },
+   "hold_ms": 80
+  },
+  {
+   "ease": "smooth",
+   "ms": 400,
+   "pose": {
+    "left_shoulder_pitch": -70,
+    "left_shoulder_roll": 38,
+    "left_elbow": -58,
+    "right_shoulder_pitch": -70,
+    "right_shoulder_roll": -38,
+    "right_elbow": 58
+   }
+  },
+  {
+   "ease": "smooth",
+   "ms": 600,
+   "pose": {
+    "left_hip_roll": -0.3,
+    "left_hip_pitch": -60.3,
+    "left_knee": 120.1,
+    "left_ankle_pitch": -59.8,
+    "left_ankle_roll": 0.3,
+    "right_hip_roll": 0.3,
+    "right_hip_pitch": -60.3,
+    "right_knee": 120.1,
+    "right_ankle_pitch": -59.8,
+    "right_ankle_roll": -0.3,
+    "left_shoulder_pitch": 0,
+    "left_shoulder_roll": 88,
+    "left_elbow": 0,
+    "right_shoulder_pitch": 0,
+    "right_shoulder_roll": -88,
+    "right_elbow": 0
+   },
+   "hold_ms": 300
+  },
+  {
+   "ease": "smooth",
+   "ms": 700,
+   "pose": {
+    "left_hip_roll": -0.3,
+    "left_hip_pitch": -45.7,
+    "left_knee": 81.3,
+    "left_ankle_pitch": -35.6,
+    "left_ankle_roll": 0.3,
+    "right_hip_roll": 0.3,
+    "right_hip_pitch": -45.7,
+    "right_knee": 81.3,
+    "right_ankle_pitch": -35.6,
+    "right_ankle_roll": -0.3,
+    "left_shoulder_pitch": -75,
+    "left_shoulder_roll": 30,
+    "left_elbow": -55,
+    "right_shoulder_pitch": -75,
+    "right_shoulder_roll": -30,
+    "right_elbow": 55
+   },
+   "hold_ms": 500
+  },
+  {
+   "ease": "smooth",
+   "ms": 700,
+   "pose": {
+    "left_shoulder_pitch": 14,
+    "right_shoulder_pitch": 14,
+    "left_shoulder_roll": 36,
+    "right_shoulder_roll": -36,
+    "left_elbow": -18,
+    "right_elbow": 18,
+    "left_hip_roll": -0.3,
+    "left_hip_pitch": -29.8,
+    "left_knee": 63.7,
+    "left_ankle_pitch": -33.9,
+    "left_ankle_roll": 0.3,
+    "right_hip_roll": 0.3,
+    "right_hip_pitch": -29.8,
+    "right_knee": 63.7,
+    "right_ankle_pitch": -33.9,
+    "right_ankle_roll": -0.3
+   }
+  },
+  {
+   "ease": "smooth",
+   "ms": 400,
+   "pose": {
+    "left_shoulder_pitch": 14,
+    "left_shoulder_roll": 17,
+    "left_elbow": -18,
+    "right_shoulder_pitch": 14,
+    "right_shoulder_roll": -17,
+    "right_elbow": 18
+   }
+  }
+ ],
+ "tags": [
+  "arms",
+  "legs",
+  "fun"
+ ],
+ "verified": {
+  "digest": "2a0bb55ad699255d4228",
+  "worlds": 64,
+  "passed": 62,
+  "tilt_deg": 11.1,
+  "t": "2026-12-22"
+ }
+}

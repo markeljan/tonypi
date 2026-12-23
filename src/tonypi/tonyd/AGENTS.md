@@ -1,38 +1,48 @@
 # tonyd: the body daemon (safety code)
 
-tonyd is the only process on `/dev/ttyAMA0` (servo board, IMU, battery) and the camera. Every brain, the MCP server,
-the learning runner and the phone bridge reach the body through its socket `/run/tonypi/tonyd.sock` (JSON lines,
-`client.TonydClient`).
+tonyd is the only process on `/dev/ttyAMA0` (servo board, IMU, battery) and the camera. Reading him needs no request:
+body samples, camera frames and events are in shared memory (docs/CORE.md). Acting goes through its socket
+`/run/tonypi/tonyd.sock` (JSON lines; `client.TonydClient`, or `core.client.BodyClient` for a brain).
 
 ## Rules for changing this directory
 - This is safety code. Changing or restarting it needs the owner's yes first. Then run
-  `uv run pytest -q tests/test_tonyd.py` and restart only when they pass and Tony is idle in a stable pose (sitting or
-  lying): `sudo systemctl restart tonypi-tonyd`. Never mid-motion.
-- Keep the reflexes no brain can bypass: `stop` and its latch (motion refused until the owner speaks again), the
-  temperature guard (skip a motion at >= 81 C, stop and unload at 83 C), torque off 1.5 s after the last job, the 20 s
-  idle watchdog, the tether step budget.
-- Everyday `execute` jobs resolve immutable verified library frames and own bounded fall detection/get-up/resume.
-  At most one recovery, never after cancellation/latch/heat/low battery, never outside an active requested job.
-  Missing verified recovery or ambiguous orientation fails closed. Raw learning jobs retain opt-in `guard_tilt_deg`
-  and learning-runner recovery. Stop preempts both paths; no recovery clears cancellation or the latch.
-- Camera requests never hold command/body locks across capture or JPEG encoding. Head is a lightweight command;
-  stop/newer head cancels scans, including workers that start late. Preserve capture-time pose/timestamps and
-  mark moving/unknown poses. `/run/tonypi/stop-latched` preserves the latch across service restarts.
-  See `docs/CAMERA_HEAD.md` and the `camera-head-check` skill.
+  `uv run pytest -q tests/test_tonyd.py tests/test_motion_runtime.py tests/test_emulator.py` (a simulated board, no robot)
+  and restart only when they pass and Tony is idle in a stable pose (sitting or lying):
+  `sudo systemctl restart tonypi-tonyd`. Never mid-motion.
+- Keep the reflexes no brain can bypass: `stop` freezes the servos at once, and its latch refuses every move until the
+  owner speaks again; the temperature guard (skip a motion at >= 81 C, stop and unload at 83 C); torque off 1.5 s after
+  the last job; the 20 s idle watchdog; the tether step budget; a silent IMU ends a guarded move.
+- Falling: when the tilt is heading past the guard the move is given up and the servos let go. One recovery per
+  everyday job (up to four tries of the get-up that fits how he lies), then the interrupted part once more. Never after a
+  cancellation, a latch, heat, an empty battery or while somebody moves him. Still and leaning 20 to 60 degrees counts as
+  lying, unless somebody holds him. Raw learning jobs have the opt-in `guard_tilt_deg` and no recovery.
+- After a fall outside a job he gets up by himself, twice in ten minutes at most (`TONYPI_SELF_RIGHT=0` turns this off):
+  only after a fast fall with a hit that ends within 3 s, never in somebody's hands, and never after any `stop` or `torque`
+  request until somebody asks for a move (`stay_down`). Every other request overtakes it. When he can't, `warn` says why.
+- A failed job always carries its reason in `error`.
+- Everyday moves come from `data/moves` and the owner's library, only with a `verified` digest of exactly this content
+  (`movebook.py`), and begin in the stand. What he made up himself comes through the Motion Lab as a `play` job.
+- The head: the pan servo is off unless `TONYPI_PAN=1` (it broke). Every look goes in small steps that the camera checks
+  (`motion/neck.py`); a neck that does not follow is left alone. A stop or a newer look overrules at once.
+- Nothing slow in the control loop: log files, events and replies are written by the postman thread.
 - Never open the board or camera from another process. `tools/bench.py` needs `sudo systemctl stop tonypi-tonyd` first.
 
 ## Files
-- `server.py` socket server, jobs, job log. `body.py` motion execution, temperature and tilt guards.
-- `skills.py` the only list of built-in skills. `studio.py` user motions, skills, calibration (user layer in
-  `~/.local/share/tonypi/`). `camera.py` capture loop and snapshots. `client.py` the client every caller uses.
+- `server.py` socket, jobs, latch, self-righting, job log. `body.py` guards around every move, recovery.
+- `motor.py` keyframes and gaits to servo packets, on time. `movebook.py` which moves he may do and how they compile.
+- `senses.py` balance (tilt, heading, where a lean is heading), joints, temperatures, read in the background.
+- `touch.py` being lifted, tilted, turned, a limb moved. `head.py` looks and head gestures. `look.py` snapshot, scan, burst.
+- `camera.py` frames into shared memory. `studio.py` user motions, skills, calibration (`~/.local/share/tonypi/`).
+- `skills.py` names and descriptions of the older built-in skills. `client.py` the socket client.
 
 ## Ops
-`catalog, execute {skill, count 1-5, wait}, ping, skills, run {skill, count 1-5, wait, guard_tilt_deg, trace}, play {frames, hold_s, guard_tilt_deg}, pose,
-torque, stop, unlatch, state, job {id}, joints, head {pan, tilt}, snapshot, scan, burst, relax, tether, motions,
-motion_get/save/delete, skill_save/delete, calibration, servo_calibration, servo_calibrate {id, offset, limits, save,
-reason}`, plus `subscribe` for events.
+`act {move, count 1-5, wait}, moves, stop {latch}, unlatch, state, job {id}, head {pan_deg, tilt_deg}, snapshot, scan, burst,
+relax, tether, ping, subscribe` (`execute` and `catalog` are the older names of `act` and `moves`). Learning: `run {skill,
+count, wait, guard_tilt_deg, trace}, play {frames, hold_s, guard_tilt_deg}, pose, torque, joints, skills, motions,
+motion_get/save/delete, skill_save/delete, calibration, servo_calibration, servo_calibrate {id, offset, limits, save, reason}`.
 - Every finished job is appended to `~/.local/share/tonypi/jobs.jsonl` (wall-clock t_start/t_end, max_tilt_deg,
   yaw_deg, rot_deg, end tilt, lying_after, hottest servo before/after, battery). The last 200 stay in memory for `job`.
   `trace: true` writes an IMU trace to `~/.local/share/tonypi/traces/<id>.jsonl`.
 - `servo_calibrate` writes servo EEPROM: owner's yes plus a reason; every call is logged to
   `servo-calibration-log.jsonl`.
+- Try things on a simulated Tony first: `TONYPI_RUN_DIR=/tmp/tonypi-sim uv run python -m tonypi.tonyd.server --sim`.

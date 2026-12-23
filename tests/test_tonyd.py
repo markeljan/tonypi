@@ -1,105 +1,23 @@
-import tempfile
+"""The body daemon on a simulated board: the real driver, protocol and servo timing, no physics."""
+
 import json
-import threading
+import math
 import time
 from pathlib import Path
+from types import SimpleNamespace as NS
 
+import numpy as np
 import pytest
+from conftest import STAND, frames, until
 
 from tonypi.agent.brain import ACTIONS
+from tonypi.core import bus
+from tonypi.core.feed import BodyFeed
 from tonypi.tonyd import server
-from tonypi.tonyd.client import TonydClient, TonydError
-from tonypi.tonyd.server import Tonyd
+from tonypi.tonyd.client import TonydError
+from tonypi.tonyd.senses import Senses
 from tonypi.tonyd.skills import SKILLS
-
-
-class _Imu:
-    def __init__(self):
-        self.accel, self.t = (-0.97, 0.0, 0.0), time.monotonic()
-
-
-class _Board:
-    def __init__(self):
-        self.imu, self.battery_mv, self.heads = _Imu(), 11500, []
-
-    def head(self, ms, pulses):
-        self.heads.append(pulses)
-
-
-class _Body:
-    """Skills take `seconds` each unless cancelled; records what ran."""
-
-    def __init__(self, seconds=0.05):
-        from tonypi.tonyd.body import DEFAULT_SKILLS
-        from tonypi.tonyd.studio import Studio
-
-        self.board, self.cancelled, self.asleep = _Board(), threading.Event(), False
-        self.ran, self.relaxed, self.seconds = [], 0, seconds
-        defaults = Path(tempfile.mkdtemp())
-        (defaults / "wave.json").write_text(json.dumps({"name": "wave", "frames": [
-            {"ms": 100, "pos": {"1": 510, "17": 500}}]}))
-        self.studio = Studio(Path(tempfile.mkdtemp()), defaults=defaults, default_skills=DEFAULT_SKILLS)
-        self.max_tilt, self.torqued = 3.0, []
-
-    def play_frames(self, frames, say, guard_tilt=None):
-        self.ran.append(("_play", len(frames)))
-        return not self.cancelled.wait(self.seconds)
-
-    def joints(self):
-        return {"raw": {i: 500 for i in range(1, 17)}, "pos": {i: 500 for i in range(1, 17)}}
-
-    def torque(self, ids, on):
-        self.torqued.append((list(ids), on))
-
-    def reload_calibration(self):
-        return self.studio.calibration()
-
-    def cancel(self):
-        self.cancelled.set()
-
-    def run(self, skill, count, say, guard_tilt=None):
-        self.ran.append((skill, count))
-        if skill == "squat":
-            say("My left knee is too hot, at 82 degrees. I need to cool down first.")
-            return False
-        return not self.cancelled.wait(self.seconds)
-
-    def settle(self):
-        self.ran.append(("settle", 1))
-
-    def relax(self):
-        self.relaxed += 1
-
-    def tilt_deg(self):
-        return 2.0
-
-    def lying(self):
-        return False
-
-    def status(self):
-        return {"torque_on": 0, "temps": {1: 40}, "hottest": (1, "left ankle", 40), "battery_mv": 11500}
-
-
-@pytest.fixture(autouse=True)
-def _private_job_log(tmp_path, monkeypatch):
-    """Finished jobs go to a temporary jobs.jsonl / traces dir, never the real ones."""
-    monkeypatch.setattr(server, "JOBS_LOG", tmp_path / "jobs.jsonl")
-    monkeypatch.setattr(server, "TRACE_DIR", tmp_path / "traces")
-
-
-@pytest.fixture
-def robot():
-    sock = Path(tempfile.mkdtemp()) / "tonyd.sock"
-    d = Tonyd(_Body()).start()
-    threading.Thread(target=d.serve, args=(str(sock),), daemon=True).start()
-    client = TonydClient(str(sock))
-    for _ in range(100):
-        try:
-            client.call("ping", timeout=0.2)
-            break
-        except TonydError:
-            time.sleep(0.01)
-    return d, client
+from tonypi.tonyd.studio import Studio, StudioError
 
 
 def test_skills_match_the_llm_actions():
@@ -107,223 +25,120 @@ def test_skills_match_the_llm_actions():
     assert set(ACTIONS) - agent_only == set(SKILLS) - {"settle"}
 
 
-def test_run_waits_and_reports(robot):
-    d, c = robot
-    job = c.run("wave", 2)
+# ---- jobs -----------------------------------------------------------------------------------------------------------
+
+
+def test_run_waits_and_reports(tony):
+    job = tony.c.run("wave", 2)
     assert job["state"] == "done" and job["skill"] == "wave" and job["count"] == 2
-    assert d.body.ran == [("wave", 2)]
-    job = c.run("squat")
+    assert len(tony.arm()) == 2  # the whole move, once: only "*" motions repeat
+    tony.puppet.temps[3] = 82
+    until(lambda: tony.body.senses.temp[3] == 82)
+    job = tony.c.run("squat")
     assert job["state"] == "failed" and "too hot" in job["said"][0]
 
 
-def test_unknown_skill_and_count_clamp(robot):
-    d, c = robot
+def test_unknown_skill_and_count_clamp(tony):
     with pytest.raises(TonydError, match="unknown skill"):
-        c.run("fly")
-    assert c.run("walk_forward", 99)["count"] == 5
+        tony.c.run("fly")
+    assert tony.c.run("turn_left", 99)["count"] == 5 and len(tony.arm()) == 10
 
 
-def test_newest_preempts_and_stop_cancels(robot):
-    d, c = robot
-    d.body.seconds = 5
-    first = c.run("dance", wait=False)
+def test_newest_preempts_and_stop_cancels(tony):
+    first = tony.c.play(frames(900, ms=5000), wait=False)
+    until(tony.arm)
+    second = tony.c.play(frames(100, ms=5000), wait=False)
+    until(lambda: tony.arm()[-1] == 100)
+    assert tony.c.job(first["id"])["state"] == "cancelled"
+    t = time.monotonic()
+    tony.c.stop()
+    until(lambda: not tony.c.state()["busy"])
+    assert time.monotonic() - t < 0.3 and first["id"] != second["id"]
+    assert tony.c.job(second["id"])["state"] == "cancelled" and set(tony.arm()) == {900, 100}
+
+
+def test_a_command_and_a_stop_reach_the_servos_at_once(tony):
+    t = time.monotonic()
+    tony.c.play(frames(900, ms=3000), wait=False)
+    first = until(lambda: next((at for at, kind, _ in list(tony.board.log) if kind == "move" and at > t), None))
+    assert first - t < 0.03  # 3 ms on an idle machine
     time.sleep(0.1)
     t = time.monotonic()
-    second = c.run("bow", wait=False)
-    time.sleep(0.1)
-    c.stop()
-    for _ in range(50):
-        if not c.state()["busy"]:
-            break
-        time.sleep(0.05)
-    assert time.monotonic() - t < 2
-    assert [s for s, _ in d.body.ran] == ["dance", "bow"]
-    assert first["id"] != second["id"] and not c.state()["busy"]
+    tony.c.stop()
+    until(lambda: sum(kind == "stop" for at, kind, _ in list(tony.board.log)) == 16)
+    assert max(at for at, kind, _ in tony.board.log if kind == "stop") - t < 0.05  # 9 ms: the servo bus needs 8
+    where = tony.puppet.pos[8]
+    time.sleep(0.2)
+    assert 500 < where < 900 and tony.puppet.pos[8] == where  # it stands still halfway, it does not finish the frame
 
 
-def test_idle_relaxes_torque(robot, monkeypatch):
+def test_idle_relaxes_torque_but_never_early(tony, monkeypatch):
+    """Going limp right as a step ends once dropped Tony mid-sway."""
+    monkeypatch.setattr(server, "IDLE_RELAX_S", 0.6)
+    tony.c.run("wave")
+    ended = time.monotonic()
+    time.sleep(0.35)
+    assert tony.torque() == 16
+    until(lambda: tony.torque() == 0)
+    assert time.monotonic() - ended > 0.55 and not tony.d.torque_maybe_on
+
+
+def test_torque_left_on_by_somebody_is_switched_off(tony, monkeypatch):
+    monkeypatch.setattr(server, "WATCH_S", 0.3)
+    tony.puppet.servos.on[7] = True
+    until(lambda: tony.torque() == 0, 8)
+
+
+def test_no_automatic_settle(tony, monkeypatch):
+    """After a raw job tonyd neither stands Tony up nor settles him, it only goes limp."""
     monkeypatch.setattr(server, "IDLE_RELAX_S", 0.1)
-    d, c = robot
-    c.run("wave")
-    time.sleep(0.6)
-    assert d.body.relaxed >= 1 and not d.torque_maybe_on
+    tony.c.run("turn_left")
+    until(lambda: tony.torque() == 0)
+    time.sleep(0.2)
+    assert len(tony.arm()) == 2
 
 
-def test_watchdog_check_waits_for_the_idle_delay(robot, monkeypatch):
-    """The periodic 'torque left on' check must not unload right as a skill ends (Tony fell mid-sway)."""
-    monkeypatch.setattr(server, "IDLE_RELAX_S", 0.8)
-    monkeypatch.setattr(server, "WATCH_S", 0.0)  # check on every loop, so it would hit the end of the skill
-    d, c = robot
-    d.body.status = lambda: {"torque_on": 16, "temps": {1: 40}, "hottest": (1, "left ankle", 40), "battery_mv": 11500}
-    time.sleep(3.2)  # the first periodic check comes 3 s after start
-    before = d.body.relaxed
-    c.run("wave")
-    time.sleep(0.4)  # well inside the idle delay
-    assert d.body.relaxed == before
-    time.sleep(0.8)
-    assert d.body.relaxed > before
+def test_tilt_guard_of_raw_jobs_is_opt_in(tony):
+    tony.c.play(frames(700, 500, ms=400), wait=False)
+    tony.puppet.tip(-50, 0.3)
+    until(lambda: not tony.c.state()["busy"])
+    assert tony.c.job()["state"] == "done" and 40 < tony.c.job()["max_tilt_deg"] < 56
+    tony.puppet.tip(0, 0.01)
+    until(lambda: tony.body.tilt_deg() < 5, 8)
+    tony.c.play(frames(700, 500, ms=2000), wait=False, guard_tilt_deg=35)
+    tony.puppet.tip(-50, 0.3)
+    until(lambda: not tony.c.state()["busy"])
+    job = tony.c.job()
+    assert job["state"] == "failed" and "35 degrees" in job["said"][0] and job["seconds"] < 1
+    until(lambda: tony.torque() == 0, 0.05)  # the servo bus needs a few ms for all 16
 
 
-def test_no_automatic_settle_falls_are_the_brains_job(robot, monkeypatch):
-    """tonyd neither stands Tony up nor settles him: it only goes limp after the idle delay (owner's direction)."""
+def test_play_frames_runs_as_a_job(tony, monkeypatch):
     monkeypatch.setattr(server, "IDLE_RELAX_S", 0.1)
-    d, c = robot
-    c.run("turn_left")
-    time.sleep(0.6)
-    assert d.body.ran == [("turn_left", 1)] and d.body.relaxed >= 1
+    job = tony.c.play(frames(700, 600))
+    assert job["skill"] == "_play" and job["state"] == "done" and job["max_tilt_deg"] < 2
+    assert tony.arm() == [700, 600]
+    until(lambda: tony.torque() == 0)
 
 
-def test_tilt_guard_is_opt_in_and_reaches_the_body(robot, monkeypatch):
-    d, c = robot
-    seen = []
-    orig = d.body.run
-    d.body.run = lambda skill, count, say, guard_tilt=None: (seen.append(guard_tilt), orig(skill, count, say))[1]
-    c.run("wave")
-    c.call("run", skill="wave", wait=True, guard_tilt_deg=35)
-    assert seen == [None, 35.0]
-
-
-def test_head_is_clamped(robot):
-    d, c = robot
-    assert c.head(100, -100) == {"pan": 60.0, "tilt": -40.0}
-    pulses = d.body.board.heads[-1]
-    assert pulses[server.PAN] == round(1466 + 60 * server.US_PER_DEG)
-
-
-def test_state_and_no_camera(robot):
-    d, c = robot
-    st = c.state(fresh=True)
-    assert st["battery_mv"] == 11500 and st["hottest"] == [1, "left ankle", 40] and st["camera"]["ok"] is False
-    with pytest.raises(TonydError, match="camera"):
-        c.snapshot()
-
-
-def test_camera_lost_and_back_are_announced():
-    from tonypi.tonyd.camera import Camera
-
-    cam = Camera()
-    d = Tonyd(_Body(), cam)
-    events = []
-    d.emit = lambda event, **kw: events.append((event, kw))
-    cam._set_connected(True)   # opened fine at startup: no news
-    cam._set_connected(True)
-    cam._set_connected(False)  # unplugged
-    cam._set_connected(False)  # still gone: said once
-    cam._set_connected(True)   # back
-    assert events == [("warn", {"text": "Camera disconnected.", "kind": "camera"}),
-                      ("warn", {"text": "Camera reconnected.", "kind": "camera"})]
-
-
-def test_camera_missing_at_startup_is_announced():
-    from tonypi.tonyd.camera import Camera
-
-    cam = Camera()
-    d = Tonyd(_Body(), cam)
-    events = []
-    d.emit = lambda event, **kw: events.append(kw["text"])
-    cam._set_connected(False)
-    assert events == ["Camera disconnected."]
-
-
-# ---- brains writing their own moves ---------------------------------------------------------------------------
-
-STEP = [{"ms": 300, "pos": {"4": 620, "12": 380}}, {"ms": 300, "pos": {"4": 600, "12": 400}}]
-
-
-def test_play_frames_runs_as_a_job(robot, monkeypatch):
+def test_pose_hold_keeps_torque(tony, monkeypatch):
     monkeypatch.setattr(server, "IDLE_RELAX_S", 0.1)
-    d, c = robot
-    job = c.play(STEP)
-    assert job["skill"] == "_play" and job["state"] == "done" and job["max_tilt_deg"] == 3.0
-    time.sleep(0.6)
-    assert d.body.ran == [("_play", 2)] and d.body.relaxed >= 1
-
-
-def test_pose_hold_keeps_torque_and_skips_settle(robot, monkeypatch):
-    monkeypatch.setattr(server, "IDLE_RELAX_S", 0.1)
-    d, c = robot
-    c.pose({"8": 900}, ms=200, hold_s=0.8)
-    relaxed = d.body.relaxed
+    tony.c.pose({"8": 900}, ms=100, hold_s=0.7)
     time.sleep(0.4)
-    assert d.body.relaxed == relaxed and ("settle", 1) not in d.body.ran  # still holding
-    time.sleep(0.8)
-    assert d.body.relaxed > relaxed and ("settle", 1) not in d.body.ran
+    assert tony.puppet.servos.on[8] and tony.arm() == [900]
+    until(lambda: not tony.puppet.servos.on[8])
 
 
-def test_bad_frames_are_refused(robot):
-    _, c = robot
+def test_bad_frames_are_refused(tony):
     for bad in ([], [{"ms": 5, "pos": {"1": 500}}], [{"ms": 300, "pos": {"17": 500}}],
                 [{"ms": 300, "pos": {"1": 1200}}], [{"ms": 300}]):
         with pytest.raises(TonydError):
-            c.play(bad)
+            tony.c.play(bad)
+    assert not tony.moves()
 
 
-def test_user_motion_and_skill_round_trip(robot):
-    d, c = robot
-    r = c.call("motion_save", name="my_step", frames=STEP, description="test step")
-    assert r["frames"] == 2 and not r["overrides_default"]
-    assert any(m["name"] == "my_step" and m["source"] == "user" for m in c.call("motions")["motions"])
-    assert c.call("motion_get", name="my_step")["frames"] == STEP
-    # a factory motion copied verbatim (it carries the absent grippers 17/18) saves fine
-    wave = c.call("motion_get", name="wave")["frames"]
-    assert any("17" in f["pos"] for f in wave)
-    assert c.call("motion_save", name="my_wave", frames=wave)["frames"] == len(wave)
-    with pytest.raises(TonydError, match="no motion"):
-        c.call("skill_save", name="shuffle", motions=["nope"])
-    c.call("skill_save", name="shuffle", motions=["*my_step"], description="shuffle forward")
-    assert c.call("skills")["details"]["shuffle"]["source"] == "user"
-    assert c.run("shuffle", 2)["state"] == "done" and ("shuffle", 2) in d.body.ran
-    # overriding a default, then restoring it
-    assert c.call("skill_save", name="turn_left", motions=["*my_step"])["overrides_default"]
-    assert c.call("skills")["details"]["turn_left"]["motions"] == ["*my_step"]
-    c.call("skill_delete", name="turn_left")
-    assert c.call("skills")["details"]["turn_left"]["motions"] == ["*turn_left"]
-
-
-def test_calibration_trim_and_limits():
-    from tonypi.tonyd.studio import Studio, StudioError
-
-    st = Studio(Path(tempfile.mkdtemp()))
-    cal = st.set_calibration(trim={"4": 12, "12": -8}, limits={"8": [200, 800]})
-    assert st.to_servo(cal, {4: 600, 12: 400, 8: 950, 1: 1000}) == {4: 612, 12: 392, 8: 800, 1: 1000}
-    cal = st.set_calibration(trim={"4": 0}, limits={"8": None})
-    assert cal == {"trim": {12: -8}, "limits": {}}
-    with pytest.raises(StudioError):
-        st.set_calibration(trim={"4": 500})
-
-
-def test_body_plays_user_skills_with_calibration():
-    """The real Body: a user skill's motions, repeated by count, reach the board with the trim applied."""
-    from tonypi.motion.library import Player
-    from tonypi.tonyd.body import DEFAULT_SKILLS, Body
-    from tonypi.tonyd.studio import Studio
-
-    class Board:
-        imu, battery_mv = _Imu(), 11500
-
-        def __init__(self):
-            self.moves = []
-
-        def bus_read(self, sid, cmd, timeout=0.05, retries=2):
-            return 40
-
-        def move(self, ms, targets):
-            self.moves.append(dict(targets))
-
-    body = Body.__new__(Body)
-    body.board, body.cancelled, body.asleep, body._last_dance = Board(), threading.Event(), False, None
-    body.player = Player(body.board)
-    body.studio = Studio(Path(tempfile.mkdtemp()), default_skills=DEFAULT_SKILLS)
-    body.studio.save_motion("tiny_step", [{"ms": 20, "pos": {"4": 600}}])
-    body.studio.save_skill("tiny_walk", ["*tiny_step"])
-    body.studio.set_calibration(trim={"4": 10})
-    body.reload_calibration()
-    assert body.run("tiny_walk", 3, lambda s: None)
-    assert body.board.moves == [{4: 610}] * 3
-
-
-def test_tether_caps_walking_steps(robot):
-    d, c = robot
+def test_tether_caps_walking_steps(tony):
+    c = tony.c
     assert c.call("tether")["tether"] == {"on": True, "max_steps": 10, "walked": 0}
     c.run("walk_forward", 5)
     c.run("turn_left", 5)  # turns don't count
@@ -340,138 +155,272 @@ def test_tether_caps_walking_steps(robot):
     assert c.state()["tether"] == {"on": False, "max_steps": 10, "walked": 0}
 
 
-def test_gyro_heading_learns_bias_while_still_and_integrates_turns():
-    from types import SimpleNamespace as NS
-
-    from tonypi.tonyd.body import Body
-
-    b = Body.__new__(Body)
-    b.player = NS(playing=None)
-    b.heading_deg, b.rot_deg, b._bias, b._imu_t = 0.0, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], None
-    b._grav = None
-    t = 0.0
-    for _ in range(500):  # still at a bias of +1 deg/s on X
-        t += 0.01
-        b._on_imu(NS(t=t, gyro=(1.0, 0.0, 0.0), accel=(-1.0, 0.0, 0.0)))
-    assert abs(b._bias[0] - 1.0) < 0.05 and b.heading_deg == 0.0
-    b.player.playing = "turn_left"
-    for _ in range(100):  # 1 s at -9 deg/s above bias = 9 deg to the left
-        t += 0.01
-        b._on_imu(NS(t=t, gyro=(-8.0, 0.0, 0.0), accel=(-1.0, 0.0, 0.0)))
-    assert abs(b.heading_deg - 9.0) < 0.5  # + = left
-
-
-def test_scan_and_burst_with_a_fake_camera(monkeypatch, tmp_path):
-    class Cam:
-        width, height, fps = 640, 480, 15
-
-        def __init__(self):
-            self.on_change, self.calls = None, []
-
-        def snapshot(self, path, newer_than=None):
-            self.calls.append(newer_than)
-            path.write_bytes(b"jpeg")
-            return {"frame_age_s": 0.01, **self.head_state()}
-
-        def status(self):
-            return {"ok": True}
-
-    monkeypatch.setattr(server, "SNAP_DIR", tmp_path)
-    d = Tonyd(_Body(), Cam())
-    d.head(0, 0)
-    r = d.scan(pans=[60, 0, -60], settle_s=0.1)
-    assert [v["pan_deg"] for v in r["views"]] == [60, 0, -60] and d.head_deg["pan"] == 0
-    assert all(t is not None for t in d.camera.calls)  # freshness is a filter after the fixed head-settle wait
-    b = d.burst(frames=3, seconds=0.4)
-    assert len(b["frames"]) == 3 and b["frames"][-1]["t_s"] >= 0.35
-
-
-def test_fused_tilt_ignores_short_accelerometer_spikes_but_follows_real_leans():
-    import math
-    from types import SimpleNamespace as NS
-
-    from tonypi.tonyd.body import Body
-
-    b = Body.__new__(Body)
-    b.player = NS(playing="jumping_jack")
-    b.heading_deg, b.rot_deg, b._bias, b._imu_t, b._grav = 0.0, [0.0] * 3, [0.0] * 3, None, None
-    b.board = NS(imu=None)
-    t = 0.0
-
-    def feed(n, accel, gyro=(0.0, 0.0, 0.0)):
-        nonlocal t
-        for _ in range(n):
-            t += 0.01
-            b.board.imu = NS(t=t, accel=accel, gyro=gyro)
-            b._on_imu(b.board.imu)
-
-    feed(50, (-1.0, 0.0, 0.0))
-    assert b.tilt_deg() < 1
-    feed(20, (-0.6, 0.0, 0.9))  # 0.2 s arm-swing jolt: the raw tilt says ~56 deg, the body didn't rotate
-    assert b.tilt_raw_deg() > 50 and b.tilt_deg() < 15
-    feed(100, (-1.0, 0.0, 0.0))
-    # a real 45 deg lean: the gyro rotates about Y over 0.5 s, and the accelerometer agrees
-    for i in range(50):
-        ang = math.radians(45 * (i + 1) / 50)
-        feed(1, (-math.cos(ang), 0.0, math.sin(ang)), gyro=(0.0, -90.0, 0.0))
-    assert 35 < b.tilt_deg() < 55
-
-
-def test_stop_latch_refuses_motion_until_unlatched(robot):
-    d, c = robot
+def test_stop_latch_refuses_motion_until_unlatched(tony):
+    c = tony.c
     c.call("stop", latch=True)
     with pytest.raises(TonydError, match="stop latch"):
         c.run("wave")
-    assert c.state()["stop_latched"]
+    assert c.state()["stop_latched"] and until(lambda: BodyFeed().latest().latched)
     c.unlatch()
     assert c.run("wave")["state"] == "done"
     c.stop()  # a plain stop doesn't latch
     assert c.run("wave")["state"] == "done"
 
 
-# ---- job records (learning runs read them) --------------------------------------------------------------------
+def test_a_stuck_caller_blocks_nobody(tony):
+    """Someone subscribed to events and stopped reading."""
+    import socket
 
-def test_finished_jobs_are_logged_and_answered_by_id(robot):
-    import json
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.connect(tony.c.path)
+    s.sendall(b'{"op": "subscribe"}\n')
+    for _ in range(600):  # far more than a socket buffer
+        tony.d.emit("job", filler="x" * 1000)
+    t = time.monotonic()
+    tony.c.run("wave", wait=False)
+    until(tony.arm)
+    assert time.monotonic() - t < 0.2
 
-    d, c = robot
+
+# ---- records --------------------------------------------------------------------------------------------------------
+
+
+def test_finished_jobs_are_logged_and_answered_by_id(tony):
+    c = tony.c
     first = c.run("wave", label="exp-1")
     assert first["t_start"] and first["t_end"] >= first["t_start"] and first["lying_after"] is False
-    assert first["end_tilt_deg"] == 2.0 and first["hottest_after"] == [1, "left ankle", 40]
-    assert first["battery_mv"] == 11500 and first["label"] == "exp-1"
-    second = c.play(STEP)
+    assert first["end_tilt_deg"] < 2 and first["hottest_after"][2] == 35 and first["battery_mv"] == 11500
+    assert first["label"] == "exp-1"
+    second = c.play(frames(700, 600, ms=300))
     assert second["params"]["frames"] == 2 and second["params"]["ms"] == 600 and len(second["params"]["hash"]) == 10
-    assert second["hottest_before"] == [1, "left ankle", 40]  # the reading after the previous job
+    assert second["hottest_before"][2] == 35
     assert c.job()["id"] == second["id"] and c.job(first["id"])["label"] == "exp-1"
     with pytest.raises(TonydError, match="no job"):
         c.job(9999)
+    until(lambda: server.JOBS_LOG.exists() and len(server.JOBS_LOG.read_text().splitlines()) == 2)
     lines = [json.loads(x) for x in server.JOBS_LOG.read_text().splitlines()]
     assert [x["id"] for x in lines] == [first["id"], second["id"]] and lines[0]["state"] == "done"
     assert "frames" not in lines[1]  # the keyframes themselves stay out of the log
-    assert Tonyd(_Body()).ids.__next__() == second["id"] + 1  # a restarted tonyd keeps ids unique in the log
+    assert server.Tonyd._last_logged_id() == second["id"]  # a restarted tonyd goes on counting
 
 
-def test_cancelled_and_failed_jobs_are_recorded_too(robot):
-    d, c = robot
-    d.body.seconds = 5
-    c.run("dance", wait=False)
-    time.sleep(0.1)
-    c.stop()
-    for _ in range(50):
-        if not c.state()["busy"]:
-            break
-        time.sleep(0.05)
-    assert c.job()["state"] == "cancelled" and c.job()["skill"] == "dance"
-    assert c.run("squat")["state"] == "failed" and c.job()["said"]
+def test_cancelled_and_failed_jobs_are_recorded_too(tony):
+    tony.c.play(frames(900, ms=5000), wait=False)
+    until(tony.arm)
+    tony.c.stop()
+    until(lambda: not tony.c.state()["busy"])
+    assert tony.c.job()["state"] == "cancelled"
+    tony.puppet.temps[3] = 82
+    until(lambda: tony.body.senses.temp[3] == 82)
+    assert tony.c.run("squat")["state"] == "failed" and tony.c.job()["said"]
 
 
-def test_job_trace_is_opt_in(robot):
-    import json
-
-    d, c = robot
-    d.body.seconds = 0.2
-    assert c.run("wave")["trace"] is None
-    job = c.run("wave", trace=True)
+def test_job_trace_is_opt_in(tony):
+    assert tony.c.run("wave")["trace"] is None
+    job = tony.c.play(frames(700, 500, ms=150), trace=True)
     rows = [json.loads(x) for x in Path(job["trace"]).read_text().splitlines()]
     assert rows[0]["job"] == job["id"] and rows[0]["hz"] == server.TRACE_HZ
-    assert len(rows) > 5 and rows[1]["tilt"] == 2.0
+    assert len(rows) > 5 and rows[1]["tilt"] < 2 and len(rows[1]["gyro"]) == 3
+
+
+# ---- what anybody can read or hear ----------------------------------------------------------------------------------
+
+
+def test_every_sample_is_in_shared_memory_while_he_moves(tony):
+    feed = BodyFeed()
+    tony.c.play(frames(700, 500, ms=300), wait=False)
+    seen = [s for s, _ in zip(feed.stream(1), range(50))]
+    assert [s.seq for s in seen] == list(range(seen[0].seq, seen[0].seq + 50))
+    assert any(s.busy and s.move == "_play" and s.goals[7] == 700 for s in seen)
+    assert max(s.joints[7] for s in seen) > 550  # measured on the way, not only commanded
+    assert max(s.joint_age[7] for s in seen[10:]) < 0.12 and seen[-1].battery_mv == 11500
+
+
+def test_the_end_of_a_move_is_an_event(tony):
+    with bus.subscribe("moved") as moved:
+        job = tony.c.run("wave", label="x")
+        ev = moved.get(1)
+    assert ev.data["job"] == job["id"] and ev.data["move"] == "wave" and ev.data["result"] == "done"
+    assert ev.data["label"] == "x" and ev.data["t_end"] >= ev.data["t_start"]
+
+
+def test_hands_are_felt(tony, monkeypatch):
+    from tonypi.tonyd import touch
+
+    monkeypatch.setattr(touch, "SETTLE_S", 0.4)
+    time.sleep(0.4)
+    with bus.subscribe("felt") as felt:
+        tony.puppet.pos[16] = 620.0  # somebody lifts his right arm
+        ev = felt.get(2)
+        assert ev.topic == "felt.limb_moved" and ev.data["parts"] == ["right arm"]
+        until(lambda: BodyFeed().latest().held)
+        assert felt.get(2).topic == "felt.set_down"
+        until(lambda: not BodyFeed().latest().held)
+        tony.puppet.tip(-30, 0.8)
+        assert felt.get(2).topic == "felt.tilted"
+
+
+def test_a_joint_posed_by_hand_is_where_the_hand_left_it(tony):
+    tony.c.play(frames(540, ms=100), wait=True, hold_s=30)
+    until(lambda: tony.c.joints()["held"]["8"] == 540)
+    tony.c.call("torque", ids=[8], on=False)
+    until(lambda: not tony.puppet.servos.on[8])  # before that it would go back to 540
+    tony.puppet.pos[8] = 520.0
+    until(lambda: tony.c.joints()["raw"]["8"] == 520)
+    assert tony.c.joints()["held"]["8"] == 520  # not the 540 it was told before
+
+
+def test_mode_follows_what_happens(tony, monkeypatch):
+    monkeypatch.setattr(server, "RESTING_S", 0.5)
+    until(lambda: BodyFeed().latest().mode == "resting", 5)
+    tony.c.play(frames(600, ms=300), wait=False)
+    until(lambda: BodyFeed().latest().mode == "active")
+    until(lambda: not tony.c.state()["busy"] and BodyFeed().latest().mode == "resting", 5)
+    bus.publish("heard", {"text": "Tony?"})  # a word wakes him too
+    until(lambda: BodyFeed().latest().mode == "active")
+
+
+# ---- cameras --------------------------------------------------------------------------------------------------------
+
+
+def test_state_and_no_camera(tony):
+    st = tony.c.state(fresh=True)
+    assert st["battery_mv"] == 11500 and st["hottest"][2] == 35 and st["camera"]["ok"] is False
+    assert st["torque_on"] == 0 and st["temps"]["1"] == 35 and st["imu_age_s"] < 0.1
+    with pytest.raises(TonydError, match="camera"):
+        tony.c.snapshot()
+
+
+@pytest.mark.parametrize("seen,told", [((True, True, False, False, True), ["Camera disconnected.", "Camera reconnected."]),
+                                       ((False,), ["Camera disconnected."])])
+def test_camera_lost_and_back_are_announced(seen, told):
+    from tonypi.tonyd.camera import Camera
+
+    said, cam = [], Camera()
+    cam.on_change = lambda ok: said.append("Camera reconnected." if ok else "Camera disconnected.")
+    for ok in seen:  # opened fine at startup is no news, and a loss is told once
+        cam._set_connected(ok)
+    assert said == told
+
+
+def test_camera_changes_reach_subscribers(tony):
+    with bus.subscribe("warn") as warn:
+        tony.d._camera_changed(False)
+        ev = warn.get(1)
+    assert ev.data == {"text": "Camera disconnected.", "kind": "camera"}
+
+
+# ---- brains writing their own moves ---------------------------------------------------------------------------------
+
+STEP = [{"ms": 300, "pos": {"4": 620, "12": 380}}, {"ms": 300, "pos": {"4": 600, "12": 400}}]
+
+
+def test_user_motion_and_skill_round_trip(tony):
+    c = tony.c
+    r = c.call("motion_save", name="my_step", frames=STEP, description="test step")
+    assert r["frames"] == 2 and not r["overrides_default"]
+    assert any(m["name"] == "my_step" and m["source"] == "user" for m in c.call("motions")["motions"])
+    assert c.call("motion_get", name="my_step")["frames"] == STEP
+    # a factory motion copied verbatim (it carries the absent grippers 17/18) saves fine
+    wave = c.call("motion_get", name="wave")["frames"]
+    assert any("17" in f["pos"] for f in wave)
+    assert c.call("motion_save", name="my_wave", frames=wave)["frames"] == len(wave)
+    with pytest.raises(TonydError, match="no motion"):
+        c.call("skill_save", name="shuffle", motions=["nope"])
+    c.call("skill_save", name="shuffle", motions=["*my_step"], description="shuffle forward")
+    assert c.call("skills")["details"]["shuffle"]["source"] == "user"
+    assert c.run("shuffle", 1)["state"] == "done" and (4, 620, 300) in tony.moves()
+    # overriding a default, then restoring it
+    assert c.call("skill_save", name="turn_left", motions=["*my_step"])["overrides_default"]
+    assert c.call("skills")["details"]["turn_left"]["motions"] == ["*my_step"]
+    c.call("skill_delete", name="turn_left")
+    assert c.call("skills")["details"]["turn_left"]["motions"] == ["*turn_left"]
+
+
+def test_calibration_trim_and_limits(tmp_path):
+    st = Studio(tmp_path)
+    cal = st.set_calibration(trim={"4": 12, "12": -8}, limits={"8": [200, 800]})
+    assert st.to_servo(cal, {4: 600, 12: 400, 8: 950, 1: 1000}) == {4: 612, 12: 392, 8: 800, 1: 1000}
+    cal = st.set_calibration(trim={"4": 0}, limits={"8": None})
+    assert cal == {"trim": {12: -8}, "limits": {}}
+    with pytest.raises(StudioError):
+        st.set_calibration(trim={"4": 500})
+
+
+def test_user_skills_reach_the_servos_with_the_trim(tony):
+    c = tony.c
+    c.call("motion_save", name="tiny_step", frames=[{"ms": 20, "pos": {"4": 600}}])
+    c.call("skill_save", name="tiny_walk_in_place", motions=["*tiny_step"])
+    c.call("calibration", trim={"4": 10})
+    assert c.run("tiny_walk_in_place", 3)["state"] == "done"
+    assert [m[:2] for m in tony.moves()] == [(4, 610)] * 3
+    until(lambda: abs(BodyFeed().latest().joints[3] - tony.puppet.pos[4] + 10) <= 1)  # what is read is in motion space
+
+
+# ---- the sense of balance -------------------------------------------------------------------------------------------
+
+
+def senses():
+    return Senses(NS(imu_listeners=[]))
+
+
+def test_gyro_heading_learns_bias_while_still_and_integrates_turns():
+    s, t = senses(), 0.0
+    s.bias = [0.0, 0.0, 0.0]
+    for _ in range(500):  # still at a bias of +1 deg/s on X
+        t += 0.01
+        s.on_imu(NS(t=t, gyro=(1.0, 0.0, 0.0), accel=(-1.0, 0.0, 0.0)))
+    assert abs(s.bias[0] - 1.0) < 0.05 and s.heading == 0.0
+    s.moving = True
+    for _ in range(100):  # 1 s at -9 deg/s above bias = 9 deg to the left
+        t += 0.01
+        s.on_imu(NS(t=t, gyro=(-8.0, 0.0, 0.0), accel=(-1.0, 0.0, 0.0)))
+    assert abs(s.heading - 9.0) < 0.5  # + = left
+
+
+def test_fused_tilt_ignores_short_accelerometer_spikes_but_follows_real_leans():
+    s, t = senses(), 0.0
+    s.bias, s.moving = [0.0, 0.0, 0.0], True
+
+    def feed(n, accel, gyro=(0.0, 0.0, 0.0)):
+        nonlocal t
+        for _ in range(n):
+            t += 0.01
+            s.on_imu(NS(t=t, accel=accel, gyro=gyro))
+
+    feed(50, (-1.0, 0.0, 0.0))
+    assert s.tilt < 1
+    feed(20, (-0.6, 0.0, 0.9))  # 0.2 s arm-swing jolt: the raw tilt says ~56 deg, the body didn't rotate
+    assert s.tilt_raw > 50 and s.tilt < 15
+    feed(100, (-1.0, 0.0, 0.0))
+    # a real 45 deg lean: the gyro rotates about Y over 0.5 s, and the accelerometer agrees
+    ahead = []
+    for i in range(50):
+        ang = math.radians(45 * (i + 1) / 50)
+        feed(1, (-math.cos(ang), 0.0, math.sin(ang)), gyro=(0.0, -90.0, 0.0))
+        ahead.append((s.tilt, s.ahead, s.tilt_rate))
+    assert 35 < s.tilt < 55
+    lean, ahead, rate = ahead[24]
+    assert ahead - lean == pytest.approx(90 / 7, abs=2) and rate == pytest.approx(90, abs=5)  # it sees where he is going
+
+
+def test_joint_positions_are_ready_without_waiting(tony):
+    t = time.monotonic()
+    got = tony.body.joints()
+    assert time.monotonic() - t < 0.005 and set(got["raw"].values()) == {500}
+    tony.board.mute.add(5)  # a servo that stops answering is not reported with an old position
+    until(lambda: tony.body.senses.raw[5] is None or tony.body.joints()["raw"][5] is None, 3)
+    assert tony.body.joints()["raw"][6] == 500
+
+
+def test_window_gives_the_last_seconds_as_arrays(tony):
+    tony.c.play(frames(700, 500, ms=200))
+    a = BodyFeed().window(0.3)
+    assert 20 <= len(a) <= 35 and a["joints"].shape[1] == 16 and np.all(np.diff(a["mono"]) > 0)
+
+
+def test_the_first_words_of_a_new_brain_are_answered(tony):
+    assert tony.c.call("ping")["pong"]
+    names = {m["name"]: m for m in tony.c.call("moves")["moves"]}
+    assert names["nod"]["ok"] and not names["shake_head"]["ok"] and "pan servo" in names["shake_head"]["why"]
+    assert STAND and names["wave"]["description"]

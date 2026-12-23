@@ -1,0 +1,126 @@
+# The core: senses, body and imagination with as little as possible in between
+
+Few processes, no broker. Reading never asks anybody: the newest sample is in shared memory. Acting is one message to
+one process.
+
+```
+            /dev/ttyAMA0, camera                       /run/tonypi (RAM)
+ servos ──┐                                 ┌─ body.feed  ring of 100 Hz body samples  ─> BodyFeed
+ IMU ─────┼─> tonyd ────────────────────────┼─ eyes/head  the last camera frames        ─> Eye("head")
+ camera ──┘   reflexes, moves, jobs         └─ bus/       moved, fell, felt.lifted ...  ─> bus.subscribe
+               ^ tonyd.sock
+               ├── voice, mind, MCP, companion, phone        (core.client.BodyClient)
+               └── the lab: one simulator for everybody      (lab.sock, LabClient, dashboard :8770)
+                     ├─ gate      every self-made move is simulated from where he is now before it may run
+                     ├─ twin      runs ahead of every real move in 32 likely worlds, warns, and learns from the result
+                     └─ dreamer   a process of its own on idle time: tries out moves and keeps what works
+```
+
+`src/tonypi/core/` is what every part plugs into:
+
+| Module | What it gives you | Cost |
+|---|---|---|
+| `core.feed` `BodyFeed` | Every 100 Hz body sample (tilt, gyro, heading, all joints, temperatures, battery, what he is doing) | ~5 us per read |
+| `core.feed` `Eye("head")`, `Eye("desk")` | The newest camera frame of any eye, with its capture time | ~0.1 ms per 640x480 frame |
+| `core.bus` | Events between processes: `publish(topic, data)`, `subscribe(prefix)`, `recent(topic)` | ~50 us per event |
+| `core.client` `BodyClient` | Act, stop, look, one sentence about the body for a model, and ready function definitions for a live voice model | ~3 ms to the first servo |
+| `core.client` `LabClient` | Try a move in the simulator, save it, run it, ask him to dream about something | ~0.25 s per try |
+
+```python
+from tonypi.core import bus
+from tonypi.core.client import BodyClient
+from tonypi.core.feed import BodyFeed, Eye
+
+s = BodyFeed().latest()                       # s.tilt, s.joints, s.busy, s.held, s.mode, s.idle_s ...
+frame = Eye("head").latest()                  # frame.bgr, frame.t, frame.meta, frame.jpeg()
+for ev in bus.subscribe("felt", "moved"):     # ev.topic, ev.data, ev.t, ev.src
+    ...
+tony = BodyClient()
+tony.act("wave")                              # also moves he made up; those are simulated first
+tony.tool_schemas("openai")                   # act, stop, look, see, feel, daydream; or "gemini", "anthropic"
+tony.call_tool("act", {"move": "bow"})        # {"ok": true, ...} or {"ok": false, "why": "..."}
+```
+
+## How long things take
+
+`tools/latency.py` measures this on the simulated board (`hal/emulator.py`: the real protocol and the real timing of the
+servo bus). The same numbers come out while the dreamer uses all four cores. **On the robot they still have to be
+measured.**
+
+| | before 2026-12-22 | now |
+|---|---|---|
+| Everyday move: command to first servo | 236 ms | 3 ms |
+| `stop` to all servos still | 563 ms | 10 ms |
+| Raw frames: command to first servo | 41 ms | 3 ms |
+| Reading all joints | 39 ms | 0.2 ms |
+| Falling (0.6 s to the floor): start to servos letting go | 842 ms | 390 ms |
+| One move through the simulator | 351 to 567 ms | 31 to 61 ms |
+
+## Events
+
+A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. Data is a small JSON object.
+`bus.recent("moved", n=5)` returns events from before you subscribed.
+
+| Topic | From | Data |
+|---|---|---|
+| `felt.lifted`, `felt.tilted`, `felt.turned`, `felt.limb_moved`, `felt.set_down` | tonyd | `text` (a sentence), `deg`, `parts` |
+| `moving` | tonyd | A part of a move begins: `job`, `move`, its `frames` ([ms, servo positions]) or `gait` and `count`, `to_floor` (he is going to lie down, that is no fall) |
+| `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `lying`, `recoveries`, `label` |
+| `falling` | tonyd | He gave a move up because he falls: `tilt`, `ahead` (where the tilt is heading), `move` |
+| `fell`, `recovered` | tonyd | `tilt`, `up`; `tries`, `moves` |
+| `stopped` | tonyd | `latched` |
+| `looked` | tonyd | A look has arrived: `ok`, `pan`, `tilt`, `seen` (the camera agrees), `why`, `turn_body_deg` |
+| `mode` | tonyd | `mode` (active, awake, resting), `idle_s` |
+| `warn` | tonyd | `text` (a sentence he can say: battery, heat, camera, neck, falls), sometimes `kind` and `why` |
+| `foreseen` | the twin | He will probably fall in a moment: `job`, `move`, `p_fall`, `in_s`, `turn_deg`, `tilt_deg` |
+| `compared` | the twin | `job`, `move`, `expected` and `real` (`turn_deg`, `tilt_deg`, fall), `surprise` (above 3: none of his worlds explains it) |
+| `dreaming` | the dreamer | `state` (thinking, or why not), `about`, `tried`, `knows` |
+| `dreamed`, `skill_saved` | the dreamer | A new move: `name`, `says`, `effect`, `value`, `unit`, `holds_up`; `name`, `description`, `source` |
+| `dream.ask`, `dream.scene` | lab, dreamer | A wish for the dreamer; something of a dream to look at |
+| `heard`, `said`, `seen` | voice, mind | What he heard, said and saw |
+| `home.*`, `seen.*`, `eval.desk` | home | Devices, the desk camera, and its score of a finished job (by `job` id) |
+
+## Reflexes (tonyd)
+
+No brain is needed for these and none can switch them off:
+
+- **stop** freezes the servos where they are, at once; its latch refuses every move until the owner asks for one.
+- **Falling**: a move is given up when the tilt is heading past its guard (`senses.ahead`), and the servos let go before
+  he hits the floor. On 141 simulated falls it caught all, on 471 upright runs it was never wrong.
+- **Getting up**: from the floor with the get-up that fits how he lies (`motion/recovery.py`), up to four tries, then the
+  interrupted part of the move once more.
+- **Getting up by himself**, after a fall while he had nothing to do: at most twice in ten minutes, and only after a real
+  fall (fast, with a hit, then still within 3 s). Not when he slowly sagged down, not in somebody's hands, and not after
+  any `stop`, latched or not, or after joints were switched off by hand, until somebody asks him for a move. If he cannot,
+  he says why (`warn`). `TONYPI_SELF_RIGHT=0` turns it off.
+- **Limits**: hot servos, an empty battery, a silent IMU, changed servo settings, the charger's cable.
+- **Torque off** 1.5 s after the last job. Every move of the library begins and ends in the stand, which stays up limp.
+
+## Imagination (the lab)
+
+- **Physics** (`lab/physics.py`): MuJoCo rollouts on all cores, many worlds at once, about 400 times real time in bulk.
+- **Worlds** (`lab/worlds.py`): nobody knows Tony's exact weight, friction or servo stiffness, so a move has to hold up in
+  many likely worlds. `Belief` weighs 64 of them by how well they predicted his real moves.
+- **Twin** (`lab/twin.py`): at every `moving` it plays the same frames ahead of him in the 32 likeliest worlds. It knows
+  0.25 to 0.5 s after a move starts how it will probably end. It only tells (`foreseen`, `compared`); it stops nothing.
+  Afterwards it compares every joint and his balance with each of those worlds, moment by moment (walks: only the turn and
+  whether he fell). That is how he learns his own body: in hidden simulated worlds he knew after 16 moves how stiffly the
+  servos hold to within 6 %, and roughly how slippery the floor is and how far he leans. Weight and the servos' greatest
+  torque do not show in such moves and stay a guess.
+- **Dreamer** (`lab/dream.py`, `tonypi-dream.service`): varies the moves he knows, keeps the best one for every step of 21
+  effects (crouch 1 cm, 2 cm ..., turn, reach, lift a foot), and builds the next ones on those. What passes the gate in
+  90 % of 64 likely worlds becomes a move of the library (`crouch_5cm`, `lean_forward_30deg`). It waits while he moves,
+  below 11.1 V and above 75 C, and thinks less and less when nothing new turns up. Its moves stay self-made: before one
+  runs on the body it is simulated once more from where he really is.
+- **Check** (`tonypi-lab check FILE`): the same worlds for the moves in `data/moves`; tonyd plays only what has passed.
+
+## A simulated Tony
+
+```sh
+TONYPI_RUN_DIR=/tmp/tonypi-sim uv run python -m tonypi.tonyd.server --sim     # --start on_back | face_down | on_side
+TONYPI_RUN_DIR=/tmp/tonypi-sim uv run tonypi-lab serve                        # http://127.0.0.1:8770
+TONYPI_RUN_DIR=/tmp/tonypi-sim uv run tonypi-lab dream
+```
+
+This is the real daemon on a simulated board with a body in MuJoCo: he sways, falls, gets up, gets warm. `--puppet`
+leaves out the physics. Everything lives in `TONYPI_RUN_DIR`, so it never meets the real robot (`/run/tonypi`).

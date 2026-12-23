@@ -2,4 +2,8 @@
 
 import os
 
-SOCK = os.environ.get("TONYD_SOCK", "/run/tonypi/tonyd.sock")
+from tonypi.core.paths import run_dir
+
+
+def sock_path() -> str:
+    return os.environ.get("TONYD_SOCK") or str(run_dir() / "tonyd.sock")

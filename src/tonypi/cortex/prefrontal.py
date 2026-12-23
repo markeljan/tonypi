@@ -356,12 +356,12 @@ SYSTEM2_SCHEMA = {
 }
 
 # Owner's model policy (2026-12-09): the flagship for most work, the most capable model only when needed.
-CLAUDE_DEFAULT_MODEL = "claude-opus-5-5"
+CLAUDE_DEFAULT_MODEL = "claude-opus-5-6"
 CLAUDE_ESCALATION_MODEL = "claude-fable-5-2"
 
 
 def claude_deliberator(model: str = CLAUDE_DEFAULT_MODEL, effort: str = "medium", client=None) -> Deliberator:
-    """System 2 on Claude (default Opus 5.5; pass CLAUDE_ESCALATION_MODEL for Fable 5.2). Structured output keeps
+    """System 2 on Claude (default Opus 5.6; pass CLAUDE_ESCALATION_MODEL for Fable 5.2). Structured output keeps
     the reply in the goal vocabulary; server-side fallbacks answer a policy refusal with another model."""
     if client is None:
         import anthropic
@@ -380,6 +380,8 @@ def claude_deliberator(model: str = CLAUDE_DEFAULT_MODEL, effort: str = "medium"
         )
         if response.stop_reason == "refusal":
             return {"thought": "I won't plan that.", "goals": []}
+        if response.stop_reason != "end_turn":  # cut off, or it never fitted the schema: half a plan is no plan
+            return {"thought": f"No plan ({response.stop_reason}).", "goals": []}
         text = next((b.text for b in response.content if b.type == "text"), "")
         plan = json.loads(text) if text else {"thought": "", "goals": []}
         for g in plan.get("goals") or []:  # drop the nulls the strict schema needs

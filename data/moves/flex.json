@@ -1,0 +1,45 @@
+{
+ "name": "flex",
+ "description": "show the muscles: arms out, forearms up",
+ "keyframes": [
+  {
+   "ms": 800,
+   "pose": {
+    "left_hip_roll": -0.3,
+    "left_hip_pitch": -29.8,
+    "left_knee": 63.7,
+    "left_ankle_pitch": -33.9,
+    "left_ankle_roll": 0.3,
+    "left_shoulder_pitch": 0,
+    "left_shoulder_roll": 88,
+    "left_elbow": 85
+   },
+   "hold_ms": 900
+  },
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": 14.0,
+    "left_shoulder_roll": 17.0,
+    "left_elbow": -18.0,
+    "left_hip_roll": -0.3,
+    "left_hip_pitch": -29.8,
+    "left_knee": 63.7,
+    "left_ankle_pitch": -33.9,
+    "left_ankle_roll": 0.3
+   }
+  }
+ ],
+ "tags": [
+  "arms",
+  "feeling"
+ ],
+ "symmetric": true,
+ "verified": {
+  "digest": "398afba47dc384bb0ea9",
+  "worlds": 64,
+  "passed": 63,
+  "tilt_deg": 11.1,
+  "t": "2026-12-22"
+ }
+}

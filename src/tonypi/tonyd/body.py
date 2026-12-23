@@ -1,46 +1,49 @@
-"""Runs skills and brain-written motions on the robot with safety guards. Owns the Board (/dev/ttyAMA0).
+"""Runs skills and moves on the robot under guards that never depend on an LLM. Owns the Board (/dev/ttyAMA0).
 
-Guards never depend on an LLM. Everyday library jobs use bounded fall recovery here; explicit learning jobs retain
-opt-in guards and measured learning-runner recovery. Stop, heat, battery and idle torque rules apply to both.
+A move starts from what the senses already know (nothing is read first), and while it plays every IMU sample checks the
+guards: heat, battery for everyday moves, how far he leans and where the lean is going. A tripped guard stops the servos
+and lets go of them within 20 ms; everyday jobs then get up once and go on, unless somebody said stop.
+
+Everyday jobs (`perform`) play verified library moves only. Raw jobs (`run`, `play_frames`) are for learning: their
+tilt guard is opt-in, and a fall ends them.
 """
 
 from __future__ import annotations
 
+import functools
 import logging
-import math
 import random
 import threading
 import time
+from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Callable
 
 from tonypi.hal.board import Board
 from tonypi.hal.proto import BusCmd
-from tonypi.motion.library import Motion, Player
+from tonypi.motion.library import Motion
+from tonypi.motion.recovery import TRIES
+from tonypi.tonyd.motor import IDS, Motor
+from tonypi.tonyd.movebook import Later, MoveBook, Steered
+from tonypi.tonyd.senses import Senses
 from tonypi.tonyd.skills import SKILLS
 from tonypi.tonyd.studio import Studio, parse_frames
 
 log = logging.getLogger(__name__)
+Say = Callable[[str], None]
 
 HOT_SKIP_C = 81  # don't start a motion if a servo it uses is this hot
 HOT_STOP_C = 83  # stop a running motion (servo self-protects at 85)
-FALL_HOLD_S = 0.3  # an opt-in tilt guard (guard_tilt_deg) trips after this long past its angle
-LYING_TILT_DEG = 60
-# Heading from the gyro: upright, gravity is along -X, so turning about the vertical is the X rate (deg/s).
-# The bias is learned while no motion plays and the gyro is still; integration runs the rest of the time (a step
-# keeps rotating after its keyframes end). YAW_SIGN makes a left turn positive.
-YAW_AXIS, YAW_SIGN = 0, -1.0  # checked 2026-10-29 against camera shift: matches within ~1 deg (HFOV ~60 deg)
-GYRO_BIAS0 = (-1.05, 0.14, -0.37)  # measured 2026-10-28; refined live
-# Tilt = gravity direction from a complementary filter: the gyro carries it through fast moves (arm swings shake the
-# torso and spike the accelerometer), the accelerometer pulls it back with time constant ~1 / (100 Hz * TILT_K).
-TILT_K, TILT_K_JOLT = 0.01, 0.002  # per sample (tau ~1 s); JOLT when |accel| is far from 1 g (impacts, swings)
+EVERYDAY_HOT_C, EVERYDAY_MV = 70, 10_900  # everyday moves need every servo below and the battery at or above this
 LOW_BATTERY_MV = 10_500
-
-PAN, TILT = 2, 1
-HEAD_CENTRE = {TILT: 1500, PAN: 1466}
-HEAD_POSES = {
-    "look_left": {PAN: 1866}, "look_right": {PAN: 1066}, "look_up": {TILT: 1750}, "look_down": {TILT: 1150},
-    "look_center": HEAD_CENTRE,
-}
+EVERYDAY_TILT = 40  # guard angle of everyday moves
+SAG_COUNTS = 40  # a joint under power may be this far from its target (10 degrees); further away something blocks it
+FALL_HOLD_S = 0.3  # the tilt guard trips after this long past its angle ...
+FALL_AHEAD_DEG = 6  # ... or at once (3 samples) when the lean is heading this far past it (senses.ahead)
+UPRIGHT_DEG, LYING_DEG = 20, 60
+PROPPED_S = 1.0  # leaning somewhere in between and this still, not in someone's hands: he lies, on his own arm perhaps
+IMU_SILENT_S = 0.3
+EEPROM_CHECK_S = 1800  # the servos' own settings are compared with the audited ones at start and this often
 
 # action -> motion sequence; "*" repeats that motion `count` times
 SEQUENCES: dict[str, list[str]] = {
@@ -62,316 +65,370 @@ JOINT_NAMES = {1: "left ankle", 2: "left ankle", 3: "left knee", 4: "left hip", 
                12: "right hip", 13: "right hip", 14: "right elbow", 15: "right shoulder", 16: "right shoulder"}
 
 
+@dataclass
+class Guard:
+    """What has to stay true while something plays."""
+
+    ids: tuple[int, ...]
+    tilt: float | None  # degrees; None = nothing reacts to tilt
+    everyday: bool
+    over: int = 0
+    falling: int = 0
+
+
+@dataclass
+class Report:
+    """What an everyday job went through."""
+
+    recoveries: int = 0
+    segments: int = 0  # finished ones
+
+
 class Body:
-    def __init__(self, device: str = "/dev/ttyAMA0") -> None:
-        self.board = Board(device)
-        self.player = Player(self.board)
-        self.studio = Studio(default_skills=DEFAULT_SKILLS)
-        self.reload_calibration()
-        self.max_tilt: float | None = None  # highest tilt during the last motion (for judging a new gait)
-        self.heading_deg = 0.0  # integrated gyro yaw since start (+ = left); drifts slowly, use differences
-        self.rot_deg = [0.0, 0.0, 0.0]  # the same integral on all three gyro axes (gait analysis)
-        self._bias = list(GYRO_BIAS0)
-        self._imu_t: float | None = None
-        self._grav: list[float] | None = None  # filtered gravity direction (unit vector, board axes)
-        self.max_tilt_raw: float | None = None
-        self.board.imu_listeners.append(self._on_imu)
+    def __init__(self, device: str = "/dev/ttyAMA0", board=None, studio: Studio | None = None) -> None:
+        self.board = board if board is not None else Board(device)
+        self.studio = studio or Studio(default_skills=DEFAULT_SKILLS)
+        self.senses = Senses(self.board)
+        self.motor = Motor(self.board, self.senses)
+        self.motor.tick = self._check_imu
+        self.book = MoveBook(self.studio, self.joints)
         self.cancelled = threading.Event()
-        self._abort_reason: str | None = None
-        self._last_dance: str | None = None
+        self.abort_reason: str | None = None  # which guard ended the last motion
+        self.report = Report()
+        self.notify: Callable[..., None] = lambda topic, **data: None  # tonyd puts these on the bus
+        self.in_hands: Callable[[], bool] = lambda: False  # when the job was asked for; tonyd knows from touch.py
         self.asleep = False
-        time.sleep(0.3)
+        self.job = 0  # the number tonyd gave to what he is doing
+        self._guard: Guard | None = None
+        self._tripping = threading.Lock()  # a job ends only after its guard has let go of the servos
+        self._everyday = False
+        self._eeprom_t = -1e9
+        self._last_dance: str | None = None
+        self.reload_calibration()
+        self.senses.on_sample.append(self._check)
+        self.senses.start()
         self.relax()
 
-    def head_command(self, ms: int, pulses: dict[int, int]) -> None:
-        """Overridden by tonyd to tag legacy head gestures in the same capture timeline."""
-        self.board.head(ms, pulses)
-
     def close(self) -> None:
+        self.senses.close()
         self.board.close()
 
     def reload_calibration(self) -> dict:
         cal = self.studio.calibration()
-        self.player.transform = lambda targets: self.studio.to_servo(cal, targets)
+        self.motor.transform = lambda targets: self.studio.to_servo(cal, targets)
         self._cal = cal
         return cal
 
-    # ---- state ------------------------------------------------------------------------------------------------
+    # ---- state ------------------------------------------------------------------------------------------------------
 
     def tilt_deg(self) -> float | None:
-        """Tilt from upright (degrees): gyro + accelerometer fused; the raw accelerometer before the first samples."""
-        v = getattr(self, "_grav", None)
-        if v is None:
-            return self.tilt_raw_deg()
-        return math.degrees(math.acos(max(-1.0, min(1.0, -v[0]))))
-
-    def _on_imu(self, sample) -> None:
-        """Every IMU sample (~100 Hz, board thread): learn the gyro bias while still, integrate heading."""
-        t, prev = sample.t, self._imu_t
-        self._imu_t = t
-        g = sample.gyro
-        self._fuse_gravity(sample, None if prev is None else t - prev)
-        if self.player.playing is None and all(abs(g[i] - self._bias[i]) < 2.0 for i in range(3)):
-            for i in range(3):  # still: what the gyro says now is bias
-                self._bias[i] += 0.01 * (g[i] - self._bias[i])
-            return
-        if prev is not None and 0 < t - prev < 0.1:
-            for i in range(3):
-                self.rot_deg[i] += (sample.gyro[i] - self._bias[i]) * (t - prev)
-            self.heading_deg += YAW_SIGN * (sample.gyro[YAW_AXIS] - self._bias[YAW_AXIS]) * (t - prev)
-
-    def _fuse_gravity(self, sample, dt: float | None) -> None:
-        a = sample.accel
-        n = math.sqrt(sum(x * x for x in a))
-        if n < 0.2:
-            return
-        an = [x / n for x in a]
-        v = self._grav
-        if v is None or dt is None or not 0 < dt < 0.1:
-            self._grav = an
-            return
-        w = [math.radians(sample.gyro[i] - self._bias[i]) for i in range(3)]
-        # a world-fixed vector seen from the rotating body: dv/dt = -w x v
-        cx, cy, cz = w[1] * v[2] - w[2] * v[1], w[2] * v[0] - w[0] * v[2], w[0] * v[1] - w[1] * v[0]
-        pred = [v[0] - cx * dt, v[1] - cy * dt, v[2] - cz * dt]
-        k = TILT_K if abs(n - 1.0) < 0.15 else TILT_K_JOLT
-        mix = [(1 - k) * p + k * q for p, q in zip(pred, an)]
-        m = math.sqrt(sum(x * x for x in mix)) or 1.0
-        self._grav = [x / m for x in mix]
-
-    def tilt_raw_deg(self) -> float | None:
-        """Tilt from the accelerometer alone (spikes during fast moves)."""
-        s = getattr(self.board, "imu", None)
-        if s is None:
-            return None
-        ax, ay, az = s.accel
-        n = math.sqrt(ax * ax + ay * ay + az * az) or 1.0
-        return math.degrees(math.acos(max(-1.0, min(1.0, -ax / n))))  # upright: gravity along -X
+        """Tilt from upright (degrees): gyro + accelerometer fused."""
+        return self.senses.tilt
 
     def lying(self) -> bool:
-        t = self.tilt_deg()
-        return t is not None and t > LYING_TILT_DEG
+        return (self.senses.tilt or 0) > LYING_DEG
 
-    def temps(self, ids=range(1, 17)) -> dict[int, int | None]:
-        return {i: self.board.bus_read(i, BusCmd.READ_TEMP) for i in ids}
+    def temps(self, ids=IDS) -> dict[int, int | None]:
+        return self.senses.temps(ids)
 
-    def status(self) -> dict:
-        temps = self.temps()
-        known = {i: t for i, t in temps.items() if t is not None}
-        hottest = max(known, key=known.get) if known else None
-        tilt = self.tilt_deg()
-        return {
-            "tilt_deg": None if tilt is None else round(tilt, 1),
-            "lying": self.lying(),
-            "asleep": self.asleep,
-            "torque_on": sum(self.board.bus_read(i, BusCmd.READ_TORQUE) == 1 for i in range(1, 17)),
-            "battery_mv": self.board.battery_mv,
-            "temps": temps,
-            "hottest": None if hottest is None else (hottest, JOINT_NAMES[hottest], known[hottest]),
-        }
+    def hottest(self, ids=IDS) -> tuple[int, str, int] | None:
+        """(servo, joint, degrees C) from the last readings."""
+        known = {i: t for i in ids if (t := self.senses.temp[i]) is not None}
+        sid = max(known, key=known.get, default=None)
+        return None if sid is None else (sid, JOINT_NAMES[sid], known[sid])
 
-    # ---- control ----------------------------------------------------------------------------------------------
+    def joints(self) -> dict:
+        """Bus servo positions, as raw servo counts and in motion space (raw minus the calibration trim). held = raw
+        too, but of a joint under power the target it holds: his weight bends it a few degrees away from that, and a
+        move that began where it is would let him sink a little every time."""
+        raw, trim, goals = self.senses.positions(), self._cal["trim"], self.motor.goals
+        told = {i: g + trim.get(i, 0) for i, g in goals.items()}
+        return {"raw": raw, "pos": {i: None if p is None else p - trim.get(i, 0) for i, p in raw.items()},
+                "held": {i: told[i] if p is not None and i in told and abs(told[i] - p) <= SAG_COUNTS else p
+                         for i, p in raw.items()}}
+
+    # ---- the guards -------------------------------------------------------------------------------------------------
+
+    def _check(self) -> None:
+        """After every IMU sample (board thread, 102 a second)."""
+        g = self._guard
+        if g is None or self.abort_reason or self.motor.halted:
+            return
+        s = self.senses
+        if g.everyday and (self.board.battery_mv or 0) < EVERYDAY_MV:
+            self._trip("low_battery")
+        elif any((s.temp[i] or 0) >= HOT_STOP_C for i in g.ids):
+            self._trip("hot")
+        elif g.tilt is not None:
+            tilt = s.tilt or 0.0
+            g.over = g.over + 1 if tilt > g.tilt else 0
+            g.falling = g.falling + 1 if s.ahead > g.tilt + FALL_AHEAD_DEG and tilt > 12 else 0
+            if g.falling >= 3 or g.over >= FALL_HOLD_S * 100:
+                self._trip("tilt")
+
+    def _check_imu(self) -> None:
+        """While something plays, at least 10 times a second (player thread): a guard needs its sense of balance."""
+        g, age = self._guard, self.senses.imu_age()
+        if g is not None and g.tilt is not None and not self.abort_reason and (age is None or age > IMU_SILENT_S):
+            self._trip("no_imu")
+
+    def _trip(self, reason: str) -> None:
+        with self._tripping:
+            self.abort_reason, during = reason, self.motor.playing
+            self.motor.halt()
+            if reason != "no_imu":  # hot, empty or falling: let go (soft joints also take a fall better than stiff ones)
+                self.relax()
+        log.warning("guard: %s during %s (tilt %.0f, heading for %.0f)", reason, during, self.senses.tilt or 0, self.senses.ahead)
+        if reason == "tilt":
+            self.notify("falling", tilt=round(self.senses.tilt or 0, 1), ahead=round(self.senses.ahead, 1), move=during)
+
+    # ---- control ----------------------------------------------------------------------------------------------------
+
+    def begin(self) -> None:
+        """A new job may move. Only its worker calls this, never a recovery."""
+        self.cancelled.clear()
+        self.motor.ready()
+        self.abort_reason = None
+        self.senses.reset_peaks()
 
     def cancel(self) -> None:
+        """End the job, a newer one takes over: the servos finish the frame they are in or follow the new move."""
         self.cancelled.set()
-        self.player.stop()
+        self.motor.halt(freeze=False)
 
-    def run(self, action: str, count: int, say: Callable[[str], None], guard_tilt: float | None = None) -> bool:
-        """Run one skill. Returns False if it was refused, cancelled or aborted by a guard. guard_tilt (degrees, opt-in)
-        stops it if Tony tilts past that angle for FALL_HOLD_S; nothing else reacts to tilt."""
+    def stop(self) -> None:
+        """Stand still, now."""
+        self.cancelled.set()
+        self.motor.halt()
+
+    def relax(self) -> None:
+        """All bus servo torque off. Safe in any pose: nothing is carried, and the next move() turns it back on."""
+        self.motor.limp()
+
+    def torque(self, ids, on: bool) -> None:
+        self.motor.torque([int(i) for i in ids if 1 <= int(i) <= 16], on)
+
+    def _sleep(self, s: float) -> bool:
+        return not self.cancelled.wait(s)
+
+    def _motions(self, names: list, say: Say, guard_tilt: float | None = None) -> bool:
+        motions = [self.studio.load_motion(n) if isinstance(n, str) else n.make() if isinstance(n, Later) else n
+                   for n in names]
+        ids = IDS if any(isinstance(m, Steered) for m in motions) else tuple(sorted(
+            {i for m in motions for f in m.frames for i in f.pos if i <= 16}))
+        self.temps(ids)  # at most 5 s old
+        hot = self.hottest(ids)
+        if hot and hot[2] >= HOT_SKIP_C:
+            log.warning("skip %s: %s", names, hot)
+            say(f"My {hot[1]} is too hot, at {hot[2]} degrees. I need to cool down first.")
+            return False
+        if self.cancelled.is_set():
+            return False
+        self.abort_reason = None
+        self.motor.ready()  # a tripped guard halted it; a stop also set `cancelled`, checked right after
+        if self.cancelled.is_set():
+            self.motor.halt()
+            return False
+        self._guard = Guard(ids, guard_tilt, self._everyday)
+        try:
+            for m in motions:
+                if isinstance(m, Motion) and not m.frames:
+                    continue
+                log.info("motion %s", m.name)
+                self.notify("moving", job=self.job, move=m.name, to_floor=self.book.ends_lying(m.name),
+                            **({"gait": m.name, "count": m.count} if isinstance(m, Steered)
+                               else {"frames": [[f.ms, f.pos] for f in m.frames]}))
+                if not (self.motor.control(m.name, functools.partial(m.step, self.senses)) if isinstance(m, Steered)
+                        else self.motor.play(m)):
+                    break
+            else:
+                return not (self.cancelled.is_set() or self.abort_reason)
+        finally:
+            with self._tripping:
+                self._guard = None
+        if self.abort_reason == "hot":
+            say("I'm getting too hot, so I stopped and switched my motors off to cool down.")
+        elif self.abort_reason == "tilt":
+            say(f"I tilted past {guard_tilt:.0f} degrees, so I stopped.")
+        elif self.abort_reason == "no_imu":
+            say("I lost my sense of balance, so I stopped.")
+        elif self.abort_reason == "low_battery":
+            say("My battery ran too low, so I stopped and switched my motors off.")
+        return False
+
+    # ---- everyday: verified library moves ---------------------------------------------------------------------------
+
+    def ready(self) -> None:
+        """Measured conditions, checked before each segment and before any get-up. Raises ValueError with the reason."""
+        if self.cancelled.is_set():
+            raise ValueError("motion cancelled; no recovery")
+        age = self.senses.imu_age()
+        if age is None or not 0 <= age <= 1:
+            raise ValueError("fresh IMU required for everyday movement")
+        if self.board.battery_mv is None or self.board.battery_mv < EVERYDAY_MV:
+            raise ValueError("battery must be measured and >=10.9 V")
+        temps = self.temps()
+        if any(temps.get(i) is None for i in IDS) or max(temps.values()) >= EVERYDAY_HOT_C:
+            raise ValueError("all servo temperatures must be measured and below 70 C")
+
+    def check_eeprom(self, max_age_s: float = EEPROM_CHECK_S) -> None:
+        """The servos' stored offsets and limits are still the ones the library was checked with."""
+        if time.monotonic() - self._eeprom_t < max_age_s:
+            return
+        expected = self.book.expected_eeprom()
+        measured = {str(s): v for s, v in self.servo_calibration().items()}
+        if measured != expected:
+            raise ValueError("servo EEPROM calibration differs from library audit; validate again before moving")
+        self._eeprom_t = time.monotonic()
+
+    def perform(self, action: str, count: int, say: Say) -> bool:
+        """An everyday job. False when it was cancelled or did not work out; ValueError when it may not start."""
+        self.report = Report()
+        self._everyday = True
+        try:
+            self.ready()
+            self.check_eeprom()
+            return self._perform(action, count, say)
+        finally:
+            self._everyday = False
+
+    def _perform(self, action: str, count: int, say: Say) -> bool:
+        """One fall recovery per job, never after a stop, heat or an empty battery. A segment that was finished is not
+        repeated after a fall; the interrupted one is tried once more."""
+        s = self.senses
+        if action in ("get_up", "get_up_front", "get_up_back"):
+            if action != "get_up" and (not self.lying() or (action == "get_up_front") != (s.up[2] > 0)):
+                raise ValueError("get-up precondition does not match measured orientation")
+            return self.recover(say)
+        moves = self.book.resolve(action, count)
+        to_floor = self.book.ends_lying(action)
+        if to_floor and self.lying():
+            say("I'm already lying down.")
+            return True
+        recovered = False
+        propped = UPRIGHT_DEG < (s.tilt or 0) and s.still_for() > PROPPED_S and not self.in_hands()
+        if self.lying() or propped:
+            if not self.recover(say):
+                return False
+            recovered = True
+        elif s.tilt is None or s.tilt > UPRIGHT_DEG:
+            raise ValueError("library motion requires an upright standing start (tilt <=20 degrees)")
+        self.asleep = False
+        guard = None if to_floor else EVERYDAY_TILT
+        for move in moves:
+            self.ready()
+            ok = self._motions([move], say, guard)
+            if self.cancelled.is_set():
+                return False
+            if not to_floor and not recovered and (self.abort_reason == "tilt" or (ok and self.lying())):
+                say("I fell; trying one library get-up before continuing.")
+                if not self.recover(say):
+                    return False
+                recovered = True
+                if not ok:
+                    self.ready()
+                    ok = self._motions([move], say, guard)
+            if not ok or (not to_floor and self.lying()):
+                return False
+            self.report.segments += 1
+        return not self.cancelled.is_set()
+
+    def recover(self, say: Say) -> bool:
+        """From the floor to standing with verified get-ups, each chosen from how he lies now. True when he stands."""
+        self.report.recoveries += 1
+        for attempt in range(TRIES):  # all within the one recovery a job may use
+            if not self._wait_still():
+                return False
+            self.ready()
+            tilt = self.senses.tilt
+            if tilt is None:
+                raise ValueError("unknown orientation; cannot select get-up")
+            if tilt <= UPRIGHT_DEG:
+                return True
+            if attempt == 0:
+                self.notify("fell", tilt=round(tilt, 1), up=[round(x, 2) for x in self.senses.up])
+            names = self.book.recovery(self._lying_state(attempt))
+            if not names and tilt <= LYING_DEG:  # sagged against his own joint stops, not lying: straighten up
+                names = ["stand"]
+            if not names:
+                raise ValueError("no get-up fits how he lies")
+            log.info("get up, try %d: %s", attempt + 1, names)
+            if not self._motions([m for n in names for m in self.book.resolve(n, 1)], say):
+                if self.cancelled.is_set() or self.abort_reason:
+                    return False
+            if not self._sleep(0.4):  # the balance estimate follows the last pose within this time
+                return False
+            if (self.senses.tilt or 180) <= UPRIGHT_DEG:
+                self.notify("recovered", tries=attempt + 1, moves=names)
+                return True
+        say("I tried to get up, but I'm still lying down.")
+        return False
+
+    def _wait_still(self, seconds: float = 0.25, timeout: float = 4.0) -> bool:
+        """Until he stopped rolling. False when cancelled."""
+        end = time.monotonic() + timeout
+        while self.senses.still_for() < seconds:
+            if not self._sleep(0.02):
+                return False
+            if time.monotonic() > end:  # nobody rolls this long by himself
+                raise ValueError("I can't get up while somebody is holding or moving me")
+        return not self.cancelled.is_set()
+
+    def _lying_state(self, attempt: int) -> SimpleNamespace:
+        """What motion/recovery.py chooses a get-up from (docs/CORE.md)."""
+        s, raw = self.senses, self.senses.positions()
+        return SimpleNamespace(attempt=attempt, acc=s.acc, up=tuple(s.up), tilt=s.tilt, joints=self.book.degrees(raw),
+                               counts=raw, battery_mv=self.board.battery_mv)
+
+    # ---- raw jobs: learning and the offline agent -------------------------------------------------------------------
+
+    def run(self, action: str, count: int, say: Say, guard_tilt: float | None = None) -> bool:
+        """Run one skill. False if it was refused, cancelled or ended by a guard. guard_tilt (degrees, opt-in) stops
+        it when Tony tilts past that angle; nothing else reacts to tilt."""
         if self.cancelled.is_set():
             return False
         if action == "sleep":
             return self.sleep(say)
-        if action not in HEAD_POSES and action not in ("nod", "shake_head"):
-            self.asleep = False  # any body move re-enables torque; getting up first is the brain's call
-        if action in HEAD_POSES:
-            self.head_command(500, HEAD_POSES[action])
-            return self._sleep(0.6)
-        if action in ("nod", "shake_head"):
-            ch, a, b = (TILT, 1650, 1350) if action == "nod" else (PAN, 1700, 1230)
-            for _ in range(2):
-                for p in (a, b):
-                    self.head_command(220, {ch: p})
-                    if not self._sleep(0.25):
-                        return False
-            self.head_command(250, {ch: HEAD_CENTRE[ch]})
-            return self._sleep(0.3)
+        self.asleep = False  # any body move re-enables torque; getting up first is the brain's call
+        if action == "settle":
+            return self.lying() or self._motions(["stand_slow"], say)
         if action == "get_up" or (action == "stand" and self.lying()):  # stand_slow alone fails from the floor
             if not self.lying():
                 return self._motions(["stand_slow"], say)
-            s = self.board.imu
-            # Board-axis observation: gravity has positive Z face-down and negative Z on the back.
-            # This legacy learning path keeps its existing back default when no IMU sample is available.
-            name = "stand_up_front" if s is not None and s.accel[2] > 0 else "stand_up_back"
-            return self._motions([name, "stand_slow"], say)
+            front = self.senses.up is not None and self.senses.up[2] > 0
+            return self._motions(["stand_up_front" if front else "stand_up_back", "stand_slow"], say)
         if action == "dance":
             name = random.choice([d for d in DANCES if d != self._last_dance])
             self._last_dance = name
             return self._motions([name], say, guard_tilt)
         skill = self.studio.skills().get(action)
-        if skill is not None:
-            names = []
-            for n in skill["motions"]:
-                names += [n[1:]] * count if n.startswith("*") else [n]
-            return self._motions(names, say, guard_tilt)
-        log.warning("unknown action %s", action)
-        return False
-
-    def _everyday_preflight(self) -> None:
-        """Measured runtime conditions, checked before each segment and before any recovery."""
-        if self.cancelled.is_set():
-            raise ValueError("motion cancelled; no recovery")
-        imu = self.board.imu
-        if imu is None or not 0 <= time.monotonic() - imu.t <= 1:
-            raise ValueError("fresh IMU required for everyday movement")
-        if self.board.battery_mv is None or self.board.battery_mv < 10_900:
-            raise ValueError("battery must be measured and >=10.9 V")
-        temps = self.temps()
-        if any(temps.get(i) is None for i in range(1, 17)) or max(temps.values()) >= 70:
-            raise ValueError("all servo temperatures must be measured and below 70 C")
-
-    def _recover_everyday(self, say: Callable[[str], None]) -> bool:
-        from tonypi.motion.catalog import resolve_skill
-
-        self._everyday_preflight()
-        tilt, imu = self.tilt_deg(), self.board.imu
-        if tilt is None:
-            raise ValueError("unknown orientation; cannot select get-up")
-        if tilt <= 20:
-            return True
-        if not self.lying() or abs(imu.accel[2]) < 0.35:
-            raise ValueError("ambiguous/sideways orientation; no verified get-up fits")
-        name = "get_up_front" if imu.accel[2] > 0 else "get_up_back"
-        motions = resolve_skill(name, calibration=self.studio.calibration(), count=1, user_dir=self.studio.user_dir)
-        self._abort_reason = None
-        if not self._everyday_motions(motions, say):
+        if skill is None:
+            log.warning("unknown action %s", action)
             return False
-        # Give the continuous fused IMU a bounded interval to follow the ending posture; never clear cancellation.
-        if not self._sleep(0.4):
-            return False
-        return not self.cancelled.is_set() and self.tilt_deg() is not None and self.tilt_deg() <= 20
+        names = []
+        for n in skill["motions"]:
+            names += [n[1:]] * count if n.startswith("*") else [n]
+        return self._motions(names, say, guard_tilt)
 
-    def _verify_everyday_calibration(self) -> None:
-        from tonypi.motion.catalog import manifest
+    def play_frames(self, frames, say: Say, guard_tilt: float | None = None, name: str = "_play") -> bool:
+        """A brain's own keyframes (not saved), under the same guards as any skill."""
+        return self._motions([Motion(name, parse_frames(frames))], say, guard_tilt)
 
-        expected = manifest()["hardware_calibration_snapshot"]
-        measured = {str(s): value for s, value in self.servo_calibration().items()}
-        if measured != expected:
-            raise ValueError("servo EEPROM calibration differs from library audit; validate again before moving")
-
-    def run_everyday(self, action: str, count: int, say: Callable[[str], None]) -> bool:
-        self._everyday_active = True
-        self._everyday_peaks = [None, None]
-        self.everyday_recoveries, self.everyday_completed = 0, 0
-        try:
-            self._everyday_preflight()
-            self._verify_everyday_calibration()
-            return self._run_everyday(action, count, say)
-        finally:
-            self.max_tilt, self.max_tilt_raw = self._everyday_peaks
-            self._everyday_active = False
-
-    def _everyday_motions(self, motions, say, guard_tilt=None) -> bool:
-        try:
-            return self._motions(motions, say, guard_tilt)
-        finally:
-            for i, value in enumerate((getattr(self, "max_tilt", None), getattr(self, "max_tilt_raw", None))):
-                peak = self._everyday_peaks[i]
-                if value is not None and (peak is None or value > peak):
-                    self._everyday_peaks[i] = value
-
-    def _run_everyday(self, action: str, count: int, say: Callable[[str], None]) -> bool:
-        """Immutable library execution. One fall recovery per job; never resumes after stop or a thermal failure.
-
-        A completed segment is not repeated after a fall. An interrupted segment is retried once; repeated steps
-        before/after it are not replayed. Recovery is limited to this requested job, never an idle reflex.
-        """
-        from tonypi.motion.catalog import resolve_skill
-
-        self._everyday_preflight()
-        if action in ("get_up", "get_up_front", "get_up_back"):
-            if action != "get_up":
-                z = self.board.imu.accel[2]
-                if not self.lying() or (action == "get_up_front") != (z > 0):
-                    raise ValueError("get-up precondition does not match measured orientation")
-            return self._recover_everyday(say)
-        motions = resolve_skill(action, calibration=self.studio.calibration(), count=count, user_dir=self.studio.user_dir)
-        expected_floor = action == "lie_down"
-        if self.lying():
-            if not self._recover_everyday(say):
-                return False
-            recovered = True
-            self.everyday_recoveries += 1
-        else:
-            tilt = self.tilt_deg()
-            if tilt is None or tilt > 20:
-                raise ValueError("library motion requires an upright standing start (tilt <=20 degrees)")
-            recovered = False
-        self.asleep = False
-        for motion in motions:
-            self._everyday_preflight()
-            self._abort_reason = None
-            ok = self._everyday_motions([motion], say, None if expected_floor else 40)
-            # Cancellation always wins; recovery must never clear the cancellation event or stop latch.
-            if self.cancelled.is_set():
-                return False
-            fell = (not expected_floor and (self._abort_reason == "tilt" or (ok and self.lying())))
-            if fell and not recovered:
-                say("I fell; trying one library get-up before continuing.")
-                if not self._recover_everyday(say):
-                    return False
-                recovered = True
-                self.everyday_recoveries += 1
-                if not ok:  # retry only this unfinished segment
-                    self._everyday_preflight()
-                    self._abort_reason = None
-                    ok = self._everyday_motions([motion], say, 40)
-                else:
-                    self.everyday_completed += 1
-                    continue
-            if not ok or (not expected_floor and self.lying()):
-                return False
-            self.everyday_completed += 1
-        return not self.cancelled.is_set()
-
-    def relax(self) -> None:
-        """All bus servo torque off. Safe in any pose: nothing is carried, and the next move() turns it back on."""
-        self.board.torque(range(1, 17), on=False)
-        log.info("relaxed: servo torque off")
-
-    def sleep(self, say: Callable[[str], None]) -> bool:
+    def sleep(self, say: Say) -> bool:
         """Lie down, then switch all servo torque off (they cool down; the agent keeps listening)."""
-        lay = self.lying() or self._motions(["lie_down"], say)
-        self.relax()  # even if lying down was refused or interrupted
+        try:
+            lay = self.lying() or self._motions(self.book.resolve("lie_down"), say)
+        finally:
+            self.relax()  # even if lying down was refused or interrupted
         if not lay:
             return False
         self.board.rgb([(i, 0, 0, 0) for i in (1, 2)])
         self.asleep = True
         return True
 
-    def settle(self) -> None:
-        """Back to a neutral stand after body motions (not when lying or cancelled)."""
-        if not self.cancelled.is_set() and not self.lying() and not self.asleep:
-            log.info("settle: stand_slow")
-            self.player.play(self.studio.load_motion("stand_slow"))
+    # ---- the servos' own settings -----------------------------------------------------------------------------------
 
-    # ---- internals --------------------------------------------------------------------------------------------
-
-    def _sleep(self, s: float) -> bool:
-        return not self.cancelled.wait(s)
-
-    def play_frames(self, frames, say: Callable[[str], None], guard_tilt: float | None = None) -> bool:
-        """A brain's own keyframes (not saved), under the same guards as any skill."""
-        return self._motions([Motion("adhoc", parse_frames(frames))], say, guard_tilt)
-
-    def joints(self) -> dict:
-        """Bus servo positions, as raw servo counts and in motion space (raw minus the calibration trim)."""
-        raw = self.board.read_positions(range(1, 17))
-        trim = self._cal["trim"]
-        return {"raw": raw, "pos": {i: None if p is None else p - trim.get(i, 0) for i, p in raw.items()}}
-
-    def servo_calibration(self, ids=range(1, 17)) -> dict:
+    def servo_calibration(self, ids=IDS) -> dict:
         """What the servos themselves store (EEPROM): offset (-125..125) and angle limits [lo, hi]."""
         out = {}
         for i in ids:
@@ -383,6 +440,7 @@ class Body:
                         save: bool = False) -> dict:
         if not 1 <= sid <= 16:
             raise ValueError("servo ids 1..16")
+        self._eeprom_t = -1e9  # compare again before the next everyday move
         if offset is not None:
             if not -125 <= int(offset) <= 125:
                 raise ValueError("offset: -125..125")
@@ -393,75 +451,3 @@ class Body:
                 raise ValueError("limits: 0 <= lo < hi <= 1000")
             self.board.set_angle_limit(sid, lo, hi)  # the servo keeps these (EEPROM)
         return self.servo_calibration([sid])[sid]
-
-    def torque(self, ids, on: bool) -> None:
-        self.board.torque([i for i in ids if 1 <= int(i) <= 16], on=on)
-
-    def _motions(self, names: list, say: Callable[[str], None], guard_tilt: float | None = None) -> bool:
-        motions = [n if isinstance(n, Motion) else self.studio.load_motion(n) for n in names]
-        ids = sorted({i for m in motions for f in m.frames for i in f.pos if i <= 16})
-        hot = {i: t for i, t in self.temps(ids).items() if t is not None and t >= HOT_SKIP_C}
-        if hot:
-            joint = JOINT_NAMES[max(hot, key=hot.get)]
-            log.warning("skip %s: hot servos %s", names, hot)
-            say(f"My {joint} is too hot, at {max(hot.values())} degrees. I need to cool down first.")
-            return False
-        self._abort_reason = None
-        self.max_tilt = self.max_tilt_raw = None
-        done = threading.Event()
-        watcher = threading.Thread(target=self._watch, args=(ids, guard_tilt, done), daemon=True)
-        watcher.start()
-        played = True
-        try:
-            for m in motions:
-                if self.cancelled.is_set() or self._abort_reason:
-                    break
-                log.info("motion %s (%d ms)", m.name, m.duration_ms)
-                if self.cancelled.is_set() or not self.player.play(m):
-                    played = False
-                    break
-        finally:
-            done.set()
-            watcher.join()
-        if self._abort_reason == "hot":
-            self.relax()
-            say("I'm getting too hot, so I stopped and switched my motors off to cool down.")
-        elif self._abort_reason == "tilt":
-            say(f"I tilted past {guard_tilt:.0f} degrees, so I stopped.")
-        return played and not (self.cancelled.is_set() or self._abort_reason)
-
-    def _watch(self, ids: list[int], guard_tilt: float | None, done: threading.Event) -> None:
-        next_temp = time.monotonic() + 1.5
-        tilted_since = None
-        while not done.wait(0.02):
-            if self.cancelled.is_set():
-                self.player.stop()
-                return
-            battery = self.board.battery_mv
-            if getattr(self, "_everyday_active", False) and (battery is None or battery < 10_900):
-                self._abort_reason = "low_battery"
-                self.player.stop()
-                self.relax()
-                return
-            t, raw = self.tilt_deg(), self.tilt_raw_deg()
-            if t is not None and (self.max_tilt is None or t > self.max_tilt):
-                self.max_tilt = round(t, 1)
-            if raw is not None and (self.max_tilt_raw is None or raw > self.max_tilt_raw):
-                self.max_tilt_raw = round(raw, 1)
-            if guard_tilt is not None and t is not None and t > guard_tilt:
-                tilted_since = tilted_since or time.monotonic()
-                if time.monotonic() - tilted_since >= FALL_HOLD_S:
-                    log.warning("tilt guard: %.0f deg > %.0f", t, guard_tilt)
-                    self._abort_reason = "tilt"
-                    self.player.stop()
-                    return
-            else:
-                tilted_since = None
-            if time.monotonic() >= next_temp:
-                next_temp = time.monotonic() + 1.5
-                hot = {i: t for i, t in self.temps(ids).items() if t is not None and t >= HOT_STOP_C}
-                if hot:
-                    log.warning("thermal stop: %s", hot)
-                    self._abort_reason = "hot"
-                    self.player.stop()
-                    return

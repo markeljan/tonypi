@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import collections
 import fcntl
+import logging
+import os
+import select
 import struct
 import termios
 import threading
@@ -20,6 +23,8 @@ import serial
 
 from . import proto
 from .proto import BusCmd, Func, PwmCmd
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -70,6 +75,7 @@ class Board:
         self.imu_listeners: list[Callable[[ImuSample], None]] = []
         self.key_listeners: list[Callable[[int, int], None]] = []
         self.rx_frames = collections.Counter()
+        self._complained = 0.0
 
         self._running = True
         self._thread = threading.Thread(target=self._rx_loop, name="board-rx", daemon=True)
@@ -96,21 +102,23 @@ class Board:
             self._port.write(frame)
 
     def _rx_loop(self) -> None:
-        port = self._port
+        fd = self._port.fileno()
         while self._running:
             try:
-                data = port.read(port.in_waiting or 1)
-            except (serial.SerialException, OSError):
+                if not select.select([fd], [], [], 0.1)[0]:
+                    continue
+                data = os.read(fd, 4096)
+            except (OSError, ValueError):
                 time.sleep(0.1)
-                continue
-            if not data:
                 continue
             for func, payload in self._decoder.feed(data):
                 self.rx_frames[func] += 1
                 try:
                     self._dispatch(func, payload)
-                except Exception:  # never let one bad frame kill the reader
-                    pass
+                except Exception:  # never let one bad frame or listener kill the reader; say so, but not 100 times a second
+                    if time.monotonic() - self._complained > 5:
+                        self._complained = time.monotonic()
+                        log.exception("board frame %s", func)
 
     def _dispatch(self, func: int, payload: bytes) -> None:
         now = time.monotonic()

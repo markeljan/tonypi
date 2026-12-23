@@ -12,7 +12,7 @@ import math
 import logging
 import os
 import socket
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import Field, StrictBool
 from contextlib import asynccontextmanager, contextmanager
@@ -21,6 +21,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.utilities.types import Image
 
+from tonypi.core.client import LabClient
 from tonypi.home import tools as home_tools
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.video_context import FrameHistory
@@ -58,7 +59,7 @@ mcp = MCPServer(
         "hardware validation. Walking distance has no measured calibration; inspect after short moves."
     ),
 )
-tonyd = TonydClient()
+tonyd, lab = TonydClient(), LabClient()
 
 PROFILE = os.environ.get("TONYPI_MCP_PROFILE", "everyday")
 if PROFILE not in ("everyday", "learning"):
@@ -66,7 +67,7 @@ if PROFILE not in ("everyday", "learning"):
 StepCount = Annotated[int, Field(strict=True, ge=1, le=5)]
 EVERYDAY_TOOLS = {"move", "posture", "get_up", "gesture", "look", "perceive", "say", "stop", "status", "run_skill",
                   # Motion Lab (owner, 2026-12-10): Tony designs his own moves; MuJoCo gates every body run.
-                  "lab_moves", "lab_run", "lab_try", "lab_save"}
+                  "lab_moves", "lab_run", "lab_try", "lab_save", "lab_dream"}
 # The desk camera and the home's devices (owner, 2026-12-22; docs/HOME.md): they ask tonypi-home, none moves the body.
 HOME_TOOLS = set(home_tools.register(mcp))
 
@@ -101,12 +102,11 @@ def move(direction: Literal["forward", "backward", "turn_left", "turn_right", "s
 
 
 @_tool()
-def posture(name: Literal["stand", "squat", "rest"], wait: StrictBool = True) -> dict:
-    """Library posture: stand, squat, rest (lie down). Names unavailable in the verified library are refused."""
-    names = {"stand": "stand", "squat": "squat", "rest": "lie_down"}
-    if name not in names:
-        raise ToolError("unknown posture; use stand, squat, rest")
-    return _execute(names[name], 1, wait)
+def posture(name: Literal["stand", "squat", "rest", "lie_down"], wait: StrictBool = True) -> dict:
+    """stand; squat: down and up again; rest: down into a low squat that stays up with the motors off; lie_down."""
+    if name not in ("stand", "squat", "rest", "lie_down"):
+        raise ToolError("unknown posture; use stand, squat, rest, lie_down")
+    return _execute(name, 1, wait)
 
 
 @_tool()
@@ -115,22 +115,25 @@ def get_up(wait: StrictBool = True) -> dict:
     return _execute("get_up", 1, wait)
 
 
+Gesture = Literal["wave", "bow", "arms_up", "flap_wings", "kick_left", "kick_right", "punch_left", "punch_right", "dance",
+                  "twist", "kung_fu"]
+
+
 @_tool()
-def gesture(name: Literal["wave", "bow", "arms_up", "flap_wings", "kick_left", "kick_right"], wait: StrictBool = True) -> dict:
-    """Run a named library gesture. status lists available gestures and verification limitations."""
-    if name not in {"wave", "bow", "arms_up", "flap_wings", "kick_left", "kick_right"}:
-        raise ToolError("unknown gesture; use wave, bow, arms_up, flap_wings, kick_left, kick_right")
+def gesture(name: Gesture, wait: StrictBool = True) -> dict:
+    """Run a named library gesture. run_skill does every other move that status lists."""
+    if name not in get_args(Gesture):
+        raise ToolError("unknown gesture; use " + ", ".join(get_args(Gesture)))
     return _execute(name, 1, wait)
 
 
 @_tool()
 def status() -> dict:
-    """Compressed posture, power, heat, stop latch, current/last job, and curated skill catalog. Does not move."""
+    """Posture, power, heat, stop latch, current and last job, and every move run_skill can do. Does not move."""
     with _robot():
         state = tonyd.state(fresh=True)
-        catalog = {name: {k: entry[k] for k in
-                          ("description", "precondition", "available", "model_verified", "hardware_verified", "count_limit", "availability_reason")
-                          if k in entry} for name, entry in tonyd.call("catalog")["skills"].items()}
+        catalog = {m["name"]: {"description": m.get("description", ""), "available": m["ok"]}
+                   | ({} if m["ok"] else {"availability_reason": m.get("why")}) for m in tonyd.call("moves")["moves"]}
         from tonypi.motion.provisional import library, registry
         from tonypi.simulation.catalog import calibration as current_calibration
         from tonypi.tonyd.studio import USER_DIR
@@ -149,44 +152,12 @@ def status() -> dict:
     return {"profile": PROFILE, "state": state, "last_job": last, "skills": catalog}
 
 
-_LAB = {"lab": None}
-
-
-def _motion_lab():
-    """The Motion Lab in this process (MuJoCo in-process; calibration reloaded when the dashboard changes it)."""
-    if _LAB["lab"] is None:
-        try:
-            from tonypi.lab.robot import RobotLink
-            from tonypi.lab.service import Lab
-            from tonypi.lab.sim import World
-        except ImportError as e:
-            raise ToolError(f"Motion Lab needs the lab extra (uv sync --extra lab): {e}") from e
-        try:
-            _LAB["lab"] = Lab(World(), RobotLink(), live=False)
-        except FileNotFoundError as e:
-            raise ToolError(str(e)) from e
-    return _LAB["lab"]
-
-
-@contextmanager
-def _lab_errors():
-    from tonypi.lab.moves import MoveError
-    from tonypi.lab.robot import RobotError
-
-    try:
-        yield
-    except (MoveError, RobotError, ValueError, TonydError, OSError) as e:
-        raise ToolError(str(e)) from e
-
-
 @_tool()
 def lab_moves() -> dict:
-    """Motion Lab: saved self-made moves (sim status, body trials) and the 16 joints with directions and calibrated
-    limits in degrees. Read this before designing a move."""
-    lab = _motion_lab()
-    with _lab_errors():
-        return {"moves": lab.library.list(), "joints": lab.joints(), "calibration_complete": lab.cal.summary()["complete"],
-                "format": "see lab_try"}
+    """Motion Lab: the moves you made up or dreamed (with body trials), the 16 joints with directions and calibrated
+    limits in degrees, and how you stand. Read this before designing a move."""
+    with _robot():
+        return lab.call("moves") | {"format": "see lab_try"}
 
 
 @_tool()
@@ -196,25 +167,32 @@ def lab_try(move: dict, execute: StrictBool = False) -> dict:
     "return_to_start": true, "symmetric": false, "limits": {"max_tilt_deg": 20}}; degrees, 0 = straight home pose.
     execute=true runs it on the body only if the gate passes (tilt, balance, contacts, torque, speed). Fix failed
     checks and try again. Not saved: use lab_save."""
-    lab = _motion_lab()
-    with _lab_errors():
-        return lab.try_move(move, execute=execute)
+    with _robot():
+        return lab.try_move(move, run=execute)
 
 
 @_tool()
 def lab_save(move: dict, note: str = "") -> dict:
-    """Motion Lab: save a move that passes the simulation from the home pose, so lab_run can use it by name."""
-    lab = _motion_lab()
-    with _lab_errors():
-        return lab.save_move(move, note=note)
+    """Motion Lab: save a move that passes the simulation when he stands, so lab_run can use it by name."""
+    with _robot():
+        return lab.save(move, note)
 
 
 @_tool()
 def lab_run(name: str) -> dict:
     """Motion Lab: run a saved move on the body (simulated again from the measured pose first; refused if it fails)."""
-    lab = _motion_lab()
-    with _lab_errors():
-        return lab.try_move(name=name, execute=True)
+    with _robot():
+        return lab.run(name)
+
+
+@_tool()
+def lab_dream(about: str | None = None, seconds: Annotated[int, Field(ge=5, le=600)] = 60) -> dict:
+    """Motion Lab: think of new moves yourself. The simulator varies what you know, thousands of times, and what does
+    something new and holds up becomes a move of yours. about: one of the kinds in the answer's list (crouch, turn_left,
+    left_foot_up ...), or nothing to only see what you dreamed so far. Goes on in the background."""
+    with _robot():
+        got = lab.dreams()
+        return got | (lab.dream(about, seconds) if about else {})
 
 
 @_tool()
@@ -324,12 +302,12 @@ def get_state() -> dict:
 
 @_tool()
 def look(pan_deg: float = 0.0, tilt_deg: float = 0.0) -> dict:
-    """Point the head (and camera). pan_deg: + left / - right, -60..60. tilt_deg: + up / - down, -40..25.
-    0, 0 is straight ahead. Lightweight and allowed during capture; returns before settling.
-    Subsequent perceive labels moving-head frames. Stop latch still refuses movement."""
+    """Point the head (and camera). pan_deg: + left / - right, -35..35. tilt_deg: + up / - down, -40..25.
+    0, 0 is straight ahead. The neck goes there in small steps and checks each with the camera; this returns at once.
+    To look further to a side, turn the body. Stop latch still refuses movement."""
     if (not math.isfinite(pan_deg) or not math.isfinite(tilt_deg)
-            or not -60 <= pan_deg <= 60 or not -40 <= tilt_deg <= 25):
-        raise ToolError("head angles: pan -60..60, tilt -40..25, finite degrees")
+            or not -35 <= pan_deg <= 35 or not -40 <= tilt_deg <= 25):
+        raise ToolError("head angles: pan -35..35, tilt -40..25, finite degrees")
     with _robot():
         return tonyd.head(pan_deg, tilt_deg)
 
@@ -351,11 +329,11 @@ def _images(shots: list[dict], label) -> list:
 
 @_tool()
 def scan(pans: list[float] | None = None, tilt_deg: float | None = None) -> list:
-    """Look around without moving the body: one photo per head pan angle (default 60, 0, -60; + = left, max 7
-    angles, -60..60), each labelled with its angle, then the head returns. Use it to find things outside the
+    """Look around without moving the body: one photo per head pan angle (default 30, 0, -30; + = left, max 7
+    angles, -35..35), each labelled with its angle, then the head returns. Use it to find things outside the
     current view before turning or walking."""
     with _robot():
-        r = tonyd.call("scan", timeout=30, pans=pans or [60, 0, -60], tilt_deg=tilt_deg)
+        r = tonyd.call("scan", timeout=60, pans=pans or [30, 0, -30], tilt_deg=tilt_deg)
     return [f"heading {r['heading_deg']} deg"] + _images(
         r["views"], lambda v: json.dumps({k: v for k, v in v.items() if k != "path"}))
 

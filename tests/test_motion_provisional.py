@@ -236,8 +236,8 @@ def everyday(evidence, monkeypatch):
             return None
         def call(self, op, **kwargs):
             calls.append(op)
-            if op == 'catalog':
-                return {'skills': {'stand': {'available': True}}}
+            if op == 'moves':
+                return {'moves': [{'name': 'stand', 'description': 'stand', 'ok': True}]}
             if op == 'calibration':
                 return {'calibration': cal}
             pytest.fail(f'unexpected body call: {op}')

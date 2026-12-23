@@ -1,0 +1,136 @@
+{
+ "name": "lie_down_front",
+ "symmetric": true,
+ "keyframes": [
+  {
+   "ms": 860,
+   "ease": "smooth",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": -66.9,
+    "left_knee": 137.4,
+    "left_hip_pitch": -70.3,
+    "left_elbow": 1.8,
+    "left_shoulder_roll": 13.4,
+    "left_shoulder_pitch": -0.8
+   }
+  },
+  {
+   "ms": 680,
+   "ease": "smooth",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": -79,
+    "left_knee": 126.4,
+    "left_hip_pitch": -90.3,
+    "left_elbow": -18.3,
+    "left_shoulder_roll": 19.1,
+    "left_shoulder_pitch": -64
+   }
+  },
+  {
+   "ms": 1570,
+   "ease": "smooth",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": -67.5,
+    "left_knee": 137.6,
+    "left_hip_pitch": -99.2,
+    "left_elbow": -27.1,
+    "left_shoulder_roll": 13.1,
+    "left_shoulder_pitch": -65.4
+   }
+  },
+  {
+   "ms": 1750,
+   "ease": "smooth",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": -84.2,
+    "left_knee": 120,
+    "left_hip_pitch": -98.4,
+    "left_elbow": -1.4,
+    "left_shoulder_roll": 14.8,
+    "left_shoulder_pitch": -143
+   }
+  },
+  {
+   "ms": 590,
+   "ease": "smooth",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": -66.6,
+    "left_knee": 103.2,
+    "left_hip_pitch": -76.3,
+    "left_elbow": 3.3,
+    "left_shoulder_roll": 12.8,
+    "left_shoulder_pitch": -157
+   }
+  },
+  {
+   "ms": 610,
+   "ease": "smooth",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": -7.7,
+    "left_knee": 16.9,
+    "left_hip_pitch": -14.1,
+    "left_elbow": -5.5,
+    "left_shoulder_roll": 37.8,
+    "left_shoulder_pitch": -157
+   }
+  },
+  {
+   "ms": 750,
+   "ease": "smooth",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": 10.8,
+    "left_knee": -2.5,
+    "left_hip_pitch": -20.1,
+    "left_elbow": -34.5,
+    "left_shoulder_roll": 98.1,
+    "left_shoulder_pitch": -88.7
+   }
+  },
+  {
+   "ms": 760,
+   "ease": "smooth",
+   "pose": {
+    "left_ankle_roll": 0,
+    "left_hip_roll": 0,
+    "left_ankle_pitch": 3.3,
+    "left_knee": 4.2,
+    "left_hip_pitch": -19.2,
+    "left_elbow": -30.3,
+    "left_shoulder_roll": 21.2,
+    "left_shoulder_pitch": 16.9
+   }
+  }
+ ],
+ "limits": {
+  "objective": "lie_down",
+  "allow_ground_contact": true,
+  "max_tilt_deg": 45
+ },
+ "description": "squat, lean forward onto both hands and lie down gently on the front",
+ "tags": [
+  "legs",
+  "rest"
+ ],
+ "author": "movement thread, begins like Hiwonder's MIT licensed creep_forward",
+ "verified": {
+  "digest": "d72ded263bb5722a8a4d",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 100.8,
+  "t": "2026-12-22"
+ }
+}

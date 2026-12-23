@@ -5,29 +5,36 @@ temporary moves, **but every move runs in MuJoCo first and reaches the body only
 The lab also calibrates every servo against the simulator and gives the owner a dashboard (3D sim stream, chat by
 text/image/voice, move runner, learning, calibration, console).
 
-Code: `src/tonypi/lab/`. CLI: `tonypi-lab`. Service: `tonypi-lab.service` (port 8770). Data:
-`~/.local/share/tonypi/lab/` (`calibration.json`, `moves/`, `reports/`, `trials.jsonl`, `poses.json`, `token`).
+Code: `src/tonypi/lab/`. CLI: `tonypi-lab`. Services: `tonypi-lab.service` (the simulator for everybody, port 8770 and
+`/run/tonypi/lab.sock`) and `tonypi-dream.service` (docs/CORE.md, "Imagination"). Data: `~/.local/share/tonypi/lab/`
+(`calibration.json`, `moves/`, `reports/`, `trials.jsonl`, `poses.json`, `belief.json`, `dreams.json`, `token`).
 
 ## Quick start
 
 ```sh
-uv sync --extra lab --extra simulation          # mujoco, starlette/uvicorn, anthropic
+uv sync --extra lab --extra simulation          # mujoco, starlette/uvicorn, Claude
 uv run tonypi-sim install                       # pinned PAB47/TonyPi MuJoCo model (once)
 uv run tonypi-lab serve                         # http://127.0.0.1:8770 (simulator only if tonyd is absent)
 sudo systemctl enable --now tonypi-lab          # on the Pi: LAN at http://tonypi.local:8770/?token=...
 cat ~/.local/share/tonypi/lab/token             # the LAN token (also printed in `journalctl -u tonypi-lab`)
 ```
 
-On a Mac without the robot: `uv run tonypi-lab --no-robot serve`. The chat needs `ANTHROPIC_API_KEY` (the Pi's
-`.env` already has it).
+On a Mac without the robot: `uv run tonypi-lab --no-robot serve`.
+
+**The chat** (`agent.py`; Opus 5.6, or Fable 5.2 from the menu) runs on the owner's Claude plan, through the Claude Code
+that comes with the Agent SDK, once that is signed in: `claude setup-token` on any computer with Claude Code gives a
+token for the Pi's `.env` (`CLAUDE_CODE_OAUTH_TOKEN=...`; restart `tonypi-lab`). Claude Code gets none of its own tools,
+only the lab's, which run in the lab's process. Without the sign-in, or when the plan's limit is reached before a message
+got anywhere, `ANTHROPIC_API_KEY` is used.
 
 ## How it fits together
 
 ```
  dashboard (browser) ─┐                    ┌─ Calibration: servo counts <-> simulator degrees (per joint)
- Claude chat agent ───┼─> Lab (service.py) ┼─ World (MuJoCo): deterministic gate evaluation per move
- MCP lab_* tools ─────┤                    ├─ LiveSim: real-time world the dashboard watches + real-robot ghost
- tonypi-lab CLI ──────┘                    ├─ Library: moves, reports, trials, named poses
+ Claude chat agent ───┼─> Lab (service.py) ┼─ World (MuJoCo): many moves in many worlds at once; the gate judges them
+ lab.sock: MCP lab_*, │                    ├─ Belief, Twin: what he has learned from real moves about weight, floor, servos
+ BodyClient (brains) ─┤                    ├─ LiveSim: the picture of the dashboard, with the real robot beside it
+ tonypi-lab CLI ──────┘                    ├─ Library: his moves, the basic ones of data/moves (read-only), reports, trials
                                            └─ RobotLink -> tonyd socket (play, joints, torque, state, stop)
 ```
 
@@ -36,9 +43,10 @@ Every path to the body is the same: **compile → simulate from the measured pos
 1. **Compile** (`moves.py`): the move is JSON in simulator degrees per named joint. Out-of-range angles and steps
    faster than the servo are errors, never clamped. Every frame drives all 16 joints (tonyd turns torque off when
    idle; a half-commanded body would not match the simulation).
-2. **Simulate** (`sim.py`): fresh MuJoCo state at the body's *measured* pose (or a named pose), feet on the floor,
-   servo-like linear moves per frame, then a 1 s settle. Records tilt, support margin, ground and self contacts,
-   torque saturation, joint speed, final tracking, travel and a 30 Hz trajectory (the dashboard replays it).
+2. **Simulate** (`sim.py`): from the pose the body holds right now (or a named pose; the default without a body is the
+   stand, where every move begins), servo-like linear moves per frame, then a 1 s settle. Records tilt, support margin,
+   ground and self contacts, torque saturation, joint speed, final tracking, travel and a 30 Hz trajectory. A move that
+   passes is played again in 12 likely worlds (`worlds.py`) and has to pass in 9 of them.
 3. **Gate** (`gate.py`): blocking checks: compiles, finite physics, peak tilt ≤ `limits.max_tilt_deg` (default
    20), ends upright (≤ 12°), only feet touch the floor (unless `allow_ground_contact`), no self-collision, torque
    saturation ≤ 0.25 s, final pose within 8°, no jumping, stays in place unless `limits.locomotion`. Warnings:
@@ -48,7 +56,7 @@ Every path to the body is the same: **compile → simulate from the measured pos
    pose, same calibration digest and frame digest as the simulation. The robot lock
    (`/run/lock/tonypi-robot.lock`) is held for the run.
 5. **tonyd**: frames go out as one `play` job (motion space = raw − trim) with `guard_tilt_deg` = move limit + 10
-   (≤ 45), trace on. tonyd's stop, thermal stops, soft limits and fall handling still apply; frames tonyd would
+   (≤ 45), trace on. tonyd's stop, thermal stops, soft limits and fall reflex still apply; frames tonyd would
    clamp are refused before sending. Afterwards the lab records sim-to-real gaps (tilt, end-pose error per joint).
 
 ## Move format
@@ -70,7 +78,9 @@ while hip_pitch + knee + ankle_pitch = 0; ankle_roll = −hip_roll keeps the sol
 knees keep the angle, roll joints and elbows negate it (`symmetric: true`, `mirror_move`).
 
 Options: `relative` (angles add to the start pose), `ease` linear|smooth (cosine, 60 ms steps), `hold_ms`,
-`return_to_start` + `return_ms`, `limits.max_tilt_deg` (5–45), `limits.allow_ground_contact`, `limits.locomotion`.
+`return_to_start` + `return_ms`, `limits.max_tilt_deg` (5–45), `limits.allow_ground_contact`, `limits.locomotion`,
+`limits.objective`: "recover" for a get-up (starts on the floor, has to end standing), "lie_down" for the way down (has to
+end lying, 70–110°, and may not drop faster than 0.4 m/s).
 
 ## Calibration (`calibration.py`, dashboard Calibrate tab)
 
@@ -92,9 +102,10 @@ Every save changes the calibration digest, which invalidates older simulation re
 
 | Caller | Simulate | Save | Run on the body |
 | --- | --- | --- | --- |
-| Dashboard (owner) | yes | yes (must pass from home) | when "Body armed" is on; always through the gate |
-| Dashboard chat (Claude Opus 5.5; Fable 5.2 selectable) | yes | yes | only when the owner armed the body |
-| Tony's voice brain (everyday MCP `lab_moves`, `lab_try`, `lab_save`, `lab_run`) | yes | yes | yes, through the gate; hidden in no-body sessions |
+| Dashboard (owner) | yes | yes (must pass standing) | when "Body armed" is on; always through the gate |
+| Dashboard chat (Claude) | yes | yes | only when the owner armed the body |
+| Tony's brains (MCP `lab_*`, or `BodyClient.act` with the name of a move he made up) | yes | yes | yes, through the gate; hidden in no-body sessions |
+| The dreamer | yes | yes (90 % of 64 likely worlds) | never by itself |
 | CLI `tonypi-lab run` | yes | yes | yes, through the gate |
 
 STOP (header button or Esc) latches tonyd's stop; only the owner clears it (Unlatch).
@@ -103,6 +114,7 @@ STOP (header button or Esc) latches tonyd's stop; only the owner clears it (Unla
 
 - **LLM loop**: Claude drafts a move, simulates, reads the failed checks, fixes, repeats; saves what passes;
   `mirror_move` makes the other side.
+- **Daydreaming** (`dream.py`): he varies what he knows by himself; ask with `lab_dream`, the Dreams tab or `dream`.
 - **Numeric refinement** (`learn.py`, Learn tab or `refine_move` tool): cross-entropy search over a draft's keyframe
   angles (optionally timing), ~100–200 simulations, objectives `stability`, `reach` (body part to a point),
   `height`, `travel` (direction), `turn` (yaw). The winner is simulated again; it is never run automatically.
@@ -113,13 +125,18 @@ Header: robot pills (battery, hottest servo, tilt, latch, tether, torque), Body 
 MuJoCo world in 3D (three.js, vendored for offline LANs), the real robot as a blue ghost from measured joints,
 head camera (MJPEG). Tabs: **Chat** (text, pasted/attached images, voice via the browser's speech recognition, read
 replies aloud or have Tony say them), **Moves** (library, editor, simulate / simulate→run / save, verdict and
-checks, replay, recent simulations), **Pose** (16 sliders driving the simulator, copy body pose, add keyframe, send
+checks, replay, recent simulations), **Dreams** (what he thinks about right now, the moves he made up, what he expected of
+real moves beside what happened, what he believes about his servos and the floor; his dreams play in the picture while
+nobody else uses it), **Pose** (16 sliders driving the simulator, copy body pose, add keyframe, send
 to body through the gate, head pan/tilt), **Learn**, **Calibrate**, **Console** (library skills via tonyd's
 everyday `execute`, say, read-only tonyd ops), **Log**.
 
 ## Limits of the model
 
 The MuJoCo model is PAB47's TonyPi Pro (masses, friction, servo gains estimated, not fit to Tony). A pass is a
-model prediction, not proof; the lab records the sim-to-real gap of every body run so the model can be judged.
+model prediction, not proof; the lab records the sim-to-real gap of every body run, and `belief.json` moves toward the
+worlds that predicted his real moves best (`twin.py`). How stiffly his servos hold is the biggest unknown: the first guess
+covers 0.8 to 3.4 times the model's 12 N·m/rad. `tools/measure_body.py` measures it in a minute, and a few everyday moves
+narrow it down too (Dreams tab, or `LabClient().call("world")`); the two should agree.
 Simulated servos lag more than real LX servos on fast moves (the "simulated lag" warning). Head and gripper
 channels are not part of moves yet.

@@ -74,7 +74,7 @@ uv run --extra simulation tonypi-sim studio --gfx web --port 8080
 
 MuJoCo 4.0.1 Studio serves an interactive 3D WebAssembly viewer (Filament PBR, Dear ImGui, and `SimHistory` timeline scrubbing) at `http://localhost:8080/`, while headless simulation automatically picks `MUJOCO_GL=cgl` on macOS and `MUJOCO_GL=osmesa` on Linux Pi 5. See [docs/SIMULATION.md](docs/SIMULATION.md).
 
-Factory motion frames are not supplied in Git. Import them from your own original Hiwonder image/SD-card `.d6a` action groups or an official Hiwonder download into `~/.local/share/tonypi/factory-motions`; see [motion sources](docs/MOTION_SOURCES.md) and the provisioning instructions. You must obtain and use those files under the source's terms. Missing factory data makes the corresponding library actions unavailable.
+Tony's own moves are in `data/moves` and Hiwonder's 116 official ones in `data/original` (MIT, Copyright (c) 2026 Hiwonder); [moves](docs/MOVES.md) says what works. 23 older recordings in the catalog exist only on the owner's Hiwonder image/SD card: import those from your own `.d6a` files into `~/.local/share/tonypi/factory-motions`, see [factory motions](docs/FACTORY_MOTIONS.md). Without them the library actions that use them stay unavailable.
 
 ## Safety
 
@@ -88,4 +88,4 @@ The previous harness experiments remain on `deprecated/harness-own` (custom Clau
 
 ## License
 
-Project-authored material is MIT licensed; see [LICENSE](LICENSE). User-imported Hiwonder frames are outside Git, are not redistributed and are not covered by that grant. Third-party software and models have their own licenses, including the optional GPL Piper integration and model-use restrictions. See [THIRD_PARTY.md](THIRD_PARTY.md) before use or redistribution; the MIT grant is not a license for a combined binary or downloaded model.
+Project-authored material is MIT licensed; see [LICENSE](LICENSE). Hiwonder's official moves in `data/original` carry Hiwonder's own MIT notice. Other user-imported Hiwonder frames are outside Git, are not redistributed and are not covered by that grant. Third-party software and models have their own licenses, including the optional GPL Piper integration and model-use restrictions. See [THIRD_PARTY.md](THIRD_PARTY.md) before use or redistribution; the MIT grant is not a license for a combined binary or downloaded model.

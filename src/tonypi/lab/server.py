@@ -11,9 +11,10 @@ gate; it never skips it. STOP is always enabled.
 from __future__ import annotations
 
 import asyncio
-import base64
+import itertools
 import json
 import secrets
+import socket
 import threading
 from pathlib import Path
 
@@ -25,6 +26,11 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from . import lab_sock
+from .agent import MODELS
+from .joints import JOINTS
+from .moves import standing
 
 WEB = Path(__file__).parent / "web"
 CONSOLE_OPS = {"ping", "state", "skills", "catalog", "job", "joints", "tether", "motions", "calibration",
@@ -98,6 +104,16 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
             return await call(lab.save_move, b["move"], note=b.get("note", "dashboard"))
         return await call(lambda: {"moves": lab.library.list(), "poses": lab.library.poses()})
 
+    async def api_dreams(request):
+        """What he dreams. POST {about, seconds}: dream about this now. POST {show}: his dreams in the picture or not."""
+        if request.method == "POST":
+            b = await body(request)
+            if "show" in b:
+                lab.show_dreams = b["show"] is True
+                return ok({"show": lab.show_dreams})
+            return await call(lab.dream, b.get("about"), b.get("seconds", 60))
+        return await call(lambda: lab.dreams() | {"show": lab.show_dreams, "world": lab.belief.summary()})
+
     async def api_move(request):
         name = request.path_params["name"]
         if request.method == "DELETE":
@@ -160,8 +176,8 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         b = await body(request)
 
         def reset():
-            pose, source = lab.start_pose(b.get("start", "home"))
-            lab.live.reset(pose)
+            pose, up, source = lab.start_pose(b.get("start", "stand"))
+            lab.live.reset(pose, up)
             return {"reset": source}
         return await call(reset)
 
@@ -216,12 +232,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         b = await body(request)
         pan, tilt = float(b.get("pan", 0)), float(b.get("tilt", 0))
 
-        def go():
-            out = lab.robot.head(pan, tilt)
-            if lab.live:
-                lab.live.set_head((pan, tilt))
-            return out
-        return await call(go)
+        return await call(lab.robot.head, pan, tilt)
 
     async def api_console(request):
         b = await body(request)
@@ -270,7 +281,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
 
     async def api_settings(request):
         b = await body(request)
-        if b.get("model") in ("claude-opus-5-5", "claude-fable-5-2"):
+        if b.get("model") in MODELS:
             agent.model = b["model"]
         if b.get("effort") in ("low", "medium", "high", "xhigh", "max"):
             agent.effort = b["effort"]
@@ -286,7 +297,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
             move = b.get("move") or lab.library.get(b["name"])["move"]
             r = Refiner(lab, move, b.get("objective") or {"type": "stability"},
                         iterations=min(30, int(b.get("iterations", 10))), tune_timing=bool(b.get("tune_timing")),
-                        start=b.get("start", "home"), on_progress=lambda p: lab.emit("learn", **p))
+                        start=b.get("start", "stand"), on_progress=lambda p: lab.emit("learn", **p))
         except Exception as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         learn_state["refiner"] = r
@@ -294,7 +305,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         def work():
             try:
                 result = r.run()
-                sim = lab.simulate(result["move"], start="home")
+                sim = lab.simulate(result["move"], start="stand")
                 lab.emit("learn_done", result=result, simulation=sim)
             except Exception as e:
                 lab.emit("learn_done", error=str(e))
@@ -350,26 +361,17 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         hub.loop = asyncio.get_running_loop()
 
         async def sender():
-            tick = 0
-            while True:
-                frame = lab.live.frame() if lab.live else None
-                if frame:
-                    await websocket.send_text(json.dumps({"event": "frame", **frame}))
+            for tick in itertools.count():
+                if lab.live:
+                    await websocket.send_text(json.dumps({"event": "frame", **await asyncio.to_thread(lab.live.frame)}))
                 while not q.empty():
                     await websocket.send_text(json.dumps(q.get_nowait(), default=str))
-                tick += 1
-                if tick % 6 == 0 and lab.robot.available:  # ~5 Hz: measured pose -> ghost; ~1 Hz state
+                if tick % 30 == 0 and lab.robot.available:
                     try:
-                        pose = await asyncio.to_thread(lab.body_pose)
-                        lab.live.set_ghost(pose)
-                        st = await asyncio.to_thread(lab.robot.state)
-                        lab.live.set_head(_commanded_head(st))
-                        if tick % 30 == 0:
-                            await websocket.send_text(json.dumps({"event": "robot", "state": st}, default=str))
+                        state = {"state": await asyncio.to_thread(lab.robot.state)}
                     except Exception as e:
-                        lab.live.set_ghost(None)
-                        if tick % 30 == 0:
-                            await websocket.send_text(json.dumps({"event": "robot", "error": str(e)}))
+                        state = {"error": str(e)}
+                    await websocket.send_text(json.dumps({"event": "robot", **state}, default=str))
                 await asyncio.sleep(1 / 30)
 
         task = asyncio.create_task(sender())
@@ -402,6 +404,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
     routes = [
         Route("/", index), Route("/api/meshes", api_meshes), Route("/api/status", api_status),
         Route("/api/joints", api_joints), Route("/api/moves", api_moves, methods=["GET", "POST"]),
+        Route("/api/dreams", api_dreams, methods=["GET", "POST"]),
         Route("/api/moves/{name}", api_move, methods=["GET", "DELETE"]),
         Route("/api/moves/{name}/mirror", api_mirror, methods=["POST"]),
         Route("/api/simulate", api_simulate, methods=["POST"]), Route("/api/run", api_run, methods=["POST"]),
@@ -426,14 +429,6 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
     return Starlette(routes=routes, middleware=[Middleware(Auth)] if token else [])
 
 
-def _commanded_head(state: dict) -> tuple[float, float] | None:
-    """tonyd's head angles are what it last commanded (PWM servos have no feedback); unknown until it moves the head."""
-    head = (state.get("head") or {}).get("head_deg") or {}
-    if "pan" not in head:
-        return None
-    return float(head.get("pan", 0.0)), float(head.get("tilt", 0.0))
-
-
 def lab_token(root: Path) -> str:
     p = root / "token"
     if not p.exists():
@@ -441,3 +436,62 @@ def lab_token(root: Path) -> str:
         p.write_text(secrets.token_urlsafe(18))
         p.chmod(0o600)
     return p.read_text().strip()
+
+
+# ---- for Tony's brains ------------------------------------------------------------------------------------------------
+
+def brain_app(lab) -> Starlette:
+    """The lab without a page: POST /<op> with a JSON object, for core.client.LabClient on `lab_sock()`. Whoever may
+    open that socket may move the body, as with tonyd's: the gate and the preflight decide, not an armed switch."""
+
+    def moves(b):
+        rows = [{k: r[k] for k in ("name", "description", "tags", "trials", "author", "duration_ms")}
+                | {"ok": (r["last_sim"] or {"passed": True})["passed"]} for r in lab.library.own()]
+        return {"moves": rows, "joints": lab.joints(), "stand": {JOINTS[s].name: deg for s, deg in standing().items()},
+                "calibration_complete": lab.cal.summary()["complete"]}
+
+    ops = {
+        "moves": moves, "dreams": lambda b: lab.dreams(), "world": lambda b: lab.belief.summary(),
+        "try": lambda b: lab.try_move(b.get("move"), b.get("name"), execute=b.get("run") is True),
+        "run": lambda b: lab.run_move(b["name"], b.get("wait") is not False),
+        "save": lambda b: lab.save_move(b["move"], note=str(b.get("note", ""))),
+        "dream": lambda b: lab.dream(b.get("about"), b.get("seconds", 60), b.get("idea")),
+    }
+
+    async def do(request: Request) -> JSONResponse:
+        op = ops.get(request.path_params["op"])
+        if op is None:
+            return JSONResponse({"error": f"the lab knows {', '.join(ops)}"}, status_code=404)
+        try:
+            return JSONResponse(json.loads(json.dumps(await asyncio.to_thread(op, await request.json()), default=str)))
+        except KeyError as e:
+            return JSONResponse({"error": f"{e} is missing"}, status_code=400)
+        except Exception as e:
+            return JSONResponse({"error": str(e) or type(e).__name__}, status_code=400)
+
+    return Starlette(routes=[Route("/{op}", do, methods=["POST"])])
+
+
+def open_door(lab):
+    """Serve the brains on a Unix socket, in a thread of its own. Returns the server (`should_exit` ends it)."""
+    import uvicorn
+
+    path = lab_sock()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    door = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    door.bind(str(path))
+    path.chmod(0o660)
+    door.listen(16)  # who calls while the rest starts waits a moment
+    brains = uvicorn.Server(uvicorn.Config(brain_app(lab), log_level="warning", lifespan="off"))
+    threading.Thread(target=brains.run, kwargs={"sockets": [door]}, name="lab-brains", daemon=True).start()
+    return brains
+
+
+def serve(lab, agent, host: str, port: int, token: str | None) -> None:
+    """The dashboard on the network and the brains' door, until the process is told to stop."""
+    import uvicorn
+
+    brains = open_door(lab)
+    uvicorn.run(create_app(lab, agent, token), host=host, port=port, log_level="warning")
+    brains.should_exit = True

@@ -1,0 +1,233 @@
+"""The careful neck, against a fake head in a painted room: exact pictures for any angle, and servos that misbehave."""
+
+import math
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+cv2 = pytest.importorskip("cv2")
+
+from tonypi.motion import neck  # noqa: E402
+
+LENS = neck.Lens.load()
+W, H = 640, 480
+
+
+def room(seed=0, blobs=900):
+    """Everything around Tony as an equirectangular picture, 10 pixels a degree."""
+    rng = np.random.default_rng(seed)
+    img = np.full((1800, 3600), 120, np.uint8)
+    for _ in range(blobs):
+        x, y, w, h = rng.integers(0, 3600), rng.integers(300, 1500), rng.integers(8, 90), rng.integers(8, 90)
+        cv2.rectangle(img, (int(x), int(y)), (int(x + w), int(y + h)), int(rng.integers(20, 235)), -1)
+    return cv2.GaussianBlur(img, (3, 3), 0)
+
+
+ROOM = room()
+RAYS = LENS.rays(np.stack(np.meshgrid(np.arange(W), np.arange(H)), -1).reshape(-1, 2))
+
+
+def view(pan, tilt, world=ROOM):
+    d = RAYS @ neck.axes(pan, tilt).T
+    u = (1800 - np.degrees(np.arctan2(d[:, 1], d[:, 0])) * 10) % 3600
+    v = 900 - np.degrees(np.arcsin(np.clip(d[:, 2], -1, 1))) * 10
+    return cv2.remap(world, u.reshape(H, W).astype(np.float32), v.reshape(H, W).astype(np.float32), cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_WRAP)
+
+
+class Head:
+    """PWM servos: go where they are told, unless `fault` says otherwise. The body under them may turn too."""
+
+    def __init__(self, fault=None, gain=1.0, world=ROOM):
+        self.pan = self.tilt = self.body = 0.0
+        self.fault, self.gain, self.world = fault, gain, world
+        self.told, self.sent, self.t = {"pan": 0.0, "tilt": 0.0}, [], 0.0
+
+    def send(self, ms, pulses):
+        for axis, channel in neck.CHANNEL.items():
+            if channel in pulses:
+                self.told[axis] = (pulses[channel] - neck.CENTRE_US[axis]) / neck.US_PER_DEG
+        self.sent.append((self.told["pan"], self.told["tilt"], ms, tuple(pulses)))
+        if self.fault == "runaway" and abs(self.told["pan"]) > 6:
+            self.pan = 70.0
+        elif not (self.fault == "stuck" and abs(self.told["pan"]) > 6):
+            self.pan = self.told["pan"] * self.gain
+        self.tilt = self.told["tilt"]
+
+    def eye(self):
+        return SimpleNamespace(bgr=view(self.pan + self.body, self.tilt, self.world), mono=self.t)
+
+    def clock(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+def make(head, tmp_path=None, pan=True, **kw):
+    return neck.Neck(head.send, head.eye, pan, state_file=tmp_path and tmp_path / "neck.json", lens=LENS,
+                     clock=head.clock, sleep=head.sleep, **kw)
+
+
+@pytest.mark.parametrize("pan,tilt", [(4, 0), (-4, 0), (0, 4), (0, -4), (3, -2), (12, 0)])
+def test_the_camera_measures_a_turn(pan, tilt):
+    turn = neck.turned(view(10, -10), view(10 + pan, -10 + tilt), LENS)
+    assert turn.applied(10, -10) == pytest.approx((10 + pan, -10 + tilt), abs=0.25)
+
+
+def test_someone_walking_by_does_not_count():
+    a, b = view(0, 0), view(4, 0)
+    cv2.rectangle(a, (60, 40), (230, 470), 200, -1)
+    cv2.rectangle(b, (200, 40), (370, 470), 200, -1)
+    assert neck.turned(a, b, LENS).applied(0, 0) == pytest.approx((4, 0), abs=0.4)
+
+
+def test_landmarks_find_the_head_again():
+    n = make(Head())
+    n.straight(view(0, 0))
+    assert n.where(view(-14, 9)) == pytest.approx((-14, 9), abs=0.8)
+    assert n.where(view(0, 0, room(5))) is None  # another room: no answer instead of a wrong one
+
+
+def test_a_look_is_many_small_steps():
+    head = Head()
+    got = make(head).aim(17, -10)
+    assert got.ok and got.seen and (got.pan, got.tilt) == pytest.approx((17, -10), abs=1.2)
+    path = np.array([(0, 0), *[s[:2] for s in head.sent]])
+    assert np.abs(np.diff(path, axis=0)).max() <= neck.STEP_DEG + 0.1  # whole microseconds
+    assert (np.abs(np.diff(path, axis=0)) > 1e-9).sum(1).max() == 1  # one axis at a time
+
+
+def test_the_estimate_follows_the_camera_not_the_command():
+    head = Head(gain=0.7)
+    got = make(head).aim(12, 0)
+    assert got.ok and head.pan == pytest.approx(12, abs=1.3) and got.pan == pytest.approx(head.pan, abs=0.5)
+
+
+def test_a_runaway_is_locked_and_the_lock_survives_a_restart(tmp_path):
+    head = Head("runaway")
+    n = make(head, tmp_path)
+    got = n.aim(20, 0)
+    assert not got.ok and "ran away" in got.why and head.sent[-1][0] < 6 and n.state()["stuck"] == "pan"
+    sent = len(head.sent)
+    again = make(head, tmp_path)
+    got = again.aim(20, -8)
+    assert "locked" in got.why and got.turn_body_deg == pytest.approx(20)
+    assert all(neck.CHANNEL["pan"] not in s[3] for s in head.sent[sent:])
+    assert got.tilt == pytest.approx(-8, abs=1.2)  # tilt still works
+    again.clear("pan")
+    assert not make(head, tmp_path).locked
+
+
+def test_someone_stepping_in_front_is_not_a_runaway(tmp_path):
+    head, other = Head(), room(9)
+    n = make(head, tmp_path)
+    real, seen = head.eye, []
+
+    def eye():
+        seen.append(head.t)
+        return SimpleNamespace(bgr=view(0, 0, other), mono=head.t) if 4 <= len(seen) <= 6 else real()
+
+    n._eye = eye
+    got = n.aim(16, 0)
+    assert got.ok and not n.locked and head.pan == pytest.approx(16, abs=1.3)
+
+
+def test_a_stuck_servo_is_not_pushed_harder():
+    head = Head("stuck")
+    got = make(head).aim(30, 0)
+    assert not got.ok and "stuck" in got.why
+    assert max(abs(s[0]) for s in head.sent) <= 6.1 + neck.STEP_DEG
+
+
+def test_the_head_rests_after_travelling_one_way():
+    head = Head()
+    n = make(head)
+    n.aim(34, 0)
+    moving = len(head.sent) * (neck.STEP_MS / 1000 + neck.SETTLE_S)
+    assert head.t >= moving + neck.REST_S - 0.5
+    assert n.rest() is None
+    head.t += neck.FAR_HOLD_S + 1
+    assert abs(n.rest().pan) < 1.2
+
+
+def test_no_picture_means_few_steps():
+    head = Head(world=np.full_like(ROOM, 100))
+    got = make(head).aim(30, 0)
+    assert not got.ok and not got.seen and "camera" in got.why
+    assert max(abs(s[0]) for s in head.sent) <= neck.STEP_DEG * (neck.BLIND_STEPS + 1) + 0.1
+
+
+def test_stop_ends_a_look():
+    head = Head()
+    assert make(head).aim(30, 0, cancelled=lambda: len(head.sent) >= 2).why == "stopped" and len(head.sent) == 2
+
+
+def test_range_is_kept():
+    head = Head()
+    got = make(head).aim(80, 60)
+    assert got.pan <= neck.RANGE["pan"][1] + 1.2 and got.tilt <= neck.RANGE["tilt"][1] + 1.2
+    assert got.turn_body_deg == pytest.approx(80 - got.pan)
+
+
+def test_a_dead_pan_servo_never_gets_a_pulse():
+    head = Head()
+    n = make(head, pan=False)
+    got = n.aim(20, -8)
+    assert got.tilt == pytest.approx(-8, abs=1.2) and got.turn_body_deg == pytest.approx(20) and "pan" in got.why
+    assert not n.swing("pan").ok and all(neck.CHANNEL["pan"] not in s[3] for s in head.sent)
+    assert n.state()["stuck"] is None and "pan" in n.state()["locked"]  # known, so nothing to warn about
+
+
+def test_a_nod_is_small_and_ends_where_it_began():
+    head = Head()
+    n = make(head)
+    n.aim(0, -10)
+    first = len(head.sent)
+    assert n.swing("tilt", times=2).ok and head.tilt == pytest.approx(-10, abs=1.2)
+    assert max(abs(s[1] + 10) for s in head.sent[first:]) <= 10
+
+
+def test_a_turning_body_is_not_the_neck():
+    head = Head()
+    imu = lambda t: neck.attitude((-1, 0, 0), head.body)  # noqa: E731
+    n = make(head, body=imu)
+    sleep = head.sleep
+
+    def swaying(s):
+        sleep(s)
+        head.body += 2.0 * s  # he turns left slowly while the head looks right
+
+    n._sleep = swaying
+    got = n.aim(-12, 0)
+    assert got.ok and not n.locked and head.pan == pytest.approx(-12, abs=1.3)
+    assert got.pan == pytest.approx(head.pan, abs=0.6)
+    n._sleep = lambda s: (sleep(s), setattr(head, "body", head.body + 60 * s))  # carried around: no verdict, no lock
+    assert not n.aim(12, 0).ok and not n.locked
+
+
+def test_attitude_follows_the_imu_axes():
+    assert neck.attitude((-1, 0, 0)) == pytest.approx(np.eye(3))
+    back = neck.attitude((0, 0, -1))  # on the back: forward points up
+    assert back[:, 0] == pytest.approx((0, 0, 1))
+    left = neck.attitude((-1, 0, 0), 90) @ np.array([1, 0, 0])
+    assert left == pytest.approx((0, 1, 0))
+
+
+def test_own_hand_gives_the_absolute_angle():
+    eye = lambda pan, tilt: np.array([0.0, 0.0, 0.05]) + neck.axes(pan, tilt) @ np.array([0, -0.01, 0.03])  # noqa: E731
+    hand = np.array([0.2, 0.08, 0.0])
+    ray = hand - eye(11, -7)
+    spot = neck.axes(11, -7).T @ (ray / np.linalg.norm(ray))
+    assert neck.from_hand(spot, hand, eye) == pytest.approx((11, -7), abs=0.1)
+
+
+def test_the_moving_hand_is_found():
+    a, b = view(0, 0), view(0, 0)
+    cv2.circle(a, (420, 330), 30, 240, -1)
+    cv2.circle(b, (432, 330), 30, 240, -1)
+    spot = neck.moving_spot(a, b, LENS)
+    want = LENS.rays(np.array([[426.0, 330.0]]))[0]
+    assert math.degrees(math.acos(min(1, float(spot @ want)))) < 2
+    assert neck.moving_spot(a, a, LENS) is None

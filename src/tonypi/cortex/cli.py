@@ -6,7 +6,7 @@
   tonypi-cortex run "find the red ball"                     # real robot, observe-only (head and camera only)
   tonypi-cortex run "go to the red ball" --allow-motion --deliberate fable
 
-Perception and deliberation run on flagship cloud models (Claude Opus 5.5) over wifi; nothing runs locally.
+Perception and deliberation run on flagship cloud models (Claude Opus 5.6) over wifi; nothing runs locally.
 
 On the robot, motion needs --allow-motion and the shared robot lock; every body call is tonyd's everyday
 ``execute`` (curated catalog, reflexes, stop latch). The cerebellum's forward models persist in
@@ -134,9 +134,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--allow-motion", action="store_true")
     r.add_argument("--no-auto-get-up", dest="auto_get_up", action="store_false")
     r.add_argument("--vision", choices=["claude", "colors", "none"], default="claude",
-                   help="claude = Opus 5.5 on the head camera (default); colors = LAB colour blobs (opencv)")
+                   help="claude = Opus 5.6 on the head camera (default); colors = LAB colour blobs (opencv)")
     r.add_argument("--deliberate", choices=["claude", "fable", "gemini", "none"], default="claude",
-                   help="System 2 on impasses: claude = Opus 5.5 (default), fable = Fable 5.2 for hard cases")
+                   help="System 2 on impasses: claude = Opus 5.6 (default), fable = Fable 5.2 for hard cases")
     r.add_argument("--log-dir")
     r.set_defaults(fn=_run)
 

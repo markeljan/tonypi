@@ -540,8 +540,8 @@ SEED_GOALS = [
     dict(title="Reliable get_up, front and back, measured", priority=2, needs_body=True, rung="get_up",
          why="Falls are part of learning; getting up is what makes them cheap.",
          success=">= 9/10 get_up from front and >= 9/10 from back, upright tilt < 10 deg after, times in the ledger",
-         next_step='trial(skill="get_up", setup="lie_down", objective="recover", trials=5) for the back; for the '
-                   'front save a setup skill that ends face-down, then the same with that setup'),
+         next_step='trial(skill="get_up", setup="lie_down", objective="recover", trials=5) for the back; the same '
+                   'with setup="lie_down_front" for the front'),
     dict(title="Walk 1 m straight on the floor", priority=2, needs_body=True, rung="walk_forward",
          why="Walking is the base of every errand the owner asks for.",
          success="phone-measured forward >= 1.0 m, lateral drift < 15 cm, 3/3 trials without falling",
@@ -591,7 +591,7 @@ SEED_CURRICULUM = {"note": "Skill ladder (docs/BODY_LEARNING.md). A rung unlocks
     _rung("side_back", "Side step, then walk backward", ["walk_forward"], "0.3 m sideways and 0.5 m back, 3/3 no fall",
           "trial left_move/right_move and back motions; tune like walk"),
     _rung("get_up", "Get-up reliability, front and back", ["joint_map"], ">= 9/10 from each side, upright after",
-          'trial get_up with setup="lie_down" (back) / a face-down setup skill (front), objective "recover"'),
+          'trial get_up with setup="lie_down" (back) / "lie_down_front" (front), objective "recover"'),
     _rung("composite", "Composite tasks", ["walk_forward", "turn"],
           "step over the rug edge; walk to an object found by phone_find, 3/3",
           "combine skills; use the head camera looking down at the feet"),

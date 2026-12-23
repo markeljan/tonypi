@@ -1,0 +1,31 @@
+{
+ "name": "rest",
+ "description": "squat down low, a pose that stays up by itself with the motors off",
+ "keyframes": [
+  {
+   "ms": 1300,
+   "pose": {
+    "left_hip_roll": 0.9,
+    "left_hip_pitch": -67.9,
+    "left_knee": 144.6,
+    "left_ankle_pitch": -78.7,
+    "left_ankle_roll": -0.9,
+    "left_shoulder_pitch": -40,
+    "left_shoulder_roll": 20,
+    "left_elbow": -10
+   },
+   "hold_ms": 200
+  }
+ ],
+ "symmetric": true,
+ "tags": [
+  "legs"
+ ],
+ "verified": {
+  "digest": "49e872a685a413e794fd",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 11.1,
+  "t": "2026-12-22"
+ }
+}

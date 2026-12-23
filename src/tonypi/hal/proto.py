@@ -76,21 +76,25 @@ PWM_READ_FORMATS = {
 }
 
 
-def crc8(data: bytes) -> int:
-    """Divide the LSB-first bit stream by x^8 + x^5 + x^4 + 1.
+def _crc_table() -> bytes:
+    """One step of the LSB-first division by x^8 + x^5 + x^4 + 1 (reflected taps 0x8C) for every byte value."""
+    table = bytearray()
+    for remainder in range(256):
+        for _ in range(8):
+            remainder = remainder >> 1 ^ (0x8C if remainder & 1 else 0)
+        table.append(remainder)
+    return bytes(table)
 
-    Initial remainder and final XOR are zero. The reflected feedback taps are
-    0x8C. This bit-serial implementation is derived from those CRC parameters;
-    it does not use the manufacturer's lookup table or checksum routine.
-    """
+
+_CRC = _crc_table()
+
+
+def crc8(data: bytes) -> int:
+    """CRC-8/MAXIM: initial remainder and final XOR are zero. The table is computed from those parameters above; it is
+    not the manufacturer's."""
     remainder = 0
     for octet in data:
-        for bit_index in range(8):
-            input_bit = (octet >> bit_index) & 1
-            feedback = input_bit ^ (remainder & 1)
-            remainder >>= 1
-            if feedback:
-                remainder ^= 0x8C
+        remainder = _CRC[remainder ^ octet]
     return remainder
 
 

@@ -23,10 +23,9 @@ class RobotLink:
     available = True
 
     def __init__(self, sock: str | None = None, on_event=None) -> None:
-        from tonypi.tonyd import SOCK
         from tonypi.tonyd.client import TonydClient
 
-        self.client = TonydClient(sock or SOCK, on_event=on_event)
+        self.client = TonydClient(sock, on_event=on_event)
 
     # ---- reading -----------------------------------------------------------------------------------------------
 
@@ -42,6 +41,10 @@ class RobotLink:
 
     def joints_raw(self) -> dict[int, int | None]:
         return {int(k): v for k, v in self.client.joints().get("raw", {}).items() if int(k) <= 16}
+
+    def joints_held(self) -> dict[int, int | None]:
+        """Where a move begins: the targets of joints under power, the places of limp ones."""
+        return {int(k): v for k, v in self.client.joints()["held"].items() if int(k) <= 16}
 
     def tonyd_calibration(self) -> dict:
         cal = self.client.call("calibration")["calibration"]

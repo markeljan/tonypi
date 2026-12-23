@@ -1,21 +1,113 @@
+import json
+import math
+import shutil
+import tempfile
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 
 
 @pytest.fixture(autouse=True)
-def _private_robot_lock(tmp_path, monkeypatch):
-    """Tests never look at the real /run/lock/tonypi-robot.lock (a live harness test may hold it), nor write the real
-    autonomy preempt mark (tonypi.brain.preempt_file reads TONYPI_LIVE_DIR)."""
+def _private_places(tmp_path, monkeypatch):
+    """Tests never meet the real robot: their own run dir (sockets, shared memory, the stop latch), job log and robot
+    lock (a live harness test may hold the real one)."""
     from tonypi.agent import daemon
-    from tonypi.learn import runner
-    from tonypi.voice import autonomy
-    from tonypi.tonyd import server
-
-    monkeypatch.setattr(server, "STOP_LATCH", tmp_path / "stop-latched")
-    lock = str(tmp_path / "robot.lock")
-    monkeypatch.setattr(daemon, "ROBOT_LOCK", lock)
-    monkeypatch.setattr(runner, "ROBOT_LOCK", lock)
-    monkeypatch.setattr(autonomy, "ROBOT_LOCK", lock)
     from tonypi.lab import robot as lab_robot
+    from tonypi.learn import runner
+    from tonypi.tonyd import server
+    from tonypi.voice import autonomy
 
-    monkeypatch.setattr(lab_robot, "ROBOT_LOCK", lock)
+    run = Path(tempfile.mkdtemp(prefix="tony"))  # short: a Unix socket path has room for 107 characters
+    monkeypatch.setenv("TONYPI_RUN_DIR", str(run))
+    monkeypatch.delenv("TONYPI_PAN", raising=False)
+    monkeypatch.setattr(server, "JOBS_LOG", tmp_path / "jobs.jsonl")
+    monkeypatch.setattr(server, "TRACE_DIR", tmp_path / "traces")
+    for module in (daemon, runner, autonomy, lab_robot):
+        monkeypatch.setattr(module, "ROBOT_LOCK", str(tmp_path / "robot.lock"))
     monkeypatch.setenv("TONYPI_LIVE_DIR", str(tmp_path / "live"))
+    yield
+    shutil.rmtree(run, ignore_errors=True)
+
+
+class FakeSenses:
+    """What the senses say, set by the test (see tonyd/senses.py)."""
+
+    def __init__(self):
+        self.up, self.temp = [-1.0, 0.0, 0.0], dict.fromkeys(range(1, 17), 40)
+        self.age, self.ahead, self.acc = 0.0, 0.0, (-1.0, 0.0, 0.0)
+
+    def lie(self, z):
+        """z > 0: face-down, z < 0: on his back, near 0: on his side."""
+        self.up = [0.0, math.sqrt(1 - z * z), z]
+
+    @property
+    def tilt(self):
+        return math.degrees(math.acos(max(-1, min(1, -self.up[0]))))
+
+    @tilt.setter
+    def tilt(self, deg):
+        self.up = [-math.cos(math.radians(deg)), 0.0, math.sin(math.radians(deg))]
+
+    def temps(self, ids=range(1, 17)):
+        return {i: self.temp[i] for i in ids}
+
+    def positions(self):
+        return dict.fromkeys(range(1, 17), 500)
+
+    def imu_age(self):
+        return self.age
+
+    def still_for(self):
+        return 1.0
+
+
+def until(cond, timeout: float = 3.0, step: float = 0.005):
+    """Wait for something to become true and return it."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if got := cond():
+            return got
+        time.sleep(step)
+    raise AssertionError("it did not happen in time")
+
+
+STAND = {str(i): 500 for i in range(1, 17)}
+
+
+def frames(*arm: int, ms: int = 40) -> list[dict]:
+    """A harmless move: the left shoulder visits these positions, everything else holds."""
+    return [{"ms": ms, "pos": {**STAND, "8": a, "17": 500}} for a in arm]
+
+
+@pytest.fixture
+def tony(tmp_path):
+    """The real daemon with the real board driver on a simulated board (no physics), and a client on its socket. The
+    factory library is replaced by small moves with the same names."""
+    from tonypi.hal.emulator import Emulator, Puppet, tonys_eeprom
+    from tonypi.tonyd.body import DANCES, DEFAULT_SKILLS, Body
+    from tonypi.tonyd.client import TonydClient
+    from tonypi.tonyd.server import Tonyd
+    from tonypi.tonyd.studio import Studio
+
+    factory = tmp_path / "factory"
+    factory.mkdir()
+    names = {m.lstrip("*") for s in DEFAULT_SKILLS.values() for m in s["motions"]}
+    for k, name in enumerate(sorted(names | set(DANCES) | {"stand_up_front", "stand_up_back"})):
+        (factory / f"{name}.json").write_text(json.dumps({"name": name, "frames": frames(520 + k, 500)}))
+    board = Emulator(Puppet(), battery_mv=11_500, eeprom=tonys_eeprom())
+    body = Body(board.device, studio=Studio(tmp_path / "user", defaults=factory, default_skills=DEFAULT_SKILLS))
+    daemon = Tonyd(body).start()
+    sock = daemon.run_dir / "tonyd.sock"
+    threading.Thread(target=daemon.serve, args=(sock,), daemon=True).start()
+    until(lambda: sock.exists() and body.senses.tilt is not None and all(v is not None for v in body.senses.temp.values()))
+    client = TonydClient(str(sock))
+    moves = lambda after=0.0: [v for t, kind, v in list(board.log) if kind == "move" and t >= after]  # noqa: E731
+    yield SimpleNamespace(d=daemon, c=client, body=body, board=board, puppet=board.body, moves=moves,
+                          arm=lambda after=0.0: [goal for sid, goal, _ in moves(after) if sid == 8],
+                          torque=lambda: sum(board.body.servos.on.values()))
+    client.close()
+    daemon.close()
+    board.close()

@@ -1,20 +1,33 @@
-"""The Lab: one object that owns calibration, the MuJoCo world, the live viewer sim, the move library and the robot
-link. The dashboard, the Claude agent, the MCP tools and the CLI all call these methods, so every path to the body
-goes through the same simulate-then-gate-then-run sequence."""
+"""The Lab: one object that owns calibration, the MuJoCo world, the live picture, the move library, what Tony believes
+about the world he is in, and the link to the robot. The dashboard, the Claude agent, the MCP tools and the CLI all
+call these methods, so every path to the body goes through the same simulate, judge, run."""
 
 from __future__ import annotations
 
+import logging
+import math
 import threading
 import time
 import uuid
+
+from tonypi.core import bus
+from tonypi.core.feed import BodyFeed
 
 from . import calibration as calib
 from . import gate
 from .calibration import LAB_DIR, Calibration
 from .joints import JOINTS, resolve, table
 from .library import Library
-from .moves import MoveError, compile_move, mirror_move, validate
+from .moves import MoveError, compile_move, mirror_move, standing, validate
+from .physics import LYING
 from .robot import NoRobot, RobotError
+from .sim import LiveSim, torso_up
+from .worlds import Belief
+
+log = logging.getLogger(__name__)
+
+OTHER_WORLDS, HOLDS_UP = 12, 0.75  # a move has to pass in this share of a dozen likely worlds too
+TOLD = ("dreaming", "dreamed", "foreseen", "compared", "moving", "moved", "fell", "recovered", "stopped", "warn")
 
 
 class LabError(ValueError):
@@ -27,16 +40,16 @@ class Lab:
         self.robot = robot or NoRobot()
         self.cal = cal or Calibration.load(root / "calibration.json")
         self.library = Library(root)
-        self.live = None
-        if live:
-            from .sim import LiveSim
-
-            self.live = LiveSim(world)
+        self.belief = Belief(root / "belief.json")
+        self.feed = BodyFeed() if self.robot.available else None
+        self.live = LiveSim(world, self.body) if live else None
         self.listeners: list = []
         self.range_recorder = None
         self.fit_samples: list[dict] = []
         self.temp: dict[str, dict] = {}  # report id -> compiled (moves not saved)
         self._body_lock = threading.Lock()
+        self.show_dreams = True
+        self._ear = bus.subscribe("dream.scene", *TOLD, on_event=self._heard) if live else None
 
     # ---- events -----------------------------------------------------------------------------------------------------
 
@@ -47,6 +60,15 @@ class Lab:
                 fn(event)
             except Exception:
                 pass
+
+    def _heard(self, ev) -> None:
+        """What happens in the other processes, for the dashboard."""
+        if ev.topic != "dream.scene":
+            return self.emit(ev.topic, **{k: v for k, v in ev.data.items() if k != "frames"})
+        if self.show_dreams and self.live.free():
+            compiled = compile_move(ev.data["move"], self.cal, standing())
+            if not compiled["errors"]:
+                self.live.dream(self.world.evaluate(compiled)["trajectory"], ev.data["says"])
 
     # ---- reading ----------------------------------------------------------------------------------------------------
 
@@ -64,6 +86,22 @@ class Lab:
             return None
         return {s: self.cal.to_deg(s, raw[s]) for s in JOINTS}
 
+    def body(self) -> dict | None:
+        """The real robot right now: pose (degrees per servo), held (the same, but what joints under power are told to
+        hold), up (torso frame, None = standing), heading, head."""
+        try:
+            pose, held = self.body_pose(), self.robot.joints_held() if self.robot.available else None
+        except (RobotError, RuntimeError, OSError):
+            return None
+        if pose is None or None in held.values():
+            return None
+        held = {s: self.cal.to_deg(s, held[s]) for s in JOINTS}
+        s = self.feed.latest(max_age=1.0)
+        if s is None:
+            return {"pose": pose, "held": held, "up": None, "heading": 0.0, "head": None}
+        return {"pose": pose, "held": held, "up": torso_up(s.up) if s.tilt > gate.UPRIGHT_DEG else None, "heading": s.heading,
+                "head": None if any(x != x for x in s.head) else s.head}
+
     def status(self) -> dict:
         out = {"robot": self.robot.available and self.robot.ping(), "calibration": self.cal.summary()}
         if out["robot"]:
@@ -79,24 +117,30 @@ class Lab:
 
     # ---- simulate ---------------------------------------------------------------------------------------------------
 
-    def start_pose(self, start) -> tuple[dict[int, float], str]:
+    def start_pose(self, start, move: dict | None = None) -> tuple[dict[int, float], tuple | None, str]:
+        """(joint degrees, up direction or None when standing, where it came from). start: "auto" (the real body, or
+        stand without one), "current", stand, home (every joint at zero) or another saved pose, face_down, on_back,
+        on_side, or all 16 joints."""
         self.cal.refresh()
         if isinstance(start, dict):
             pose = {resolve(k).sid: float(v) for k, v in start.items()}
             if set(pose) != set(JOINTS):
                 raise LabError("an explicit start pose needs all 16 joints")
-            return pose, "given"
+            return pose, None, "given"
         if start in (None, "auto", "current"):
-            pose = self.body_pose() if self.robot.available and self.robot.ping() else None
-            if pose is not None:
-                return pose, "measured body pose"
+            real = self.body() if self.robot.available and self.robot.ping() else None
+            if real is not None:
+                return real["held"], real["up"], "measured body pose"
             if start == "current":
                 raise LabError("no measured body pose (robot not connected or a servo did not answer)")
-            start = "home"
+            start = "stand"
+        if start in ("stand", "home") and move and move["limits"].get("objective") == "recover":
+            start = "on_back" if "back" in move["name"] else "face_down"
         poses = self.library.poses()
-        if start not in poses:
-            raise LabError(f"unknown start pose {start!r}; known: {sorted(poses)}")
-        return {int(k): float(v) for k, v in poses[start].items()}, f"pose {start}"
+        if start not in poses and start not in LYING:
+            raise LabError(f"unknown start pose {start!r}; known: {sorted([*poses, *LYING])}")
+        pose = poses[start if start in poses else "home"]
+        return {int(k): float(v) for k, v in pose.items()}, LYING.get(start), f"pose {start}"
 
     def resolve_move(self, move=None, name: str | None = None) -> dict:
         if (move is None) == (name is None):
@@ -106,16 +150,19 @@ class Lab:
     def simulate(self, move=None, name: str | None = None, start="auto", show: bool = True,
                  render: bool = False) -> dict:
         m = self.resolve_move(move, name)
-        pose, source = self.start_pose(start)
+        pose, up, source = self.start_pose(start, m)
         compiled = compile_move(m, self.cal, pose)
         report = {"id": uuid.uuid4().hex[:12], "t": time.strftime("%Y-%m-%dT%H:%M:%S"), "start_source": source,
                   "compiled": compiled, "digest": compiled["digest"]}
         if compiled["errors"]:
             physics = None
-            rows = gate.checks(compiled, _empty_physics()) [:1]
+            rows = [{"check": "compiles", "ok": False, "value": len(compiled["errors"]), "limit": 0, "severity": "block",
+                     "why": "; ".join(compiled["errors"][:4])}]
         else:
-            physics = self.world.evaluate(compiled, render=render)
+            physics = self.world.evaluate(compiled, up, render=render)
             rows = gate.checks(compiled, physics)
+            if gate.verdict(rows)["passed"]:
+                rows.append(self._elsewhere(compiled, up))
         report.update(physics=physics or _empty_physics(), checks=rows, verdict=gate.verdict(rows))
         images = list((physics or {}).get("images") or [])
         self.library.save_report(report)
@@ -125,6 +172,16 @@ class Lab:
         self.emit("sim", move=m["name"], report=report["id"], passed=report["verdict"]["passed"],
                   summary=report["verdict"]["summary"])
         return self.brief(report) | ({"images_b64": images} if render else {})
+
+    def _elsewhere(self, compiled: dict, up) -> dict:
+        """The same move where the floor, the servos and the joints are a bit different, as they always are."""
+        trace = self.world.run([compiled] * OTHER_WORLDS, self.belief.worlds(OTHER_WORLDS, seed=1), [up] * OTHER_WORLDS)
+        verdicts = [gate.verdict(gate.checks(compiled, r)) for r in self.world.judged(trace)]
+        n, why = sum(v["passed"] for v in verdicts), [w for v in verdicts for w in v["blocked_by"]]
+        return {"check": "holds up in other worlds", "ok": n >= HOLDS_UP * OTHER_WORLDS, "value": f"{n} of {OTHER_WORLDS}",
+                "limit": f"{math.ceil(HOLDS_UP * OTHER_WORLDS)} of {OTHER_WORLDS}", "severity": "block",
+                "why": "with another floor, weaker servos or joints a degree off it breaks: " + ", ".join(
+                    f"{w} ({why.count(w)}x)" for w in sorted(set(why), key=why.count, reverse=True)[:3]) if why else ""}
 
     @staticmethod
     def brief(report: dict) -> dict:
@@ -139,6 +196,36 @@ class Lab:
                 "metrics": {k: p.get(k) for k in keys},
                 "failed_checks": [r for r in report["checks"] if not r["ok"]],
                 "compile_errors": report["compiled"]["errors"]}
+
+    def dream(self, about: str | None = None, seconds: float = 60, idea: dict | None = None) -> dict:
+        """Ask the dreamer (a process of its own) to think about one kind of move, or about an idea, right now."""
+        from .dream import EFFECTS
+
+        if about is not None and about not in EFFECTS:
+            raise LabError(f"he can dream about: {', '.join(EFFECTS)}")
+        if idea is not None:
+            validate(idea)
+        answer = bus.subscribe("dreaming")
+        try:
+            bus.publish("dream.ask", {"about": about, "seconds": seconds, "idea": idea})
+            if answer.get(2.0) is None:
+                raise LabError("the dreamer is not running (tonypi-dream.service)")
+        finally:
+            answer.close()
+        return {"asked": True, "about": about, "seconds": seconds, "then": "new moves appear in the library"}
+
+    def dreams(self) -> dict:
+        """What he does in his head, what came of it, what he can be asked to dream about, and how well his
+        expectations of real moves have matched lately."""
+        from .dream import EFFECTS
+
+        last = bus.recent("dreaming", n=1)
+        rows = [r for r in self.library.own() if r["author"] == "dream"]
+        return {"now": last[0].data | {"age_s": round(last[0].age())} if last and last[0].age() < 30 else None,
+                "moves": [{"name": r["name"], "description": r["description"], "trials": r["trials"], "updated": r["updated"]}
+                          for r in sorted(rows, key=lambda r: r["updated"], reverse=True)],
+                "about": {name: e.says.format("N") for name, e in EFFECTS.items()},
+                "expected": [ev.data | {"age_s": round(ev.age())} for ev in bus.recent("compared", n=12)]}
 
     # ---- body -------------------------------------------------------------------------------------------------------
 
@@ -174,6 +261,25 @@ class Lab:
             return {"simulation": sim, "executed": False, "reason": "simulation failed; the body did not move"}
         return {"simulation": sim, "executed": True, "body": self.run_report(sim["report_id"])}
 
+    def run_move(self, name: str, wait: bool = True) -> dict:
+        """A saved move, if it holds up from where he is now. wait=False: it has begun when this returns, and tonyd's
+        `moved` event says how it ended."""
+        if wait:
+            return self.try_move(name=name, execute=True)
+        sim = self.simulate(name=name, start="current")
+        if not sim["passed"]:
+            return {"simulation": sim, "executed": False, "reason": "simulation failed; the body did not move"}
+        gate.preflight(self.robot, self.library.report(sim["report_id"])["compiled"])
+
+        def play() -> None:
+            try:
+                self.run_report(sim["report_id"])
+            except (RobotError, OSError, ValueError) as e:
+                log.warning("%s did not run: %s", name, e)  # run_report told the dashboard
+
+        threading.Thread(target=play, name="lab-run", daemon=True).start()
+        return {"simulation": sim, "executed": True}
+
     def pose_body(self, pose: dict, ms: int = 1000, hold_ms: int = 1500) -> dict:
         move = {"name": "lab_pose", "description": "direct pose from the dashboard",
                 "keyframes": [{"ms": ms, "pose": pose, "hold_ms": hold_ms}]}
@@ -193,9 +299,9 @@ class Lab:
         m = validate(move)
         sim = None
         if require_pass:
-            sim = self.simulate(m, start="home", show=False)
+            sim = self.simulate(m, start="stand", show=False)
             if not sim["passed"]:
-                raise LabError(f"not saved: the move fails in simulation from the home pose: {sim['verdict']}")
+                raise LabError(f"not saved: the move fails in simulation when he stands: {sim['verdict']}")
         out = self.library.save(m, note=note)
         if sim:
             self.library.note_sim(m["name"], self.library.report(sim["report_id"]))
@@ -243,7 +349,7 @@ class Lab:
             return self._saved(f"speed of {resolve(joint).name}", calib.measure_speed(self.cal, self.robot, joint))
 
     def cal_fit_sample(self) -> dict:
-        st = self.robot.state(fresh=True)
+        st = self.robot.state()
         if st.get("tilt_deg") is None or st.get("lying"):
             raise LabError("Tony must be standing with a working IMU")
         sample = {"raw": {str(k): v for k, v in self.robot.joints_raw().items()}, "tilt_deg": st["tilt_deg"]}
@@ -271,9 +377,7 @@ class Lab:
 
 def _empty_physics() -> dict:
     return {"finite": False, "max_tilt_deg": 0, "end_tilt_deg": 0, "ground_contacts": [], "self_collisions": [],
-            "feet_on_ground_at_end": 0, "torque_saturation_s": 0, "saturated_joint": None, "end_tracking_error_deg": 0,
-            "airborne_s": 0, "displacement_m": 0, "yaw_deg": 0, "min_support_margin_mm": None, "keyframe_lag_deg": [],
-            "trajectory": [], "end_joints_deg": {}, "peak_joint_speed_dps": 0, "sim_seconds": 0}
+            "trajectory": [], "end_joints_deg": {}}
 
 
 __all__ = ["Lab", "LabError", "MoveError", "RobotError"]

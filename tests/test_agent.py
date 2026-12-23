@@ -46,48 +46,53 @@ def test_sleep_and_wake_words():
     assert ("lie_down", 1) in postprocess("lie down", Plan()).actions
 
 
-class _Imu:
-    def __init__(self, accel):
-        self.accel = accel
-
-
 class _FakeBoard:
-    def __init__(self, lying):
-        self.imu = _Imu((0.0, 0.0, -0.97) if lying else (-0.97, 0.0, 0.0))
-        self.battery_mv, self.calls = 11500, []
+    battery_mv = 11500
 
-    def head(self, ms, pulses): self.calls.append(("head", pulses))
-    def torque(self, ids, on): self.calls.append(("torque", on))
-    def rgb(self, pixels): self.calls.append(("rgb",))
-    def bus_read(self, sid, cmd): return 40
+    def __init__(self): self.calls = []
+    def rgb(self, pixels): self.calls.append("rgb")
 
 
-class _FakePlayer:
-    def __init__(self, board): self.board, self.played = board, []
-    def play(self, motion, speed=1.0):
+class _FakeMotor:
+    halted, playing = False, None
+
+    def __init__(self, senses): self.senses, self.played, self.limp_count = senses, [], 0
+    def ready(self): pass
+    def halt(self, freeze=True): pass
+    def limp(self): self.limp_count += 1
+
+    def play(self, motion):
         self.played.append(motion.name)
         if motion.name.startswith("stand_up") or motion.name == "stand_slow":
-            self.board.imu = _Imu((-0.97, 0.0, 0.0))  # now upright
+            self.senses.tilt = 0  # now upright
         if motion.name == "lie_down":
-            self.board.imu = _Imu((0.0, 0.0, -0.97))
+            self.senses.lie(-0.97)
         return True
-    def stop(self): pass
 
 
 def _body(lying, asleep=False):
-    import threading
-    from tonypi.tonyd.body import Body
-    b = Body.__new__(Body)
-    b.board, b.cancelled, b._abort_reason, b._last_dance, b.asleep = _FakeBoard(lying), threading.Event(), None, None, asleep
-    b.player = _FakePlayer(b.board)
     import tempfile
+    import threading
     from pathlib import Path
-    from tonypi.tonyd.body import DEFAULT_SKILLS
+    from types import SimpleNamespace
+
+    from conftest import FakeSenses
+
+    from tonypi.motion.library import Frame, Motion
+    from tonypi.tonyd.body import DEFAULT_SKILLS, Body
     from tonypi.tonyd.studio import Studio
+    b = Body.__new__(Body)
+    b.senses, b.board, b.cancelled, b.abort_reason = FakeSenses(), _FakeBoard(), threading.Event(), None
+    b._tripping, b._guard, b._everyday, b._last_dance, b.asleep = threading.Lock(), None, False, None, asleep
+    b.motor = _FakeMotor(b.senses)
+    b.notify, b.job = lambda topic, **data: None, 0
+    if lying:
+        b.senses.lie(-0.97)
     b.studio = Studio(Path(tempfile.mkdtemp()), default_skills=DEFAULT_SKILLS)
     # Routing tests need named synthetic data, never the owner's factory recordings.
-    from tonypi.motion.library import Motion, Frame
     b.studio.load_motion = lambda name: Motion(name, [Frame(20, {1: 510})])
+    b.book = SimpleNamespace(resolve=lambda name, count=1: [Motion(name, [Frame(20, {1: 510})])] * count,
+                             ends_lying=lambda name: name == "lie_down")
     return b
 
 
@@ -98,65 +103,59 @@ def test_every_action_routes_without_error():
             continue  # handled by the daemon, not Body.run
         for lying, asleep in ((False, False), (True, False), (True, True)):
             body = _body(lying, asleep)
-            body._sleep = lambda s: True
             assert body.run(name, 2, lambda s: None) in (True, False), name
 
 
 def test_sleep_and_wake():
     body = _body(lying=True)
     assert body.run("sleep", 1, lambda s: None) and body.asleep
-    assert ("torque", False) in body.board.calls
+    assert body.motor.limp_count == 1 and body.board.calls == ["rgb"]
     assert body.run("wave", 1, lambda s: None) and not body.asleep
-    assert body.player.played == ["wave"]  # tonyd doesn't get up by itself: falls and sleep are the brain's call
+    assert body.motor.played == ["wave"]  # tonyd doesn't get up by itself: falls and sleep are the brain's call
 
 
-def test_voice_agent_gets_up_before_moving_when_lying():
-    """The voice agent is one such brain: BodyLink gets up first when Tony is lying and the skill moves the body."""
+def test_voice_agent_moves_the_everyday_way():
+    """With the moves of the library; tonyd gets him up first and after a fall. Only going to sleep is its own thing."""
+    import threading
+    from types import SimpleNamespace
+
     from tonypi.agent.body_link import BodyLink
 
-    class Tonyd:
-        def __init__(self, lying):
-            self.lying, self.ran = lying, []
-
-        def state(self, fresh=False):
-            return {"lying": self.lying}
-
-        def run(self, skill, count=1):
-            self.ran.append(skill)
-            if skill == "get_up":
-                self.lying = False
-            return {"state": "done", "said": []}
-
-    for lying, skill, expected in ((True, "wave", ["get_up", "wave"]), (False, "wave", ["wave"]),
-                                   (True, "look_left", ["look_left"])):
-        link = BodyLink.__new__(BodyLink)
-        link.cancelled, link.tonyd = __import__("threading").Event(), Tonyd(lying)
-        assert link.run(skill, 1, lambda s: None)
-        assert link.tonyd.ran == expected
+    asked, said = [], []
+    link = BodyLink.__new__(BodyLink)
+    link.cancelled, link.tonyd = threading.Event(), SimpleNamespace(
+        act=lambda move, count: asked.append((move, count)) or {"state": "done"},  # a look says no more than that
+        run=lambda skill: asked.append(skill) or {"state": "failed", "error": "hot", "said": ["My knee is too hot."]})
+    assert link.run("wave", 2, said.append) and not link.run("sleep", 1, said.append)
+    assert asked == [("wave", 2), "sleep"] and said == ["My knee is too hot."]
 
 
 def test_sleep_relaxes_even_if_lying_down_fails():
     body = _body(lying=False)
-    body.player.play = lambda motion, speed=1.0: body.cancelled.set()  # "stop" during lie_down
+    body.motor.play = lambda motion: body.cancelled.set()  # "stop" during lie_down
     assert not body.run("sleep", 1, lambda s: None) and not body.asleep
-    assert ("torque", False) in body.board.calls
+    assert body.motor.limp_count == 1
 
 
 def test_thermal_stop_relaxes_instead_of_standing():
     body = _body(lying=False)
-    body._watch = lambda ids, guard_fall, done: setattr(body, "_abort_reason", "hot")
-    said = []
+
+    def heats_up(motion):
+        body.senses.temp[1] = 84
+        body._check()  # the next IMU sample
+        return False
+
+    body.motor.play, said = heats_up, []
     assert not body.run("wave", 1, said.append)
-    assert body.board.calls[-1] == ("torque", False)
-    assert body.player.played == [] and "motors off" in said[0]
+    assert body.motor.limp_count == 1 and "motors off" in said[0]
 
 
 def test_stand_while_lying_gets_up_first():
     body = _body(lying=True)
     assert body.run("stand", 1, lambda s: None)
-    assert body.player.played == ["stand_up_back", "stand_slow"]
-    body.player.played.clear()
-    assert body.run("stand", 1, lambda s: None) and body.player.played == ["stand_slow"]  # already upright
+    assert body.motor.played == ["stand_up_back", "stand_slow"]
+    body.motor.played.clear()
+    assert body.run("stand", 1, lambda s: None) and body.motor.played == ["stand_slow"]  # already upright
 
 
 def test_lfm_second_pass(monkeypatch):
@@ -227,7 +226,6 @@ def test_execute_runs_moves_one_at_a_time_in_order():
             assert not running, "two moves at once"
             running.append(name); time.sleep(0.05); running.pop(); log.append(name)
             return True
-        def settle(self): log.append("settle")
 
     class Brain:
         def plan_stream(self, text, audio, on_action):
@@ -241,7 +239,7 @@ def test_execute_runs_moves_one_at_a_time_in_order():
     a = Agent.__new__(Agent)
     a.body, a.brain, a.speaker, a.emit = Body(), Brain(), Speaker(), lambda *x, **k: None
     a._execute(1, "wave then bow")
-    assert [x for x in log if not x.startswith("say")] == ["wave", "bow", "nod", "settle"]
+    assert [x for x in log if not x.startswith("say")] == ["wave", "bow", "nod"]
     assert "say:hello" in log
 
 
