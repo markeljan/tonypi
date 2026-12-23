@@ -89,18 +89,23 @@ let picked = null, turn = 0;
 function tell(text, offer = false) {
   $("verdict").hidden = !text; $("outcome").textContent = text || ""; $("real").hidden = !offer; $("real").disabled = false;
 }
+function went({ forward_m: ahead, left_m: left, yaw_deg: turn }) {  // of a walk
+  if (ahead === undefined) return "";
+  if (Math.abs(turn) > 10) return `, and turns him ${Math.round(Math.abs(turn))}° to the ${turn > 0 ? "left" : "right"}`;
+  const [m, way] = Math.abs(ahead) > Math.abs(left) ? [ahead, ahead > 0 ? "forward" : "back"] : [left, `to the ${left > 0 ? "left" : "right"}`];
+  return Math.abs(m) < 0.03 ? "" : `, and takes him ${Math.round(Math.abs(m) * 100)} cm ${way}`;
+}
 async function imagine(move, button) {
   const mine = ++turn;
   document.querySelectorAll("#moves [aria-pressed=true]").forEach((b) => b.setAttribute("aria-pressed", "false"));
   button.setAttribute("aria-pressed", "true"); picked = move;
-  if (!move.shows) return tell(`${words(move.name)}: he steers this one by his balance, so there is nothing to imagine first.`, body);
   tell(`He imagines it: ${words(move.name)}`);
   try {
-    const r = await api("/api/simulate", { name: move.name, start: START[move.name] || "stand" }), lean = Math.round(r.metrics?.max_tilt_deg ?? 0);
+    const r = await api("/api/simulate", { name: move.name, start: START[move.name] || "stand", count: move.count }), lean = Math.round(r.metrics?.max_tilt_deg ?? 0);
     if (mine !== turn) return;
     if (!r.passed) return tell(`In his head it goes wrong: ${r.verdict}.`);
     move.lean = lean;
-    tell(START[move.name] ? "In his head it works." : `In his head it works. He leans ${lean}° at most.`, body && !move.why);
+    tell(START[move.name] ? "In his head it works." : `In his head it works${went(r.metrics)}. He leans ${lean}° at most.`, body && !move.why);
     if (move.why && body) $("outcome").textContent += ` For real he may not: ${move.why}.`;
   } catch (e) { if (mine === turn) tell(e.message); }
 }
@@ -108,7 +113,7 @@ $("real").onclick = async () => {
   const move = picked, mine = ++turn;
   $("real").disabled = true; $("outcome").textContent = `For real: ${words(move.name)}`;
   try {
-    const { job, why } = await api("/api/do", { move: move.name });
+    const { job, why } = await api("/api/do", { move: move.name, count: move.count });
     if (mine !== turn) return;
     if (!job) return tell(`From where he is now it would not work: ${why}`);
     const leaned = move.lean === undefined ? "" : ` He leaned ${Math.round(job.max_tilt_deg)}°, in his head it was ${move.lean}°.`;

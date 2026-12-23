@@ -139,14 +139,19 @@ class World:
         full = force.max(0) >= 0.98
         out["saturated_joint"] = JOINTS[SIDS[int(np.argmax((force >= 0.98).sum(0)))]].name if full.any() else None
         q, dt = trace.qpos[0], self.physics.dt
-        steps = np.unique(np.round(np.arange(0, len(q) * dt, 1 / sample_hz) / dt).astype(int).clip(0, len(q) - 1))
-        rows = np.concatenate([(steps * dt)[:, None], q[steps, :7], q[steps][:, self.physics.qadr]], 1)
-        out["trajectory"] = [[round(float(x), 4) for x in row] for row in rows] if out["finite"] else []
+        out["trajectory"] = self.trajectory(trace, 0, sample_hz) if out["finite"] else []
         out["end_joints_deg"] = {s: round(float(v), 2) for s, v in zip(SIDS, np.degrees(q[-1, self.physics.qadr]))}
         out["end_bodies_m"] = self.bodies(trace)[0]
         out["sim_seconds"] = round(len(q) * dt, 3)
         out["images"] = self._pictures(trace) if render else []
         return out
+
+    def trajectory(self, trace: Trace, i: int, sample_hz: int = SAMPLE_HZ) -> list[list[float]]:
+        """One run for LiveSim to replay: seconds, place and turn of the torso, joints (radians)."""
+        q, dt = trace.qpos[i], self.physics.dt
+        steps = np.unique(np.round(np.arange(0, len(q) * dt, 1 / sample_hz) / dt).astype(int).clip(0, len(q) - 1))
+        rows = np.concatenate([(steps * dt)[:, None], q[steps, :7], q[steps][:, self.physics.qadr]], 1)
+        return [[round(float(x), 4) for x in row] for row in rows]
 
     def bodies(self, trace: Trace) -> list[dict[str, list[float]]]:
         """Where the parts end, in metres from where his centre of mass began (+x his left, -y forward, z up)."""

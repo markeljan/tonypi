@@ -635,10 +635,13 @@ def test_the_live_page_shows_and_does_every_move_by_name(tmp_path, world):
     assert c.get("/live").status_code == 200
     lab.library.save(validate(ARM_UP))
     can = {m["name"]: m for m in c.get("/api/can").json()["moves"]}
-    assert can["wave_right"]["shows"] and can["wave_right"]["why"] == "too warm" and "nod" not in can
-    assert not can["walk_forward"]["shows"] and can["walk_forward"]["tags"] == ["walk"] and can["salute_low"]["own"]
+    assert can["wave_right"]["why"] == "too warm" and "nod" not in can and can["salute_low"]["own"]
+    assert can["walk_forward"] == {"name": "walk_forward", "description": can["walk_forward"]["description"], "tags": ["walk"],
+                                   "count": 3, "own": False, "why": None}
+    walk = c.post("/api/simulate", json={"name": "turn_left", "count": 3}).json()
+    assert walk["passed"] and 30 < walk["metrics"]["yaw_deg"] < 60 and walk["metrics"]["max_tilt_deg"] < 25
     for name, m in can.items():
-        if m["shows"]:  # every one of them compiles: a page that offers it must be able to show it
+        if m["tags"] != ["walk"]:  # every one of them compiles: a page that offers it must be able to show it
             assert not compile_move(lab.resolve_move(name=name), lab.cal, lab.start_pose("stand")[0])["errors"], name
     assert c.post("/api/do", json={"move": "bow"}).json() == {"job": {"state": "done"}} and asked == ["bow"]
     assert c.post("/api/do", json={"move": "salute_low"}).json()["job"] and robot.played and asked == ["bow"]

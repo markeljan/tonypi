@@ -12,13 +12,15 @@ import uuid
 
 from tonypi.core import bus
 from tonypi.core.feed import BodyFeed
+from tonypi.motion.gait import MOVES as WALKS
 
 from . import calibration as calib
 from . import gate
 from .calibration import LAB_DIR, Calibration
+from .check import STEPS, walked
 from .joints import JOINTS, resolve, table
-from .library import Library
-from .moves import MoveError, compile_move, mirror_move, standing, validate
+from .library import BASIC, Library
+from .moves import MoveError, compile_move, mirror_move, read_file, standing, validate
 from .physics import LYING
 from .robot import NoRobot, RobotError
 from .sim import LiveSim, radians, torso_up
@@ -184,6 +186,19 @@ class Lab:
                   summary=report["verdict"]["summary"])
         return self.brief(report) | ({"images_b64": images} if render else {})
 
+    def walk(self, name: str, count: int = STEPS) -> dict:
+        """A walk or a turn, steered by his balance step by step as on the robot, in a dozen worlds as likely as the real
+        one. The dashboard shows the first of those that went the way most of them did."""
+        trace, rows, verdicts = walked(self.world, name, self.cal, self.belief.worlds(OTHER_WORLDS, seed=1), count=count)
+        n = sum(v["passed"] for v in verdicts)
+        passed = n >= HOLDS_UP * OTHER_WORLDS
+        k = next(i for i, v in enumerate(verdicts) if v["passed"] == passed)
+        if self.live and rows[k]["finite"]:
+            self.live.play_trajectory(self.world.trajectory(trace, k), f"sim {name}: works in {n} of {OTHER_WORLDS} worlds")
+        self.emit("sim", move=name, passed=passed, summary=f"works in {n} of {OTHER_WORLDS} worlds")
+        return {"move": name, "passed": passed, "verdict": verdicts[k]["summary"], "start": "stand",
+                "metrics": {q: rows[k][q] for q in ("max_tilt_deg", "forward_m", "left_m", "yaw_deg")}}
+
     def _elsewhere(self, compiled: dict, up) -> dict:
         """The same move where the floor, the servos and the joints are a bit different, as they always are."""
         trace = self.world.run([compiled] * OTHER_WORLDS, self.belief.worlds(OTHER_WORLDS, seed=1), [up] * OTHER_WORLDS)
@@ -292,15 +307,14 @@ class Lab:
         return {"simulation": sim, "executed": True}
 
     def can(self) -> list[dict]:
-        """Every move he can be asked for by name: name, description, tags, whether the simulator can show it (`shows`;
-        he steers his walks while he walks) and what speaks against it now (`why`)."""
-        rows = {r["name"]: {"name": r["name"], "description": r["description"], "tags": r["tags"], "shows": True,
+        """Every move he can be asked for by name: name, description, tags, how many steps to ask for (`count`), whether
+        he made it up himself (`own`) and what speaks against it now (`why`)."""
+        rows = {r["name"]: {"name": r["name"], "description": r["description"], "tags": r["tags"], "count": 1,
                             "own": r["author"] != "basic", "why": None} for r in self.library.list()}
+        rows |= {name: {"name": name, "description": read_file(BASIC / f"{name}.json")["description"], "tags": ["walk"],
+                        "count": STEPS, "own": False, "why": None} for name in WALKS}
         if self.robot.available:
             for m in self.robot.moves():
-                if m["name"].startswith(("walk_", "turn_", "step_")) and m["name"] not in rows:
-                    rows[m["name"]] = {"name": m["name"], "description": m["description"], "tags": ["walk"], "shows": False,
-                                       "own": False}
                 if m["name"] in rows:
                     rows[m["name"]]["why"] = None if m["ok"] else m.get("why", "")
         return list(rows.values())

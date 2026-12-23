@@ -23,7 +23,7 @@ from . import gate
 from .calibration import Calibration
 from .joints import JOINTS
 from .moves import MoveError, compile_move, file_digest, from_anywhere, read_file, standing
-from .physics import SIDS, Program
+from .physics import SIDS, Program, Variant
 from .sim import World
 from .worlds import sample
 
@@ -89,19 +89,24 @@ def controller(walk, cal: Calibration):
     return step
 
 
-def steered(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0, count: int = STEPS) -> dict:
-    """A gait: steered in every world by its own controller, from what the balance sensor says there."""
+def walked(world: World, name: str, cal: Calibration, worlds: list[Variant], seed: int = 0, count: int = STEPS):
+    """A gait, steered in every world by its own controller from what the balance sensor says there: the trace, its
+    numbers and the gate's verdicts."""
     from tonypi.motion import gait
 
-    rng, p, name = np.random.default_rng(seed), world.physics, read_file(path)["gait"]
-    walks, worlds = [gait.MOVES[name](count) for _ in range(n)], sample(n, seed)
+    p, noise = world.physics, np.random.default_rng(seed).normal(0, START_NOISE_DEG, (len(worlds), 16))
     models = [p.variant(w) for w in worlds]
-    stand = _radians(gait.stand(), cal)
-    starts = p.settle(stand + np.radians(rng.normal(0, START_NOISE_DEG, (n, 16))), worlds, models)
-    trace = p.steer(starts, [controller(w, cal) for w in walks], worlds, models, gait.FRAME_S)
+    starts = p.settle(_radians(gait.stand(), cal) + np.radians(noise), worlds, models)
+    trace = p.steer(starts, [controller(gait.MOVES[name](count), cal) for _ in worlds], worlds, models, gait.FRAME_S)
     rows = world.judged(trace)
     c = {"errors": [], "move": {"limits": {"max_tilt_deg": GAIT_TILT_DEG, "allow_ground_contact": False, "locomotion": True}}}
-    verdicts = [gate.verdict(gate.checks(c, r)) for r in rows]
+    return trace, rows, [gate.verdict(gate.checks(c, r)) for r in rows]
+
+
+def steered(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0, count: int = STEPS) -> dict:
+    from tonypi.motion import gait
+
+    trace, rows, verdicts = walked(world, read_file(path)["gait"], cal, sample(n, seed), seed, count)
     return _result(path, rows, verdicts, travels=count) | {"seconds": round(float(np.median([len(q.ends) for q in trace.programs])) * gait.FRAME_S, 1)}
 
 

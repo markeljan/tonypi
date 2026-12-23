@@ -32,9 +32,11 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from tonypi.core import bus
 from tonypi.core.feed import Eye
 from tonypi.home.album import app as album
+from tonypi.motion.gait import MOVES as WALKS
 
 from . import lab_sock
 from .agent import MODELS
+from .check import STEPS
 from .joints import JOINTS
 from .moves import standing
 
@@ -156,6 +158,8 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
 
     async def api_simulate(request):
         b = await body(request)
+        if b.get("name") in WALKS:
+            return await call(lab.walk, b["name"], max(1, min(5, int(b.get("count", STEPS)))))
         return await call(lab.simulate, b.get("move"), b.get("name"), start=b.get("start", "auto"),
                           render=bool(b.get("render")))
 
