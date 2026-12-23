@@ -77,7 +77,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `stopped` | tonyd | `latched` |
 | `looked` | tonyd | A look has arrived: `ok`, `pan`, `tilt`, `seen` (the camera agrees), `why`, `turn_body_deg` |
 | `mode` | tonyd | `mode` (active, awake, resting), `idle_s` |
-| `warn` | tonyd | `text` (a sentence he can say: battery, heat, camera, neck, falls), sometimes `kind` and `why` |
+| `warn` | tonyd, bootcheck | `text` (a sentence he can say: battery, charger, heat, camera, neck, falls, his computer went off), sometimes `kind` and `why` |
 | `foreseen` | the twin | He will probably fall in a moment: `job`, `move`, `p_fall`, `in_s`, `turn_deg`, `tilt_deg` |
 | `compared` | the twin | `job`, `move`, `expected` and `real` (`turn_deg`, `tilt_deg`, fall), `surprise` (above 3: none of his worlds explains it) |
 | `dreaming` | the dreamer | `state` (thinking, or why not), `about`, `tried`, `knows` |
@@ -103,6 +103,10 @@ No brain is needed for these and none can switch them off:
   limp for 0.2 s and is told again, at most twice in a job. Arms at any time, legs only while he lies. The job's record
   counts it (`params.caught`).
 - **Limits**: hot servos, an empty battery, a silent IMU, changed servo settings, the charger's cable.
+- **Pulse** (`tonyd/pulse.py`): one row a minute in `~/.local/share/tonypi/pulse.csv` (battery and how fast it changes at
+  rest, hottest servo, the computer's heat, load and free memory, which networks are up), written through to the card: when
+  he falls silent, the last rows say what came before. If he is plugged in and the battery goes down all the same, he says
+  so (`warn`, kind `charger`), at the earliest after 25 minutes.
 - **Torque off** 1.5 s after the last job. Every move of the library begins and ends in the stand, which stays up limp.
   Also when the daemon is told to end (`systemctl stop`): a move in progress is cancelled and he goes limp, because from
   then on nobody watches his servos.

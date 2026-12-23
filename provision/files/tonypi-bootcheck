@@ -1,33 +1,46 @@
 #!/bin/bash
-# Did the last boot end in a failure (hang -> watchdog reboot, hardware reset, power cut)? If so, Tony says
-# "System booted from a failure." and the end of the previous boot's log is saved for diagnosis.
+# Did the last boot end in a failure (hang -> watchdog reboot, hardware reset, power cut)? Then the end of its log and his
+# pulse of the last hour before it are kept in /var/log/tonypi/crash-*.log, and he hears what happened to him: a `warn`
+# event, so his voice can tell it and his memory keeps it.
 # `stop` runs at every clean shutdown (tonypi-bootcheck.service ExecStop) and leaves the marker behind.
 MARK=/var/lib/tonypi/clean-shutdown
-AGENT_SOCK=/run/tonypi/agent.sock
+REPO=/home/pi/tonypi
+PULSE=/home/pi/.local/share/tonypi/pulse.csv
+VOICE_SOCK=/run/tonypi/voice.sock
 mkdir -p /var/lib/tonypi /var/log/tonypi
 if [[ $1 == stop ]]; then date -Is > "$MARK"; exit 0; fi
 
 reason=""
 if journalctl -b -1 -q -t watchdog 2>/dev/null | grep -qiE "shutting down|reboot|returned"; then
-  reason="the watchdog restarted me after a freeze"
+  reason="the watchdog restarted him after a freeze"
+  text="My computer froze, and its watchdog has just woken me up again."
 elif [[ ! -e $MARK ]]; then
   reason="the last shutdown wasn't clean (hang, reset or power cut)"
+  text="My computer went off without warning, and I have just woken up again."
 fi
 rm -f "$MARK"
 [[ -z $reason ]] && { echo "previous boot ended cleanly"; exit 0; }
 
 log=/var/log/tonypi/crash-$(date +%Y%m%d-%H%M%S).log
-{ echo "detected: $reason"; journalctl -b -1 -n 300 --no-pager -o short-iso; } > "$log" 2>&1
+{
+  echo "detected: $reason"
+  [[ -f $PULSE ]] && { head -1 "$PULSE"; tail -n +2 "$PULSE" | tail -n 60; }
+  journalctl -b -1 -n 300 --no-pager -o short-iso
+} > "$log" 2>&1
 echo "previous boot ended in a failure: $reason (log: $log)"
-text="System booted from a failure."
-[[ $reason == *watchdog* ]] && text="$text The watchdog restarted me after a freeze."
-for _ in $(seq 60); do  # the agent needs ~20 s to load its voice
-  if [[ -S $AGENT_SOCK ]] && python3 - "$AGENT_SOCK" "$text" <<'PY'
-import json, socket, sys
-s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
-s.sendall((json.dumps({"op": "say", "text": sys.argv[2]}) + "\n").encode()); s.makefile().readline()
+
+for _ in $(seq 60); do  # until his voice listens, about 20 s after the start
+  if [[ -S $VOICE_SOCK ]]; then
+    sleep 5
+    cd "$REPO" && runuser -u pi -- .venv/bin/python - "$text" <<'PY' && echo "told him: $text"
+import sys
+
+from tonypi.core import bus
+
+bus.publish("warn", {"text": sys.argv[1], "kind": "restart"}, src="bootcheck")
 PY
-  then echo "said: $text"; exit 0; fi
+    exit 0
+  fi
   sleep 3
 done
-echo "agent not reachable; nothing said"
+echo "his voice is not running; he was not told"

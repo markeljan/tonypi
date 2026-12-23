@@ -34,6 +34,8 @@ body samples, camera frames and events are in shared memory (docs/CORE.md). Acti
 - `touch.py` being lifted, tilted, turned, a limb moved. `head.py` looks and head gestures. `look.py` snapshot, scan, burst.
 - `camera.py` frames into shared memory. `studio.py` user motions, skills, calibration (`~/.local/share/tonypi/`).
 - `skills.py` names and descriptions of the older built-in skills. `client.py` the socket client.
+- `pulse.py` one row a minute about battery, heat and the computer in `~/.local/share/tonypi/pulse.csv` (what came before
+  he fell silent?), and the word that his charger does not charge.
 
 ## Ops
 `act {move, count 1-5, wait}, moves, stop {latch}, unlatch, state, job {id}, head {pan_deg, tilt_deg}, snapshot, scan, burst,

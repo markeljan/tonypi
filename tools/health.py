@@ -51,8 +51,10 @@ def body() -> str:
     if not s["hottest"] or not s["battery_mv"]:
         raise Wrong("the servos or the battery do not answer")
     _, joint, deg = s["hottest"]
-    return (f"answers in {ms:.1f} ms, {rate:.0f} samples a second, battery {s['battery_mv'] / 1000:.1f} V, hottest servo "
-            f"{joint} {deg} C, tilt {s['tilt_deg']}, {s['torque_on']} motors on"
+    trend = s.get("battery_per_hour")
+    return (f"answers in {ms:.1f} ms, {rate:.0f} samples a second, battery {s['battery_mv'] / 1000:.1f} V"
+            + (f" ({trend:+.2f} V an hour)" if trend is not None else "")
+            + f", hottest servo {joint} {deg} C, tilt {s['tilt_deg']}, {s['torque_on']} motors on"
             + (", STOPPED until his human asks him for something" if s["stop_latched"] else ""))
 
 

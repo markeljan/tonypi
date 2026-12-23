@@ -13,6 +13,7 @@ running() { systemctl is-active -q "$1"; }
 main() {
   cd "${TONYPI_REPO:-/home/pi/tonypi}"
   local want=${1:-main} before unit to voice= parts=() well=0 mind=provision/files/codex-live.config.toml
+  local crash=provision/files/tonypi-bootcheck
   before=$(git rev-parse --short HEAD)
 
   if grep -qs tonypi-voice /proc/self/cgroup; then # his own brain runs this, and it would end with the voice below
@@ -56,6 +57,11 @@ PY
     fi
   done
   sudo systemctl daemon-reload
+  to=${TONYPI_LIB:-/usr/local/lib/tonypi}/bootcheck
+  if [[ -f $to && -f $crash ]] && ! cmp -s "$crash" "$to"; then
+    sudo install -m 0755 "$crash" "$to"
+    echo "new: $to"
+  fi
   for unit in tonypi-tonyd tonypi-lab tonypi-dream tonypi-mcp; do
     if [[ -f provision/systemd/$unit.service ]]; then
       parts+=("$unit")
@@ -65,7 +71,7 @@ PY
     fi
   done
   sudo systemctl enable -q "${parts[@]}"
-  if ! git diff --quiet "$before" HEAD -- provision ":!provision/systemd" ":!$mind"; then
+  if ! git diff --quiet "$before" HEAD -- provision ":!provision/systemd" ":!$mind" ":!$crash"; then
     echo "provision/ has more news than this script installs: git diff $before HEAD -- provision"
   fi
 

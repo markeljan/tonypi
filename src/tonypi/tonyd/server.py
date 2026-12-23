@@ -53,6 +53,7 @@ from tonypi.tonyd.head import GESTURES, Head
 from tonypi.tonyd.leash import Leash, Step, older
 from tonypi.tonyd.look import Look
 from tonypi.tonyd.motor import IDS
+from tonypi.tonyd.pulse import Now, Pulse
 from tonypi.tonyd.skills import MAX_COUNT, SKILLS
 from tonypi.tonyd.studio import parse_frames
 from tonypi.tonyd.touch import Touch
@@ -155,6 +156,8 @@ class Tonyd:
         self.outbox: queue.SimpleQueue = queue.SimpleQueue()  # everything slow: events, replies, the job log
         self.camera_slots = threading.BoundedSemaphore(2)  # no unbounded request/thread queue
         self.feed = BodyFeedWriter()
+        self.pulse = Pulse(body.studio.user_dir / "pulse.csv", self._pulse,
+                           lambda text: self.emit("warn", text=text, kind="charger"))
         self.running = True
         body.notify = self._body_says
         body.in_hands = lambda: self.current is not None and self.current.in_hands
@@ -169,6 +172,7 @@ class Tonyd:
         for t in self.threads:
             t.start()
         self._ears = bus.subscribe("heard", on_event=lambda ev: self._alive())
+        self.pulse.start()
         return self
 
     def close(self) -> None:
@@ -182,6 +186,7 @@ class Tonyd:
             self._drop_queued()
         self.queue.put(None)
         self._ears.close()
+        self.pulse.close()
         self.head.close()
         worker, housekeeping, postman = self.threads
         worker.join(2)
@@ -655,6 +660,10 @@ class Tonyd:
         log.warning(text)
         self.emit("warn", text=text)
 
+    def _pulse(self) -> Now:
+        hot = self.body.hottest()
+        return Now(self.body.board.battery_mv, hot and hot[2], not self._busy() and not self.torque_maybe_on, self.leash.set["on"])
+
     def _camera_changed(self, ok: bool) -> None:
         text = "Camera reconnected." if ok else "Camera disconnected."
         (log.info if ok else log.warning)(text)
@@ -663,12 +672,13 @@ class Tonyd:
     def state(self) -> dict:
         """Everything at once, from the last readings (temperatures at most a few seconds old, the rest much newer)."""
         b, s, cur = self.body, self.body.senses, self.doing
-        now, tilt, raw = time.monotonic(), s.tilt, s.tilt_raw
+        now, tilt, raw, trend = time.monotonic(), s.tilt, s.tilt_raw, self.pulse.per_hour
         return {
             "busy": cur is not None or not self.queue.empty(), "job": cur.public() if cur else None,
             "tilt_deg": None if tilt is None else round(tilt, 1), "tilt_raw_deg": None if raw is None else round(raw, 1),
             "heading_deg": self.heading(), "lying": b.lying(), "asleep": b.asleep, "held": self.touch.held,
-            "battery_mv": b.board.battery_mv, "imu_age_s": None if s.t is None else round(now - s.t, 2),
+            "battery_mv": b.board.battery_mv, "battery_per_hour": trend and round(trend, 2),  # volts; None: not known yet
+            "imu_age_s": None if s.t is None else round(now - s.t, 2),
             "torque_on": sum(bool(v) for v in s.torque.values()), "temps": dict(s.temp),
             "hottest": None if (hot := b.hottest()) is None else list(hot),
             "sensors_age_s": round(now - min(s.temp_t.values()), 1) if all(s.temp_t.values()) else None,

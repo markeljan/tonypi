@@ -60,8 +60,8 @@ install -m 0644 "$REPO/provision/files/99-tonypi.rules" /etc/udev/rules.d/99-ton
 udevadm control --reload-rules && udevadm trigger || true
 
 mkdir -p /etc/systemd/journald.conf.d
-# persistent: a freeze leaves logs behind (2026-10-29)
-printf '[Journal]\nStorage=persistent\nSystemMaxUse=200M\nRuntimeMaxUse=64M\n' > /etc/systemd/journald.conf.d/tonypi.conf
+# persistent: a freeze leaves logs behind (2026-10-29), all but its last minute (by default the last five are lost)
+printf '[Journal]\nStorage=persistent\nSystemMaxUse=200M\nRuntimeMaxUse=64M\nSyncIntervalSec=1m\n' > /etc/systemd/journald.conf.d/tonypi.conf
 systemctl restart systemd-journald || true
 
 log "earlyoom (kill optional jobs before RAM runs out; robot core protected)"

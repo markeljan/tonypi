@@ -39,8 +39,8 @@ is the full hardware/service reference for Claude Code and for Teddy when he nee
   Check `free -m` before anything big (second llama-server, builds) and run it under `flock /run/lock/tonypi-robot.lock`.
 - **Hang recovery**: the `watchdog` daemon (`provision/files/watchdog.conf`, real-time, owns `/dev/watchdog`; systemd's
   RuntimeWatchdog is off) reboots the Pi if sshd stops answering for 3 min, and the hardware resets it 15 s after the
-  daemon itself stalls. `tonypi-bootcheck.service` makes Tony say "System booted from a failure." when the last boot
-  didn't end cleanly and saves the end of that boot's log to `/var/log/tonypi/crash-*.log`. Journal is persistent;
+  daemon itself stalls. When the last boot didn't end cleanly, `tonypi-bootcheck.service` tells him so
+  (a `warn` event) and saves the end of that boot's log to `/var/log/tonypi/crash-*.log`. Journal is persistent;
   earlyoom logs memory every minute; `psi=1` enables `/proc/pressure`.
 - No `sudo chmod 777` hacks. Access is via groups (dialout, gpio, i2c, video, audio) + `provision/files/99-tonypi.rules`.
 

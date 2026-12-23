@@ -1,7 +1,6 @@
 [Unit]
-Description=TonyPi crash check (says "System booted from a failure" if the last boot didn't end cleanly)
-After=tonypi-agent.service systemd-journald.service
-Wants=tonypi-agent.service
+Description=TonyPi crash check (keeps the log of a boot that didn't end cleanly, and tells him)
+After=systemd-journald.service
 
 [Service]
 Type=oneshot
