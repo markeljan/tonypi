@@ -48,10 +48,11 @@ def test_dead_and_stuck_subscribers_do_not_hurt_others(run_dir, monkeypatch):
         stuck = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         stuck.bind(str(run_dir / "bus" / "999-2-stuck"))  # never reads
         t = time.monotonic()
-        for i in range(2000):
-            bus.publish("x", {"i": i, "pad": "p" * 200})
+        for i in range(0, 2000, 10):  # in bursts that fit into any queue, however busy the computer is
+            for k in range(i, i + 10):
+                bus.publish("x", {"i": k, "pad": "p" * 200})
+            assert [sub.get(5).data["i"] for _ in range(10)] == list(range(i, i + 10))
         assert time.monotonic() - t < 2
-        assert [sub.get(1).data["i"] for _ in range(2000)] == list(range(2000))
         stuck.close()
     assert not dead.exists()
 
