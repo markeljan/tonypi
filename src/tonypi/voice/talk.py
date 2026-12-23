@@ -74,6 +74,9 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
     Tool("daydream", "Try out ways to move in your head for a minute while your body rests. One that works becomes a move "
          "of yours; you will notice when it does.",
          {"about": {**_S, "description": "What kind of move, exactly as listed in your instructions."}}, ("about",), None),
+    Tool("practise", "Do with your real body what you have only dreamed so far, the gentle things first. It goes on by itself "
+         "for some minutes, and anything else that you do ends it. You will notice when it is over.",
+         {"minutes": {"type": "integer", "description": "At most so many. 5 if nobody says."}}, (), None),
     Tool("think", "Give something to your slower, deeper mind and go on talking: anything you are not sure of, facts, "
          "news, weather, the web, plans, your own code, your phone, the house, learning a new move, long work. You will "
          "hear yourself say the answer when it is ready.",
@@ -148,6 +151,7 @@ class Talk:
         self.jobs: set[int] = set()  # moves this conversation started
         self.row: tuple[int | None, str, list[str]] = (None, "", [])  # the move he is doing: job, name, what comes after it
         self.dreaming = ""  # the kind of move he was asked for and has not found yet
+        self.practises_until = NEVER  # at the latest; until it is over the conversation is not closed for quiet
         self.asked_t = NEVER  # when it last got words to answer
         self.saying = ""  # his answer, on its way through the loudspeaker
         self._tasks: set[asyncio.Task] = set()
@@ -314,6 +318,10 @@ class Talk:
         got = self.body.call_tool(name, {k: v for k, v in args.items() if v not in (None, "")})
         if name == "daydream" and got["ok"]:
             self.dreaming = str(args.get("about"))
+        if name == "practise" and got["ok"]:
+            if not got["will_try"]:
+                return {"ok": False, "why": "there is nothing you have only dreamed so far: `daydream` first"}
+            self.practises_until = time.monotonic() + 60 * got["for_minutes_at_most"] + 60  # the last one may take longer
         if name == "see" and got["ok"]:
             try:
                 seen = self.look_at(got["jpeg"], question, got["eye"], got["age_s"])
@@ -410,12 +418,14 @@ class Talk:
             return seen
 
         self.audio.open_listeners.append(listen)
+        self.hands.still = True
         try:
             news = f"Your video is finished. It is {PAGE}. On it: {await asyncio.to_thread(film)}"
         except Exception as e:
             log.exception("a video")
             news = f"There is no video: {e}"
         finally:
+            self.hands.still = False
             self.audio.open_listeners.remove(listen)
         await self.news(news)
 
@@ -443,8 +453,11 @@ class Talk:
         self.moved(None, AROUND, "done" if got and not stopped else "failed")
         if stopped:
             return
-        text = f"You have looked around. {await asyncio.to_thread(look, got)}" if got else "You could not look around."
-        await self.news(text + (f" What kept you from seeing more: {why}" if why else ""))
+        if got:
+            text = f"You have looked around. {await asyncio.to_thread(look, got)}"
+            await self.news(text + (f" What kept you from seeing more: {why}" if why else ""))
+        else:
+            await self.news(f"You could not look around, so you have not seen anything: {why}")
 
     def look_at(self, jpeg: bytes, question: str, eye: str, age_s: float) -> str:
         """Another model looks for him: this one has no eyes."""

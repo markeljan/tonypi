@@ -66,6 +66,7 @@ class Hands:
     def __init__(self, body: BodyClient, left: Callable[[], float]) -> None:
         """left: how many seconds of speech are still to come, as far as anybody knows."""
         self.body, self.left = body, left
+        self.still = False  # he films: whatever his arms do shakes the picture
         self._quiet = 0  # replies since the last gesture
         self._last = ""
         self._words: set[str] = set()
@@ -129,6 +130,8 @@ class Hands:
 
     async def _gesture(self, name: str = "") -> float:
         """Seconds that it takes; 0 = not now."""
+        if self.still:
+            return 0.0
         before, self._until = self._until, time.monotonic() + 3  # until tonyd says: he may be interrupted right now
         try:
             took = await asyncio.to_thread(lambda: self._play(name or self._pick()))

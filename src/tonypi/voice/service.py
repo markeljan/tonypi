@@ -218,7 +218,9 @@ class Hub:
             self._word_alone = asyncio.get_running_loop().call_later(WORD_ALONE_S, self._no_more, time.monotonic())
 
     def _no_more(self, since: float) -> None:
-        if self.live.talk and not (self.engine.hearing.speaking or self.audio.talking or self.audio.replaying):
+        if self.audio.talking or self.audio.replaying:  # the word is still on its way to him, or waits until he has finished
+            self._word_alone = asyncio.get_running_loop().call_later(0.1, self._no_more, since)
+        elif self.live.talk and not self.engine.hearing.speaking:
             self.live.talk.no_more(since)
 
     def _over_him(self, text: str) -> None:
@@ -490,7 +492,7 @@ class Hub:
         self.audio.mic_listeners.append(self._hear)
         self.senses = True
         loop = self._loop = asyncio.get_running_loop()
-        bus.subscribe("felt", "moved", "fell", "recovered", "dreamed", "warn", "home", "seen",
+        bus.subscribe("felt", "moved", "fell", "recovered", "dreamed", "practised", "practising", "warn", "home", "seen",
                       on_event=lambda ev: loop.call_soon_threadsafe(self.on_event, ev))
 
     def on_event(self, ev: bus.Event) -> None:

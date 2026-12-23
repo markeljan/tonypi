@@ -3,6 +3,7 @@ service from the microphone to the (simulated) body."""
 import asyncio
 import base64
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -483,9 +484,19 @@ def test_he_takes_a_picture_and_can_forget_it(house, monkeypatch):
                     "eye": "head", "seen": "Somebody with a red hat at a desk."}.items()
                 assert about.with_suffix(".jpg").read_bytes()[:2] == b"\xff\xd8"
                 assert "red hat" in (await e.calls("recall", query="the picture you took"))["result"]["result"]
+                await e.calls("see", question="And now?", keep=True)
+                asks = (await e.calls("forget", what="picture"))["result"]["result"]  # which one?
+                ids = re.findall(r"e\d+", asks)
+                assert "Nothing deleted" in asks and len(ids) == 2 and len(list(pictures.folder().iterdir())) == 4
+                got = (await e.calls("forget", what=f"[{ids[0]}]"))["result"]["result"]
+                assert "1 of them with a picture" in got and not about.exists()
+                assert [f.suffix for f in sorted(pictures.folder().iterdir())] == [".jpg", ".json"]  # the other one
                 assert "1 of them with a picture" in (await e.calls("forget", what="red hat"))["result"]["result"]
                 assert not list(pictures.folder().iterdir())
+                done.set()
+            done = asyncio.Event()
             await h.somebody_says("Teddy, take a picture of me.", shoot)
+            await asyncio.wait_for(done.wait(), 5)
     asyncio.run(run())
 
 
@@ -515,6 +526,8 @@ def test_he_takes_a_video_of_whoever_asks_and_goes_on_talking(house, monkeypatch
                 assert not (await e.calls("see", question="Am I there?", eye="desk", film=1))["result"]["ok"]
                 got = (await e.calls("see", question="What is my human doing?", film=1))["result"]
                 assert got["ok"] and "1 seconds" in got["filming"] and not got["finished"]
+                await soon(lambda: h.hub.audio.open_listeners[1:])
+                assert not await h.hub.live.talk.hands._gesture("wave_left")  # he holds still for it
                 films.set()
             await h.somebody_says("Teddy, make a video of me dancing.", shoot)
             await films.wait()
@@ -528,6 +541,7 @@ def test_he_takes_a_video_of_whoever_asks_and_goes_on_talking(house, monkeypatch
                 heard = np.concatenate([a.to_ndarray()[0] for a in f.decode(audio=0)])
                 assert np.abs(heard).max() > 0.1  # the question is on it
             assert looked == [3] and not h.hub.audio.open_listeners[1:]
+            assert await h.hub.live.talk.hands._gesture("wave_left")
 
             await h.somebody_says("Another one.", shoot)  # kept even if no model can have a look at it
             await soon(lambda: len(list(pictures.folder().glob("*.mp4"))) == 2)
@@ -590,7 +604,7 @@ def test_he_looks_around_and_goes_on_talking(house, monkeypatch):
                 turns.set()
             await soon(lambda: not h.hub.body_now().busy, 8)
             await h.somebody_says("Look around again.", again)
-            await soon(lambda: told("You could not look around. What kept you from seeing more: you are too hot"))
+            await soon(lambda: told("You could not look around, so you have not seen anything: you are too hot"))
             turns.clear()
             await h.somebody_says("And once more.", again)
             await turns.wait()
@@ -621,6 +635,33 @@ def test_he_dreams_up_a_move_and_says_so(house, monkeypatch):
     asyncio.run(run())
 
 
+def test_he_practises_and_tells_how_it_went(house, monkeypatch):
+    dreamed = []
+    monkeypatch.setattr("tonypi.core.client.LabClient.call", lambda self, op, **a: {
+        "moves": {"moves": []}, "dreams": {"about": {"crouch": "crouch N cm down"}},
+        "practise": {"moves": len(dreamed), "minutes": a.get("minutes")}}[op])
+
+    async def run():
+        async with house() as h:
+            async def nothing(e):
+                assert "daydream" in (await e.calls("practise"))["result"]["why"]
+                dreamed.append("crouch_4cm")
+                assert (await e.calls("practise", minutes=3))["result"] == {"ok": True, "will_try": 1, "for_minutes_at_most": 3}
+                asked.set()
+            asked = asyncio.Event()
+            await h.somebody_says("Teddy, practise a little.", nothing)
+            await asked.wait()
+            await asyncio.sleep(0.1)
+            assert h.hub.live.busy()  # the conversation stays open meanwhile
+            bus.publish("practising", {"state": "begins", "moves": 1})
+            bus.publish("practised", {"name": "crouch_4cm", "says": "", "worked": True, "why": "", "gone": False, "n": 1, "of": 1})
+            await soon(lambda: any("crouch 4cm: it worked" in m.get("text", "") for m in h.eleven.got))
+            bus.publish("practising", {"state": "over", "worked": 1, "tried": 1, "why": "that was all of it"})
+            told = await soon(lambda: [m for m in h.eleven.got if "1 of 1 dreamed moves worked" in m.get("text", "")])
+            assert told[0]["type"] == "user_message" and not h.hub.live.busy()  # now he speaks up
+    asyncio.run(run())
+
+
 def test_stop_does_not_wait_for_a_model_and_a_new_request_lifts_it(house):
     async def run():
         async with house() as h:
@@ -637,6 +678,7 @@ def test_stop_does_not_wait_for_a_model_and_a_new_request_lifts_it(house):
             said = asyncio.create_task(h.somebody_says("Stop that right now, please.", wave_again, seconds=1.5))
             await soon(lambda: h.hub.body_now().latched and not h.hub.body_now().busy)
             assert time.monotonic() - t0 < 0.8 and not said.done()  # in the middle of the sentence
+            await soon(lambda: any("You were told to stop" in m.get("text", "") for m in h.eleven.got))
             await asyncio.wait_for(refused.wait(), 5)
             assert h.hub.body_now().latched
 
@@ -765,10 +807,10 @@ def test_one_word_waits_until_he_has_finished(house):
     async def run():
         async with house() as h:
             story = await tells_a_story(h, 2.2)
-            before = h.eleven.heard_s
+            before, h.eleven.patience_s = h.eleven.heard_s, 6
             await h.somebody_says("Yes.", lambda e: e.speaks("Good."))
             assert h.hub.audio.speaker.queue and h.eleven.heard_s == before
-            await soon(lambda: said() == [story, "Good."])  # he was not interrupted
+            await soon(lambda: said() == [story, "Good."])  # he was not interrupted, and does not wait for more
             assert 0.3 < h.eleven.heard_s - before < 1
     asyncio.run(run())
 

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -53,15 +54,19 @@ def remember(text: str, about: str = "human", remind_at: str = "", say: str = ""
 
 
 def forget(what: str, sure: bool = False, **_) -> str:
-    got = memory().forget(what, limit=2000 if sure else 25)
+    ids = re.findall(r"[ne]\d+", what) if re.fullmatch(r"([\s,\[]*[ne]\d+\]?)+\s*", what) else []
+    got = memory().forget("" if ids else what, ids, limit=2000 if sure else 25, shots=2000 if sure or ids else 1)
     if got["found"] and not got["notes"] and not got["events"]:
+        if len(got["pictures"]) > 1:
+            return ("Nothing deleted yet. These pictures match:\n" + "\n".join(tell(p) for p in got["pictures"][-6:]) +
+                    "\nCall forget again with the id of the one that is meant, or with sure=true if it is all of them.")
         return (f"Nothing deleted yet. {got['found']} memories match, for example: {'; '.join(got['texts'][:3])}. Ask "
                 "whether to delete all of them, then call forget again with sure=true.")
     if not got["found"]:
         return "There was nothing about that to forget."
     from tonypi.mind.legacy import scrub
 
-    left, shots = scrub(got["texts"], what), pictures.forget(got["texts"])
+    left, shots = scrub(got["texts"], "" if ids else what), pictures.forget(got["gone"])
     return (f"Deleted for good: {got['notes']} notes and {got['events']} things said or seen" +
             (f", {shots} of them with a picture." if shots else ".") +
             (f" It may still be in: {left}." if left else ""))
@@ -69,7 +74,8 @@ def forget(what: str, sure: bool = False, **_) -> str:
 
 _S = {"type": "string"}
 TOOLS: dict[str, Tool] = {t.name: t for t in (
-    Tool("recall", "Look something up in your long-term memory: people, plans, things said or done, where something is. "
+    Tool("recall", "Look something up in your long-term memory: people, plans, things said or done, where something is, "
+         "pictures and videos you took. "
          "Use it before you say that you do not know or do not remember. Takes no noticeable time.",
          {"query": {**_S, "description": "What to look for, in plain words, with names and any time (\"last Tuesday\"). "
                                          "Add other words it may have been said with."}}, ("query",), recall),
@@ -80,9 +86,10 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
           "remind_at": {**_S, "description": "Only for a reminder: the local time, as 2026-12-31T18:00."},
           "say": {**_S, "description": "Only for a reminder: the one short sentence you will say then."},
           "changes": {**_S, "description": "The id (n12) of a memory this corrects, if you saw one."}}, ("text",), remember),
-    Tool("forget", "Delete memories for good. Only when your human asks you to forget or delete something, never for "
-         "\"forget it\" or \"never mind\".",
-         {"what": {**_S, "description": "The words that name it, as few as possible (\"Wilhelmina\")."},
+    Tool("forget", "Delete memories for good, and the pictures and videos that belong to them. Only when your human asks you "
+         "to forget or delete something, never for \"forget it\" or \"never mind\".",
+         {"what": {**_S, "description": "The words that name it, as few as possible (\"Wilhelmina\"), or for one single "
+                                        "thing, like a picture, the id that `recall` shows with it (e12)."},
           "sure": {"type": "boolean", "description": "true only after your human confirmed a large deletion."}},
          ("what",), forget),
 )}

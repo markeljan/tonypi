@@ -100,7 +100,7 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
   goes down by another 4 dB should he still be too loud for it. In his own ears it is not measured yet.
 - **Idle:** a stop judged *yes* stops tonyd and latches. A doubtful one goes to the voice like any words, with the note.
 - **Startle:** a sudden shout (≥ 26 dB over the floor from quiet, held ≥ 140 ms; servo clicks don't qualify) pauses
-  a moving body. It does not latch.
+  a moving body. It does not latch, and he is told that a sound startled him, not that somebody told him to stop.
 - **Held:** a move that starts while Tony is being handled is paused (no latch). Tony is told "I'm being held".
 - **Unlatch:** happens when the owner talks to Tony again. The utterance must be addressed *yes*, come from Tony's own
   mic or local ears or be typed, contain no stop/halt/freeze, and not be the replay of audio held around the stop.
@@ -120,7 +120,8 @@ someone talks. What comes in while Tony talks himself is ignored here.
 - **When it is his turn** the agent at ElevenLabs decides, 0.5 to 0.7 s after a sentence and after most single words.
   After "Stop." and some others it waits up to 7 s for the rest of the sentence. So when the second pair of ears has a
   finished word or two, and 0.6 s later nothing more, the agent gets 7 s of quiet at once and has the word 1.1 s after
-  its end (`Talk.no_more`). Only "Wait." still takes it 5 s, whatever it gets. A stop never waits for the agent.
+  its end (`Talk.no_more`). A word said into his own sentence it gets once that is over or broken off, and the quiet
+  after it. Only "Wait." still takes it 5 s, whatever it gets. A stop never waits for the agent.
 
 ## Touch (no model)
 
