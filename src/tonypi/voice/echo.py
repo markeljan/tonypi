@@ -2,9 +2,11 @@
 
 At the microphone he is 15 to 25 dB louder than somebody a metre away. A canceller made for conferences (WebRTC's, until
 2026-12-23) then takes out both of them: of what six test voices said over his story, 4 % of the words were left. With this
-one it is 84 to 92 % (a recogniser in a simulated room; docs/COMPANION.md). `Filter` learns what the way from the loudspeaker to
+one it is 85 to 97 % (a recogniser in a simulated room; docs/COMPANION.md). `Filter` learns what the way from the loudspeaker to
 the microphone does to a sound, and subtracts it. What cannot be learned like that, the bending of a small loudspeaker
 above all, still has words in it, so `Gate` holds it back unless there is more than he can have left behind.
+
+It learns little from his answers, which are short, so it is given a soft hiss first (`Audio._learn_room`).
 """
 
 from __future__ import annotations

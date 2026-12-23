@@ -159,13 +159,43 @@ def test_he_learns_the_way_again_when_the_sound_card_begins_anew():
     assert echo.filter.lessons < 300 and db(left[-3 * MIC_RATE:], quiet) < 0
 
 
+def test_a_soft_hiss_teaches_him_the_room_before_he_says_a_word():
+    word, soft = talk(1, 48_000, 110, 5000, seed=1), audio.hiss().astype(float)
+    assert db(soft, word) < -15 and np.abs(soft[:480]).max() < 100  # it does not begin with a click
+
+    def left_of_it(before: np.ndarray) -> float:
+        echo, both = Echo(Speaker().given), np.concatenate((before, np.zeros(48_000), word))
+        echo.gate = lambda left, him=None, lessons=0: left
+        mic = room(both)
+        return db(through(echo, mic, both)[-MIC_RATE:], mic[-MIC_RATE:])
+    assert left_of_it(np.zeros(0)) > -6 and left_of_it(soft) < -16
+
+
+def test_he_hisses_once_whenever_the_sound_card_was_opened():
+    a, now = Audio(), time.monotonic()
+    a.on_chunk(chunk(3))
+    assert not a.talking and not a.speaker.queue  # neither of the two is there yet
+    a.mic_starts = a.speaker.starts = 1
+    a.on_chunk(chunk(3))
+    assert a.talking and a.speaker.until - now == pytest.approx(audio.HISS_S, abs=0.3)
+    a.speaker.cut()
+    a.on_chunk(chunk(3))
+    assert not a.speaker.queue
+    a.speaker.starts, a.echo.filter.lessons = 2, 500  # it was pulled out and is back
+    a.on_chunk(chunk(3))
+    assert not a.speaker.queue  # not while somebody talks with him
+    a.speaker.until -= 2 * audio.HISS_AFTER_S
+    a.on_chunk(chunk(3))
+    assert a.speaker.queue and not a.echo.filter.lessons
+
+
 def test_a_microphone_that_he_is_too_loud_for_is_turned_down(monkeypatch):
     gains = []
     monkeypatch.setattr(audio, "mic_gain", lambda db: gains.append(db) or True)
 
     async def run():
         a = Audio()
-        a.louder = 5.0
+        a.mic_db, a.louder = 17, 5.0
         for _ in range(20):
             a.on_chunk(chunk(32_767))  # a bang in the room is not his voice
         a.speaker.until = time.monotonic() + 60
@@ -175,12 +205,12 @@ def test_a_microphone_that_he_is_too_loud_for_is_turned_down(monkeypatch):
         assert not gains
         a.on_chunk(chunk(32_767))
         await asyncio.to_thread(until, lambda: a.clipped == 0)
-        assert gains == [audio.MIC_DB - 4] and a.mic_db == gains[0] and a.louder == pytest.approx(5.0 * 10 ** 0.2)
+        assert gains == [13] and a.mic_db == 13 and a.louder == pytest.approx(5.0 * 10 ** 0.2)
         monkeypatch.setattr(audio, "mic_gain", lambda db: gains.append(db))  # another card: it cannot be
         for _ in range(30):
             a.on_chunk(chunk(32_767))
         await asyncio.to_thread(until, lambda: len(gains) == 2)
-        assert a.mic_db == gains[0] and a.louder == pytest.approx(5.0 * 10 ** 0.2)
+        assert a.mic_db == 13 and a.louder == pytest.approx(5.0 * 10 ** 0.2)
     asyncio.run(run())
 
 
