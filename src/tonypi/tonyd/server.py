@@ -317,8 +317,9 @@ class Tonyd:
             raise ValueError(f"not now: my {hot[1]} is warm")
         if reserved():
             raise ValueError("not now: somebody works with my body")
+        ms = self.body.book.takes_ms(name)
         self.submit(name, everyday=True, since=generation, aside=True)
-        return sum(m.duration_ms for m in self.body.book.resolve(name))
+        return ms
 
     def _announce(self, job: Job) -> None:
         if not job.aside:
