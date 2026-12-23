@@ -64,7 +64,8 @@ For every `moved` event while the camera is live, `tonypi-home` cuts the move ou
 around him whoever else moves in the room, and asks a vision model (`tonypi.mind.models`, job "judge") whether he did it.
 The judge also says where he stands (`him`), so that the next move is cut out as closely. The result is
 published as `eval.desk`, with a sentence that his memory keeps, and stored with its sheet, its MP4 and a photo of the
-move's height in `~/.local/share/tonypi/home/moves` (the last 300). The lab's dashboard shows them all as a page, `/desk`:
+move's height in `~/.local/share/tonypi/home/moves` (the last 300). The lab's dashboard shows them all as a page, `/desk`,
+among the pictures and videos that he took when somebody asked him to (`~/.local/share/tonypi/pictures`):
 
 ```json
 {"job": 12, "move": "wave", "visible": true, "did_it": "yes", "score": 88, "fell": false, "seen": "...", "fix": "...",

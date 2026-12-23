@@ -30,6 +30,8 @@ article { background: var(--paper); border: 1px solid var(--line); border-radius
 .shot { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: 0; background: #000;
         aspect-ratio: 16 / 9; overflow: hidden; }
 .shot > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform-origin: 0 0; }
+.shot:disabled { opacity: 1; } .shot.whole { aspect-ratio: auto; }
+.shot.whole img { position: static; display: block; height: auto; }
 .shot .play { inset: auto auto 12px 12px; width: 44px; height: 44px; border-radius: 50%; background: rgb(0 0 0 / .6);
               padding: 11px 9px 11px 14px; fill: #fff; } .shot.on .play { display: none; }
 .about { padding: 12px 14px 14px; display: grid; gap: 8px; }
@@ -74,7 +76,8 @@ const DID = {yes: "Did it", partly: "Partly", no: "Not yet"}
 const show = $("#show"), film = $("video", show)
 let moves = [], shown = [], at = 0
 
-const name = m => (s => s[0].toUpperCase() + s.slice(1))((m.move || "a move").replaceAll("_", " "))
+const EYE = {head: "through his own eyes", desk: "from the desk"}  // what he took has one, his moves don't
+const name = m => m.eye ? (m.clip ? "Video" : "Picture") : (s => s[0].toUpperCase() + s.slice(1))((m.move || "a move").replaceAll("_", " "))
 const time = t => new Date(t * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})
 // a night belongs to the day it began
 const day = m => new Date((m.t_start - 5 * 3600) * 1000).toLocaleDateString([], {weekday: "long", month: "long", day: "numeric"})
@@ -94,12 +97,19 @@ function card(m) {
   const c = $("#card").content.cloneNode(true), shot = $(".shot", c), room = $(".room", c)
   $("img", c).src = m.photo ?? m.sheet
   $("h3", c).textContent = name(m)
-  verdict($(".did", c), m)
-  $(".when", c).textContent = `${time(m.t_start)}, ${Math.max(1, Math.round(m.t_end - m.t_start))} s`
-  $(".seen", c).textContent = m.seen ?? `No verdict: ${m.no_verdict ?? "it was not judged"}.`
+  if (m.eye) {
+    shot.classList.add("whole")
+    $(".when", c).textContent = `${time(m.t_start)}, ${EYE[m.eye] ?? m.eye}`
+    $(".seen", c).textContent = m.seen ?? ""
+  } else {
+    verdict($(".did", c), m)
+    $(".when", c).textContent = `${time(m.t_start)}, ${Math.max(1, Math.round(m.t_end - m.t_start))} s`
+    $(".seen", c).textContent = m.seen ?? `No verdict: ${m.no_verdict ?? "it was not judged"}.`
+  }
   $(".fix", c).textContent = m.fix ? `Next time: ${m.fix}` : ""
   for (const what of ["sheet", "photo", "clip"]) m[what] ? $(`.${what}`, c).href = m[what] : $(`.${what}`, c).remove()
-  if (!m.clip) { $(".play", c).remove(); room.remove(); shot.disabled = true; return c }
+  if (!m.clip || m.eye) room.remove()
+  if (!m.clip) { $(".play", c).remove(); shot.disabled = true; return c }
   shot.setAttribute("aria-label", `Play ${name(m)}`)
   const stop = () => { $("video", shot)?.remove(); shot.classList.remove("on") }
   shot.onclick = () => {
@@ -128,10 +138,13 @@ function draw() {
     cards.append(...list.map(card))
     return [h, cards]
   }))
-  const good = moves.filter(m => m.did_it === "yes").length
-  $("#sum").textContent = moves.length ? `${moves.length} ${moves.length > 1 ? "moves" : "move"}, ${good} done well. The newest is from ${time(moves[0].t_start)}.`
+  const some = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`
+  const [tried, pictures, videos] = [m => !m.eye, m => m.eye && !m.clip, m => m.eye && m.clip].map(is => moves.filter(is).length)
+  const counts = [tried && `${some(tried, "move")}, ${moves.filter(m => m.did_it === "yes").length} done well`,
+                  pictures && some(pictures, "picture"), videos && some(videos, "video")]
+  $("#sum").textContent = moves.length ? `${counts.filter(Boolean).join(", ")}. The newest is from ${time(moves[0].t_start)}.`
     : "No moves yet. The camera films every move he makes in front of it."
-  $("#all").disabled = !moves.some(m => m.clip)
+  $("#all").disabled = !moves.some(m => m.clip && !m.eye)
 }
 
 async function load() {
@@ -143,7 +156,7 @@ async function load() {
   } catch { $("#sum").textContent = "Tony does not answer. Is he on, and are you in the same Wi-Fi?" }
 }
 
-// all of them, one after the other: from the first to the newest, or the best first
+// all his moves, one after the other: from the first to the newest, or the best first
 let list = []
 function play(n) {
   if (n < 0 || n >= list.length) return show.close()
@@ -155,7 +168,7 @@ function play(n) {
   film.play()
 }
 $("#all").onclick = () => {
-  list = shown.filter(m => m.clip)
+  list = shown.filter(m => m.clip && !m.eye)
   if ($("#best").ariaPressed !== "true") list.reverse()
   show.showModal()
   play(0)
