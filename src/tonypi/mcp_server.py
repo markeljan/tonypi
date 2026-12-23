@@ -12,6 +12,7 @@ import json
 import math
 import logging
 import os
+import re
 import socket
 from typing import Annotated, Literal, get_args
 
@@ -171,12 +172,27 @@ def status() -> dict:
     return {"profile": PROFILE, "state": state, "last_job": last, "skills": catalog}
 
 
+def _in_rows(moves: list[dict]) -> dict:
+    """What he dreamed up differs in one number, so crouch_2cm to crouch_5cm are one row: a few dozen moves in few words."""
+    made, dreamed = [], {}
+    for m in moves:
+        if m["author"] != "dream" or not (n := re.fullmatch(r"(\w+_)(\d+)(cm|deg)", m["name"])):
+            made.append(m)
+            continue
+        row = dreamed.setdefault(f"{n[1]}N{n[3]}", {"does": re.sub(rf"\b{n[2]}\b", "N", m["description"]), "N": []})
+        for what in ("N", *(f"{how} on the body" for how, times in m["trials"].items() if times)):
+            row[what] = sorted([*row.get(what, []), int(n[2])])
+    return {"moves": made, "dreamed": dreamed}
+
+
 @_tool()
 def lab_moves() -> dict:
-    """Motion Lab: the moves you made up or dreamed (with body trials), the 16 joints with directions and calibrated
-    limits in degrees, and how you stand. Read this before designing a move."""
+    """Motion Lab: the moves you made up (with body trials), the ones you dreamed up in rows (crouch_Ncm with N 2, 3, 4:
+    lab_run crouch_3cm), the 16 joints with directions and calibrated limits in degrees, and how you stand. Read this
+    before designing a move."""
     with _robot():
-        return lab.call("moves") | {"format": "see lab_try"}
+        got = lab.call("moves")
+        return got | _in_rows(got["moves"]) | {"format": "see lab_try"}
 
 
 @_tool()

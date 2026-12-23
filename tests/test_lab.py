@@ -872,9 +872,15 @@ def test_everyday_mcp_lab_tools(tmp_path, world):
     robot = FakeRobot({s: cal.to_pulse(s, 0.0) for s in JOINTS})
     with pytest.raises(ToolError, match="does not answer"):
         server.lab_moves()
-    door = open_door(Lab(world, robot, cal, root=tmp_path, live=False))
+    door = open_door(there := Lab(world, robot, cal, root=tmp_path, live=False))
     try:
         assert server.lab_moves()["moves"] == [] and "left_knee" in server.lab_moves()["stand"]
+        for r in json.loads((REPO_DATA_DIR / "dreams.json").read_text())["dreams"]:
+            there.library.save(r["move"])
+        there.library.note_trial(there.library.get("lean_back_10deg")["move"], {"ok": True, "broken_off": False})
+        row = server.lab_moves()["dreamed"]["lean_back_Ndeg"]
+        assert row["does"] == "Lean N degrees back and straighten up"
+        assert {10, 15, 20} <= set(row["N"]) and row["ok on the body"] == [10]
         assert server.lab_save(ARM_UP)["saved"] == "salute_low"
         out = server.lab_try(ARM_UP, execute=True)
         assert out["executed"] and robot.played
