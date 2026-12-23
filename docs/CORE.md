@@ -109,6 +109,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `dreaming` | the dreamer | `state` (thinking, or why not), `about`, `tried`, `knows` |
 | `dreamed`, `skill_saved` | the dreamer, the lab (`skill_saved`) | A new move: `name`, `says`, `effect`, `value`, `unit`, `holds_up`; `name`, `description`, `source` |
 | `dream.ask`, `dream.scene` | lab, dreamer | A wish for the dreamer; something of a dream to look at |
+| `dream.control` | tony autonomy | Wake the dreamer to reread the saved schedule |
 | `practising` | the lab | His body practises what he dreamed: `state` begins (`moves`: how many), rests (`why`) or over (`worked`, `tried`, `why`) |
 | `practised` | the lab | One of them is through: `name`, `says`, `worked`, `why` not, `gone` (he gives it up), `n`, `of` |
 | `heard`, `said`, `seen` | voice, mind | What he heard, said and saw |
@@ -208,8 +209,11 @@ No brain is needed for these and none can switch them off:
   floor he also tries out which ankle should keep his balance meanwhile (`motion/balance.py`). What passes the gate in
   90 % of 64 likely worlds becomes a move of the library (`crouch_5cm`, `lean_forward_30deg`). It waits while he moves,
   below 11.1 V, while his charger does not charge him, and above 75 C, rests more and more from 58 C on, and thinks less and
-  less when nothing new turns up. Its moves stay self-made: before one runs on the body it is simulated once more from where
-  he really is.
+  less when nothing new turns up. With `tony autonomy dream` it skips that last delay and alternates six travel
+  and fifteen show-off effects. All battery and thermal checks still apply. It only saves simulated moves.
+  On a separate request for physical practice, check the body pause, lock, stop latch, battery and servo heat
+  before starting the lab's guarded practice. It excludes travel moves and simulates each move again from
+  the measured pose. The library records hardware results separately.
 - **Practice** (`lab/practice.py`, `LabClient().practise()`): when somebody asks for it, his body does what he has only
   dreamed, one move after the other (docs/MOTION_LAB.md, "Learning").
 - **Check** (`tonypi-lab check FILE`): the same worlds for the moves in `data/moves`; tonyd plays only what has passed.

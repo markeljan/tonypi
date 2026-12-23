@@ -12,8 +12,10 @@ pytest.importorskip("mujoco")
 
 from conftest import until
 
+from tonypi.brain import store
 from tonypi.core import bus
 from tonypi.core.client import BodyClient, BodyError, LabClient
+from tonypi.lab import dream
 from tonypi.lab.moves import compile_move, read_file, standing
 from tonypi.lab.robot import RobotLink
 from tonypi.lab.service import Lab
@@ -28,6 +30,157 @@ if not Path(model_path()).exists():
 @pytest.fixture(scope="module")
 def world():
     return World(threads=3)
+
+
+@pytest.fixture
+def idle(world, tmp_path, monkeypatch):
+    voice = {"session": "off", "busy": False, "companion": {"speaking": False}}
+    monkeypatch.setattr(dream.VoiceClient, "status", lambda self: voice)
+    monkeypatch.setattr(dream, "cpu_celsius", lambda: 45)
+    store.set_autonomy(dream_mode="until-stop", body_paused_until=time.time() + 600)
+    d = dream.Dreamer(tmp_path / "lab", world=world, seed=1)
+    monkeypatch.setattr(d, "why_not", lambda: None)
+    try:
+        yield d, voice
+    finally:
+        d.close()
+
+
+def test_dreams_need_a_quiet_voice_and_idle_body(idle, monkeypatch):
+    d, voice = idle
+    assert d._idle_mode() == "until-stop"  # a sleeping voice and a body pause allow simulation
+    voice.update(session="on", idle_s=dream.IDLE_S)
+    assert d._idle_mode() == "until-stop"
+    for busy in ({"busy": True}, {"session": "starting"}, {"autonomy": {"session": {"goal": "g1"}}},
+                 {"idle_s": 1}, {"companion": {"speaking": True}},
+                 {"companion": {"speaking": False, "ago_s": {"addressed": 2}}, "session": "off"}):
+        with monkeypatch.context() as m:
+            m.setattr(dream.VoiceClient, "status", lambda self: voice | busy)
+            with pytest.raises(dream.InterruptedDream):
+                d._idle_mode()
+    store.set_autonomy(paused_until=time.time() + 60)
+    with pytest.raises(dream.InterruptedDream, match="paused"):
+        d._idle_mode()
+    store.set_autonomy(paused_until=0)
+    monkeypatch.setattr(d, "why_not", lambda: "saving the battery")
+    with pytest.raises(dream.InterruptedDream, match="battery"):
+        d._idle_mode()
+
+
+def test_no_unattended_loop_when_voice_is_unreachable():
+    assert dream.voice_busy() == "waiting for voice status"
+
+
+def test_repeat_without_backoff_yields_to_speech_and_stays_stopped(idle, monkeypatch):
+    d, voice = idle
+    seen, waits = [], []
+
+    def simulate(about):
+        seen.append(about)
+        d.mind.rounds += 1
+        if len(seen) == 2:
+            voice["companion"]["speaking"] = True
+        if len(seen) == 4:
+            store.set_autonomy(dream_mode="off")
+        return []
+
+    def wait(seconds):
+        waits.append(seconds)
+        if d.state == "waiting for quiet":
+            voice["companion"]["speaking"] = False
+        if len(waits) == 5:
+            d.running = False
+
+    monkeypatch.setattr(d.mind, "round", simulate)
+    monkeypatch.setattr(d, "_sleep", wait)
+    monkeypatch.setattr(d, "harvest", lambda **kw: pytest.fail("harvested after interruption"))
+    d.run()
+    assert seen == ["turn_left", "crouch", "turn_right", "lean_forward"]
+    assert waits == [0, 2, 0, 2, 2] and d.state == "idle dreams stopped"
+    assert {dream.next_effect(i) for i in range(2 * len(dream.EFFECTS))} == set(dream.EFFECTS)
+
+
+def test_speech_interrupts_a_real_simulation_between_batches(idle, monkeypatch):
+    d, voice = idle
+    run, batches = d.mind.world.run, []
+
+    def speak(moves, *args, **kwargs):
+        batches.append(len(moves))
+        result = run(moves, *args, **kwargs)
+        voice["companion"]["speaking"] = True
+        return result
+
+    monkeypatch.setattr(d.mind.world, "run", speak)
+    d.mind.checkpoint = d._checkpoint
+    with pytest.raises(dream.InterruptedDream, match="quiet"):
+        d.mind.play([d.mind.ideas[0]] * 48)
+    assert len(batches) == 1 and batches[0] < 48
+
+
+def test_one_request_does_not_reenable_idle_dreams(idle, monkeypatch):
+    d, _ = idle
+    store.set_autonomy(dream_mode="off")
+    d._asked.put({"about": "crouch", "seconds": 60})
+    seen = []
+
+    def simulate(about):
+        seen.append(about)
+        d.until = 0
+        return []
+
+    monkeypatch.setattr(d.mind, "round", simulate)
+    monkeypatch.setattr(d, "harvest", lambda ripe: seen.append(ripe))
+    monkeypatch.setattr(d, "_sleep", lambda seconds: setattr(d, "running", not seconds))
+    d.run()
+    assert seen == ["crouch", 0] and d.state == "idle dreams stopped"
+
+
+def test_latched_stop_ends_repeat_and_is_not_replayed_after_rearming(idle):
+    from tonypi.brain import cli
+
+    d, _ = idle
+    paused = store.autonomy_state()["body_paused_until"]
+    d._ask(bus.Event("stopped", {"latched": False}, src="tonyd", t=time.time()))
+    assert d._idle_mode() == "until-stop"
+    bus.publish("stopped", {"latched": True}, src="tonyd")
+    until(lambda: store.autonomy_state()["dream_mode"] == "off")
+    assert store.autonomy_state()["body_paused_until"] == paused
+    assert cli.main(["autonomy", "dream"]) == 0
+    again = dream.Dreamer(d.path.parent, world=d.mind.world)
+    again.close()
+    assert d._idle_mode() == "until-stop"
+
+
+def test_repeat_only_saves_moves_passing_at_least_58_of_64_worlds(idle, monkeypatch):
+    d, _ = idle
+    d.mind.checkpoint = d._checkpoint
+    d.mind.elites = {("crouch", step): dream.Elite(d.mind.ideas[0], step, 10, 1) for step in (2, 3)}
+
+    def shares(ideas, n):
+        assert n == 64
+        return [57 / n, 58 / n], [3, 2]
+
+    monkeypatch.setattr(d.mind, "shares", shares)
+    monkeypatch.setattr(d, "_save", lambda key, *args: dream.called(*key))
+    assert d.harvest(ripe=0) == ["crouch_2cm"]
+    assert ("crouch", 3) not in d.mind.elites
+
+
+def test_stop_during_final_worlds_prevents_save(idle, monkeypatch):
+    d, _ = idle
+    key = ("go_forward", 100)
+    d.mind.elites[key] = dream.Elite(d.mind.ideas[0], 200, 10, 1)
+    d.mind.checkpoint = d._checkpoint
+
+    def shares(ideas, n):
+        assert n == 64
+        store.set_autonomy(dream_mode="off")
+        return [1.0], [200]
+
+    monkeypatch.setattr(d.mind, "shares", shares)
+    with pytest.raises(dream.InterruptedDream, match="stopped"):
+        d.harvest(ripe=0)
+    assert not d.library.has(dream.called(*key)) and not d.mind.elites[key].saved
 
 
 def test_what_holds_up_in_a_dream_is_kept(world, tmp_path, monkeypatch):

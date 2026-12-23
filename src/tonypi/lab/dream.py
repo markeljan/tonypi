@@ -11,7 +11,8 @@ in 64 of them. It is saved under a name that says what it does, `crouch_4cm`, `t
 only through the lab's gate, like every self-made move. Better ones replace it until it has worked on the real body.
 
 `Dreamer` is a process of its own (tonypi-dream.service, `tonypi-lab dream`) that gets only the computing time nobody
-else wants. It thinks while tonyd says that he is idle, less often the longer nothing new turns up. A faster computer can
+else wants. Normally it backs off as discoveries slow down. In until-stop mode it alternates travel and show-off moves
+whenever his voice and body are idle. A faster computer can
 dream for him too: `pass_on` writes what it found into data/dreams.json, and every Tony takes that over once. Events:
 
     dream.ask   {"about": "crouch" or null, "seconds": 60, "idea": a move or null}   think about this now
@@ -28,15 +29,19 @@ import os
 import queue
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
+from tonypi.brain import store
 from tonypi.core import bus
 from tonypi.core.feed import BodyFeed
 from tonypi.core.files import keep
 from tonypi.motion.library import REPO_DATA_DIR
+from tonypi.voice.autonomy import IDLE_S
+from tonypi.voice.client import VoiceClient
 
 from . import gate
 from .calibration import Calibration
@@ -96,6 +101,12 @@ EFFECTS = {e.name: e for e in (
     Effect("left_hand_out", 4, "cm", "reach {} cm out to the left with the left hand", least=2),
     Effect("right_hand_out", 4, "cm", "reach {} cm out to the right with the right hand", least=2),
 )}
+
+
+def next_effect(rounds: int) -> str:
+    """Alternate travel and tricks, cycling through every effect using the saved round count."""
+    names = [e.name for e in EFFECTS.values() if e.travels == (rounds % 2 == 0)]
+    return names[(rounds // 2) % len(names)]
 
 
 def called(effect: str, steps: int) -> str:
@@ -176,6 +187,7 @@ class Mind:
         self.elites: dict[tuple[str, int], Elite] = {}
         self.ideas: list[Idea] = [Idea(np.zeros((1, 16)), np.array([600]), np.array([0]), "standing")]
         self.tried = self.rounds = 0
+        self.checkpoint: Callable[[], None] | None = None
         self.scene: tuple[Idea, str] = (self.ideas[0], "standing")  # something of the last round, to look at
 
     def _ranges(self) -> None:
@@ -291,10 +303,13 @@ class Mind:
         start = dict(zip(SIDS, map(float, self.stand)))
         compiled = [compile_move(self.move_of(i), self.cal, start) for i in ideas]
         rows, got = [{}] * len(ideas), {name: np.zeros(len(ideas)) for name in EFFECTS}
-        seed = None if worlds is None else int(self.rng.integers(1 << 30))
+        batch = 9 if self.checkpoint else AT_ONCE  # yield between short MuJoCo batches when the owner speaks
         for alike in ([i for i, x in enumerate(ideas) if not x.leg], [i for i, x in enumerate(ideas) if x.leg]):
-            for k in range(0, len(alike), AT_ONCE):
-                some = alike[k:k + AT_ONCE]
+            for k in range(0, len(alike), batch):
+                if self.checkpoint:
+                    self.checkpoint()
+                some = alike[k:k + batch]
+                seed = None if worlds is None else int(self.rng.integers(1 << 30))
                 trace = self.world.run([compiled[i] for i in some], worlds and [worlds[i] for i in some], settle_s=0.6, seed=seed)
                 for i, row in zip(some, self.world.judged(trace)):
                     rows[i] = row
@@ -320,7 +335,6 @@ class Mind:
         """One round of thinking. Returns the steps he can do now and could not (or not as well) before."""
         if self.cal.refresh():  # somebody measured his joints meanwhile
             self._ranges()
-        self.rounds += 1
         parents = self._parents(kids, about)
         ideas = [self.vary(a, parents[(i + 1) % kids][0]) for i, (a, _) in enumerate(parents)]
         compiled, rows, got = self.play(ideas)
@@ -334,6 +348,7 @@ class Mind:
         # new ground first, then what he was asked about, then clear improvements
         order = sorted(found, key=lambda k: (k in self.elites, k[0] != about, -k[1]))[:12]
         better = self._keep([(k, ideas[found[k][1]], found[k][0]) for k in order])
+        self.rounds += 1  # an interrupted batch leaves the same effect due next time
         brought = {found[k][1] for k in better}
         i = found[better[0]][1] if better else int(self.rng.integers(kids))
         self.scene = ideas[i], EFFECTS[better[0][0]].amount(better[0][1]) if better else f"what if ... ({ideas[i].origin})"
@@ -350,7 +365,7 @@ class Mind:
         out = []
         for (key, idea, q), share, value in zip(candidates, shares, values):
             if share >= HOLDS_UP and value >= EFFECTS[key[0]].step * key[1] * 0.8:
-                self.elites[key] = Elite(idea, round(float(value), 1), q, share, round=self.rounds)
+                self.elites[key] = Elite(idea, round(float(value), 1), q, share, round=self.rounds + 1)
                 out.append(key)
         return out
 
@@ -394,6 +409,26 @@ def moves_he_knows(library: Library, checked: Path) -> list[dict]:
     return [r["move"] for r in rows if "move" in r and not (r["move"].get("limits") or {}).get("objective")]
 
 
+class InterruptedDream(Exception):
+    """Leave a simulation at a batch boundary without promoting a partial result."""
+
+
+def voice_busy() -> str | None:
+    """A sleeping voice is normal. An unreachable voice cannot tell us when to yield."""
+    try:
+        s = VoiceClient(timeout=0.3).status()
+    except (OSError, RuntimeError, ValueError):
+        return "waiting for voice status"
+    companion = s.get("companion") or {}
+    if s.get("busy", True) or (s.get("autonomy") or {}).get("session") or s.get("session") not in ("on", "off"):
+        return "someone needs him"
+    ago = companion.get("ago_s") or {}
+    if (companion.get("speaking", True) or (s["session"] == "on" and (s.get("idle_s") or 0) < IDLE_S)
+            or any(ago.get(k) is not None and ago[k] < IDLE_S for k in ("addressed", "tony_spoke"))):
+        return "waiting for quiet"
+    return None
+
+
 class Dreamer:
     """When he thinks, about what, and what becomes of it."""
 
@@ -421,7 +456,9 @@ class Dreamer:
         self.feed, self.about, self.until, self.state, self._said, self._shown = BodyFeed(), None, 0.0, "", 0.0, 0.0
         self._asked: queue.SimpleQueue = queue.SimpleQueue()
         self._wake, self.running = threading.Event(), True
-        self._ear = bus.subscribe("dream.ask", on_event=self._ask)
+        self._ear = bus.subscribe("dream.ask", "dream.control", "stopped", on_event=self._ask)
+        for ev in bus.recent("stopped", n=10):  # a stop during a restart counts too
+            self._ask(ev)
 
     def close(self) -> None:
         self.running = False
@@ -449,6 +486,18 @@ class Dreamer:
         keep(self.path, json.dumps(self.mind.to_json() | {"taken": self.taken}))
 
     def _ask(self, ev) -> None:
+        if ev.topic == "stopped":
+            # The spoken stop can be consumed by the reflex before a brain hears it. Never touch the latch.
+            if ev.src == "tonyd" and ev.data.get("latched"):
+                with store.locked():
+                    st = store.autonomy_state()
+                    if st["dream_mode"] == "until-stop" and ev.t > st["stop_at"]:  # when dream replaced wander
+                        store.set_autonomy(dream_mode="off")
+                        self._wake.set()
+            return
+        if ev.topic == "dream.control":
+            self._wake.set()  # read the durable switch again, never treat it as a one-off request
+            return
         self._asked.put(ev.data)
         self._wake.set()
         self._say("asked", again=True)
@@ -478,6 +527,22 @@ class Dreamer:
             return f"the computer is hot ({hot:.0f} C)"
         return None
 
+    def _idle_mode(self) -> str:
+        st = store.autonomy_state()
+        mode = st["dream_mode"]
+        if not self.running or mode not in ("auto", "until-stop"):
+            raise InterruptedDream("idle dreams stopped")
+        if st["paused_until"] > time.time():
+            raise InterruptedDream("autonomy paused")
+        if why := self.why_not() or (mode == "until-stop" and voice_busy()):
+            raise InterruptedDream(why)
+        return mode
+
+    def _checkpoint(self) -> None:
+        if not self._asked.empty():
+            raise InterruptedDream("asked")
+        self._idle_mode()
+
     def _say(self, state: str, again: bool = False) -> None:
         now = time.monotonic()
         if again or state != self.state or now - self._said > SAY_S:
@@ -486,30 +551,45 @@ class Dreamer:
 
     def run(self, seconds: float | None = None) -> None:
         """Dream until `close`, or for this long whatever his body does."""
-        begin, pause, asked = time.monotonic(), 0.0, False
+        begin, pause, finish_request = time.monotonic(), 0.0, False
+        due = self.mind.rounds + self.HARVEST
         while self.running and (seconds is None or time.monotonic() - begin < seconds):
             self._listen()
-            was, asked = asked, seconds is not None or time.monotonic() < self.until
-            if was and not asked:  # somebody waits for what came of it
-                self.harvest(ripe=0)
-                self.about = None
-            if not asked and (why := self.why_not()):
-                self._say(why)
-                self._sleep(2.0)
-                continue
-            self._say("thinking")
+            asked = seconds is not None or time.monotonic() < self.until
             began = time.monotonic()
-            better = self.mind.round(self.about)
-            worked = time.monotonic() - began
-            if time.monotonic() - self._shown > SCENE_S:
-                self._shown, (idea, says) = time.monotonic(), self.mind.scene
-                bus.publish("dream.scene", {"says": says, "move": self.mind.move_of(idea)})
-            # new things come thick and fast at first; when nothing does, he does it less and less
-            pause = 0.0 if better or asked else min(60.0, pause * 1.4 + 0.5)
-            if self.mind.rounds % self.HARVEST == 0:
-                self.harvest()
-            self._sleep(pause if asked else max(pause, cooling(worked)))
-        self.harvest(ripe=0)
+            repeat = False
+            try:
+                if asked:
+                    finish_request = True
+                else:
+                    if finish_request:  # explicit one-off requests work even with idle dreaming switched off
+                        self.harvest(ripe=0)
+                        self.about, finish_request = None, False
+                    repeat = self._idle_mode() == "until-stop"
+                    self.mind.checkpoint = self._checkpoint
+                    if repeat:
+                        self.about = next_effect(self.mind.rounds)
+                self._say("thinking")
+                better = self.mind.round(self.about)
+                if not asked:
+                    self._checkpoint()
+                if time.monotonic() - self._shown > SCENE_S:
+                    self._shown, (idea, says) = time.monotonic(), self.mind.scene
+                    bus.publish("dream.scene", {"says": says, "move": self.mind.move_of(idea)})
+                pause = 0.0 if better or asked or repeat else min(60.0, pause * 1.4 + 0.5)
+                if self.mind.rounds >= due:  # if interrupted, try again after the next completed round
+                    self.harvest()
+                    due = self.mind.rounds + self.HARVEST
+            except InterruptedDream as why:
+                self._say(str(why))
+                pause = 2.0
+            finally:
+                self.mind.checkpoint = None
+            self._sleep(pause if asked else max(pause, cooling(time.monotonic() - began)))
+        if seconds is not None:
+            self.harvest(ripe=0)
+        else:
+            self._write()
 
     def _sleep(self, seconds: float) -> None:
         if seconds and self.running:
@@ -528,6 +608,8 @@ class Dreamer:
         if found:
             shares, values = self.mind.shares([(EFFECTS[k[0]], e.idea) for k, e in found], FINAL_WORLDS)
             for (key, e), share, value in zip(found, shares, values):
+                if self.mind.checkpoint:
+                    self.mind.checkpoint()
                 if share < HOLDS_UP:
                     del self.mind.elites[key]  # luck: it does not hold up
                     continue

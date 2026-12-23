@@ -90,8 +90,15 @@ background workers report `needs_voice_restart: true` instead of restarting the 
 - Session: a new thread (`codex_autonomy.md` + snapshot), `thread/goal/set {objective, tokenBudget 400k}`, 15 min wall
   cap. Ends on goal complete/blocked/budget, 60 s without a turn, the cap, or owner speech (within 2 s: goal paused,
   turn interrupted, body stopped without a latch). A spoken stop also sets `body_paused_until` = now + 30 min.
-- Owner control (via L or a shell): `tony autonomy wander [MIN]`, `stop`, `now`, `pause [MIN]`, `body-pause [MIN]`,
+- Owner control (via L or a shell): `tony autonomy wander [MIN]`, `dream`, `stop`, `now`, `pause [MIN]`, `body-pause [MIN]`,
   `resume`, `status`.
+- `tony autonomy dream` replaces timed wandering and pending goal work with local Motion Lab simulations.
+  It stores `dream_mode=until-stop` in autonomy.json across restarts and day changes. The existing dream service
+  waits for 75 seconds of quiet, yields between simulation batches to speech or other work and waits if voice
+  status is unavailable. No Codex sessions or hardware jobs are started. `pause` suspends it and `resume` in
+  this mode leaves any body pause in place. "Teddy, stop daydreaming" or `tony autonomy stop` sets `dream_mode=off`
+  until explicitly enabled again. Any new latched stop from tonyd also ends the repeating schedule. The dreamer
+  never clears the latch. The original idle simulator with backoff is the default (`auto`).
 
 ## Files (`~/.local/share/tonypi/brain`, never pushed)
 With `TONYPI_USER_DIR` set, `brain/` and `live/` lie there instead, so a simulated Tony keeps his evenings to himself.

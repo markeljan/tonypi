@@ -26,7 +26,7 @@ GOAL_FIELDS = {"title", "why", "origin", "priority", "state", "success", "next_s
                "last_worked", "blocked_on", "evidence", "needs_body", "rung", "kind", "tier", "created", "closed"}
 WANDER_MIN = 30  # `tony autonomy wander` without minutes
 AUTONOMY_DEFAULTS = {"paused_until": 0, "body_paused_until": 0, "run_now": False, "wander_until": 0, "stop_at": 0,
-                     "day": "", "tokens_today": 0,
+                     "dream_mode": "auto", "day": "", "tokens_today": 0,
                      "sessions_today": 0, "last_session_end": 0, "goal_sessions": {}}
 
 

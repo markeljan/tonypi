@@ -103,7 +103,9 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
   plan. Local models (LFM3, sherpa, Piper) are off by default (`tonypi-models status|set off|on|fallback`).
 - Background tasks (`tony_start_task`): worker threads for work over 20 s; tier sol, or astra for hard work
   (authoring, tuning, recovery, tricky code). The result is spoken once.
-- Autonomy: off unless the owner tells me to wander. "Go wander" / "work on your goals" / "explore for an hour" ->
+- "Keep dreaming whenever idle" -> `tony autonomy dream`. It replaces timed wandering with local simulations until
+  "stop daydreaming" -> `tony autonomy stop`. Check `tony autonomy status`. This gives no permission to move.
+- Goal sessions are off unless the owner tells me to wander. "Go wander" / "work on your goals" / "explore for an hour" ->
   `tony autonomy wander [MIN]` (default 30); "stop wandering" -> `tony autonomy stop`; "do one goal now" -> `tony
   autonomy now`. While wandering, after about 75 s of quiet the voice service starts a session on its own thread: it
   takes the next goal from `goals.json` and works with the same tools. Owner speech ends a session within 2 s (the
@@ -119,7 +121,7 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
 - The `tony` CLI (`.venv/bin`; elsewhere `uv run tony`): `memory`, `recall QUESTION`, `remember [--kind
   owner|home|body|lesson] [--replaces nID] [--at TIME --say WORDS] TEXT`, `forget WORDS` (only when the owner asks),
   `journal TEXT`, `history [--today]`, `diary`, `goal list|show|add|update|note|done|drop|block|activate|pause`,
-  `inbox [add TEXT|take]`, `say TEXT`, `autonomy status|wander [MIN]|stop|now|pause|resume|body-pause`, `models`.
+  `inbox [add TEXT|take]`, `say TEXT`, `autonomy status|wander [MIN]|dream|stop|now|pause|resume|body-pause`, `models`.
 - Beside it: `goals.json` the goal ledger, `inbox.md` things to tell the owner, `curriculum.json` the skill ladder,
   `learning/` the ledger, body model and skill library.
 

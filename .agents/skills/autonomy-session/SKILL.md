@@ -47,3 +47,7 @@ Owner control: autonomy runs only when told. "Go wander / work on your goals" ->
 (default 30); "stop wandering" -> `tony autonomy stop`; `tony autonomy now` runs one session at once. "Be quiet /
 stay still / pause" -> `tony autonomy pause [MIN]` (all) or `tony autonomy body-pause [MIN]` (no movement); `tony
 autonomy resume`; `tony autonomy status`.
+
+For "keep dreaming when idle", use `tony autonomy dream` once. The local Dreamer repeats without goal sessions.
+"Stop daydreaming" -> `tony autonomy stop`, then verify `dreams: off` in `tony autonomy status`. Leave it off until
+asked again, even if a goal still mentions dreams. Physical practice requires a separate owner request.

@@ -131,6 +131,28 @@ def test_now_runs_one_session_and_stop_ends_it():
     assert tick(a) == "off (not told to wander)"
 
 
+def test_idle_dreams_replace_wander_and_survive_a_new_day(monkeypatch, capsys):
+    from tonypi.brain import cli
+
+    h, c, a = make()
+    until = c.t + 600
+    store.set_autonomy(run_now=True, paused_until=until, body_paused_until=until, sessions_today=2)
+    assert cli.main(["autonomy", "dream"]) == 0
+    assert "dreams: until-stop" in capsys.readouterr().out
+    st = store.autonomy_state()
+    assert not st["run_now"] and not st["wander_until"] and st["sessions_today"] == 2
+    assert st["paused_until"] == st["body_paused_until"] == until
+    assert cli.main(["autonomy", "resume"]) == 0
+    monkeypatch.setattr(store, "_today", lambda: "tomorrow")
+    st = store.autonomy_state()
+    assert st["dream_mode"] == "until-stop" and st["sessions_today"] == 0
+    assert st["paused_until"] == 0 and st["body_paused_until"] == until
+    assert tick(a) == "off (not told to wander)" and not h.started
+    assert cli.main(["autonomy", "stop"]) == 0
+    st = store.autonomy_state()
+    assert st["dream_mode"] == "off" and st["body_paused_until"] == until
+
+
 def test_cli_wander_and_stop(capsys):
     from tonypi.brain import cli
     assert cli.main(["autonomy", "wander", "90"]) == 0

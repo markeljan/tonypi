@@ -13,7 +13,7 @@
             | drop ID [WHY] | block ID REASON | activate ID | pause ID
   tony inbox [add TEXT | take]
   tony say TEXT                                 speak through tonypi-voice
-  tony autonomy status | wander [MIN] | stop | now | pause [MIN] | resume | body-pause [MIN]
+  tony autonomy status | wander [MIN] | dream | stop | now | pause [MIN] | resume | body-pause [MIN]
   tony models                                   which model does which job, and what is missing
 Add --json (after the subcommand) for machine output where it applies.
 """
@@ -109,21 +109,31 @@ def cmd_autonomy(args) -> int:
     if a == "pause":
         store.set_autonomy(paused_until=now + 60 * (args.minutes or 60), run_now=False)
     elif a == "resume":
-        store.set_autonomy(paused_until=0, body_paused_until=0)
+        with store.locked():
+            if store.autonomy_state()["dream_mode"] == "until-stop":
+                store.set_autonomy(paused_until=0)  # resuming simulations must leave his body paused
+            else:
+                store.set_autonomy(paused_until=0, body_paused_until=0)
     elif a == "now":
         store.set_autonomy(paused_until=0, run_now=True)
     elif a == "wander":
         store.set_autonomy(paused_until=0, run_now=True, wander_until=now + 60 * (args.minutes or store.WANDER_MIN))
-    elif a == "stop":
-        store.set_autonomy(run_now=False, wander_until=0, stop_at=now)
+    elif a in ("dream", "stop"):
+        # Local simulations replace a timed wander. Neither switch clears a pause or starts a goal session.
+        store.set_autonomy(dream_mode="until-stop" if a == "dream" else "off", run_now=False, wander_until=0, stop_at=now)
     elif a == "body-pause":
         store.set_autonomy(body_paused_until=now + 60 * (args.minutes or 30))
+    if a in ("dream", "stop", "pause", "resume"):
+        from tonypi.core import bus
+
+        bus.publish("dream.control")
     st = store.autonomy_state()
 
     def left(k: str) -> int:
         return max(0, int((st.get(k, 0) - now) / 60))
 
-    text = (f"wander: {left('wander_until')} min  paused: {left('paused_until')} min  body paused: {left('body_paused_until')} min  "
+    text = (f"dreams: {st['dream_mode']}  wander: {left('wander_until')} min  "
+            f"paused: {left('paused_until')} min  body paused: {left('body_paused_until')} min  "
             f"run_now: {st['run_now']}  today: {st['sessions_today']} sessions, {st['tokens_today'] // 1000}k tokens  "
             f"last end: {_ts(st['last_session_end'])}")
     _out(args, st, text)
@@ -232,7 +242,8 @@ def main(argv: list[str] | None = None) -> int:
     sy.add_argument("text", nargs="+")
 
     au = sub.add_parser("autonomy", parents=[js], help="the autonomy scheduler's switches")
-    au.add_argument("action", nargs="?", choices=["status", "wander", "stop", "now", "pause", "resume", "body-pause"], default="status")
+    au.add_argument("action", nargs="?", default="status",
+                    choices=["status", "wander", "dream", "stop", "now", "pause", "resume", "body-pause"])
     au.add_argument("minutes", nargs="?", type=float)
 
     h = sub.add_parser("history", parents=[js], help="what happened, in order")
