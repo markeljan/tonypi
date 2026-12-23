@@ -9,7 +9,8 @@ Everything goes through tonyd and its guards, gentlest move first. Before each o
 charged: after a fall he gets up, above 65 C he rests with his motors off, and the round ends below 11 V, when he
 cannot get up, or as soon as someone says stop. It works on the simulated body too (tonyd --sim, same TONYPI_RUN_DIR).
 
-Results: ~/.local/share/tonypi/trials/<time>.jsonl, one line per move, and a table at the end.
+Results in ~/.local/share/tonypi/trials/<time>/: moves.jsonl, one line per move, with what the simulator beside him had
+expected (`compared`, while tonypi-lab runs), and the whole course of each move (tools/tape.py).
 """
 
 from __future__ import annotations
@@ -19,6 +20,9 @@ import json
 import sys
 import time
 
+from tape import Tape
+
+from tonypi.lab.calibration import Calibration
 from tonypi.lab.robot import robot_lock
 from tonypi.motion.library import REPO_DATA_DIR, load
 from tonypi.tonyd.client import TonydClient, TonydError
@@ -66,6 +70,11 @@ def play(tonyd: TonydClient, name: str, own: set[str], skills: set[str]) -> dict
     return tonyd.play(frames, guard_tilt_deg=None if to_the_floor else GUARD_DEG, hold_s=0.5, label=f"try {name}")
 
 
+def expected(compared: dict) -> str:
+    e = compared["expected"]
+    return f"  (simulator: {e['tilt_deg']} and {e['turn_deg']}, surprise {compared['surprise']})"
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("names", nargs="*")
@@ -78,30 +87,36 @@ def main() -> int:
         names = args.names or sorted(safe, key=lambda n: safe[n]["tilt_deg"])
     else:
         names = args.names or sorted((n for n in own if not n.startswith("get_up")), key=own.get)  # falls show those
-    path = USER_DIR / "trials" / time.strftime("%Y%m%d-%H%M%S.jsonl")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    folder = USER_DIR / "trials" / time.strftime("%Y%m%d-%H%M%S")
+    folder.mkdir(parents=True)
+    (folder / "calibration.json").write_text(json.dumps(Calibration.load().data))
     rows, why = [], "all done"
-    with robot_lock(), path.open("a") as f:
+    with robot_lock(), (folder / "moves.jsonl").open("a") as f:
         for n, name in enumerate(names):
+            seen = None
             try:
                 ready(tonyd)
-                job = play(tonyd, name, set() if args.original else set(own), set(tonyd.skills()))
+                with Tape() as tape:
+                    job = play(tonyd, name, set() if args.original else set(own), set(tonyd.skills()))
+                    seen = tape.wait("compared", 2, job=job["id"])
+                tape.save(folder / f"{n + 1:03}-{name}.npz")
             except Over as e:
                 why = str(e)
                 break
             except (TonydError, ValueError) as e:
                 job = {"state": "refused", "error": str(e)}
             row = {"move": name, "simulated": SIMULATED.get(name) if args.original else None}
-            row |= {k: job.get(k) for k in KEEP}
+            row |= {k: job.get(k) for k in KEEP} | {"compared": seen}
             row["ok"] = row["state"] == "done" and bool(row["lying_after"]) == name.startswith("lie_down")
             rows.append(row)
             f.write(json.dumps(row) + "\n")
             f.flush()
             print(f"{n + 1}/{len(names)} {name:28} {row['state']:9} tilt {row['max_tilt_deg']} turn {row['yaw_deg']}"
+                  f"{'' if seen is None else expected(seen)}"
                   f"{'' if row['ok'] else '  FELL' if row['lying_after'] else '  NO'}"
                   f"{'  ' + row['error'] if row['error'] else ''}", flush=True)
     good = sum(r["ok"] for r in rows)
-    print(f"{good} of {len(rows)} worked, {len(names) - len(rows)} not tried ({why}). {path}")
+    print(f"{good} of {len(rows)} worked, {len(names) - len(rows)} not tried ({why}). {folder}")
     return 0
 
 

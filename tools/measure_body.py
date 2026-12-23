@@ -7,18 +7,20 @@ A servo gives way a little under load. `knee_bends` stops at three depths on the
 gears rub against every motion, so a joint is off by (load + rubbing) / stiffness on the way down and by
 (load - rubbing) / stiffness on the way up. The load is what the simulated body has to hold in the measured pose.
 
-Everything goes through tonyd and its guards. Results: ~/.local/share/tonypi/trials/<time>-body.json and a few lines
-here. It works on the simulated body too (tonyd --sim, same TONYPI_RUN_DIR); that is how it was tested.
+Everything goes through tonyd and its guards. Results: a few lines here, and the numbers and the course of each move
+(tools/tape.py) in ~/.local/share/tonypi/trials/<time>-body/. It works on the simulated body too (tonyd --sim, same
+TONYPI_RUN_DIR); that is how it was tested.
 """
 
 from __future__ import annotations
 
 import json
 import sys
-import threading
 import time
+from pathlib import Path
 
 import numpy as np
+from tape import Tape
 from try_moves import Over, ready
 
 from tonypi.core.feed import UNKNOWN, BodyFeed
@@ -35,34 +37,15 @@ PAUSE_S, LOOK_S = 1.4, 1.3  # told the same pose for this long = a pause; its en
 BENDING = ("ankle_pitch", "knee", "hip_pitch")
 
 
-class Recorder:
-    """Every body sample (100 a second) while something happens."""
-
-    def __enter__(self) -> list:
-        self.rows, self._on = [], True
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-        return self.rows
-
-    def _run(self) -> None:
-        for s in BodyFeed().stream(timeout=5):
-            if not self._on:
-                return
-            self.rows.append(s)
-
-    def __exit__(self, *_) -> None:
-        self._on = False
-        self._thread.join(1)
-
-
-def act(tonyd: TonydClient, move: str) -> list:
+def act(tonyd: TonydClient, move: str, folder: Path) -> np.recarray:
     """Make the move; its body samples."""
     ready(tonyd)
-    with Recorder() as rows:
+    with Tape() as tape:
         job = tonyd.call("act", timeout=65, move=move, wait=True, wait_s=60, label="measure")["job"]
+    tape.save(folder / f"{job['id']}-{move}.npz")
     if job["state"] != "done":
         raise Over(f"{move}: {job.get('error') or job['state']}")
-    return rows
+    return tape.body.view(np.recarray)
 
 
 def lean(up) -> dict:
@@ -72,7 +55,7 @@ def lean(up) -> dict:
 
 
 def degrees(cal: Calibration, counts) -> np.ndarray:
-    return np.array([np.nan if c == UNKNOWN else cal.to_deg(i + 1, c) for i, c in enumerate(counts)])
+    return np.array([np.nan if c == UNKNOWN else cal.to_deg(i + 1, int(c)) for i, c in enumerate(counts)])
 
 
 def limp(cal: Calibration) -> dict:
@@ -91,11 +74,11 @@ def limp(cal: Calibration) -> dict:
             "most_moved": JOINTS[worst + 1].name, "moved_deg": round(float(moved[worst]), 1)}
 
 
-def pauses(rows: list, cal: Calibration) -> list[dict]:
+def pauses(rows: np.recarray, cal: Calibration) -> list[dict]:
     """Every depth he stopped at: joints as told and as measured, and from which side they came."""
     out, start = [], 0
     for n in range(1, len(rows) + 1):
-        if n < len(rows) and rows[n].goals == rows[start].goals:
+        if n < len(rows) and (rows[n].goals == rows[start].goals).all():
             continue
         held, start = rows[start:n], n
         if held[-1].mono - held[0].mono < PAUSE_S or UNKNOWN in held[0].goals:
@@ -143,16 +126,16 @@ def stiffness(stops: list[dict], torques: list[np.ndarray], part: str) -> dict |
 def main() -> int:
     tonyd, cal, physics = TonydClient(), Calibration.load(), Physics(model_path(), threads=1)
     out: dict = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "calibration": cal.digest()}
-    path = USER_DIR / "trials" / time.strftime("%Y%m%d-%H%M%S-body.json")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    folder = USER_DIR / "trials" / time.strftime("%Y%m%d-%H%M%S-body")
+    folder.mkdir(parents=True)
     try:
         with robot_lock():
-            stand = act(tonyd, "stand")
-            out |= {"battery_mv": stand[-1].battery_mv, "stand": lean(stand[-1].up), "stand_limp": limp(cal)}
-            stops = pauses(act(tonyd, "knee_bends"), cal)
-            act(tonyd, "rest")
+            stand = act(tonyd, "stand", folder)[-1]
+            out |= {"battery_mv": int(stand.battery_mv), "stand": lean(stand.up), "stand_limp": limp(cal)}
+            stops = pauses(act(tonyd, "knee_bends", folder), cal)
+            act(tonyd, "rest", folder)
             out["rest_limp"] = limp(cal)
-            act(tonyd, "stand")
+            act(tonyd, "stand", folder)
     except (Over, TonydError) as e:
         out["ended"] = str(e)
     else:
@@ -162,9 +145,9 @@ def main() -> int:
                           **{k: p[k].round(2).tolist() for k in ("told", "is")},
                           "load_n_m": t.round(3).tolist()} for p, t in zip(stops, torques)]
         out["model"] = {"n_m_per_rad": float(physics.model.actuator_gainprm[physics.act[SIDS.index(3)], 0])}
-    path.write_text(json.dumps(out, indent=1))
+    (folder / "measured.json").write_text(json.dumps(out, indent=1))
     print(json.dumps({k: v for k, v in out.items() if k != "pauses"}, indent=1))
-    print(path)
+    print(folder)
     return 1 if "ended" in out else 0
 
 
