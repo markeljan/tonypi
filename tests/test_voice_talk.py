@@ -442,6 +442,31 @@ def test_several_moves_come_one_after_the_other_and_a_stop_ends_them_all(house):
     asyncio.run(run())
 
 
+def test_somebody_talks_to_him_while_he_moves_and_he_finishes_the_move(house, monkeypatch):
+    async def run():
+        async with house() as h:
+            def felt(what: str):
+                return any(what in m.get("text", "") for m in h.eleven.got)
+
+            await h.somebody_says("Teddy, do a squat.", lambda e: e.calls("act", move="squat"))
+            await soon(lambda: h.hub.body_now().move == "squat" and h.hub.reads_along())
+            await h.somebody_says("And then bow.", lambda e: e.calls("act", move="bow", after=True), seconds=0.9)
+            await soon(lambda: felt("squat: done") and h.hub.body_now().move == "bow", 8)
+            await h.somebody_says("Hold on.", seconds=0.6)
+            await soon(lambda: felt("bow: cancelled") and h.hub.body_now().latched)
+
+            stands, tilt = h.hub.body_now(), [70]
+            monkeypatch.setattr(h.hub, "body_now", lambda: replace(stands, tilt=tilt[0]))
+            assert not h.hub.body()["gets_up"]
+            h.hub.on_event(bus.Event("fell"))
+            assert h.hub.body()["gets_up"]
+            tilt[0] = 5
+            await asyncio.sleep(0.2)
+            tilt[0] = 40  # he bows, and has been up since
+            assert not h.hub.body()["gets_up"]
+    asyncio.run(run())
+
+
 def test_a_film_begins_when_the_desk_camera_is_open(house, monkeypatch):
     async def run():
         async with house() as h:
@@ -696,7 +721,7 @@ def test_he_looks_aside_and_turns_back(house, monkeypatch):
     def turn(body, deg):
         asked.append(round(deg))
         body.act("stand", wait=True)  # one of the moves it is made of
-        if startled:  # by somebody who begins to talk: he gets half the way
+        if startled:  # by a shout: he gets half the way
             faces[0] += deg / 2
             return {"turned_deg": deg / 2, "why": startled.pop()}
         faces[0] += deg
@@ -731,6 +756,7 @@ def test_he_looks_aside_and_turns_back(house, monkeypatch):
             await h.somebody_says("And on your right?", lambda e: e.calls("see", eye="right", question="And there?"))
             await soon(lambda: len(told("You have looked to your right.")) == 2, 8)
             await soon(lambda: asked[4:] == [-60, 40])  # from where he was half turned back
+            await soon(lambda: len(told("You look ahead again.", "contextual_update")) == 2, 8)
 
             async def stay(e):  # nobody has asked what is there
                 assert (await e.calls("look", to="left"))["result"]["doing"] == "turning left"

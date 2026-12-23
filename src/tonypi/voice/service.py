@@ -65,6 +65,7 @@ EARS_STAY_S = 10  # the second pair of ears goes this long after it was last nee
 READ_LATE_S = 0.6  # ... and has read every word this long after it was said
 WORD_ALONE_S = 0.6  # after "Wait." and nothing new from the second pair of ears for so long, nobody says more
 LOOK_UP_DEG = 20  # whoever talks to him is far above him
+UPRIGHT_DEG = 20  # he stands when he leans less than that
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
 LOOK_GAP_S = {"gemini": 8, "anthropic": 8}  # between two looks by a model; a subscription's route gets a minute
 SOMEONE_NEAR_S = 900
@@ -109,6 +110,8 @@ class Hub:
         self.word_over_t = NEVER  # somebody said a word while he talked
         self._word_alone: asyncio.TimerHandle | None = None
         self.looks_up = False  # at whoever talks to him
+        self.reading = False  # the second pair of ears hears
+        self.fell = False  # ... and has not stood upright since
         self.untold: dict[str, str] = {}  # what is wrong with his body, until somebody is there to hear it
         self.last_stop_latched = False
         self.unlatching: threading.Thread | None = None
@@ -151,7 +154,11 @@ class Hub:
         s = self.body_now()
         pan = s.head[0] if s else 0.0
         return {"busy": bool(s and s.busy), "latched": bool(s and s.latched), "body_work": self.live.body_work_active(),
-                "head_pan": 0.0 if math.isnan(pan) else pan}
+                "head_pan": 0.0 if math.isnan(pan) else pan,
+                "gets_up": bool(s and (s.move == "get_up" or self.fell and s.tilt > UPRIGHT_DEG))}
+
+    def reads_along(self) -> bool:
+        return self.reading
 
     def look_at(self, pan_deg: float) -> None:
         self._tonyd("turning the head", lambda c: c.call("head", pan_deg=pan_deg, tilt_deg=None))
@@ -511,6 +518,7 @@ class Hub:
         text = str(ev.data.get("text") or "")
         if ev.src == "eyes":
             return  # our own look; the engine has seen to it
+        self.fell |= ev.topic == "fell"
         if ev.topic.startswith("felt.") and self.engine.on_felt(ev.topic.partition(".")[2], text):
             return
         if ev.topic == "warn":  # tonyd does not repeat itself often; watch_body tells it
@@ -522,6 +530,7 @@ class Hub:
         while True:
             await asyncio.sleep(BODY_POLL_S)
             if s := self.body_now():
+                self.fell &= s.tilt > UPRIGHT_DEG
                 self.engine.on_body(s.busy, s.held)
             if self.untold and self.voice != "starting" and self.voice_idle_s() > 2:  # not into somebody's sentence
                 self.notice()
@@ -540,13 +549,16 @@ class Hub:
                 needed_t = time.monotonic()
             return time.monotonic() - needed_t < EARS_STAY_S
 
+        def ready(yes: bool) -> None:
+            self.reading = yes  # as long as it does, the engine lets words decide whether he goes on moving
+
         while not models.missing("eleven"):
             await asyncio.sleep(BODY_POLL_S)
             if not needed():
                 continue
             t0 = time.monotonic()
             try:
-                await eleven.read_along(self.audio, self.reads, needed)
+                await eleven.read_along(self.audio, self.reads, needed, ready)
             except Exception as e:
                 broke = 1 if time.monotonic() - t0 > 10 else min(broke + 1, 7)
                 log.warning("nobody reads along (%s: %s)", type(e).__name__, e)

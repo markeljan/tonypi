@@ -43,7 +43,7 @@ brain dir ~/.local/share/tonypi/brain (memory.sqlite, goals, learning) ← mind/
   voice, at most every 5 min) and tries again when somebody talks to him. `status`: `session`, `voice`, `idle_s`, `busy`, `wakes`, `replay`, `local_models`, `companion`.
 - Stop is an intent in the engine, not a keyword override: a stop at the start of an utterance stops a moving body on
   the partial transcript (latched, before any model); while nothing moves, only a stop judged meant for him stops
-  and latches, and a doubtful one goes to the voice with an <attention> note. A sudden shout pauses a moving body (no
+  and latches, and a doubtful one goes to the voice with an <attention> note. A shout pauses a moving body (no
   latch); a move that starts while he is held is paused. Every stop interrupts L, cancels body tasks and ends an
   autonomy session. The latch lifts when the owner speaks to him again (addressed, the robot's own mic, no stop word,
   not the replay around the stop).

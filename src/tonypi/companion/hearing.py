@@ -35,19 +35,22 @@ class Segment:
 
 
 class Hearing:
-    """feed() each mic chunk; returns the events it caused: "onset", "offset", "startle".
+    """feed() each mic chunk; returns the events it caused: "onset", "offset", "startle", "shout".
 
     - floor: tracks quiet fast and noise slowly (the mic runs at max gain: its floor is far above digital silence).
     - onset: `onset_db` over the floor for `min_speech_s`; offset after `hangover_s` below it.
     - ambient_db: how loud background speech usually is. Segments the engine judged not meant for Tony raise it
       (habituation); `salient()` asks whether a new segment stands out from that background.
-    - startle: a jump of `startle_db` over the floor from quiet, held `startle_s` (a shout, not a servo click).
+    - startle: a jump of `startle_db` over the floor from quiet, held `startle_s`: somebody begins to talk, or something
+      bangs; a servo click is shorter.
+    - shout: `shout_db` over the floor for `startle_s`, whatever was before. Talk at a metre is 30 to 40 dB over a quiet
+      room, a shout 20 more.
     """
 
     def __init__(self, onset_db: float = 9.0, min_speech_s: float = 0.16, hangover_s: float = 0.6,
-                 startle_db: float = 26.0, startle_s: float = 0.14, clock=time.monotonic) -> None:
+                 startle_db: float = 26.0, shout_db: float = 48.0, startle_s: float = 0.14, clock=time.monotonic) -> None:
         self.onset_db, self.min_speech_s, self.hangover_s = onset_db, min_speech_s, hangover_s
-        self.startle_db, self.startle_s = startle_db, startle_s
+        self.startle_db, self.shout_db, self.startle_s = startle_db, shout_db, startle_s
         self.clock = clock
         self.floor = 300.0  # RMS; settles within seconds
         self.ambient_db: float | None = None  # habituated background speech level (dB over floor)
@@ -56,6 +59,7 @@ class Hearing:
         self._above = 0  # consecutive chunks above the onset level
         self._below = 0
         self._loud = 0  # consecutive chunks above the startle level
+        self._shout = 0  # ... and above that of a shout
         self._quiet_before = 0  # chunks near the floor before the current loud run
         self.speech_t = -1e9  # last chunk of speech
 
@@ -75,7 +79,7 @@ class Hearing:
         now = self.clock()
         events: list[str] = []
         if deaf:  # muted chunks (zeros) or Tony's own voice: neither the floor nor speech
-            self._above = self._loud = 0
+            self._above = self._loud = self._shout = 0
             self._below += 1
             return self._over(now)
         level = self.rms(chunk)
@@ -100,6 +104,7 @@ class Hearing:
             if self._loud == 0:
                 self._quiet_before = self._quiet_before + 1 if db < self.onset_db else 0
             self._loud = 0
+        self._shout = self._shout + 1 if db >= self.shout_db else 0
         if self.segment is None and self._above >= n_min:
             self.segment = Segment(start=now - n_min * CHUNK_S)
             events.append("onset")
@@ -110,8 +115,11 @@ class Hearing:
                 seg.mean_db += (db - seg.mean_db) / seg.n
                 seg.peak_db = max(seg.peak_db, db)
             events += self._over(now)
-        if self._loud == max(1, round(self.startle_s / CHUNK_S)) and self._quiet_before >= 10:
+        long = max(1, round(self.startle_s / CHUNK_S))
+        if self._loud == long and self._quiet_before >= 10:
             events.append("startle")
+        if self._shout == long:
+            events.append("shout")
         return events
 
     def _over(self, now: float) -> list[str]:
