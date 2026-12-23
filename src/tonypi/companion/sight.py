@@ -13,8 +13,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from tonypi.mind.models import ask
-
-HFOV_DEG = 60.0
+from tonypi.motion import around
 
 
 @dataclass
@@ -106,4 +105,4 @@ def look(jpeg: bytes, why: str = "") -> Percept:
 
 def bearing(head_pan: float, x: float) -> float:
     """Head pan (deg, + = left) that centres image position x."""
-    return max(-60.0, min(60.0, head_pan + (0.5 - x) * HFOV_DEG))
+    return max(-60.0, min(60.0, head_pan + around.bearing(x)))

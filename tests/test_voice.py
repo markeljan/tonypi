@@ -108,6 +108,24 @@ def methods(brain):
     return [m for m, _ in brain.calls]
 
 
+def test_getting_up_is_news_after_a_fall_but_not_on_the_way_to_a_move(mk):
+    async def run():
+        brain, told = mk(), []
+
+        async def tell(text, answer):
+            told.append((text, answer))
+        brain.tell_voice = tell
+        brain.talk = SimpleNamespace(turning=False, whole_t=NEVER, jobs={7}, moved=lambda *_: None)
+        for topic, data in (("recovered", {"tries": 1}),  # asked to dance while he sat
+                            ("moved", {"job": 7, "move": "dance", "result": "done", "got_up_first": True}),
+                            ("fell", {"tilt": 80}), ("recovered", {"tries": 2})):
+            brain.happened(bus.Event(topic, data, "tonyd", 0.0, 0.0))
+        await asyncio.sleep(0)
+        assert told == [("<senses>dance: done (got up from the floor first)</senses>", False), ("<senses>Fell over</senses>", False),
+                        ("<senses>Got up again after 2 tries</senses>", True)]
+    asyncio.run(run())
+
+
 def test_gpt_live_hands_everything_to_the_brain_without_filler(mk):
     params = mk().realtime_params("test-sdp")
     assert params["clientManagedHandoffs"] is False and params["delegationAckFiller"] is False
@@ -986,6 +1004,14 @@ def test_his_own_list_for_the_deep_half_needs_no_codex(mk, monkeypatch):
         await asyncio.sleep(0.1)
         assert brain.spoken == ["Without Codex: Will it rain? (deep)"] and not brain.calls
     asyncio.run(go())
+
+
+def test_without_any_deeper_mind_he_knows_it_at_once(mk, monkeypatch):
+    monkeypatch.setattr(models, "pick", lambda job: None)
+    brain = mk()
+    assert asyncio.run(brain.think("Will it rain?"))["ok"]  # Codex is there, and may be better already
+    monkeypatch.setattr(type(brain), "up", False)
+    assert not asyncio.run(brain.think("Will it rain?"))["ok"] and not brain.spoken
 
 
 def test_a_tool_at_work_is_not_a_stuck_turn(mk):

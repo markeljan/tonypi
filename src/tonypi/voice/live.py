@@ -40,7 +40,7 @@ from tonypi.mind.memory import memory, remember_event, working_memory
 from tonypi.voice import eleven
 from tonypi.voice.audio import NEVER
 from tonypi.voice.codex import VOICE, Codex
-from tonypi.voice.talk import AROUND, Talk
+from tonypi.voice.talk import Talk
 
 log = logging.getLogger("tonypi.voice.live")
 
@@ -265,6 +265,7 @@ class LiveBrain(Codex):
         super().__init__(hub)
         self.convo = Conversation()
         self.talk: Talk | None = None  # the conversation, while the voice is one with a head of its own
+        self.fallen = False  # and not up again yet
         self.wake_reason = ""
         self.brain_up = asyncio.Event()  # L is there
         self.last_typed_t = NEVER  # last typed / phone / local-ASR request, or a thought of the voice's
@@ -496,6 +497,8 @@ class LiveBrain(Codex):
         """Its `think` tool. L takes it from here, and what L finds is spoken when it comes."""
         if not task.strip():
             return {"ok": False, "why": "say what there is to think about"}
+        if not self.up and models.pick("deep") is None:
+            return {"ok": False, "why": "your deeper mind is out of reach right now"}
         self.last_typed_t = time.monotonic()
         lines = "\n".join(f"{t['role']}: {t['text']}" for t in self.convo.tail(12))
         asyncio.create_task(self._ask(task, f"<task>{task}</task>", {"conversation": {
@@ -540,15 +543,17 @@ class LiveBrain(Codex):
 
     def happened(self, ev: bus.Event) -> None:
         """What the body, the eyes and the house report. The voice knows it at once, and may speak up when it matters."""
-        if not self.talk:
-            return
+        if ev.topic in ("fell", "recovered"):
+            after_a_fall, self.fallen = self.fallen, ev.topic == "fell"
+        if not self.talk or ev.topic == "recovered" and not after_a_fall:
+            return  # asked to dance while he sits, he gets up first: only the dance is news
         if ev.topic == "dreamed":  # he dreams all night; only what he was asked for is news
             if not (self.talk.dreaming and str(ev.data.get("name")).startswith(self.talk.dreaming)):
                 return
             self.talk.dreaming = ""
         if ev.topic == "moved":
-            if self.talk.row[1] == AROUND:
-                return  # one turn of many: he tells about all of it when he is back
+            if self.talk.turning or ev.mono < self.talk.whole_t + 0.3:
+                return  # one turn of many: he is told when he is through with all of them
             self.talk.moved(ev.data.get("job"), str(ev.data.get("move")), str(ev.data.get("result")))
         if ev.topic == "practising" and ev.data.get("state") == "over":
             self.talk.practises_until = NEVER

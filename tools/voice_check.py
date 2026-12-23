@@ -64,8 +64,9 @@ class Body:
     """Does nothing, and agrees to everything."""
 
     def moves(self) -> list[dict]:
-        return [{"name": f.stem, "ok": True, "description": json.loads(f.read_text()).get("description", "")}
-                for f in sorted(SHIPPED.glob("*.json"))]
+        rows = [(f.stem, json.loads(f.read_text())) for f in sorted(SHIPPED.glob("*.json"))]
+        return [{"name": name, "ok": True, "description": m.get("description", "")} for name, m in rows
+                if "talk" not in m.get("tags", ())]
 
     def asides(self) -> list[str]:
         return []
@@ -73,16 +74,28 @@ class Body:
     def aside(self, move: str) -> float:
         return 2.0
 
+    def act(self, move: str) -> None:
+        pass
+
     def tools(self) -> dict:
         return {}
 
     def context(self) -> str:
         return "You are standing, still."
 
+    def now(self) -> None:
+        pass
+
     def call_tool(self, name: str, args: dict) -> dict:
         return {"ok": True, **{"act": {"doing": args.get("move"), "job": 1, "takes_about_s": 3}, "stop": {"stopped": True},
                                "feel": {"feeling": self.context()},
                                "see": {"jpeg": b"", "eye": "head", "age_s": 0.1}}.get(name, {})}
+
+    def face(self) -> dict:
+        return {"found": True, "turned_deg": 0, "why": None}
+
+    def turn(self, deg: float) -> dict:
+        return {"turned_deg": deg, "why": None}
 
     def close(self) -> None:
         pass
@@ -94,6 +107,7 @@ class Brain:
     def __init__(self) -> None:
         self.hub, self.audio = self, Audio()
         self.audio.speaker = StopWatch()
+        self.last_stop_t = -1e9
         self.now: dict = {}
 
     def on_words(self, text: str, final: bool) -> None:
@@ -107,6 +121,13 @@ class Brain:
 
     def wait_unlatched(self) -> None:
         pass
+
+    def talks(self) -> bool:
+        return time.monotonic() < self.audio.speaker.until
+
+    async def pause(self) -> None:
+        while self.talks():
+            await asyncio.sleep(0.02)
 
     def note(self, what: str, value: str) -> None:
         self.now.setdefault(what, value)
@@ -144,7 +165,7 @@ def make(brain: Brain, route: models.Route, address: str, log):
         await call(call_id, name, args)
     talk.call = timed
     talk.body = talk.hands.body = Body()
-    talk.look_at = lambda *a: {"you_see": "A shelf with about ten books, a small cactus and a photo frame."}
+    models.ask = lambda *_, **__: "A shelf with about ten books, a small cactus and a photo frame."
     return talk
 
 

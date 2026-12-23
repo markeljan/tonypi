@@ -249,7 +249,7 @@ def test_engine_reacts_to_people_with_rate_limited_notices():
     e.on_percept(Percept(people=[{"facing": True, "x": 0.9, "distance_m": 1.5, "gesture": "none"}],
                          summary="A man is standing by the couch.", t=c.t))
     assert ("wake", "someone arrived") in fx.calls and fx.kinds().count("notice") == 1
-    assert ("look", -24) in fx.calls  # head turns toward him
+    assert ("look", -38) in fx.calls  # head turns toward him
     assert e.someone_near(900)
     c.t += 2
     e.on_percept(Percept(people=[{"facing": True, "x": 0.5, "distance_m": 1.0, "gesture": "waving"}], t=c.t))
@@ -318,7 +318,7 @@ def test_engine_orients_to_motion_only_when_allowed_and_asks_for_a_look():
     assert still.on_motion(Motion(0.2, 0.1, 0.5)) and not still.fx.calls  # the neck stays where it is by default
     e = CompanionEngine(fx, clock=c, orient=True)
     assert e.on_motion(Motion(0.01, 0.5, 0.5)) is None
-    assert e.on_motion(Motion(0.2, 0.1, 0.5)) and ("look", 24) in fx.calls
+    assert e.on_motion(Motion(0.2, 0.1, 0.5)) and ("look", 33) in fx.calls
     assert e.on_motion(Motion(0.2, 0.1, 0.5)) is None  # a look just happened
     fx.state["latched"] = True
     c.t += 10

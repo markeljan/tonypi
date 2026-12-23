@@ -195,7 +195,7 @@ class Hub:
         self.engine.on_mic(chunk, deaf=audio.talking or not any(chunk[:64]))
         if not audio.talking or not (talk := self.live.talk):
             return
-        audio.whirrs = talk.hands.moving or bool((s := self.body_now()) and s.busy)
+        audio.whirrs = self._whirrs()
         if now > audio.voice_until and audio.let_in_t < audio.began_t:
             # He has said his last word, and somebody began to talk before the microphone is open again: a quick answer, or
             # "yes" while he talked. After a stop only the latter: what was said before it must not come after it.
@@ -218,10 +218,17 @@ class Hub:
             self._word_alone = asyncio.get_running_loop().call_later(WORD_ALONE_S, self._no_more, time.monotonic())
 
     def _no_more(self, since: float) -> None:
-        if self.audio.talking or self.audio.replaying:  # the word is still on its way to him, or waits until he has finished
+        if not self.live.talk:
+            return
+        # the word is still on its way to him, or waits until he has finished; or somebody goes on
+        if self.audio.talking or self.audio.replaying or self.engine.hearing.speaking and not self._whirrs():
             self._word_alone = asyncio.get_running_loop().call_later(0.1, self._no_more, since)
-        elif self.live.talk and not self.engine.hearing.speaking:
+        else:
             self.live.talk.no_more(since)
+
+    def _whirrs(self) -> bool:
+        """His servos are at work, which sounds like somebody talking."""
+        return self.live.talk.hands.moving or bool((s := self.body_now()) and s.busy)
 
     def _over_him(self, text: str) -> None:
         """Somebody talks while he does. At a stop, or at more than a word, he is quiet and listens. A single word ("yes")
@@ -312,10 +319,14 @@ class Hub:
         """Exactly this, in the best voice there is."""
         self.live.speak(text)
 
+    def talks(self) -> bool:
+        """Is anybody in the middle of a sentence, he or somebody else?"""
+        return self.audio.talking or self.audio.replaying or self.engine.hearing.speaking
+
     async def pause(self, longest: float = 8.0) -> None:
-        """Wait until nobody is in the middle of a sentence, neither he nor anybody else."""
+        """Wait until nobody is in the middle of a sentence."""
         end = time.monotonic() + longest
-        while time.monotonic() < end and (self.audio.talking or self.audio.replaying or self.engine.hearing.speaking):
+        while time.monotonic() < end and self.talks():
             await asyncio.sleep(0.05)
 
     async def say_when_up(self, text: str) -> bool:
