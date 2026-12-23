@@ -19,6 +19,9 @@ from tonypi.core.paths import run_dir
 from tonypi.tonyd.client import TonydClient
 
 
+SOLES_OFF_MM = 5
+
+
 class Wrong(Exception):
     """What is wrong with it."""
 
@@ -62,8 +65,11 @@ def camera() -> str:
 
 def lab() -> str:
     w = LabClient().call("world", timeout=5)
-    k = w["stiffness"]
-    return f"has compared {w['moves_seen']} real moves; servo stiffness {k['believes']} give or take {k['give_or_take']}"
+    k, off = w["stiffness"], w["soles_off_mm"]
+    if off is not None and off > SOLES_OFF_MM:
+        raise Wrong(f"his joint zeros are wrong: he stands, but his soles are {off} mm from lying flat (docs/MOTION_LAB.md)")
+    return (f"has compared {w['moves_seen']} real moves; servo stiffness {k['believes']} give or take {k['give_or_take']}"
+            + ("" if off is None else f"; soles flat within {off} mm"))
 
 
 def tools() -> str:

@@ -384,8 +384,10 @@ async function refreshCal() {
 const calBtn = (id, fn) => $(id).onclick = () => fn().catch((e) => toast(e.message, "error"));
 calBtn("calShowHome", () => api("/api/sim/reset", { start: "home" }));
 calBtn("calTorqueOff", () => api("/api/calibration/torque_off", {}));
+const zeros = async (action, how = {}) => { toast(JSON.stringify(await api(`/api/calibration/${action}`, how))); refreshCal(); buildSlidersFromServer(); };
 calBtn("calZero", async () => { if (!confirm("Is Tony held in the home pose shown in the simulator?")) return;
-  toast(JSON.stringify(await api("/api/calibration/capture_zero", {}))); refreshCal(); buildSlidersFromServer(); });
+  try { await zeros("capture_zero"); } catch (e) { if (confirm(`${e.message}\n\nSave it anyway?`)) await zeros("capture_zero", { force: true }); } });
+calBtn("calNominal", () => zeros("nominal_zero"));
 let rangeTimer = null;
 calBtn("calRangeStart", async () => { await api("/api/calibration/range_start", { ids: $("calGroup").value.split(",").map(Number) });
   rangeTimer = setInterval(async () => $("calRange").textContent = JSON.stringify(await api("/api/calibration/range_status", {}), null, 1), 500); });

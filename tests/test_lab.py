@@ -9,7 +9,15 @@ import time
 import pytest
 
 from tonypi.lab import gate
-from tonypi.lab.calibration import Calibration, RangeRecorder, capture_zero, confirm_sign
+from tonypi.lab.calibration import (
+    DEFAULT_ZERO,
+    Calibration,
+    CalibrationError,
+    RangeRecorder,
+    capture_zero,
+    confirm_sign,
+    nominal_zero,
+)
 from tonypi.lab.joints import JOINTS, mirror, resolve
 from tonypi.lab.moves import MoveError, compile_move, mirror_move, validate
 from tonypi.lab.robot import RobotError, RobotLink
@@ -103,9 +111,9 @@ class FakeRobot:
 
 def test_capture_zero_range_and_sign(tmp_path):
     cal = Calibration(path=tmp_path / "c.json")
-    robot = FakeRobot({s: 500 + s for s in JOINTS})
+    robot = FakeRobot({s: z + s for s, z in DEFAULT_ZERO.items()})
     out = capture_zero(cal, robot)
-    assert cal.joint(8)["zero"] == 508 and cal.joint(8)["zero_measured"] and robot.torqued[0][1] is False
+    assert cal.joint(8)["zero"] == 672 and cal.joint(8)["zero_measured"] and robot.torqued[0][1] is False
     rec = RangeRecorder(cal, robot, ["left_elbow"])
     rec.lo, rec.hi = {6: 400}, {6: 650}
     got = rec.finish()
@@ -114,7 +122,35 @@ def test_capture_zero_range_and_sign(tmp_path):
     sign = cal.joint(4)["sign"]
     confirm_sign(cal, "left_hip_pitch", same_direction=False)
     assert cal.joint(4)["sign"] == -sign and cal.joint(4)["sign_verified"]
-    assert out["changed_counts"][1] == 501 - 498
+    assert out["changed_counts"][1] == 1
+
+
+def test_zeros_that_no_robot_has_are_not_saved(tmp_path):
+    """2026-12-09: the zero pose was captured with a bent knee. All moves would have been bent by 24 degrees."""
+    cal = Calibration(path=tmp_path / "c.json")
+    robot = FakeRobot(DEFAULT_ZERO | {3: 345, 5: 511})
+    with pytest.raises(CalibrationError, match="left_knee by 24 degrees") as e:
+        capture_zero(cal, robot)
+    assert "hip_roll" not in str(e.value) and cal.joint(3)["zero"] == DEFAULT_ZERO[3]
+    capture_zero(cal, robot, force=True)
+    assert cal.joint(3)["zero"] == 345
+    assert nominal_zero(cal)["changed_counts"][3] == -98 and cal.digest() == Calibration().digest()
+
+
+@needs_model
+def test_a_real_stand_shows_whether_the_zeros_are_right(world):
+    """Tony's own servo counts while he stood on his rug (2026-12-22), and the zeros captured on 2026-12-09."""
+    stood = {1: 495, 2: 387, 3: 498, 4: 588, 5: 495, 6: 570, 7: 801, 8: 723,
+             9: 505, 10: 608, 11: 498, 12: 406, 13: 499, 14: 428, 15: 196, 16: 274}
+    captured = {1: 489, 2: 435, 3: 345, 4: 479, 5: 511, 6: 514, 7: 861, 8: 673,
+                9: 518, 10: 473, 11: 750, 12: 544, 13: 493, 14: 473, 15: 151, 16: 327}
+    from tonypi.lab.sim import radians
+
+    cal = Calibration()
+    assert world.physics.soles_off(radians(cal.pose_deg(stood))) < 0.003
+    for sid, zero in captured.items():
+        cal.set_joint(sid, zero=zero)
+    assert world.physics.soles_off(radians(cal.pose_deg(stood))) > 0.008
 
 
 # ---- moves -------------------------------------------------------------------------------------------------------

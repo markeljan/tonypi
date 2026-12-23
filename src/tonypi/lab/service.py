@@ -21,7 +21,7 @@ from .library import Library
 from .moves import MoveError, compile_move, mirror_move, standing, validate
 from .physics import LYING
 from .robot import NoRobot, RobotError
-from .sim import LiveSim, torso_up
+from .sim import LiveSim, radians, torso_up
 from .worlds import Belief
 
 log = logging.getLogger(__name__)
@@ -102,6 +102,16 @@ class Lab:
         return {"pose": pose, "held": held, "up": torso_up(s.up) if s.tilt > gate.UPRIGHT_DEG else None, "heading": s.heading,
                 "head": None if any(x != x for x in s.head) else s.head}
 
+    def soles_off_mm(self) -> float | None:
+        """How far his soles are from lying flat, both in one plane; None when he does not stand still. On a flat floor
+        that says whether the joint zeros are right (Tony, 2026-12-22: 1.7 with the nominal ones, 10 with a bad set)."""
+        self.cal.refresh()
+        now = self.feed.latest(max_age=1.0) if self.feed else None
+        if now is None or now.tilt > gate.UPRIGHT_DEG or max(map(abs, now.gyro)) > 10:
+            return None
+        pose = self.body_pose()
+        return None if pose is None else round(1000 * self.world.physics.soles_off(radians(pose)), 1)
+
     def status(self) -> dict:
         out = {"robot": self.robot.available and self.robot.ping(), "calibration": self.cal.summary()}
         if out["robot"]:
@@ -109,6 +119,7 @@ class Lab:
                 out["state"] = self.robot.state()
                 pose = self.body_pose()
                 out["joints_deg"] = None if pose is None else {JOINTS[s].name: round(v, 1) for s, v in pose.items()}
+                out["soles_off_mm"] = self.soles_off_mm()
             except Exception as e:
                 out["robot_error"] = str(e)
         if self.live:
@@ -318,8 +329,11 @@ class Lab:
         self.emit("calibration", note=note)
         return result | {"calibration_digest": self.cal.digest()}
 
-    def cal_capture_zero(self, ids=None) -> dict:
-        return self._saved("captured zero pose", calib.capture_zero(self.cal, self.robot, ids))
+    def cal_capture_zero(self, ids=None, force: bool = False) -> dict:
+        return self._saved("captured zero pose", calib.capture_zero(self.cal, self.robot, ids, force))
+
+    def cal_nominal_zero(self) -> dict:
+        return self._saved("back to the nominal zeros", calib.nominal_zero(self.cal))
 
     def cal_range_start(self, ids) -> dict:
         if self.range_recorder and self.range_recorder.running:
