@@ -171,8 +171,8 @@ def test_who_talks_over_him_is_heard_from_the_first_word():
         a.let_in(1.0, speed=50)
         a.on_chunk(rng.normal(0, 3000, MIC_CHUNK).astype(np.int16).tobytes())  # and goes on
         assert a.talking and a.replaying and a.let_in_t > a.began_t
-        got = [rms(await a.next_chunk()) for _ in range(41)]  # the last 0.2 s before the words, and the words
-        assert sum(x > 1000 for x in got) == 31 and got[-1] > 1000
+        got = [await a.next_chunk() for _ in range(51)]
+        assert got == list(a.open_ring)[-51:]  # the last second and the rest, the soft pieces too
         assert not any(any(b) for b in a.ring)  # nobody else hears himself
     asyncio.run(run())
 
