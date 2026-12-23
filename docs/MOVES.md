@@ -79,6 +79,28 @@ So the moves of 23 December do three things:
 - **The ankles balance**, in every walk, in whatever stands on one leg and at the end of a get-up (next sections).
 - **Slower steps back and shorter ones forward**, 32 and 50 mm/s instead of 45 and 60.
 
+## Is his weight in the middle?
+
+The moves are made for the model's weight. The real one may carry more in front, a cable may pull, a joint may be a
+little off. In the simulator (74 moves that end on his feet, 32 worlds each):
+
+| his weight is further forward by | falls in 2368 |
+|---|---|
+| 0 mm | 2 |
+| 5 mm | 3 |
+| 10 mm | 86, of which 74 in one world where he cannot even stand |
+| 15 mm | 237: kicks 9 of 32, turns 8, `cheer`, `arms_up` and `pose_victory` 7 to 8 |
+
+`tools/find_middle.py` measures it: he rocks on his ankles, further each time as far as that is safe, and stops at each
+angle. His soles tip little while his weight is near the middle and three times as much near an edge; the simulator says
+which weight explains the course. Whatever adds the same to every angle, a sloping floor or a sensor that is off, does
+not matter. Tried on simulated Tonys whose weight it was not told: 20 mm, found 21 give or take 3; 16, found 16 ± 2; 10,
+found 9 ± 2; 0, found 1 ± 3.
+
+With `--write` it puts his hips back (or forward) in every move: ankles and hips turn against each other, so his torso
+stays upright and all balancing goes on as before. At 15 mm the twelve hardest moves then fell in 6 of 384 tries instead
+of 75. Leaning the whole body back helps the gestures, but the kicks and turns take it for a lean and undo it.
+
 ## Balancing on one leg
 
 A move file with `"balance": "left"` or `"right"` names the leg that carries him, and tonyd plays it through
@@ -241,8 +263,9 @@ At the end he leaned 3 degrees forward, 1 by his joints. That is where the simul
 
 Everything else on this page still has to be tried on him. In this order, the gentlest first:
 
-1. `wave_left`, `sway`, `hands_on_hips`, `shrug` and `stand` in their new form, then a pose that balances with both feet
-   on the floor: does the ankle answer the right way?
+1. `wave_left`, `sway`, `hands_on_hips`, `shrug` and `stand` in their new form. Then `tools/find_middle.py`: those 3
+   degrees may mean that his weight is up to 2 cm too far in front. With `--write` when it says so. Then a pose that
+   balances with both feet on the floor: does the ankle answer the right way?
 2. `step_left` and `step_right`, then `step_in_place`, one or two at a time, as far as the desk camera says there is
    room.
 3. `lie_down`, `stand`, `lie_down_front`, `stand`, and a few seconds of rest each time he lies: both get-ups without a
@@ -252,5 +275,5 @@ Everything else on this page still has to be tried on him. In this order, the ge
 5. The other gestures and the poses, then walking and turning, and the kicks and the crane last.
 6. The original moves that end on his feet in simulation.
 
-Both tools keep the whole course of every move (`tools/tape.py`: joints told and measured, balance, what the simulator
+All three tools keep the whole course of every move (`tools/tape.py`: joints told and measured, balance, what the simulator
 beside him expected) in `~/.local/share/tonypi/trials/<time>/`, so the simulator can be compared with him afterwards.
