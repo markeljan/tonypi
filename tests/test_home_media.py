@@ -102,6 +102,27 @@ def test_a_clip_keeps_pictures_and_sound_together():
     assert media.wav(beep, 16_000)[:4] == b"RIFF"
 
 
+def test_sound_that_never_arrived_is_silence_and_the_rest_keeps_its_time():
+    from fractions import Fraction
+
+    import av
+
+    codec = av.CodecContext.create("libopus", "w")
+    codec.sample_rate, codec.layout, codec.format, codec.time_base = 48_000, "mono", "s16", Fraction(1, 48_000)
+    beep = (np.sin(np.arange(960) / 5) * 9000).astype(np.int16)[None]
+    packets = []
+    for i in range(100):
+        f = av.AudioFrame.from_ndarray(beep, format="s16", layout="mono")
+        f.sample_rate, f.pts = 48_000, i * 960
+        packets += [bytes(p) for p in codec.encode(f)]
+    jitter = np.random.default_rng(1).uniform(0, 0.04, len(packets))
+    heard = [(10 + i * 0.02 + (2.0 if i >= 50 else 0.0) + jitter[i], p) for i, p in enumerate(packets)]
+    samples, rate = media.pcm(heard, "opus", 24_000, t0=9.5)
+    loud = [np.abs(samples[round(t * rate):round((t + 0.1) * rate)]).max() > 1000 for t in np.arange(0, 4.4, 0.1)]
+    assert rate == 48_000 and len(samples) / rate == pytest.approx(4.5, abs=0.1)
+    assert [i / 10 for i in range(1, 44) if loud[i] != loud[i - 1]] == pytest.approx([0.5, 1.5, 3.5], abs=0.11)
+
+
 def test_a_sheet_zooms_in_on_what_moves():
     decoder = media.VideoDecoder()
     images = [media.bgr(f) for t, _, data in film(3, ((1.0, 2.0),)) for f in decoder.decode(data, round(t * 90_000))]

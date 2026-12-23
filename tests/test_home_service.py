@@ -136,7 +136,7 @@ def home(monkeypatch, tmp_path):
 
 def test_the_service_shows_the_desk(home):
     a = desk.get("picture")
-    assert a.data[:2] == b"\xff\xd8" and 3 < float(a.headers["x-age-s"]) < 5 and a.headers["x-lag"] == "assumed"
+    assert a.data[:2] == b"\xff\xd8" and 0.2 < float(a.headers["x-age-s"]) < 2 and a.headers["x-lag"] == "assumed"
     clip = desk.get("clip", last=1.0)
     assert b"ftyp" in clip.data[:12] and float(clip.headers["x-to"]) - float(clip.headers["x-from"]) >= 0.9
     assert desk.get("sheet", last=1.0, n=4).data[:2] == b"\xff\xd8"
@@ -199,6 +199,22 @@ def test_a_move_that_is_not_in_the_picture_is_kept_but_not_judged(home, monkeypa
         found = desk.verdict(8, 15, since=began)
     assert found["score"] is None and found["did_it"] == "unclear" and "out of view" in found["no_verdict"]
     assert desk.get("sheet", job=8).data[:2] == b"\xff\xd8"
+
+
+def test_a_move_that_fell_into_a_hole_is_not_judged_and_a_small_hole_is_told(home, monkeypatch):
+    monkeypatch.setattr(moves, "UNSURE_S", 3.0)
+    home.camera.pictures = [p for p in home.camera.pictures if not 1.65 < p[0] < 2.25 and not 6.2 < p[0] < 7.4]
+    asked = []
+    home.scorer.ask = lambda prompt, sheet: asked.append(prompt) or {
+        "visible": True, "did_it": "yes", "score": 80, "fell": False, "seen": "he waves", "fix": ""}
+    with desk.watching("a test"):
+        began = home.desk.session.offset
+        for job, t0 in (1, 1.0), (2, 6.0):
+            home.scorer.add({"job": job, "move": "wave", "t_start": began + t0, "t_end": began + t0 + 1.5})
+        seen, missed = desk.verdict(1, 15, since=began), desk.verdict(2, 15, since=began)
+    assert seen["score"] == 80 and seen["missed_s"] == pytest.approx(0.7, abs=0.1) and len(asked) == 1
+    assert "sent nothing from +0." in asked[0] and 'answer did_it = "unclear"' in asked[0]
+    assert missed["score"] is None and "sent no picture for 1." in missed["no_verdict"]
 
 
 def test_the_score_comes_from_the_minds_models(monkeypatch):

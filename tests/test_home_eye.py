@@ -97,6 +97,17 @@ def test_a_move_can_be_cut_out_afterwards_and_measures_the_delay(make):
         eye.sound(1001, 1003)
 
 
+def test_holes_in_the_picture_are_known(make):
+    eye = make(Camera([p for p in film(12, ((4.0, 6.0),)) if not 4.45 < p[0] < 5.55 and not 8.0 < p[0] < 8.35]))
+    eye.watch(30)
+    until(lambda: eye.session and eye.session.pictures == 106)
+    late = eye.lag.lag.seconds
+    (a, b), = eye.holes(1003 - late, 1010 - late)
+    assert (a + late, b + late) == pytest.approx((1004.4, 1005.6)) and eye.status()["session"]["missed_s"] == 1.2
+    assert eye.holes(1005 - late, 1006 - late) == [(1005 - late, b)] and eye.holes(1006 - late, 1008 - late) == []
+    assert eye.seen_until(1011 - late, 0) and not eye.seen_until(1013 - late, 0.1)
+
+
 def test_a_live_view_that_ends_is_opened_again(make):
     camera = Camera(film(25), film(60))  # 25 s live, then Blink ends it
     eye = make(camera)

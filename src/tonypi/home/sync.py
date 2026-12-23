@@ -1,6 +1,6 @@
-"""How far the desk camera runs behind. Video through a cloud arrives seconds late, and nothing in it says when it was
-taken. But Tony knows when his body moved, so the delay is the shift that lines up the movement in the picture with
-the movement of the body. Every move he makes measures it again; no flash, clock or extra motion is needed."""
+"""How far the desk camera runs behind. Video through a cloud arrives late, and nothing in it says when it was taken. But
+Tony knows when his body moved, so the delay is the shift that lines up the movement in the picture with the movement of
+the body. Every move he makes measures it again; no flash, clock or extra motion is needed."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 STEP_S = 0.05
+USUAL_S = 0.3  # until he has moved: so late a Blink Mini's sound was, compared with his own microphone (2026-12-22)
 
 
 @dataclass
@@ -65,7 +66,7 @@ def fit_lag(motion: list[tuple[float, float]], moves: list[tuple[float, float]],
 @dataclass
 class LagEstimator:
     """Keeps the lag of the current session from its last few moves."""
-    lag: Lag = field(default_factory=lambda: Lag(4.0))
+    lag: Lag = field(default_factory=lambda: Lag(USUAL_S))
     keep: int = 6
     _moves: list[tuple[float, float]] = field(default_factory=list)
 

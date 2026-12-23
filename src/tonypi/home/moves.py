@@ -19,6 +19,7 @@ log = logging.getLogger("tonypi.home.moves")
 
 BEFORE_S, AFTER_S = 0.5, 1.0  # shown around a move: how he stood, and whether he stays up
 UNSURE_S = 12.0  # wait this long for the picture while its delay is not measured yet
+LATE_S = 5.0  # and this long when it is: with a weak Wi-Fi the picture stops for seconds and then catches up
 PICTURES = 12
 KEEP = 300
 VERDICT = {
@@ -35,10 +36,12 @@ PROMPT = """The picture shows {n} moments in reading order, taken by a camera on
 humanoid robot. Each is labelled with the seconds since his move began (minus = before it).
 
 He was asked to do: {move}{about}
-It took {seconds:.1f} s. His own sensors say: {felt}.
+It took {seconds:.1f} s. His own sensors say: {felt}.{holes}
 
 Judge only what the pictures show. If he is hidden, too small or outside the picture, answer visible = false and \
 did_it = "unclear" instead of guessing."""
+HOLES = """
+The camera sent nothing {spans}. If what matters happened then, answer did_it = "unclear"."""
 
 
 class NoVerdict(RuntimeError):
@@ -88,25 +91,31 @@ class Scorer:
 
     def score(self, move: dict) -> dict:
         t0, t1, lag = float(move["t_start"]), float(move["t_end"]), self.eye.lag.lag
-        wait = lag.seconds + AFTER_S + 0.5 if lag.source == "measured" else UNSURE_S
-        time.sleep(max(0.0, t1 + wait - time.time()))
+        if lag.source == "measured":
+            self.eye.seen_until(t1 + AFTER_S, t1 + AFTER_S + lag.seconds + LATE_S - time.time())
+        else:
+            time.sleep(max(0.0, t1 + UNSURE_S - time.time()))
         lag = self.eye.moved(t0, t1)
         shots = self.eye.frames(t0 - BEFORE_S, t1 + AFTER_S, PICTURES, width=1920)
+        holes = self.eye.holes(t0, t1 + AFTER_S)
+        missed = sum(min(b, t1) - a for a, b in holes if a < t1)
         x0, y0, x1, y1 = media.where_it_moves([image for _, image in shots])
         sheet = media.jpeg(media.sheet([(f"{t - t0:+.1f} s", image[y0:y1, x0:x1]) for t, image in shots], 480, 4))
         found = {"job": move.get("job"), "move": move.get("move"), "t_start": t0, "t_end": t1,
-                 "result": move.get("result"), "lag": lag}
+                 "result": move.get("result"), "lag": lag, "missed_s": round(missed, 1)}
         try:
+            if missed > (t1 - t0) / 2:
+                raise NoVerdict(f"the camera sent no picture for {missed:.1f} of the {t1 - t0:.1f} s")
             if lag["source"] != "measured":  # these pictures may show another moment, and a wrong "no" teaches badly
                 raise NoVerdict("no movement in the picture matches his body's: he may be out of view, or barely moved")
-            found |= self.ask(self._prompt(move, len(shots)), sheet)
+            found |= self.ask(self._prompt(move, len(shots), holes), sheet)
         except NoVerdict as e:
             found |= {"visible": None, "did_it": "unclear", "score": None, "no_verdict": str(e)}
         self._keep(found, sheet)
         self.publish("eval.desk", found)
         return found
 
-    def _prompt(self, move: dict, n: int) -> str:
+    def _prompt(self, move: dict, n: int, holes: list[tuple[float, float]]) -> str:
         name = str(move.get("move") or "a move")
         about, count = self.about(name), int(move.get("count") or 1)
         felt = [f"the move ended as {move.get('result') or 'done'}"]
@@ -118,9 +127,10 @@ class Scorer:
             felt.append("he was lying when it began and got up first")
         if move.get("recoveries"):
             felt.append(f"he fell and got up again {move['recoveries']} times")
+        spans = " and ".join(f"from {a - move['t_start']:+.1f} s to {b - move['t_start']:+.1f} s" for a, b in holes)
         return PROMPT.format(n=n, move=name.replace("_", " ") + (f", {count} times" if count > 1 else ""),
                              about=f" ({about})" if about else "", seconds=move["t_end"] - move["t_start"],
-                             felt=", ".join(felt))
+                             felt=", ".join(felt), holes=HOLES.format(spans=spans) if holes else "")
 
     # ---- the evidence --------------------------------------------------------------------------------------------
 
