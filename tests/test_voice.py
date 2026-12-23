@@ -135,7 +135,8 @@ def test_realtime_reader_distinguishes_requested_closure_from_errors(caplog):
 
 def _body(monkeypatch, hub):
     """A body the test sets by hand, and what the service asks of tonyd."""
-    body = SimpleNamespace(busy=False, latched=False, held=False, lying=False, head=(0.0, 0.0), asked=[])
+    body = SimpleNamespace(busy=False, latched=False, held=False, lying=False, head=(0.0, 0.0), move="", tilt=0.0,
+                           asked=[])
 
     class Tonyd:
         def stop(self, latch=False):

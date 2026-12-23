@@ -77,8 +77,15 @@ def test_onset_offset_and_startle():
     for level in [300] * 50 + [30000] * 12:  # a shout from a quiet room
         c.t += 0.02
         events += h.feed(chunk(level))
-    assert "startle" in events
+    assert "startle" in events and "shout" not in events  # 40 dB over the quiet
     events = []
+    for level in [60] * 200 + [4000] * 20 + [30000] * 12:  # talk that becomes a shout
+        c.t += 0.02
+        events += h.feed(chunk(level))
+    assert events.count("startle") == events.count("shout") == 1
+    events = []
+    for level in [300] * 400:
+        h.feed(chunk(level))
     for level in [300] * 50 + [30000, 300] * 10:  # servo clicks: short impulses, no startle
         c.t += 0.02
         events += h.feed(chunk(level))
@@ -124,7 +131,7 @@ class Fx:
     def __init__(self):
         self.calls = []
         self.state = {"busy": False, "body_work": False, "latched": False, "head_pan": 0.0}
-        self.awake = False
+        self.awake = self.reading = False
 
     def stop_body(self, why, latch):
         self.calls.append(("stop", latch))
@@ -138,6 +145,9 @@ class Fx:
 
     def voice_awake(self):
         return self.awake
+
+    def reads_along(self):
+        return self.reading
 
     def notice(self, text):
         self.calls.append(("notice", text))
@@ -238,6 +248,32 @@ def test_engine_startle_pauses_only_a_moving_body():
         c.t += 0.02
         e.on_mic(chunk(level))
     assert ("stop", False) in fx.calls
+
+
+def test_talk_does_not_stop_a_move_but_stop_and_a_shout_do():
+    def hears(levels, words=(), after_s=0.5, **state):
+        """What he does when somebody makes these sounds while he moves, and `words` were read along after a while."""
+        c, fx = Clock(), Fx()
+        e = CompanionEngine(fx, clock=c)
+        fx.reading = state.pop("reading", True)
+        fx.state |= {"busy": True, **state}
+        said, stops = list(words), []
+        for i, level in enumerate([20] * 300 + levels + [20] * 100):
+            c.t += 0.02
+            if said and (i - 300) * 0.02 >= after_s:
+                e.on_partial(said.pop(0))
+            e.on_mic(chunk(level))
+            stops += [(round((i - 300) * 0.02, 1), latch) for kind, latch in fx.calls if kind == "stop"]
+            fx.calls.clear()
+        return stops
+    talk, shout = [1500] * 60, [9000] * 60  # 37 and 53 dB over the quiet
+    assert hears(talk, ["And", "And then", "And then bow."]) == []
+    assert hears(talk, ["Stop."]) == [(0.5, True)] == hears(talk, ["Hold on."]) == hears(talk, ["Teddy, wait."])
+    assert hears(shout, ["Oh no!"]) == [(0.1, False)]
+    assert hears(talk) == [(1.3, False)]  # a bang, a cry: no words come
+    assert hears(talk, ["And then bow."], reading=False) == [(0.1, False)]  # nobody would know the words in time
+    assert hears(shout, ["Oh no!"], gets_up=True) == []  # after a fall he does not stay half way up
+    assert hears(shout, ["Stop."], gets_up=True) == [(0.5, True)]
 
 
 def test_engine_reacts_to_people_with_rate_limited_notices():

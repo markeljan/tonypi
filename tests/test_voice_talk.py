@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -428,6 +429,31 @@ def test_several_moves_come_one_after_the_other_and_a_stop_ends_them_all(house):
                 assert (await e.calls("act", move="bow", after=True))["result"]["doing"] == "bow"
             await h.somebody_says("Teddy, bow.", bow)
             await soon(lambda: h.hub.body_now().move == "bow")
+    asyncio.run(run())
+
+
+def test_somebody_talks_to_him_while_he_moves_and_he_finishes_the_move(house, monkeypatch):
+    async def run():
+        async with house() as h:
+            def felt(what: str):
+                return any(what in m.get("text", "") for m in h.eleven.got)
+
+            await h.somebody_says("Teddy, do a squat.", lambda e: e.calls("act", move="squat"))
+            await soon(lambda: h.hub.body_now().move == "squat" and h.hub.reads_along())
+            await h.somebody_says("And then bow.", lambda e: e.calls("act", move="bow", after=True), seconds=0.9)
+            await soon(lambda: felt("squat: done") and h.hub.body_now().move == "bow", 8)
+            await h.somebody_says("Hold on.", seconds=0.6)
+            await soon(lambda: felt("bow: cancelled") and h.hub.body_now().latched)
+
+            stands, tilt = h.hub.body_now(), [70]
+            monkeypatch.setattr(h.hub, "body_now", lambda: replace(stands, tilt=tilt[0]))
+            assert not h.hub.body()["gets_up"]
+            h.hub.on_event(bus.Event("fell"))
+            assert h.hub.body()["gets_up"]
+            tilt[0] = 5
+            await asyncio.sleep(0.2)
+            tilt[0] = 40  # he bows, and has been up since
+            assert not h.hub.body()["gets_up"]
     asyncio.run(run())
 
 

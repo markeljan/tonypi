@@ -20,8 +20,8 @@ import os
 import time
 from typing import Protocol
 
-from tonypi.companion.attention import (IMPERATIVE, NAME_EDGE, STOP_ANY, STOP_WORDS, Social, Verdict, is_question,
-                                        judge)
+from tonypi.companion.attention import (IMPERATIVE, NAME_EDGE, STOP_ANY, STOP_WORDS, WAIT_WORDS, Social, Verdict,
+                                        is_question, judge)
 from tonypi.companion.hearing import Hearing
 from tonypi.companion.sight import Motion, MotionDetector, Percept, bearing
 
@@ -29,7 +29,8 @@ log = logging.getLogger("tonypi.companion")
 
 # Turn the head toward motion / people. Off: the neck gets stuck when it is turned one way too often (owner, 2026-12-22).
 ORIENT = os.environ.get("TONYPI_ORIENT", "0") == "1"
-STARTLE = os.environ.get("TONYPI_STARTLE", "1") == "1"  # a sudden shout pauses a moving body
+STARTLE = os.environ.get("TONYPI_STARTLE", "1") == "1"  # a shout, or a bang, pauses a moving body
+WORDS_S = 1.2  # what startled him is no talk when no words were read along after so long
 GESTURES = ("wav", "point", "beckon", "call")
 HELD_S = 0.5  # tonyd forgets that he is held the moment a move of his own starts
 DOUBT_WORDS = 3  # an utterance is judged from this many words on, while it is still being said
@@ -49,7 +50,8 @@ class Effects(Protocol):
     def notice(self, text: str) -> None: ...
     def attention(self, verdict: Verdict, early: bool = False) -> None: ...
     def look_at(self, pan_deg: float) -> None: ...
-    def body(self) -> dict: ...  # {"busy", "body_work", "latched", "head_pan"} (cached; must not block)
+    def body(self) -> dict: ...  # {"busy", "body_work", "latched", "head_pan", "gets_up"} (cached; must not block)
+    def reads_along(self) -> bool: ...  # are words known while they are being said?
 
 
 class CompanionEngine:
@@ -66,6 +68,7 @@ class CompanionEngine:
         self.early_stop_t = NEVER  # the first words of an utterance stopped the body
         self.early_doubt_t = NEVER  # ... were probably not for him
         self.stop_t, self.stop_latched = NEVER, False
+        self.startled_t = NEVER  # a sudden sound while he moves: words, or something else?
         self.last_notice_t = NEVER
         self.notices: dict[str, float] = {}
         self.last_look_t = NEVER
@@ -155,14 +158,29 @@ class CompanionEngine:
                 else:
                     self.others_t = self.clock()
                     self._event("onset ignored", why="like the background talk")
-            elif ev == "startle" and self.startle and self._body().get("busy"):
-                self._stop("startled by a sudden loud sound", latch=False)
+            elif ev in ("startle", "shout") and self.startle:
+                self._startled(shout=ev == "shout")
+        if self.clock() - self.startled_t > WORDS_S and self.startled_t != NEVER:
+            self._startled(shout=True)
         return events
+
+    def _startled(self, shout: bool) -> None:
+        """A shout pauses a moving body at once. When it may be somebody who just talks to him, their words decide, as long
+        as somebody reads along. Getting up after a fall he goes on: half way up he would only fall again."""
+        self.startled_t = NEVER
+        b = self._body()
+        if not b.get("busy") or b.get("gets_up"):
+            return
+        if shout or not self.fx.reads_along():
+            self._stop("startled by a sudden loud sound", latch=False)
+        else:
+            self.startled_t = self.clock()
 
     def on_partial(self, text_so_far: str) -> None:
         """The utterance so far: a stop at its start stops a moving body at once (before the utterance ends), and words
         that are probably not for Tony are doubted before the voice answers them."""
-        if STOP_WORDS.match(text_so_far or ""):
+        self.startled_t = NEVER  # it is talk
+        if STOP_WORDS.match(text_so_far or "") or WAIT_WORDS.match(text_so_far or ""):
             if self._moving():
                 self.early_stop_t = self.clock()
                 self._stop(f"heard {text_so_far.strip()!r} while moving")

@@ -328,9 +328,11 @@ class ElevenTalk(Talk):
                 self.hands.show(c, from_now + ms / 1000)
 
 
-async def read_along(audio: Audio, words: Callable[[str], None], needed: Callable[[], bool]) -> None:
+async def read_along(audio: Audio, words: Callable[[str], None], needed: Callable[[], bool],
+                     ready: Callable[[bool], None] = lambda _: None) -> None:
     """Tell `words` what somebody has said so far, again and again while they talk, also while he does; every pause of
-    0.3 s begins a new utterance. Ends when it is not `needed` any more, and raises when ElevenLabs does."""
+    0.3 s begins a new utterance. Ends when it is not `needed` any more, and raises when ElevenLabs does. `ready` is told
+    when it begins to hear and when it does not any more."""
     mic: asyncio.Queue[bytes] = asyncio.Queue()
     for chunk in list(audio.open_ring)[-25:]:  # what is being said just now, while the connection opens
         mic.put_nowait(chunk)
@@ -355,10 +357,13 @@ async def read_along(audio: Audio, words: Callable[[str], None], needed: Callabl
                     m = json.loads(raw)
                     if m.get("error"):
                         raise RuntimeError(f"ElevenLabs {m.get('message_type')}: {m['error']}")
+                    if m.get("message_type") == "session_started":
+                        ready(True)
                     if text := (m.get("text") or "").strip():
                         words(text)
             finally:
                 listening.cancel()
                 await asyncio.gather(listening, return_exceptions=True)
     finally:
+        ready(False)
         audio.open_listeners.remove(mic.put_nowait)

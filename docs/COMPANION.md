@@ -75,7 +75,8 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
   and as long as an ElevenLabs conversation is open. It costs $0.28 an hour of listening. Without its key or a
   network, and in the moment before it is connected, the voice's own words and the `stop` tool remain.
 - **Moving** (a tonyd job, or body work between moves): a stop at the start of the words so far ("stop", "whoa,
-  stop", "Tony, freeze") stops tonyd at once on the partial transcript, with the latch. Background voices count too.
+  stop", "Tony, freeze"; "wait" and "hold on" too) stops tonyd at once on the partial transcript, with the latch, about
+  a third of a second after the word. Background voices count too.
   Safety wins over attention. For 3 s after a pause without a latch (below) he counts as moving: the word may come a
   moment after the shout.
 - **While he talks** his own voice fills his microphone: on the robot it is 54 dB over the quiet room. So the
@@ -99,8 +100,11 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
   noisy servos, and 4 % with WebRTC's canceller (2026-12-23). A microphone that clips spoils it, so its gain is low, and
   goes down by another 4 dB should he still be too loud for it. In his own ears it is not measured yet.
 - **Idle:** a stop judged *yes* stops tonyd and latches. A doubtful one goes to the voice like any words, with the note.
-- **Startle:** a sudden shout (≥ 26 dB over the floor from quiet, held ≥ 140 ms; servo clicks don't qualify) pauses
-  a moving body. It does not latch.
+- **Startle:** a shout (≥ 48 dB over the floor, held ≥ 140 ms; servo clicks don't qualify) pauses a moving body. It
+  does not latch. A sudden sound that is only as loud as talk (≥ 26 dB, from quiet) is mostly somebody who says "and then
+  bow": while the second pair of ears is connected the words decide, and he pauses only when none came within 1.2 s.
+  Without it he pauses at once. Getting up after a fall he does not pause, because half way up he would only fall
+  again; the word "stop" holds him there too.
 - **Held:** a move that starts while Tony is being handled is paused (no latch). Tony is told "I'm being held".
 - **Unlatch:** happens when the owner talks to Tony again. The utterance must be addressed *yes*, come from Tony's own
   mic or local ears or be typed, contain no stop/halt/freeze, and not be the replay of audio held around the stop.
@@ -178,7 +182,7 @@ when the mode isn't off.
 | `TONYPI_VOICE_IDLE_S` | 60 | the same for GPT-Live |
 | `TONYPI_SIGHT_S` | 1.0 | camera motion check interval; 0 turns sight off |
 | `TONYPI_ORIENT` | 0 | head orienting reflex |
-| `TONYPI_STARTLE` | 1 | a shout pauses a moving body |
+| `TONYPI_STARTLE` | 1 | a shout or a bang pauses a moving body |
 | `TONYPI_MODEL_LOOK` | see `mind/models.py` | which models look, best first |
 
 ## Not verified yet
