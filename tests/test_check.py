@@ -28,7 +28,7 @@ def write(path, pose, **more):
 @needs_model
 def test_a_good_move_is_marked_with_what_it_is_and_a_bad_one_is_not(world, tmp_path):
     write(tmp_path / "stand.json", {"left_shoulder_roll": 12, "right_shoulder_roll": -12}, return_to_start=False)
-    good = write(tmp_path / "arm.json", {"left_shoulder_pitch": -90})
+    good = write(tmp_path / "arm.json", {"left_shoulder_pitch": -60})
     bad = write(tmp_path / "tip.json", {"left_ankle_pitch": 40, "right_ankle_pitch": -40})
     twice = tmp_path / "twice.json"
     twice.write_text(json.dumps({"sequence": ["arm", "*arm"], "description": "the arm, twice and more"}))
@@ -38,7 +38,7 @@ def test_a_good_move_is_marked_with_what_it_is_and_a_bad_one_is_not(world, tmp_p
     assert "verified" not in json.loads(bad.read_text())
     assert len(parts(twice)) == 4
     before = file_digest(twice)
-    write(good, {"left_shoulder_pitch": -95})  # a sequence is what its parts are
+    write(good, {"left_shoulder_pitch": -65})  # a sequence is what its parts are
     assert file_digest(twice) != before
 
 
@@ -61,6 +61,11 @@ def test_belief_moves_towards_the_world_he_is_in(tmp_path):
     now = Belief(tmp_path / "belief.json").summary()  # and he remembers it
     assert now["moves_seen"] == 12 and abs(now["friction"]["believes"] - true) < 0.1
     assert now["friction"]["give_or_take"] < guess["give_or_take"] and set(FIELDS) < set(now)
+    old = json.loads((tmp_path / "belief.json").read_text())  # a file from before the floor could be soft
+    old["fields"], old["rows"] = old["fields"][:-1], [row[:-1] for row in old["rows"]]
+    (tmp_path / "old.json").write_text(json.dumps(old))
+    then = Belief(tmp_path / "old.json").summary()
+    assert then["friction"] == now["friction"] and then["soft"]["believes"] == pytest.approx(FIELDS["soft"][0], abs=0.03)
     likely = [w.friction for w in belief.worlds(40, seed=1)]
     assert np.mean(likely) < 0.8 and max(likely) > 0.75  # some worlds still come from the first guess
     assert belief.worlds(40, seed=1) == belief.worlds(40, seed=1) and sample(4, 2) == sample(4, 2)

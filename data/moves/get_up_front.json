@@ -183,15 +183,15 @@
  "verified": {
   "digest": "f0fe9d13dd436601ff1c",
   "worlds": 64,
-  "passed": 61,
+  "passed": 64,
   "up_after_tries": [
-   61,
-   61,
-   61,
-   61
+   60,
+   64,
+   64,
+   64
   ],
-  "tries": 39,
-  "tries_that_worked": 28,
+  "tries": 33,
+  "tries_that_worked": 30,
   "t": "2026-12-23"
  }
 }

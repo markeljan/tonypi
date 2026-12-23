@@ -17,6 +17,7 @@ from tonypi.lab.moves import compile_move, read_file, standing
 from tonypi.lab.robot import RobotLink
 from tonypi.lab.service import Lab
 from tonypi.lab.sim import World, model_path
+from tonypi.lab.worlds import FIELDS
 from tonypi.motion.library import REPO_DATA_DIR
 
 if not Path(model_path()).exists():
@@ -110,6 +111,23 @@ def test_lying_down_is_no_fall_and_the_twin_begins_before_the_first_frame(lab, t
         ev = heard.get(10)
     assert ev.topic == "compared" and ev.data["expected"]["p_fall"] == 0 and not ev.data["real"]["fell"]
     assert ev.data["expected"]["tilt_deg"] > 45
+    twin.close()
+
+
+def test_the_twin_balances_as_he_does(lab, tony):
+    """On one leg nearly every world falls without it. The moments of the move stay comparable."""
+    from tonypi.lab.twin import Twin
+
+    lab.belief.rows[:, list(FIELDS).index("soft")] = 1.2  # mm: a deep carpet
+    crane = read_file(REPO_DATA_DIR / "moves" / "pose_crane.json")["move"]
+    frames = compile_move(crane, lab.cal, standing())["raw_frames"]
+    moving = {"move": "pose_crane", "frames": [[f["ms"], {str(i): v for i, v in f["pos"].items()}] for f in frames]}
+    twin = Twin(lab)
+    twin.ahead({"job": 902, "balance": "left"} | moving, time.monotonic())
+    twin.ahead({"job": 903} | moving, time.monotonic())
+    fell = {job: float((twin.jobs[job]["tilt"] > 40).mean()) for job in (902, 903)}
+    lasts = {job: twin.jobs[job]["parts"][0][1].shape[1] * twin.every * twin.p.dt for job in (902, 903)}
+    assert fell[902] < 0.15 and fell[903] > 0.5 and lasts[902] == pytest.approx(lasts[903], abs=0.2)
     twin.close()
 
 

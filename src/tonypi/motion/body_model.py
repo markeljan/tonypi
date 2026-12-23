@@ -16,7 +16,9 @@ lab/calibration.py; that was the largest error of all.
    torso 30 mm too thin when Tony lies down. The CAD outline of every part above the ankle is added as a shape that
    touches the floor and nothing else.
 3. Feet. The servo that rolls the ankle is screwed to the foot plate and rolls with it. In the pinned model it hangs
-   from the shank, where it pushed a tilted foot off the floor. `SOLE` is the plate as measured on photos of Tony.
+   from the shank, where it pushed a tilted foot off the floor. `SOLE` is the plate as measured on photos of Tony. It
+   touches the floor with a pad at each corner and one in the middle. A plate alone touches with its corners only, and on
+   a soft floor MuJoCo loses the raised ones; a carpet carries the whole of it (`lab/physics.py`, `Variant.soft`).
 4. Hands. Tony has fixed hands, no servos 17 and 18, and they end 11 mm earlier.
 5. Weight. The battery sits in the middle; in the pinned model it is 15 mm to the left.
 """
@@ -40,7 +42,9 @@ RANGE_DEG: dict[str, tuple[float, float] | dict[str, tuple[float, float]]] = {
 # The foot plate in mm from the axis of the ankle.
 SOLE = {"out": 60.0, "in": 27.0, "back": 50.0, "front": 59.0}
 HAND_SHORTER, FINGERTIP = 0.011, 0.005  # m: how much shorter than the CAD, and the radius of what touches the floor
-FLOOR_ONLY = 2  # contact bit shared by the floor and the outlines, and by nothing else
+FLOOR_ONLY = 2  # contact bit shared by the floor and what only touches the floor: the outlines and the pads
+NOT_THE_FLOOR = 4  # ... and by all parts of the body, so that a foot plate still bumps into the other leg
+PAD = 0.003  # m, radius of the pads
 OUTLINE_FRICTION = (0.7, 0.005, 0.0001)  # painted aluminium and plastic, less grip than the rubber soles
 
 
@@ -52,7 +56,9 @@ def range_deg(joint: str) -> tuple[float, float] | None:
 
 
 def _foot(spec, side: str, sign: int) -> None:
-    """The plate as measured, with the servo that rolls it on top."""
+    """The plate as measured, with the servo that rolls it on top and the pads it stands on."""
+    import mujoco as mj
+
     foot, servo = spec.body(f"{side}_ankle_roll"), spec.geom(f"{side}_ankle_roll_servo")
     moved = foot.add_geom()
     moved.name, moved.type, moved.size, moved.quat = f"{side}_foot_servo", servo.type, servo.size, servo.quat
@@ -63,6 +69,14 @@ def _foot(spec, side: str, sign: int) -> None:
     for plate in (spec.geom(f"{side}_ankle_roll_sole"), spec.site(f"{side}_ankle_roll_site")):
         plate.pos = [sign * (out - inner) / 2, (back - front) / 2, plate.pos[2]]
         plate.size = [(out + inner) / 2, (back + front) / 2, plate.size[2]]
+    plate = spec.geom(f"{side}_ankle_roll_sole")
+    for n, (x, y) in enumerate(((0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1))):  # pad 0 is the one in the middle
+        pad = foot.add_geom()
+        pad.name, pad.type, pad.size = f"{side}_sole_pad{n}", mj.mjtGeom.mjGEOM_SPHERE, [PAD, 0, 0]
+        pad.pos = [plate.pos[0] + x * plate.size[0], plate.pos[1] + y * plate.size[1], plate.pos[2] - plate.size[2] + PAD]
+        pad.contype, pad.conaffinity, pad.condim = FLOOR_ONLY, 0, plate.condim
+        pad.friction, pad.group, pad.density, pad.mass = plate.friction, 5, 0, 0
+        pad.priority = spec.geom("floor").priority + 1  # the pads' numbers count, not a mean of theirs and the floor's
 
 
 def _hand(spec, side: str) -> None:
@@ -103,7 +117,13 @@ def load_spec(path: Path | str):
         outline.contype, outline.conaffinity, outline.condim = FLOOR_ONLY, 0, 3
         outline.friction, outline.priority = OUTLINE_FRICTION, 1
         outline.group, outline.density, outline.mass = 5, 0, 0
-    spec.geom("floor").conaffinity |= FLOOR_ONLY
+    floor = spec.geom("floor")
+    floor.conaffinity |= FLOOR_ONLY
+    for geom in spec.geoms:
+        if geom.name != floor.name and geom.contype & 1:
+            geom.contype, geom.conaffinity = geom.contype | NOT_THE_FLOOR, geom.conaffinity | NOT_THE_FLOOR
+        if geom.name.endswith(("_ankle_roll_sole", "_ankle_pitch_col")):  # the pads stand on it, below both
+            geom.contype = geom.conaffinity = NOT_THE_FLOOR
     return spec
 
 

@@ -89,6 +89,31 @@ def test_measures_see_a_fall_and_worlds_differ():
     assert bad["ground_contacts"].any() and bad["max_tilt_deg"].max() > 45  # toes down on both feet: he goes over
 
 
+def test_on_a_carpet_he_sinks_in_and_tips_further_when_his_weight_moves():
+    """On his carpet the balance sensor turned three times as far as the joints when he straightened up (2026-12-22)."""
+    import mujoco as mj
+
+    from tonypi.lab.joints import JOINTS
+    from tonypi.lab.physics import SIDS, Variant
+    from tonypi.motion import gait
+    from tonypi.motion.body_model import PAD
+
+    def stands(soft, back):  # `back` degrees in both ankles and hips: his weight moves back, the soles stay flat
+        world, pose, d = Variant(stiffness=2.7, soft=soft), gait.stand(), mj.MjData(P.model)
+        for side in ("left", "right"):
+            pose[f"{side}_ankle_pitch"] += back
+            pose[f"{side}_hip_pitch"] -= back
+        ends = P.settle(np.radians([pose[JOINTS[s].name] for s in SIDS]), [world], [P.variant(world)], seconds=2.0)
+        mj.mj_setState(P.model, d, ends[0], P._spec)
+        mj.mj_kinematics(P.model, d)
+        up = d.xmat[P.torso][6:9]
+        return math.degrees(math.atan2(up[1], up[2])), 1000 * (PAD - d.geom_xpos[P.pads[:, 0], 2].mean())
+
+    board, carpet = ([stands(soft, back) for back in (-4, 4)] for soft in (0, 0.9))
+    assert carpet[0][0] - carpet[1][0] > 2.5 * (board[0][0] - board[1][0]) > 0
+    assert [deep for _, deep in carpet] == pytest.approx([0.9, 0.9], abs=0.05)
+
+
 def test_lying_starts_rest_on_the_floor():
     from tonypi.lab.physics import Variant
 
@@ -115,3 +140,35 @@ def test_falls_end_lying_and_the_imu_direction_tells_how():
     acc = np.stack([-still["acc"][:, -1, 2], -still["acc"][:, -1, 0], still["acc"][:, -1, 1]], 1) / 9.81
     calm = np.abs(np.linalg.norm(acc, axis=1) - 1) < 0.05  # at rest the accelerometer reads the same direction
     assert calm.sum() > 12 and np.allclose(acc[calm], up[calm], atol=0.15)
+
+
+def test_while_he_is_steered_he_feels_what_his_real_sensor_would_say():
+    """The pitch gyro in steps, the up of gravity and not of the floor, a board that sits a little crooked."""
+    from tonypi.hal.proto import GYRO_STEP
+    from tonypi.lab.physics import Variant
+    from tonypi.motion.balance import felt
+
+    worlds = [Variant(stiffness=2.7), Variant(stiffness=2.7, slope=(0.0, 3.0))]  # level, and downhill to his back
+    models = [P.variant(w) for w in worlds]
+    start = P.settle(np.zeros(16), worlds, models)
+
+    def rock(said: list):
+        """He bends at both ankles, back and forth: his balance sensor is asked 20 times a second."""
+        def step(senses, dt):
+            said.append((*felt(senses), senses.gyro_raw[1], senses.heading))
+            q = np.zeros(16)
+            q[[1, 9]] = math.radians(6) * math.sin(len(said) * dt * 5)
+            return q if len(said) < 50 else None
+        return step
+
+    for seed in (None, 4):
+        said = [[], []]
+        trace = P.steer(start, [rock(s) for s in said], worlds, models, seed=seed)
+        level, hill = (np.array(s) for s in said)
+        assert (np.abs(level[:, 4] / GYRO_STEP[1] - np.round(level[:, 4] / GYRO_STEP[1])) < 1e-6).all()
+        assert len(set(level[:, 4])) > 2  # it moves, and says so in a few big steps
+        true = np.degrees(np.arctan2(-trace["up"][0, :, 1], trace["up"][0, :, 2]))  # + = forward: he faces -y
+        now = true[[min(k * 12, len(true) - 1) for k in range(len(level))]]
+        off = level[10:, 0] - now[10:]  # his chest swings to and fro, and the accelerometer feels that as well
+        assert abs(off - off.mean()).max() < 5 < 1.2 * np.ptp(now) and abs(off.mean()) < (2 if seed is None else 4)
+        assert np.mean(hill[10:, 0] - level[10:, 0]) == pytest.approx(-3, abs=1.5 if seed is None else 4)

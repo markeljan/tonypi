@@ -20,7 +20,6 @@ import os
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 
@@ -32,6 +31,9 @@ MARGIN_DIRS = np.stack([np.cos(a := np.arange(64) * 2 * math.pi / 64), np.sin(a)
 TOUCH_N = 3.0  # body parts that press on each other less than this only touch (an arm hanging against the hip: 1..2 N)
 FORCE_FULL = 0.98  # a servo at this share of its torque limit counts as saturated
 LYING = {"face_down": (0, 1, 0), "on_back": (0, -1, 0), "on_side": (1, 0, 0)}  # which way is up, torso frame
+SPRINGY = 0.55  # MuJoCo's impedance of a soft floor: low, so that it is a spring, and constant, or it lets go when raised
+SPRING = 800.0  # mm/s^2: with this stiffness times 1 / Variant.soft he sinks in by Variant.soft (tests/test_physics.py)
+MIDDLE = 8  # so much stiffer is the pad in the middle: the five carry him like a whole sole on a bed of springs
 LIMP_FRICTION = 0.5  # N m a servo resists with torque off. Estimate: enough to stand limp in `stand`, which Tony does
 
 
@@ -43,6 +45,7 @@ class Variant:
     mass: float = 1.0
     strength: float = 1.0  # servo torque limit (battery voltage, heat)
     stiffness: float = 1.0  # servo position gain
+    soft: float = 0.0  # how deep the soles sink into the floor when he stands, mm. A carpet: 0.5 to 1.4, Tony's 0.9
     slope: tuple[float, float] = (0.0, 0.0)  # floor slope in degrees, to the left and backward
     offsets: tuple[float, ...] = (0.0,) * 16  # true joint angle minus what we think it is, degrees (servo id order)
 
@@ -99,7 +102,7 @@ def build(path: Path):
         add(f"{side}_pos", sens.mjSENS_FRAMEPOS, obj.mjOBJ_SITE, site)
         add(f"{side}_x", sens.mjSENS_FRAMEXAXIS, obj.mjOBJ_SITE, site)
         add(f"{side}_y", sens.mjSENS_FRAMEYAXIS, obj.mjOBJ_SITE, site)
-        touching(f"{side}_sole", obj.mjOBJ_GEOM, "floor", obj.mjOBJ_GEOM, f"{side}_ankle_roll_sole")
+        touching(f"{side}_sole", obj.mjOBJ_GEOM, "floor", obj.mjOBJ_BODY, f"{side}_ankle_roll")
         # The ankle's servo sits on the foot plate. In the model it can reach the floor through a tilted plate.
         touching(f"{side}_foot", obj.mjOBJ_GEOM, "floor", obj.mjOBJ_XBODY, f"{side}_ankle_pitch")
     touching("floor_any", obj.mjOBJ_GEOM, "floor", obj.mjOBJ_XBODY, "torso")
@@ -144,6 +147,7 @@ class Physics:
         self.torque_limit = m.actuator_forcerange[self.act, 1].copy()
         self.torso = name(mj.mjtObj.mjOBJ_BODY, "torso")
         self.floor = name(mj.mjtObj.mjOBJ_GEOM, "floor")
+        self.pads = np.array([[name(mj.mjtObj.mjOBJ_GEOM, f"{s}_sole_pad{n}") for n in range(5)] for s in "lr"])
         foot = {name(mj.mjtObj.mjOBJ_BODY, f"{s}_ankle_{part}") for s in "lr" for part in ("pitch", "roll")}
         self.foot_geoms = {g for g in range(m.ngeom) if m.geom_bodyid[g] in foot}
         self.sole_half = m.site_size[name(mj.mjtObj.mjOBJ_SITE, "l_ankle_roll_site")].copy()
@@ -170,6 +174,10 @@ class Physics:
         if v.friction != 1:
             m.geom_friction[:, 0] *= v.friction
             m.pair_friction[:, :2] *= v.friction
+        if v.soft > 0:
+            m.geom_solimp[self.pads, :2] = SPRINGY
+            m.geom_solref[self.pads] = math.sqrt(v.soft / SPRING), 1
+            m.geom_solref[self.pads[:, 0], 0] /= math.sqrt(MIDDLE)
         if v.stiffness != 1:
             m.actuator_gainprm[self.act, 0] *= v.stiffness
             m.actuator_biasprm[self.act, 1] *= v.stiffness
@@ -250,6 +258,12 @@ class Physics:
         corners -= corners.mean(0)
         return float(np.abs(corners @ np.linalg.svd(corners)[2][2]).max())
 
+    def _up(self, state: np.ndarray, model) -> np.ndarray:
+        """Which way is up in his torso's frame: away from where gravity pulls in that world."""
+        turn = np.zeros(9)
+        self.mj.mju_quat2Mat(turn, state[self.q0 + 3:self.q0 + 7])
+        return turn.reshape(3, 3).T @ -model.opt.gravity / np.linalg.norm(model.opt.gravity)
+
     def state_of(self, d, model=None) -> np.ndarray:
         out = np.zeros(self.nstate)
         self.mj.mj_getState(self.model if model is None else model, d, out, self._spec)
@@ -325,33 +339,37 @@ class Physics:
         return Trace(self, programs, worlds, np.array(starts, dtype=float), states, sensors, goals[rows, last], state)
 
     def steer(self, starts: np.ndarray, steps: list, worlds: list[Variant], models: list, frame_s: float = 0.05,
-              most_s: float = 30.0, settle_s: float = 1.0) -> Trace:
+              most_s: float = 30.0, settle_s: float = 1.0, seed: int | None = None) -> Trace:
         """Closed loop, as tonyd runs a gait: every frame steps[i](senses, dt) looks at the balance sensor of its own
-        world and gives the joint angles (radians [16]) for the next one, or None when it is done."""
+        world (feel.py) and gives the joint angles (radians [16]) for the next one, or None when it is done. With a
+        seed every sensor is also a little off, each in its own way."""
+        from .feel import IMU_S, LATE_S, Feeler
+
         n, end = len(steps), np.array([round(frame_s / self.dt)])
+        rng = None if seed is None else np.random.default_rng(seed)
         state, told, busy, blocks = np.array(starts, dtype=float), None, [True] * n, []
         goals = [[] for _ in range(n)]
-        while any(busy) and len(blocks) * frame_s < most_s:
+        feel = [Feeler(self._up(s, m), rng) for s, m in zip(state, models)]
+        samples = 0  # so many readings they have had
+        while any(busy) and len(blocks) * end[0] * self.dt < most_s:
             for i in np.flatnonzero(busy):
-                got = steps[i](_senses(state[i, self.q0:self.v0], state[i, self.v0:]), frame_s)
+                got = steps[i](feel[i], end[0] * self.dt)
                 busy[i] = got is not None
                 if got is not None:
                     goals[i].append(got)
             frame = [Program(end, g[-1][None]) for g in goals]
             blocks.append(self.run(state, frame, worlds, models, settle_s=0, told=told))
             state, told = blocks[-1].end, np.array([g[-1] for g in goals])
+            known = len(blocks) * end[0] - round(LATE_S / self.dt)  # steps
+            while (at := round(samples * IMU_S / self.dt)) < known:
+                seen = blocks[at // end[0]].sensors[:, at % end[0]].astype(float)
+                for i in np.flatnonzero(busy):
+                    feel[i].read(seen[i, self.sensor["acc"]], seen[i, self.sensor["gyro"]])
+                samples += 1
         blocks.append(self.run(state, frame, worlds, models, settle_s, told=told))
         programs = [Program(end[0] * np.arange(1, len(g) + 1), np.array(g)) for g in goals]
         return Trace(self, programs, worlds, np.array(starts, dtype=float), np.concatenate([b.state for b in blocks], 1),
                      np.concatenate([b.sensors for b in blocks], 1), blocks[-1].final_goal, blocks[-1].end)
-
-
-def _senses(q: np.ndarray, v: np.ndarray) -> SimpleNamespace:
-    """What tonyd's senses would say: up and gyro (degrees/s) in board axes, heading (degrees, + = left)."""
-    w, x, y, z = (float(c) for c in q[3:7])
-    gx, gy, gz = (math.degrees(c) for c in v[3:6])  # already in the body's own axes
-    return SimpleNamespace(up=(-(1 - 2 * (x * x + y * y)), -2 * (x * z - w * y), 2 * (y * z + w * x)), gyro=(-gz, -gx, gy),
-                           heading=math.degrees(math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))))
 
 
 class Trace:

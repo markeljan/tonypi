@@ -14,6 +14,8 @@ A move is JSON, angles in simulator degrees per named joint (see joints.MEANING 
 - `hold_ms` keeps the pose after reaching it. `return_to_start` appends a smooth return over `return_ms`.
 - `symmetric: true` copies every left/right joint to its mirror (both arms up); `mirror_of` names a saved move to
   reflect (left_arm_up -> right_arm_up), see `mirror_move`.
+- `balance`: "left" or "right", the leg that carries him: its ankle answers the balance sensor while the move runs
+  (motion/balance.py). For poses on one leg; only Tony's own moves in data/moves are played that way.
 - `limits`: what the simulation gate accepts: `max_tilt_deg` (default 20, up to 45), `allow_ground_contact`
   (kneeling, sitting, lying), `locomotion` (feet may travel; refused while tethered), `objective`: "recover" for a
   get-up, which starts on the floor, may roll and push off anywhere, and has to end standing; "lie_down" for the way
@@ -30,6 +32,8 @@ import json
 import math
 import re
 from pathlib import Path
+
+from tonypi.motion import balance
 
 from .calibration import Calibration
 from .joints import JOINTS, mirror, resolve
@@ -94,6 +98,9 @@ def validate(move: dict) -> dict:
     objective = limits.get("objective", "stable")
     if objective not in OBJECTIVES:
         raise MoveError(f"limits.objective is one of {', '.join(OBJECTIVES)}")
+    leg = move.get("balance")
+    if leg not in (None, "left", "right"):
+        raise MoveError("balance is left or right: the leg that carries him, whose ankle answers the balance sensor")
     ret_ms = move.get("return_ms", 900)
     if not isinstance(ret_ms, (int, float)) or not 100 <= ret_ms <= 5000:
         raise MoveError("return_ms must be 100..5000")
@@ -103,6 +110,7 @@ def validate(move: dict) -> dict:
             "limits": {"max_tilt_deg": float(tilt), "allow_ground_contact": bool(limits.get("allow_ground_contact", False)),
                        "locomotion": bool(limits.get("locomotion", False)),
                        **({"objective": objective} if objective != "stable" else {})},
+            **({"balance": leg} if leg else {}),
             "tags": [str(t)[:30] for t in (move.get("tags") or [])][:10],
             "author": str(move.get("author", ""))[:80]}
 
@@ -112,11 +120,13 @@ def move_digest(move: dict) -> str:
     move was checked."""
     m = validate(move)
     what = {k: m[k] for k in ("keyframes", "relative", "symmetric", "return_to_start", "return_ms", "limits")}
+    if "balance" in m:
+        what["balance"] = [m["balance"], Path(balance.__file__).read_text()]
     return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:20]
 
 
 # ---- move files: data/moves/*.json, ~/.local/share/tonypi/moves/*.json -----------------------------------------------
-# {"move": {...}}                                       keyframes, as above
+# {"move": {...}}                                       keyframes, as above; "balance" steers them: motion/balance.py
 # {"sequence": ["walk_start", "*walk_step", ...]}       other files of the same folder, "*" = repeated by count
 # {"gait": "walk_forward"}                              steered while it runs: motion/gait.py MOVES[name](count)
 # and beside it "verified": {"digest": ...}, "description".
@@ -137,7 +147,7 @@ def file_digest(path: Path, read=read_file) -> str:
     if "gait" in row:
         from tonypi.motion import body_model, gait
 
-        what = [row["gait"], *(Path(m.__file__).read_text() for m in (gait, body_model))]
+        what = [row["gait"], *(Path(m.__file__).read_text() for m in (gait, balance, body_model))]
     else:
         what = [row["sequence"], [file_digest(path.with_name(n.lstrip("*") + ".json"), read) for n in row["sequence"]]]
     return hashlib.sha256(json.dumps(what).encode()).hexdigest()[:20]
@@ -148,6 +158,12 @@ def standing() -> dict[int, float]:
     from tonypi.motion import gait
 
     return {resolve(joint).sid: deg for joint, deg in gait.stand().items()}
+
+
+def balanced(frames: list[dict], start: dict[int, float], leg: str) -> balance.Balanced:
+    """Frames ({"ms", "pose"} by servo, degrees) as something to steer while it runs."""
+    named = lambda pose: {JOINTS[s].name: float(deg) for s, deg in pose.items()}  # noqa: E731
+    return balance.Balanced([(0, named(start))] + [(f["ms"], named(f["pose"])) for f in frames], leg)
 
 
 def lies_down(move: dict) -> bool:
@@ -167,6 +183,8 @@ def mirror_move(move: dict, name: str) -> dict:
     out = json.loads(json.dumps(m))
     out["name"] = name
     out["description"] = f"mirror of {m['name']}: {m['description']}"[:500]
+    if "balance" in m:
+        out["balance"] = "right" if m["balance"] == "left" else "left"
     for k in out["keyframes"]:
         k["pose"] = {JOINTS[s].name: v for s, v in mirror(_pose(k["pose"], "mirror")).items()}
     return out

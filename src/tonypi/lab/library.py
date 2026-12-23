@@ -74,6 +74,11 @@ class Library:
             raise MoveError(f"no saved move {name!r}")
         return row
 
+    def balances(self, name: str) -> bool:
+        """A basic move that tonyd steers by his balance (motion/balance.py). One he made up runs as it is written."""
+        p = self._path(name)
+        return p is not None and p.parent == self.basic and "balance" in (read_file(p).get("move") or {})
+
     def save(self, move: dict, overwrite: bool = True, note: str = "") -> dict:
         m = validate(move)
         p = self.moves_dir / f"{m['name']}.json"

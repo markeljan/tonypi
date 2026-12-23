@@ -141,15 +141,15 @@
  "verified": {
   "digest": "5d05344482777c86ffd7",
   "worlds": 64,
-  "passed": 61,
+  "passed": 64,
   "up_after_tries": [
-   61,
-   61,
-   61,
-   61
+   60,
+   64,
+   64,
+   64
   ],
-  "tries": 34,
-  "tries_that_worked": 33,
+  "tries": 35,
+  "tries_that_worked": 34,
   "t": "2026-12-23"
  }
 }

@@ -23,6 +23,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, fields, replace
 
+from .balance import felt
 from .body_model import SOLE
 
 FRAME_S = 0.05
@@ -75,7 +76,7 @@ class Gait:
     roll_d: float = 0.0  # ... per degree/s
     pitch_p: float = 0.0  # hip (degrees) per degree of pitch
     pitch_d: float = 0.0
-    ankle_share: float = 0.5  # the ankle takes this share of the pitch correction
+    ankle_share: float = 0.5  # what the ankles answer to pitch, per what the hips do
     upright: float = 0.0  # pitch the correction aims for, + = forward
     level: float = 0.0  # pitch he should stand at before the first step; the ankles take off what he is away from it
     level_share: float = 0.0  # ... this share of it (a sloping floor, joint zeros that are off, soft servos)
@@ -101,17 +102,20 @@ class Gait:
         return Gait(**{f.name: blend(f.name) for f in fields(self)})
 
 
-# Tuned on the corrected body in random worlds with pushes (docs/MOVES.md): forward, back, sideways and curves ...
-WALK = Gait(period=0.9, height=197.0, out=48.0, ahead=3.0, lean=5.9, lean_speed=-2.5, sway=20.0, sway_lead=-0.05,
+# Tuned on the corrected body in random worlds with pushes, and then on carpets of all depths with the balance sensor he
+# really has (docs/MOVES.md). There the ankles do the balancing, and most of it against how fast he tips (pitch_d). More
+# than this held him even better, but not if his servos answered 25 ms later than we think.
+# Forward, back, sideways and curves ...
+WALK = Gait(period=0.9, height=197.0, out=48.0, ahead=-2.0, lean=5.9, lean_speed=8.0, sway=20.0, sway_lead=-0.05,
             dwell=1.49, lift=12.0, swing=0.37, hip_out=2.6, ankle_out=-1.5, arms=12.0, turn_wide=3.0, roll_p=0.2,
-            roll_d=0.03, pitch_p=0.16, pitch_d=0.02, ankle_share=0.82, upright=0.5, max_turn=8.0, slip=0.7,
-            back_slip=0.85, side_slip=0.78, turn_slip=0.2, creep=13.0, side_wide=10.0, level=2.0, level_share=1.0,
+            roll_d=0.03, pitch_p=0.08, pitch_d=0.03, ankle_share=4.0, upright=0.5, max_turn=8.0, slip=0.66,
+            back_slip=0.56, side_slip=0.78, turn_slip=0.2, creep=6.0, side_wide=10.0, level=2.0, level_share=1.0,
             level_rate=0.5)
 # ... and turning on the spot: slower steps with more time on both feet, because that is when he turns.
-SPIN = Gait(period=1.19, height=190.0, out=48.0, ahead=-3.0, lean=7.0, lean_speed=-2.5, sway=19.0, sway_lead=-0.035,
-            dwell=1.62, lift=16.0, swing=0.32, hip_out=2.8, ankle_out=-2.8, arms=12.0, turn_wide=5.0, roll_p=0.38,
-            roll_d=0.03, pitch_p=0.18, pitch_d=0.04, ankle_share=0.56, max_turn=15.0, slip=0.83, back_slip=0.87,
-            side_slip=0.55, turn_slip=0.34, creep=11.2, side_wide=10.0, level=2.0, level_share=1.0)
+SPIN = Gait(period=1.19, height=194.0, out=48.0, ahead=-3.0, lean=7.0, lean_speed=-2.5, sway=19.0, sway_lead=-0.035,
+            dwell=1.62, lift=16.0, swing=0.34, hip_out=2.8, ankle_out=-2.8, arms=12.0, turn_wide=5.0, roll_p=0.38,
+            roll_d=0.03, pitch_p=0.08, pitch_d=0.03, ankle_share=4.0, max_turn=15.0, slip=0.83, back_slip=0.87,
+            side_slip=0.55, turn_slip=0.34, creep=8.0, side_wide=10.0, level=2.0, level_share=1.0)
 # Both feet flat, the centre of mass over the middle of the soles (it is 9 mm behind it in Hiwonder's stand). The knees
 # and the arms are where Hiwonder has them: Tony has stood like that for hours with his motors off.
 STAND = Gait(height=213.0, ahead=-13.0, out=50.0, lean=0.0)
@@ -245,13 +249,9 @@ class Walk:
             self.finish()
 
     def _feel(self, state) -> None:
-        get = state.get if isinstance(state, dict) else lambda k: getattr(state, k, None)
-        up, gyro, heading = (get("up"), get("gyro"), get("heading")) if state is not None else (None, None, None)
-        self._felt = up is not None
-        # IMU axes: x down, y right, z backward (upright: up = (-1, 0, 0)).
-        self.pitch = math.degrees(math.atan2(up[2], -up[0])) if up is not None else self.walking.upright  # + = forward
-        self.roll = math.degrees(math.atan2(up[1], -up[0])) if up is not None else 0.0  # + = left
-        self.dpitch, self.droll = (-gyro[1], gyro[2]) if gyro is not None else (0.0, 0.0)
+        self._felt = (got := felt(state)) is not None
+        self.pitch, self.roll, self.dpitch, self.droll = got or (self.walking.upright, 0.0, 0.0, 0.0)
+        heading = state.get("heading") if isinstance(state, dict) else getattr(state, "heading", None)
         if heading is not None:
             step = 0.0 if self._last is None else (heading - self._last + 180) % 360 - 180
             self.turned, self._last = (self.turned or 0.0) + step, heading
@@ -297,10 +297,10 @@ class Walk:
         return pose
 
 
-# The everyday walks. One count is a left and a right step, as in the original moves: about 5 cm, or 15 degrees.
+# The everyday walks. One count is a left and a right step, as in the original moves: about 4 cm, or 13 degrees.
 MOVES = {
-    "walk_forward": lambda count: Walk(forward=60, seconds=count * WALK.period),
-    "walk_backward": lambda count: Walk(forward=-45, seconds=count * WALK.period),
+    "walk_forward": lambda count: Walk(forward=50, seconds=count * WALK.period),
+    "walk_backward": lambda count: Walk(forward=-32, seconds=count * WALK.period),
     "step_left": lambda count: Walk(side=25, seconds=count * WALK.period),
     "step_right": lambda count: Walk(side=-25, seconds=count * WALK.period),
     "step_in_place": lambda count: Walk(seconds=count * WALK.period),

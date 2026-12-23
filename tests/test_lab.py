@@ -640,6 +640,8 @@ def test_the_live_page_shows_and_does_every_move_by_name(tmp_path, world):
                                    "count": 3, "own": False, "why": None}
     walk = c.post("/api/simulate", json={"name": "turn_left", "count": 3}).json()
     assert walk["passed"] and 30 < walk["metrics"]["yaw_deg"] < 60 and walk["metrics"]["max_tilt_deg"] < 25
+    crane = c.post("/api/simulate", json={"name": "pose_crane", "count": 1}).json()  # on one leg: his ankle balances
+    assert crane["passed"] and crane["metrics"]["max_tilt_deg"] < 25
     for name, m in can.items():
         if m["tags"] != ["walk"]:  # every one of them compiles: a page that offers it must be able to show it
             assert not compile_move(lab.resolve_move(name=name), lab.cal, lab.start_pose("stand")[0])["errors"], name

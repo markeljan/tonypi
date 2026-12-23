@@ -9,9 +9,9 @@
     "left_shoulder_roll": 8.0,
     "left_elbow": 0.0,
     "left_hip_roll": -0.2,
-    "left_hip_pitch": -13.4,
-    "left_knee": 45.8,
-    "left_ankle_pitch": -32.4,
+    "left_hip_pitch": -16.8,
+    "left_knee": 47.5,
+    "left_ankle_pitch": -30.7,
     "left_ankle_roll": 0.2
    },
    "hold_ms": 700
@@ -35,10 +35,10 @@
  ],
  "symmetric": true,
  "verified": {
-  "digest": "457c6e11d4174f7479c8",
+  "digest": "f269274ddc24af2d0360",
   "worlds": 64,
-  "passed": 59,
-  "tilt_deg": 10.9,
+  "passed": 62,
+  "tilt_deg": 11.3,
   "t": "2026-12-23"
  }
 }

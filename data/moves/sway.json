@@ -74,8 +74,8 @@
  "verified": {
   "digest": "c99b3e6d918bcecfa073",
   "worlds": 64,
-  "passed": 60,
-  "tilt_deg": 10.9,
+  "passed": 62,
+  "tilt_deg": 11.3,
   "t": "2026-12-23"
  }
 }

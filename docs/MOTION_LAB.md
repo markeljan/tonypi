@@ -85,9 +85,10 @@ while hip_pitch + knee + ankle_pitch = 0; ankle_roll = −hip_roll keeps the sol
 knees keep the angle, roll joints and elbows negate it (`symmetric: true`, `mirror_move`).
 
 Options: `relative` (angles add to the start pose), `ease` linear|smooth (cosine, 60 ms steps), `hold_ms`,
-`return_to_start` + `return_ms`, `limits.max_tilt_deg` (5–45), `limits.allow_ground_contact`, `limits.locomotion`,
-`limits.objective`: "recover" for a get-up (starts on the floor, has to end standing), "lie_down" for the way down (has to
-end lying, 70–110°, and may not drop faster than 0.4 m/s).
+`return_to_start` + `return_ms`, `balance`: "left" or "right" (he stands on that leg, and its ankle balances while the
+move runs: `motion/balance.py`, docs/MOVES.md), `limits.max_tilt_deg` (5–45), `limits.allow_ground_contact`,
+`limits.locomotion`, `limits.objective`: "recover" for a get-up (starts on the floor, has to end standing), "lie_down" for
+the way down (has to end lying, 70–110°, and may not drop faster than 0.4 m/s).
 
 ## Calibration (`calibration.py`, dashboard Calibrate tab)
 
@@ -158,13 +159,13 @@ A tap pushes him, a drag pulls him by whatever it caught, a tap on the rug sends
 button throws balls, another shows a move in eight random worlds at once, and the floor, his strength and gravity can be
 changed. Nothing on the page reaches the real Tony.
 `--check` (needs node) plays every move in Python and in the page's code and names those that end differently. Build the
-folder again after a change to `data/moves`, `motion/gait.py`, `lab/physics.py` or `lab/worlds.py`; when their logic
-changes and not only their numbers, `tony.js` has to follow.
+folder again after a change to `data/moves`, `motion/gait.py`, `motion/balance.py`, `lab/physics.py` or `lab/worlds.py`;
+when their logic changes and not only their numbers, `tony.js` has to follow.
 
 ## Limits of the model
 
 The MuJoCo model is PAB47's TonyPi Pro with the corrections of `motion/body_model.py`, which come from pictures and
-recordings of Tony. Friction and the servos' torque are still estimates. A pass is a model prediction, not proof; the lab
+recordings of Tony. Friction, the softness of his carpet and the servos' torque are still estimates. A pass is a model prediction, not proof; the lab
 records the sim-to-real gap of every body run, and `belief.json` moves toward the worlds that predicted his real moves best
 (`twin.py`). How stiffly his servos hold came out of four recorded get-ups: 2.7 times the model's 12 N·m/rad, give or take
 0.5. `tools/measure_body.py` measures it in a minute, and a few everyday moves narrow it down too (Dreams tab, or
