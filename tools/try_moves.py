@@ -4,10 +4,15 @@
     uv run python tools/try_moves.py --original         # Hiwonder's recordings that end on his feet in simulation
     uv run python tools/try_moves.py --original chest   # just this one of them
     uv run python tools/try_moves.py wave_left bow      # just these; the name of a move, a skill or a recording
+    uv run python tools/try_moves.py turn_left:2 bow    # two counts of the first one
+    uv run python tools/try_moves.py --watch            # the desk camera looks on (docs/HOME.md)
 
 Everything goes through tonyd and its guards, gentlest move first. Before each one Tony has to be on his feet, cool and
 charged: after a fall he gets up, above 65 C he rests with his motors off, and the round ends below 11 V, when he
 cannot get up, or as soon as someone says stop. It works on the simulated body too (tonyd --sim, same TONYPI_RUN_DIR).
+
+--watch: the desk camera is open all the time and says after each move how it looked. Before a move that takes him
+somewhere it has to say that he may walk, and the round ends when he is no longer well inside his place.
 
 Results in ~/.local/share/tonypi/trials/<time>/: moves.jsonl, one line per move, with what the simulator beside him had
 expected (`compared`, while tonypi-lab runs), and the whole course of each move (tools/tape.py).
@@ -19,9 +24,11 @@ import argparse
 import json
 import sys
 import time
+from contextlib import nullcontext
 
 from tape import Tape
 
+from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.check import EVERYDAY
 from tonypi.lab.robot import robot_lock
@@ -30,6 +37,7 @@ from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.tonyd.studio import USER_DIR
 
 REST_C, COOL_C, EMPTY_MV, GUARD_DEG = 65, 58, 11_000, 40
+GOES = ("walk_", "step_left", "step_right", "turn_")
 KEEP = ("id", "state", "error", "seconds", "max_tilt_deg", "end_tilt_deg", "lying_after", "yaw_deg", "hottest_after",
         "battery_mv", "t_start", "t_end")
 SIMULATED = json.loads((REPO_DATA_DIR / "original_moves.json").read_text())
@@ -66,11 +74,11 @@ def ready(tonyd: TonydClient) -> dict:
             raise Over(f"he cannot get up ({job.get('error') or job['state']})")
 
 
-def play(tonyd: TonydClient, name: str, own: set[str], skills: set[str]) -> dict:
+def play(tonyd: TonydClient, name: str, count: int, own: set[str], skills: set[str]) -> dict:
     if name in own:
-        return tonyd.call("act", timeout=125, move=name, wait=True, wait_s=120, label="try")["job"]
+        return tonyd.call("act", timeout=125, move=name, count=count, wait=True, wait_s=120, label="try")["job"]
     if name in skills:
-        return tonyd.run(name, 1, guard_tilt_deg=GUARD_DEG, label="try")
+        return tonyd.run(name, count, guard_tilt_deg=GUARD_DEG, label="try")
     tonyd.call("act", timeout=35, move="stand", wait=True, wait_s=30, label="try")  # they start from a stand
     frames = [{"ms": f.ms, "pos": f.pos} for f in load(name).frames]
     to_the_floor = SIMULATED.get(name, {}).get("tilt_deg", 0) > GUARD_DEG - 10  # push-ups and the like
@@ -82,10 +90,27 @@ def expected(compared: dict) -> str:
     return f"  (simulator: {e['tilt_deg']} and {e['turn_deg']}, surprise {compared['surprise']})"
 
 
+def may_go(name: str) -> None:
+    if name.startswith(GOES):
+        at = desk.where()
+        if not at["may_walk"]:
+            raise ValueError(f"no steps now: {at['why_not']}")
+
+
+def looked(job: dict) -> dict | None:
+    """What the desk camera saw of it. None when it was looking away or the picture froze."""
+    try:
+        return desk.verdict(job["id"])
+    except desk.HomeError as e:
+        print(f"  desk camera: {e}", flush=True)
+        return None
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("names", nargs="*")
     p.add_argument("--original", action="store_true")
+    p.add_argument("--watch", action="store_true")
     args = p.parse_args()
     tonyd = TonydClient()
     own = {m["name"]: m.get("ms", 0) for m in tonyd.call("moves")["moves"] if m["ok"] and m["source"] == "basic moves"}
@@ -98,13 +123,17 @@ def main() -> int:
     folder.mkdir(parents=True)
     (folder / "calibration.json").write_text(json.dumps(Calibration.load().data))
     rows, why = [], "all done"
-    with robot_lock(), (folder / "moves.jsonl").open("a") as f:
+    watch = desk.watching("trying moves", 1800) if args.watch else nullcontext()
+    with robot_lock(), (folder / "moves.jsonl").open("a") as f, watch:
         for n, name in enumerate(names):
-            seen = None
+            name, _, count = name.partition(":")
+            seen = view = None
             try:
                 ready(tonyd)
+                if args.watch:
+                    may_go(name)
                 with Tape() as tape:
-                    job = play(tonyd, name, set() if args.original else set(own), set(tonyd.skills()))
+                    job = play(tonyd, name, int(count or 1), set() if args.original else set(own), set(tonyd.skills()))
                     seen = tape.wait("compared", 2, job=job["id"])
                 tape.save(folder / f"{n + 1:03}-{name}.npz")
             except Over as e:
@@ -113,7 +142,9 @@ def main() -> int:
             except (TonydError, ValueError) as e:
                 job = {"state": "refused", "error": str(e)}
             row = {"move": name, "simulated": SIMULATED.get(name) if args.original else None}
-            row |= {k: job.get(k) for k in KEEP} | {"compared": seen}
+            if args.watch and "id" in job:
+                view = looked(job)
+            row |= {k: job.get(k) for k in KEEP} | {"compared": seen, "desk": view}
             row["ok"] = row["state"] == "done" and bool(row["lying_after"]) == name.startswith("lie_down")
             rows.append(row)
             f.write(json.dumps(row) + "\n")
@@ -122,6 +153,12 @@ def main() -> int:
                   f"{'' if seen is None else expected(seen)}"
                   f"{'' if row['ok'] else '  FELL' if row['lying_after'] else '  NO'}"
                   f"{'  ' + row['error'] if row['error'] else ''}", flush=True)
+            if view:
+                said = f"{view['did_it']} {view['score']}, {view['seen']} {view['fix']}"
+                print(f"  desk camera: {said.rstrip()}", flush=True)
+                if view["place"] in ("edge", "off"):
+                    why = f"he is at the edge of his place ({view['place']})"
+                    break
     good = sum(r["ok"] for r in rows)
     print(f"{good} of {len(rows)} worked, {len(names) - len(rows)} not tried ({why}). {folder}")
     return 0
