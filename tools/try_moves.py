@@ -12,7 +12,7 @@ charged: after a fall he gets up, above 65 C he rests with his motors off, and t
 cannot get up, or as soon as someone says stop. It works on the simulated body too (tonyd --sim, same TONYPI_RUN_DIR).
 
 --watch: the desk camera is open all the time and says after each move how it looked. Before a move that takes him
-somewhere it has to say that he may walk, and the round ends when he is no longer well inside his place.
+somewhere it has to say that he may go that way, and the round ends when he is no longer well inside his place.
 
 Results in ~/.local/share/tonypi/trials/<time>/: moves.jsonl, one line per move, with what the simulator beside him had
 expected (`compared`, while tonypi-lab runs), and the whole course of each move (tools/tape.py).
@@ -38,6 +38,7 @@ from tonypi.tonyd.studio import USER_DIR
 
 REST_C, COOL_C, EMPTY_MV, GUARD_DEG = 65, 58, 11_000, 40
 GOES = ("walk_", "step_left", "step_right", "turn_")
+WAY = {"walk_forward": "forward", "walk_backward": "back", "step_left": "left", "step_right": "right"}
 KEEP = ("id", "state", "error", "seconds", "max_tilt_deg", "end_tilt_deg", "lying_after", "yaw_deg", "hottest_after",
         "battery_mv", "t_start", "t_end")
 SIMULATED = json.loads((REPO_DATA_DIR / "original_moves.json").read_text())
@@ -95,6 +96,9 @@ def may_go(name: str) -> None:
         at = desk.where()
         if not at["may_walk"]:
             raise ValueError(f"no steps now: {at['why_not']}")
+        way = WAY.get(name, "turn")
+        if way not in at["may_go"]:  # the edge of the carpet, a chair, or a cable at his foot
+            raise ValueError(f"no steps that way now: he may go {' and '.join(at['may_go']) or 'nowhere'}")
 
 
 def looked(job: dict) -> dict | None:

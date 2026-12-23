@@ -47,3 +47,16 @@ def test_after_steps_he_has_to_be_seen_on_his_place(camera):
     assert "nothing came" in try_moves.out_of_place("walk_backward", good)
     assert try_moves.out_of_place("bow", good) is None  # not asked: he stayed where he was
     assert "edge" in try_moves.out_of_place("bow", good | {"place": "edge"})
+
+
+def test_he_only_goes_where_the_camera_sees_a_way(camera):
+    """On the picture of 2026-12-22 a cable lay behind his right foot: only his left was free."""
+    camera["where"] = {"may_walk": True, "why_not": "", "may_go": ["left"], "place": "on"}
+    try_moves.may_go("step_left")
+    try_moves.may_go("wave_left")
+    for name in "step_right", "walk_backward", "walk_forward", "turn_left":
+        with pytest.raises(ValueError, match="he may go left"):
+            try_moves.may_go(name)
+    camera["where"] |= {"may_walk": False, "why_not": "his cables are tight", "may_go": []}
+    with pytest.raises(ValueError, match="cables are tight"):
+        try_moves.may_go("step_left")
