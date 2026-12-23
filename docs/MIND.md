@@ -71,7 +71,8 @@ the same sentence twice.
 **The deep half** gets what needs looking up, working out or time, through `think`. The quick half goes on talking;
 the answer is spoken when it comes. It is a Codex thread with a shell, the web, the robot's and the phone's tools,
 background workers and his own goals (docs/BRAIN.md). If ChatGPT is out of reach, or the plan's limit is used up, Claude
-answers from what it knows, without those tools.
+answers. It has the web and the robot's own tools, but no shell, no workers and no memory of the thread, and he does not
+wander until ChatGPT is back.
 
 **Stop never depends on either.** The companion engine reads along and stops the body on the first words, with a latch.
 
@@ -85,7 +86,7 @@ one, two, four minutes and so on, and the next one answers. `tony models` shows 
 | Job | First choice | Then | Why |
 |---|---|---|---|
 | `voice` | ElevenLabs agent with `deepseek-v41-flash-1214` | the same with `gemini-helium`; without an ElevenLabs key `gpt-live-1.2` on the ChatGPT plan, `gemini-live-1` | only ElevenLabs has the Teddy voice made for him; of the models it offers, the quickest that is honest and picks the right tool (measured below) |
-| `deep` | `gpt-6.2-sol` low (Codex) | words only: `claude-opus-5-6` medium, `gemini-4-neon` | persistent thread with tools, web and workers; flagship without being the dearest |
+| `deep` | `gpt-6.2-sol` low (Codex) | `claude-opus-5-6` low with the web and his own tools, `gemini-4-neon` with the web | persistent thread with tools, web and workers; flagship without being the dearest |
 | `hard` | `gpt-6.3-astra` medium | `claude-fable-5-2` high | only when the deep half says so itself |
 | `ask` | `claude-opus-5-6` low | `gpt-6.2-sol`, `gemini-4-neon` | one question, one answer |
 | `judge` | `claude-opus-5-6` medium | `gpt-6.2-sol`, `gemini-4-neon` | did the move look right? Nobody waits, being right matters |
@@ -121,8 +122,9 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   history. The model takes that for a way to talk: after three such interruptions it left 10 of 12 stories of its own
   without an end, whatever its instructions said (2026-12-23). So the robot tells it to go on when a story stops like that
   and nobody is talking.
-- **What the prompt leaves out.** The factory's recordings (nobody has written down what they look like), most of a row
-  of moves he dreamed up, and all but four of the lessons about his own servos. He can `recall` those.
+- **What the prompt leaves out.** The factory's recordings (nobody has written down what they look like), and all but four
+  of the lessons about his own servos. He can `recall` those. Moves he dreamed up that differ in one number are one entry,
+  `crouch_2/3/4/5cm`: half the words, and "Lift your left foot three centimetres" was right 6 of 6 times.
 - **When the model is slow or gone.** If it has not begun to answer after 2 s, ElevenLabs asks the other one by itself.
   If ElevenLabs does not have it any more, the agent gets the other one and he keeps his voice.
 - **When ElevenLabs is out of reach** nobody else speaks for him (owner, 2026-12-22). Somebody who talks to him hears "I

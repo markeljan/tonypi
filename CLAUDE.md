@@ -192,8 +192,8 @@ images, subagents (`.codex/agents/`), skills (`.agents/skills/`), the robot MCP 
 + `soul.md` + `prompts/codex_developer.md` + what he knows; it is persistent (`~/.local/share/tonypi/live/state.json`),
 compacts at 80k tokens and rotates after 20 h. Its `[FINAL]` messages are spoken. Tools `tony_*`: speak now, background tasks
 (persistent worker threads, tier sol/astra, optional Codex goal; result spoken once), steer/cancel tasks, restart its own
-voice. Out of reach, Claude answers instead, without those tools. When GPT-Live is the voice it hands on every request
-(`clientManagedHandoffs:false`, bemTags), and the service bridges what it or Codex missed.
+voice. Out of reach, Claude answers instead, with the web and the robot MCP only. When GPT-Live is the voice it hands on
+every request (`clientManagedHandoffs:false`, bemTags), and the service bridges what it or Codex missed.
 - **Autonomy** (`src/tonypi/voice/autonomy.py`): off unless told to wander (owner, 2026-10-30: no tokens while he
   only waits). `tony autonomy wander [MIN]` (default 30; "go wander") / `now` (one session) / `stop`.
   While allowed, after ~75 s of quiet a session thread works on the next goal (owner goals first, then self goals /

@@ -25,6 +25,7 @@ import httpx2
 from websockets.asyncio.client import connect
 
 from tonypi.brain import live_dir
+from tonypi.core.files import keep, kept
 from tonypi.mind import soul
 from tonypi.mind.models import Route
 from tonypi.voice.audio import MIC_RATE, NEVER, Audio, Speaker
@@ -103,6 +104,7 @@ class Account:
                                                headers={"xi-api-key": os.environ.get("ELEVENLABS_API_KEY", "")})
         self.file = live_dir() / "eleven.json"  # what was made: {"voice", "agent", "tools": ids, "want", "cannot"}
         self._busy = asyncio.Lock()
+        self._refused = ""  # a "want" that ElevenLabs did not accept
         self._next: tuple[str, float] = ("", 0.0)  # an address kept ready, and until when it is good
 
     async def _call(self, method: str, path: str, **kw) -> dict:
@@ -125,25 +127,29 @@ class Account:
         return min(rows, key=lambda v: v.get("category") != "generated")["voice_id"]
 
     def _made(self) -> dict:
-        try:
-            return json.loads(self.file.read_text())
-        except (OSError, ValueError):
-            return {}
+        return kept(self.file, {})
 
     async def agent(self) -> str:
-        """The id of his agent, made or brought up to date when it has to be."""
+        """The id of his agent, made or brought up to date when it has to be. When ElevenLabs refuses a change, he goes on
+        with the one he has: an old tool is better than no voice. The next start tries again."""
         async with self._busy:
             voice, made = await self.voice(), self._made()
             want = hashlib.sha256(json.dumps([tool_configs(), agent_config(voice, self.route, [])]).encode()).hexdigest()
-            if made.get("want") != want:
+            if want not in (made.get("want"), self._refused):
+                tools = made.get("tools") or {}
                 try:
-                    agent, tools = await self._make(voice, made.get("agent", ""), made.get("tools") or {})
+                    agent, tools = await self._make(voice, made.get("agent", ""), tools)
                 except Gone:  # somebody tidied up the workspace
                     agent, tools = await self._make(voice, "", {})
+                except RuntimeError as e:
+                    if not made.get("agent"):
+                        raise
+                    log.error("the agent %r stays as it was: %s", NAME, e)
+                    self._refused, want, agent = want, made.get("want"), made["agent"]
+                else:
+                    log.info("the agent %r is up to date", NAME)
                 made = {"agent": agent, "tools": tools, "voice": voice, "want": want}
-                self.file.parent.mkdir(parents=True, exist_ok=True)
-                self.file.write_text(json.dumps(made, indent=1))
-                log.info("the agent %r is up to date", NAME)
+                keep(self.file, made)
             return made["agent"]
 
     async def _make(self, voice: str, agent: str, tools: dict[str, str]) -> tuple[str, dict[str, str]]:
@@ -190,9 +196,9 @@ class Account:
         """Called now and then: keep a fresh address, and the sentence for when there is none."""
         if time.monotonic() > self._next[1]:
             self._next = await self._sign(), time.monotonic() + ADDRESS_S
-        if not (made := self._made()).get("cannot"):  # nor after a change of his voice, which writes the file anew
+        if not (self._made().get("cannot") and cannot()):  # nor after a change of his voice, which writes the file anew
             (live_dir() / "cannot.pcm").write_bytes(b"".join([pcm async for pcm in self._speech(CANNOT)]))
-            self.file.write_text(json.dumps({**made, "cannot": True}, indent=1))
+            keep(self.file, {**self._made(), "cannot": True})
 
     async def _sign(self) -> str:
         ask = "/v1/convai/conversation/get-signed-url"
@@ -273,8 +279,7 @@ class ElevenTalk(Talk):
         self.go(self._until_heard(text))
         await self._tell(f"<said>You just said aloud: {text}</said>", answer=False)
 
-    def interrupted(self) -> None:
-        super().interrupted()
+    def hush(self) -> None:
         self.hush_t = time.monotonic()
 
     def no_more(self, since: float) -> None:
@@ -329,11 +334,11 @@ class ElevenTalk(Talk):
                 self.hands.show(c, from_now + ms / 1000)
 
 
-async def read_along(audio: Audio, words: Callable[[str], None], needed: Callable[[], bool],
+async def read_along(audio: Audio, words: Callable[[str, bool], None], needed: Callable[[], bool],
                      ready: Callable[[bool], None] = lambda _: None) -> None:
     """Tell `words` what somebody has said so far, again and again while they talk, also while he does; every pause of
-    0.3 s begins a new utterance. Ends when it is not `needed` any more, and raises when ElevenLabs does. `ready` is told
-    when it begins to hear and when it does not any more."""
+    0.3 s (True) begins a new utterance. Ends when it is not `needed` any more, and raises when ElevenLabs does. `ready` is
+    told when it begins to hear and when it does not any more."""
     mic: asyncio.Queue[bytes] = asyncio.Queue()
     for chunk in list(audio.open_ring)[-25:]:  # what is being said just now, while the connection opens
         mic.put_nowait(chunk)
@@ -361,7 +366,7 @@ async def read_along(audio: Audio, words: Callable[[str], None], needed: Callabl
                     if m.get("message_type") == "session_started":
                         ready(True)
                     if text := (m.get("text") or "").strip():
-                        words(text)
+                        words(text, m["message_type"].startswith("committed"))
             finally:
                 listening.cancel()
                 await asyncio.gather(listening, return_exceptions=True)

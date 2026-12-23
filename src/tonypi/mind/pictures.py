@@ -4,7 +4,7 @@ clips" (home/album.py), and his memory knows what is on them. Asked to forget on
 from __future__ import annotations
 
 import io
-import json
+import os
 import time
 from collections.abc import Iterable, Sequence
 from fractions import Fraction
@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from tonypi.core import files
 from tonypi.core.client import BodyError
 from tonypi.core.feed import Eye
 from tonypi.core.paths import user_dir
@@ -67,16 +68,17 @@ def film(seconds: float, heard: Sequence[tuple[float, bytes]], rate: int) -> tup
 
 def keep(jpeg: bytes, eye: str, seen: str, mp4: bytes = b"") -> Path:
     """The picture, or the video and a picture of it, and next to it when it was taken, with which eye, and what he saw."""
-    t, seen = time.time(), clean(seen, 1000)
+    t, seen = int(time.time()), clean(seen, 1000)  # a second of its own: that tells it from others with the same words
     folder().mkdir(parents=True, exist_ok=True)
     while (path := folder() / time.strftime("%Y%m%d-%H%M%S.jpg", time.localtime(t))).exists():
         t += 1
-    path.write_bytes(jpeg)
-    if mp4:
-        path.with_suffix(".mp4").write_bytes(mp4)
-    part = path.with_suffix(".tmp")
-    part.write_text(json.dumps({"t": round(t), "eye": eye, "seen": seen}, ensure_ascii=False))
-    part.replace(path.with_suffix(".json"))  # the last step: who finds this finds the picture too
+    for part, data in (path, jpeg), (path.with_suffix(".mp4"), mp4):
+        if data:
+            with open(part, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())  # so that it is there even if he is switched off right now
+    files.keep(path.with_suffix(".json"), {"t": t, "eye": eye, "seen": seen})  # the last step: who finds it finds the picture
     memory().event("picture", f"took a {'video' if mp4 else 'picture'} with the {eye} camera: {seen}", weight=2, t=t)
     return path
 
@@ -85,7 +87,7 @@ def forget(gone: Iterable[tuple[str, float, float]]) -> int:
     """Delete the pictures of which these memories tell, just deleted: (text, first time, last time). Returns how many."""
     n = 0
     for about in folder().glob("*.json"):
-        was = json.loads(about.read_text())
+        was = files.kept(about) or {"seen": "", "t": time.mktime(time.strptime(about.stem, "%Y%m%d-%H%M%S"))}  # damaged
         if any(was["seen"] in text and round(first) <= was["t"] <= round(last) for text, first, last in gone):
             for f in folder().glob(f"{about.stem}.*"):
                 f.unlink()

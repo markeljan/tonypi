@@ -10,13 +10,13 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import json
-import os
 import re
 import threading
 import time
 from pathlib import Path
 
 from tonypi.brain import root
+from tonypi.core.files import keep, kept
 from tonypi.mind.memory import memory, remember_event
 
 NOTES_MAX = 10  # notes kept per goal (the memory has them all)
@@ -59,21 +59,8 @@ def locked():
                 fcntl.flock(f, fcntl.LOCK_UN)
 
 
-def _write(path: Path, text: str) -> None:
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text)
-    os.replace(tmp, path)
-
-
-def _read_json(path: Path, default):
-    try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
-        return default
-
-
 def _write_json(path: Path, data) -> None:
-    _write(path, json.dumps(data, indent=1, ensure_ascii=False) + "\n")
+    keep(path, json.dumps(data, indent=1, ensure_ascii=False) + "\n")
 
 
 _ensured: set[str] = set()
@@ -86,7 +73,7 @@ def ensure() -> Path:
         return d
     (d / "learning").mkdir(parents=True, exist_ok=True)
     if not (d / "inbox.md").exists():
-        _write(d / "inbox.md", "# Inbox: tell the owner next time they talk\n")
+        keep(d / "inbox.md", "# Inbox: tell the owner next time they talk\n")
     for name, data in (("goals.json", {"next": len(SEED_GOALS) + 1, "goals": _seed_goals()}),
                        ("autonomy.json", dict(AUTONOMY_DEFAULTS)), ("curriculum.json", SEED_CURRICULUM)):
         if not (d / name).exists():
@@ -107,7 +94,7 @@ def journal(kind: str, text: str, t: float | None = None) -> None:
 # ---- goals ---------------------------------------------------------------------------------------------------------
 
 def _load() -> dict:
-    data = _read_json(ensure() / "goals.json", None)
+    data = kept(ensure() / "goals.json", None)
     if not isinstance(data, dict) or not isinstance(data.get("goals"), list):
         data = {"next": 1, "goals": []}
     return data
@@ -254,7 +241,7 @@ def goal_line(g: dict) -> str:
 # ---- curriculum ----------------------------------------------------------------------------------------------------
 
 def curriculum() -> list[dict]:
-    data = _read_json(ensure() / "curriculum.json", SEED_CURRICULUM)
+    data = kept(ensure() / "curriculum.json", SEED_CURRICULUM)
     return data.get("rungs", []) if isinstance(data, dict) else []
 
 
@@ -272,7 +259,7 @@ def next_rung(body_ok: bool) -> dict | None:
 
 def _rung_done(rid: str, gid: str) -> None:
     path = root() / "curriculum.json"
-    data = _read_json(path, SEED_CURRICULUM)
+    data = kept(path, SEED_CURRICULUM)
     for r in data.get("rungs", []):
         if r["id"] == rid and not r.get("done"):
             r["done"], r["done_by"], r["done_t"] = True, gid, round(time.time())
@@ -294,7 +281,7 @@ def inbox_add(text: str) -> int:
         cur = path.read_text() if path.exists() else "# Inbox\n"
         if text and text not in _inbox_items(cur):
             cur = cur.rstrip("\n") + f"\n- {text}\n"
-            _write(path, cur)
+            keep(path, cur)
         return len(_inbox_items(cur))
 
 
@@ -312,7 +299,7 @@ def inbox_take() -> list[str]:
         text = path.read_text() if path.exists() else ""
         items = _inbox_items(text)
         if items:
-            _write(path, "\n".join(x for x in text.splitlines() if not x.startswith("- ")).rstrip("\n") + "\n")
+            keep(path, "\n".join(x for x in text.splitlines() if not x.startswith("- ")).rstrip("\n") + "\n")
     return items
 
 
@@ -324,7 +311,7 @@ def _today() -> str:
 
 def autonomy_state() -> dict:
     """autonomy.json with defaults; the per-day counters read as zero on a new day."""
-    st = {**AUTONOMY_DEFAULTS, **_read_json(ensure() / "autonomy.json", {})}
+    st = {**AUTONOMY_DEFAULTS, **kept(ensure() / "autonomy.json", {})}
     if st.get("day") != _today():
         st.update(day=_today(), tokens_today=0, sessions_today=0, goal_sessions={})
     return st

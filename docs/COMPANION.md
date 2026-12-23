@@ -81,10 +81,12 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
   moment after the shout.
 - **While he talks** his own voice fills his microphone: on the robot it is 54 dB over the quiet room. So the
   conversation gets silence, and only the second pair of ears hears on, with his voice taken out (`voice/echo.py`). A
-  stop counts as ever. For two words or more that are meant for him he stops talking, and the conversation is played what
-  was said from its first word. A single word ("yes") waits until he has finished. His own words, should his ears make
-  them out, are recognised by comparing them with what he is saying. If a television was heard in the last ten minutes,
-  only his name, a stop or a command interrupts him.
+  stop counts as ever, and for a "wait", or two words and more that are meant for him, he stops talking too. When whoever
+  it is has finished, the conversation is told in words what they said. From the sound, cut out of his own, it did not
+  understand one of eight lone "Stop."s: it heard "Small." or nothing, and he told the next story (2026-12-23). Any other
+  single word ("yes") waits until he has finished and is then played to it. His own words, should his ears make them out,
+  are recognised by comparing them with what he is saying. If a television was heard in the last ten minutes, only his
+  name, a stop or a command interrupts him.
 - **A quick answer.** The microphone stays closed until 0.45 s after his last word, because the room still rings with it.
   Whoever begins to talk in that time, or just before it, is played to the conversation from the first word
   (`echo.others_since`: there is clearly more to be heard than he leaves behind). In simulated rooms, of an answer that
@@ -105,6 +107,7 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
   only as loud as talk (≥ 26 dB, from quiet) is mostly somebody who says "and then bow": while the second pair of ears is
   connected the words decide, and he pauses only when none came within 1.2 s. Without it he pauses at once. Getting up
   after a fall he does not pause, because half way up he would only fall again; the word "stop" holds him there too.
+  The 48 dB are a guess: every sentence is logged with how loud it was for so long (`companion: heard … 'db': 36`).
 - **Held:** a move that starts while Tony is being handled is paused (no latch). Tony is told "I'm being held".
 - **Unlatch:** happens when the owner talks to Tony again. The utterance must be addressed *yes*, come from Tony's own
   mic or local ears or be typed, contain no stop/halt/freeze, and not be the replay of audio held around the stop.
@@ -124,8 +127,8 @@ someone talks. What comes in while Tony talks himself is ignored here.
 - **When it is his turn** the agent at ElevenLabs decides, 0.5 to 0.7 s after a sentence and after most single words.
   After "Stop." and some others it waits up to 7 s for the rest of the sentence. So when the second pair of ears has a
   finished word or two, and 0.6 s later nothing more, the agent gets 7 s of quiet at once and has the word 1.1 s after
-  its end (`Talk.no_more`). A word said into his own sentence it gets once that is over or broken off, and the quiet
-  after it. Only "Wait." still takes it 5 s, whatever it gets. A stop never waits for the agent.
+  its end (`Talk.no_more`). A single word said into his own sentence it gets once that is over, and the quiet after it.
+  Only "Wait." still takes it 5 s, whatever it gets. A stop never waits for the agent.
 
 ## Touch (no model)
 

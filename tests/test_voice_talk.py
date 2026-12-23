@@ -31,7 +31,8 @@ from tonypi.voice import eleven
 from tonypi.voice.audio import MIC_CHUNK, NEVER, Audio
 from tonypi.voice.eleven import Account, ElevenTalk
 from tonypi.voice.gemini_live import GeminiTalk
-from tonypi.voice.talk import TOOLS, moves_text, worth_telling
+from tonypi.voice.live import LiveBrain
+from tonypi.voice.talk import TOOLS, in_rows, moves_text
 
 ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
 PCM = base64.b64encode(pcm(0.2)).decode()
@@ -69,11 +70,15 @@ def test_he_knows_his_moves_by_name_and_not_how_they_were_made(tony):
 
 
 def test_what_he_is_told_about_his_moves_stays_short():
-    rows = [{"name": n, "ok": True} for n in (
-        "bow", "factory_twist", "left_foot_up_10cm", "left_foot_up_12cm", "left_foot_up_7cm", "left_foot_up_8cm",
-        "lean_back_35deg", "left_foot_up_16cm")]
-    assert [m["name"] for m in worth_telling(rows)] == ["bow", "left_foot_up_10cm", "left_foot_up_7cm", "lean_back_35deg",
-                                                        "left_foot_up_16cm"]
+    rows = [{"name": n, "ok": True, "description": f"Do {n}"} for n in (
+        "bow", "factory_twist", "lean_back_20deg", "crouch_4cm", "crouch_2cm", "crouch_3cm", "lean_back_35deg", "reach_8cm")]
+    assert [(m["name"], m["description"]) for m in in_rows(rows)] == [
+        ("bow", "Do bow"), ("lean_back_20/35deg", "Do lean_back_20deg"), ("crouch_2/3/4cm", "Do crouch_2cm"),
+        ("reach_8cm", "Do reach_8cm")]
+    own = [m | {"source": "lab" if m["name"] == "bow" else "self-made"} for m in rows]
+    text = moves_text(SimpleNamespace(moves=lambda: own, tools=dict))  # he knows which ones he has dreamed up
+    assert "\nDreamed up by yourself, also for `act`: lean_back_20/35deg (Do lean_back_20deg), crouch_2/3/4cm" in text
+    assert text.index("bow (Do bow)") < text.index("Dreamed up")
 
 
 # ---- the agent in the owner's workspace -------------------------------------------------------------------------------
@@ -112,6 +117,20 @@ def test_the_agent_is_made_once_kept_up_to_date_and_found_again():
     asyncio.run(run())
 
 
+def test_a_change_that_is_refused_does_not_take_his_voice_away():
+    async def run():
+        async with FakeEleven() as e:
+            agent = await Account(ROUTE, e.http).agent()
+            other, e.refuses = Route("eleven", "gpt-6-sol", "none", "fast"), "PATCH"
+            a = Account(other, e.http)
+            assert (await a.address()).startswith("ws://") and await a.agent() == agent
+            assert sum(r.startswith("PATCH") for r in e.requests) == 1  # tried once, not for every conversation
+            e.refuses = "nothing"
+            assert await Account(other, e.http).agent() == agent  # after a restart
+            assert e.agents[agent]["conversation_config"]["agent"]["prompt"]["llm"] == "gpt-6-sol"
+    asyncio.run(run())
+
+
 def test_an_address_is_kept_ready_for_the_next_conversation_and_used_once():
     async def run():
         async with FakeEleven() as e:
@@ -122,6 +141,9 @@ def test_an_address_is_kept_ready_for_the_next_conversation_and_used_once():
             one, two = await a.address(), await a.address()
             assert one != two and e.requests.count(sign) == 2
             assert e.read_out == [eleven.CANNOT] and eleven.cannot()  # fetched once, for when nothing can be reached
+            (eleven.live_dir() / "cannot.pcm").write_bytes(b"")  # he was switched off before it was on his card
+            await a.get_ready()
+            assert eleven.cannot()
     asyncio.run(run())
 
 
@@ -617,7 +639,7 @@ def test_he_looks_around_and_goes_on_talking(house, monkeypatch):
 
             async def look_around(e):
                 got = (await e.calls("see", question="Where is the door?", eye="around", keep=True))["result"]
-                assert got["ok"] and not got["finished"] and "Pictures" in got["the_picture_will_be"]
+                assert got["ok"] and not got["finished"] and "not taken yet" in got["the_picture"]
                 got = (await e.calls("act", move="bow", after=True))["result"]
                 assert got["ok"] and got["then"] == ["bow"]
                 turns.set()
@@ -635,8 +657,9 @@ def test_he_looks_around_and_goes_on_talking(house, monkeypatch):
             await soon(lambda: not h.hub.body_now().busy)
             await h.somebody_says("Can you hear me?", seconds=0.3,  # he listens on, and answers
                                   then=lambda e: e.speaks("Yes. I can hear you quite well while I turn.", 2))
-            await soon(lambda: told("You have looked around. The door is about 30 degrees to your left."), 5)
-            assert during == [("<senses>You have looked around. The door is about 30 degrees to your left.</senses>", False)]
+            await soon(lambda: told("You have looked around. "), 5)
+            assert during == [("<senses>You have looked around. The wide picture is on your page, under Pictures and clips. "
+                               "On it: The door is about 30 degrees to your left.</senses>", False)]
             assert not told("stand") and not h.hub.live.busy()  # not of each turn, and not into his own sentence
             (prompt, images), = asked
             assert "85 to the right" in prompt and "Where is the door?" in prompt and images == [b"wide"]
@@ -778,6 +801,41 @@ def test_he_looks_aside_and_turns_back(house, monkeypatch):
             assert len(told("to your left")) == seen  # he did not get there
             sees.cancel()
     asyncio.run(run())
+
+
+def test_what_he_is_at_he_does_not_begin_again(house):
+    async def run():
+        async with house() as h:
+            async def twice(e):
+                first = (await e.calls("act", move="bow"))["result"]
+                assert first["ok"] and not first["finished"]
+                assert (await e.calls("act", move="bow"))["result"] == first  # before anybody has said a word
+                await soon(lambda: not h.hub.body_now().busy, 8)
+                await soon(lambda: not h.hub.live.talk.row[1])
+                assert (await e.calls("act", move="bow"))["result"]["job"] != first["job"]
+            await h.somebody_says("Teddy, bow.", twice)
+            await soon(lambda: h.tony.d.latest and h.tony.d.latest.skill == "bow" and len(h.eleven.got) > 3, 8)
+            again = (await h.eleven.calls("act", move="bow"))["result"]
+            await h.somebody_says("And again.")
+            await soon(lambda: memory().events(("heard",))[-1]["text"] == "And again.")
+            assert (await h.eleven.calls("act", move="bow"))["result"]["job"] != again["job"]  # now somebody has asked
+    asyncio.run(run())
+
+
+def test_he_turns_around_to_the_side_where_his_cable_is_longer():
+    did, cable = [], {}
+    talk = ElevenTalk(Brain(), ROUTE, Account(ROUTE))
+    talk.body = SimpleNamespace(tonyd=SimpleNamespace(state=lambda: {"tether": cable}))
+    talk._turns = lambda doing, then, turn: did.append((doing, turn.args[0]))
+    for on, turned, count in ((True, 40, 180), (True, -40, 180), (False, 40, 180), (True, 40, 90)):
+        cable |= {"on": on, "turned_deg": turned}
+        talk._turn("turn_left", count, [])
+    assert did == [("turning right", -180), ("turning left", 180), ("turning left", 180), ("turning left", 90)]
+    talk.body.turn = lambda deg: {"turned_deg": deg * got, "why": "my cables would wind around me"}
+    got = 0.9  # told why it was not all of it, he turned back
+    assert talk._by_degrees(180) == (True, "You have turned 162 degrees to the left.")
+    got = 0.5
+    assert talk._by_degrees(-180) == (False, "You have turned 90 degrees to the right: my cables would wind around me")
 
 
 def test_on_his_knees_his_arms_come_down_and_he_stays_there():
@@ -1031,7 +1089,12 @@ def test_somebody_talks_over_him_and_he_listens(house):
             assert time.monotonic() - t0 < 1.2 and not question.done()  # two words are enough
             await h.eleven.send("audio", audio_base_64=PCM, event_id=1)  # of the story, still on its way
             await soon(lambda: said()[1:] == ["Late."])
-            assert h.eleven.heard_s - before > 1.3  # from the first word on
+            assert h.eleven.got[-1] == {"type": "user_message", "text": "Teddy, what time is it?"}
+            assert h.eleven.heard_s - before < 0.1  # in words, and not once more as a sound
+            await question
+            await h.somebody_says("And the day?", lambda e: e.speaks("Wednesday."))  # his ears are open again
+            await soon(lambda: said()[2:] == ["Wednesday."] and h.eleven.heard_s - before > 0.4)
+            assert [e["text"] for e in memory().events(("heard",))][1:] == ["Teddy, what time is it?", "And the day?"]
             assert said()[0].endswith("...") and story.startswith(said()[0][:-4]) and len(said()[0]) < 40
             assert len(h.played) == 2  # the story, and "Late."
     asyncio.run(run())
@@ -1078,6 +1141,15 @@ def test_a_short_answer_does_not_bring_the_question_back(house):
     asyncio.run(run())
 
 
+def test_which_words_are_his_own():
+    talk = LiveBrain(SimpleNamespace(audio=SimpleNamespace(voice_until=time.monotonic() + 9)))
+    talk.last_lines.append("The captain waited for forty years, and then the clock on the wall stopped.")
+    for text, whole in ("The captain waited", False), ("For 40 years.", True), ("and the clock on the w", False):
+        assert talk.own_words(text, whole)
+    for text, whole in ("And then bow.", False), ("and the clock bow", True), ("Hello.", True), ("Stop.", False):
+        assert not talk.own_words(text, whole)
+
+
 @pytest.mark.parametrize("words", ["Sarah, did you take the keys?",  # to somebody else
                                    "tell you a fairy long story"])  # himself, as his own ears make it out
 def test_what_does_not_interrupt_him(house, words):
@@ -1114,16 +1186,22 @@ def test_he_talks_with_his_hands_and_they_come_down_when_he_is_interrupted(house
     asyncio.run(run())
 
 
-def test_stop_is_heard_while_he_talks(house):
+@pytest.mark.parametrize("word", ["Stop.", "Wait."])
+def test_stop_and_wait_are_heard_while_he_talks(house, word):
     async def run():
         async with house() as h:
             await tells_a_story(h)
             await asyncio.to_thread(h.tony.c.call, "act", move="wave", count=5)
             await soon(lambda: h.hub.body_now().busy)
-            t0, word = time.monotonic(), asyncio.create_task(h.somebody_says("Stop.", seconds=0.8))
+            t0, said = time.monotonic(), asyncio.create_task(h.somebody_says(word, seconds=0.8))
             await soon(lambda: h.hub.body_now().latched and not h.hub.audio.speaker.queue)
-            assert time.monotonic() - t0 < 0.8 and not word.done()
-            await word
+            assert time.monotonic() - t0 < 0.8 and not said.done()
+            await said
+            await soon(lambda: h.eleven.got[-1] == {"type": "user_message", "text": word})  # he does not have to hear it
+            await asyncio.sleep(0.3)
+            assert h.hub.body_now().latched
+            await h.somebody_says("Teddy, go on with that.")
+            await soon(lambda: not h.hub.body_now().latched)  # the next thing that is said lifts it
     asyncio.run(run())
 
 

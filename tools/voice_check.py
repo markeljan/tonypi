@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -62,6 +63,8 @@ class StopWatch:
 
 class Body:
     """Does nothing, and agrees to everything."""
+
+    tonyd = SimpleNamespace(state=lambda: {"tether": {"on": False}})
 
     def moves(self) -> list[dict]:
         rows = [(f.stem, json.loads(f.read_text())) for f in sorted(SHIPPED.glob("*.json"))]
@@ -211,7 +214,7 @@ async def check(args) -> None:
     print(f"{route}: listening after {time.monotonic() - t0:.2f} s\n")
     if not models.missing("eleven"):
         from tonypi.voice.eleven import read_along
-        tasks.append(asyncio.create_task(read_along(audio, lambda words: brain.note("ears", words), lambda: True)))
+        tasks.append(asyncio.create_task(read_along(audio, lambda words, _: brain.note("ears", words), lambda: True)))
     columns = ("ears", "heard", "acts", "speaks")
     print(f"{'said to him':<44} " + " ".join(f"{c:>6}" for c in columns) + "  what he did and said")
     rows = []

@@ -35,7 +35,7 @@ import numpy as np
 
 from tonypi import local_models, switch
 from tonypi.companion import CompanionEngine
-from tonypi.companion.attention import STOP_ANY, STOP_WORDS, Verdict
+from tonypi.companion.attention import STOP_ANY, STOP_WORDS, WAIT_WORDS, Verdict
 from tonypi.companion.sight import look
 from tonypi.core import bus
 from tonypi.core.feed import BodyFeed, BodyState, Eye
@@ -64,6 +64,8 @@ BODY_POLL_S = 0.05
 EARS_STAY_S = 10  # the second pair of ears goes this long after it was last needed
 READ_LATE_S = 0.6  # ... and has read every word this long after it was said
 WORD_ALONE_S = 0.6  # after "Wait." and nothing new from the second pair of ears for so long, nobody says more
+PAUSED_S = 0.15  # ... and so long after a pause whoever talks over him has finished, if the engine does not hear them go on
+SILENT_S = 1.5  # ... or after their last word, when nobody notices a pause
 LOOK_UP_DEG = 20  # whoever talks to him is far above him
 UPRIGHT_DEG = 20  # he stands when he leans less than that
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
@@ -108,6 +110,7 @@ class Hub:
         self.last_heard_t = self.last_wake_t = self.last_stop_t = self.last_switch_t = self.last_cannot_t = NEVER
         self.answering = ""  # the last words he got to answer
         self.word_over_t = NEVER  # somebody said a word while he talked
+        self.over: list[str] = []  # somebody talks over him: what they have said so far, pause by pause
         self._word_alone: asyncio.TimerHandle | None = None
         self.looks_up = False  # at whoever talks to him
         self.reading = False  # the second pair of ears hears
@@ -200,7 +203,7 @@ class Hub:
         """Every 20 ms: the engine's ears. Muted chunks and his own voice are not the world."""
         audio, now = self.audio, time.monotonic()
         self.engine.on_mic(chunk, deaf=audio.talking or not any(chunk[:64]))
-        if not audio.talking or not (talk := self.live.talk):
+        if not audio.talking or self.over or not (talk := self.live.talk):
             return
         audio.whirrs = self._whirrs()
         if now > audio.voice_until and audio.let_in_t < audio.began_t:
@@ -212,17 +215,27 @@ class Hub:
             if since:
                 self.let_in(since)
 
-    def reads(self, text: str) -> None:
-        """What the second pair of ears makes out so far. It hears on while he talks; his own words do not count."""
-        if self.live.own_words(text):
+    def reads(self, text: str, paused: bool = False) -> None:
+        """What the second pair of ears makes out so far, until somebody pauses. It hears on while he talks; his own words
+        do not count."""
+        if self.live.own_words(text, paused):
             return
-        if self.audio.talking and self.live.talk and self.audio.let_in_t < self.audio.began_t:
+        if self.over:
+            self.over[-1] = text
+        elif self.audio.talking and self.live.talk and self.audio.let_in_t < self.audio.began_t:
             self._over_him(text)
         self.engine.on_partial(text)
         if self._word_alone:
             self._word_alone.cancel()
-        if self.live.talk and len(text.split()) < 3 and re.search(r"[^.][.!?]$", text):
-            self._word_alone = asyncio.get_running_loop().call_later(WORD_ALONE_S, self._no_more, time.monotonic())
+        later = asyncio.get_running_loop().call_later
+        if self.over:
+            if self.live.talk:
+                self.live.talk.hush()
+            if paused:
+                self.over.append("")
+            self._word_alone = later(PAUSED_S if paused else SILENT_S, self._pass_on, time.monotonic())
+        elif self.live.talk and len(text.split()) < 3 and re.search(r"[^.][.!?]$", text):
+            self._word_alone = later(WORD_ALONE_S, self._no_more, time.monotonic())
 
     def _no_more(self, since: float) -> None:
         if not self.live.talk:
@@ -233,24 +246,37 @@ class Hub:
         else:
             self.live.talk.no_more(since)
 
+    def _pass_on(self, since: float) -> None:
+        """Whoever talked over him has finished. He is told in words what they said: he would have to hear it cut out of his
+        own voice, and made "Talk." or "Door." of every tenth "Stop."."""
+        if self.engine.hearing.speaking and not self._whirrs() and time.monotonic() - since < SILENT_S:
+            self._word_alone = asyncio.get_running_loop().call_later(0.1, self._pass_on, since)
+            return
+        text, self.over = " ".join(filter(None, self.over)), []
+        self.audio.shut, self.audio.let_in_t = False, time.monotonic()  # from now on he hears for himself again
+        if talk := self.live.talk:
+            log.info("somebody talked over him: %r", text)
+            talk.hush()
+            talk.heard(text)
+            talk.go(talk.tell(text))
+
     def _whirrs(self) -> bool:
         """His servos are at work, which sounds like somebody talking."""
         return self.live.talk.hands.moving or bool((s := self.body_now()) and s.busy)
 
     def _over_him(self, text: str) -> None:
-        """Somebody talks while he does. At a stop, or at more than a word, he is quiet and listens. A single word ("yes")
-        waits until he has finished (`_hear`)."""
-        stop, words, now = STOP_WORDS.match(text), len(text.split()), time.monotonic()
+        """Somebody talks while he does. At a stop, a "wait", or more than a word, he is quiet and listens. Any other
+        single word ("yes") waits until he has finished (`_hear`)."""
+        stop, wait, words, now = STOP_WORDS.match(text), WAIT_WORDS.match(text), len(text.split()), time.monotonic()
         if now - self.audio.began_t < READ_LATE_S or now - self.last_heard_t < 2 and part_of(text, self.answering):
             return  # it was said before he began
         if not stop and not self.engine.talked_over(text):
             return
-        if not stop and words == 1 and now < self.audio.voice_until:
+        if not (stop or wait) and words == 1 and now < self.audio.voice_until:
             self.word_over_t = now
             return
-        log.info("somebody talks over him: %r", text)
         self.live.talk.interrupted()
-        self.let_in(max(0.6 + 0.35 * words, self.audio.others_s()))
+        self.over, self.audio.shut = [text], True
 
     def let_in(self, seconds: float) -> None:
         self.audio.let_in(min(seconds, 2.0), self.live.replay()["speed"])
