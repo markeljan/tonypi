@@ -40,9 +40,10 @@ class Route:
     via: str  # claude and codex: the owner's subscriptions. gemini, anthropic, eleven: an API key
     model: str
     effort: str = ""
+    tier: str = ""  # "fast": the same model sooner, for more money (eleven only; the deep brain is always fast)
 
     def __str__(self) -> str:
-        return ":".join(x for x in (self.via, self.model, self.effort) if x)
+        return ":".join((self.via, self.model, self.effort, self.tier)).rstrip(":")
 
 
 def _routes(text: str) -> list[Route]:

@@ -68,8 +68,13 @@ def test_the_agent_is_made_once_kept_up_to_date_and_found_again():
             assert await a.agent() == agent and await Account(ROUTE, e.http).agent() == agent
             assert not e.requests  # nothing changed: nothing asked
 
-            assert await Account(Route("eleven", "claude-haiku-5-5"), e.http).agent() == agent  # another head
-            assert e.agents[agent]["conversation_config"]["agent"]["prompt"]["llm"] == "claude-haiku-5-5"
+            def head() -> list[str]:
+                prompt = e.agents[agent]["conversation_config"]["agent"]["prompt"]
+                return [prompt[k] for k in ("llm", "reasoning_effort", "service_tier")]
+
+            other = Route("eleven", "gpt-6-sol", "none", "fast")
+            assert await Account(other, e.http).agent() == agent and head() == ["gpt-6-sol", "none", "fast"]
+            assert await a.agent() == agent and head() == [ROUTE.model, "none", "standard"]  # and back again
             assert len(e.agents) == 1 and len(e.tools) == len(TOOLS)
 
             a.file.unlink()  # a robot that has forgotten it
