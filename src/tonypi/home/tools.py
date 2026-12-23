@@ -40,12 +40,12 @@ def register(mcp) -> tuple[str, ...]:
     def see_myself(seconds: Annotated[float, Field(ge=0, le=30)] = 0, job: int = 0, where: bool = False) -> list:
         """See yourself from outside, through the camera on the desk. seconds=0: one live picture. seconds=1..30: what
         you did in that time, as one sheet of pictures in reading order. job=N: how that finished move looked, with its
-        score. where=true: whether you are on your place, whole in the picture and may walk (may_walk, why_not), and
-        which ways you may take a step (may_go); ask it before and after you walk. It takes up to half a minute to open,
-        and the picture stops for a second or two at times. Use it to check a pose, to see where you are in the room, or
-        to judge a move; never to steer a running one."""
+        score. where=true: whether you are on your place, whole in the picture and may walk (may_walk, why_not), which
+        ways you may take a step (may_go) and how much free floor you have each way (free_cm); ask it before and after
+        you walk. It takes up to half a minute to open, and the picture stops for a second or two at times. Use it to
+        check a pose, to see where you are in the room, or to judge a move; never to steer a running one."""
         if where:
-            return [json.dumps(ask(desk.get, "where", timeout=165).json())]
+            return [json.dumps(ask(desk.get, "where", max_age_s=60, timeout=165).json())]
         if job:
             found = ask(desk.get, "moves", job=job, n=1).json()
             if not found:
