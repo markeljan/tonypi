@@ -45,6 +45,16 @@ Judge only what the pictures show. If he is hidden, too small or outside the pic
 did_it = "unclear" instead of guessing."""
 HOLES = """
 The camera sent nothing {spans}. If what matters happened then, answer did_it = "unclear"."""
+WORKED = {"yes": "it worked", "partly": "it worked only partly", "no": "it did not work"}
+
+
+def _sentence(found: dict) -> str:
+    """What his memory keeps of it: nothing, when the pictures do not show it."""
+    if not found["visible"] or found["did_it"] not in WORKED:
+        return ""
+    better = f" Better next time: {found['fix']}" if found.get("fix") else ""
+    return (f"{str(found['move']).replace('_', ' ')}, seen from the desk: {WORKED[found['did_it']]}, "
+            f"{found['score']} of 100. {found['seen']}{better}")
 
 
 class Scorer:
@@ -104,7 +114,7 @@ class Scorer:
         except NoVerdict as e:
             found |= {"visible": None, "did_it": "unclear", "score": None, "no_verdict": str(e)}
         self._keep(found, sheet, photo)
-        self.publish("eval.desk", found)
+        self.publish("eval.desk", found | {"text": _sentence(found)})
         return found
 
     def _prompt(self, move: dict, n: int, holes: list[tuple[float, float]]) -> str:
