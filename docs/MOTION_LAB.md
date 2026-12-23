@@ -89,9 +89,11 @@ knees keep the angle, roll joints and elbows negate it (`symmetric: true`, `mirr
 Options: `relative` (angles add to the start pose), `ease` linear|smooth (cosine, 60 ms steps), `hold_ms`,
 `return_to_start` + `return_ms`, `balance`: "left", "right" or "both" (the legs that carry him; their ankles balance
 while the move runs: `motion/balance.py`, docs/MOVES.md; on a carpet he needs it whenever a foot leaves the floor),
-`balance_from` (for a get-up: the keyframe, counted from 0, with which his feet begin to carry him), `limits.max_tilt_deg`
-(5–45), `limits.allow_ground_contact`, `limits.locomotion`, `limits.objective`: "recover" for a get-up (starts on the
-floor, has to end standing), "lie_down" for the way down (has to end lying, 70–110°, and may not drop faster than 0.4 m/s).
+`balance_from` (for a get-up: the keyframe, counted from 0, with which his feet begin to carry him),
+`limits.max_tilt_deg` (5–45), `limits.allow_ground_contact`, `limits.locomotion`, `limits.objective`: "recover" for a
+get-up (starts on the floor, has to end standing; with `after`: "kneel" it starts where that move ends), "lie_down" for
+the way down (has to end lying, 70–110°, and may not drop faster than 0.4 m/s), "posture" for the way to his knees or
+his seat (has to end upright and still, resting on more than his feet, and may not drop either).
 
 ## Calibration (`calibration.py`, dashboard Calibrate tab)
 

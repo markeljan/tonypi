@@ -136,7 +136,8 @@ def test_a_jolt_is_answered_within_limits():
 
 def test_the_moves_on_one_leg_and_the_get_ups_ask_for_it():
     assert BALANCED == {"kick_left": "right", "kick_right": "left", "pose_crane": "left", "pose_hip": "left",
-                        "pose_disco": "left", "model": "left", "get_up_front": "both", "get_up_back": "both"}
+                        "pose_disco": "left", "model": "left", "get_up_front": "both", "get_up_back": "both",
+                        "get_up_kneeling": "both", "get_up_sitting": "both"}
     for name in BALANCED:  # what runs by the way while he talks is played without it
         assert "talk" not in moves.read_file(FOLDER / f"{name}.json")["move"].get("tags", ())
 

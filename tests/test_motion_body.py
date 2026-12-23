@@ -8,7 +8,7 @@ import pytest
 
 from tonypi.motion import body_model
 from tonypi.motion.library import ORIGINAL_DIR
-from tonypi.motion.recovery import TRIES, lying, recovery
+from tonypi.motion.recovery import TRIES, lying, posture, recovery
 
 STAND, FRONT, BACK = (-1, 0, 0), (0, 0, 1), (0, 0, -1)
 
@@ -134,6 +134,31 @@ def test_on_his_side_the_second_try_is_the_other_get_up():
     {"acc": (math.nan, 0, 1), "attempt": 0}, {"up": FRONT, "attempt": TRIES}])
 def test_no_move_when_up_blind_or_out_of_tries(state):
     assert recovery(state) is None
+
+
+def _pose(*left, right=None):
+    names = ("hip_pitch", "knee", "ankle_pitch", "hip_roll", "ankle_roll")
+    legs = {"left": left, "right": right or left}
+    return {f"{side}_{n}": v for side, leg in legs.items() for n, v in zip(names, (*leg, 0, 0))}
+
+
+@pytest.mark.parametrize("joints,up,now", [
+    (_pose(-13.4, 45.8, -32.4), STAND, "standing"), (_pose(-45.9, 140.9, -97), STAND, "standing"),
+    (_pose(-70, 60, -10), (-0.94, 0, 0.34), "standing"),  # a bow
+    (_pose(-13.4, 45.8, -32.4, right=(-85, 0, -20)), STAND, "standing"),  # one leg up in front
+    (_pose(-51, 143.5, 23), STAND, "kneeling"), (_pose(-51, 143.5, 23), (-0.98, 0, 0.2), "kneeling"),
+    (_pose(-85, 0, -20), STAND, "sitting"), (_pose(-85, 0, -20), (-0.98, 0, -0.2), "sitting"),
+    (_pose(-51, 143.5, 23), FRONT, "front"), (_pose(-85, 0, -20), BACK, "back"),
+    ({"left_knee": None}, STAND, "standing"), (_pose(None, 143.5, 23), STAND, "standing"), (None, STAND, "standing")])
+def test_kneeling_and_sitting_are_not_standing(joints, up, now):
+    assert posture({"up": up, "joints": joints}) == now
+
+
+def test_from_his_knees_and_from_his_seat_he_has_his_own_ways_up():
+    knees, seat = ({"up": STAND, "joints": _pose(*q), "attempt": 0} for q in ((-51, 143.5, 23), (-85, 0, -20)))
+    assert recovery(knees) == ["get_up_kneeling"] and recovery(seat) == ["get_up_sitting"]
+    assert recovery(knees | {"up": BACK}) == ["get_up_back"]  # he fell over on the way
+    assert recovery(knees | {"attempt": TRIES}) is None
 
 
 def test_an_object_works_like_a_dict():

@@ -6,7 +6,7 @@ servos/camera and reflexes. The HTTP MCP service defaults to the everyday profil
 | Tool | Arguments / purpose |
 |---|---|
 | `move` | `direction`: forward, backward, turn_left, turn_right, side_left, side_right; `steps=1`, `wait=true` |
-| `posture` | `name`: stand, squat, rest (a low squat that stays up with the motors off), lie_down; `wait=true` |
+| `posture` | `name`: stand, squat, rest (a low squat that stays up with the motors off), kneel (both hands free, legs off), sit_down (needs his hands), lie_down; `wait=true` |
 | `get_up` | `wait=true`; tonyd chooses the get-up from how he lies |
 | `gesture` | a `name` from `status`, `wait=true` |
 | `look` | `pan_deg=0` (-35..35), `tilt_deg=0` (-40..25); goes in small checked steps, returns at once |

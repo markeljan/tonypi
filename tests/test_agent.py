@@ -91,7 +91,8 @@ def _body(lying, asleep=False):
     # Routing tests need named synthetic data, never the owner's factory recordings.
     b.studio.load_motion = lambda name: Motion(name, [Frame(20, {1: 510})])
     b.book = SimpleNamespace(resolve=lambda name, count=1: [Motion(name, [Frame(20, {1: 510})])] * count,
-                             ends_lying=lambda name: name == "lie_down")
+                             ends=lambda name: "lying" if name == "lie_down" else "standing",
+                             near_the_floor=lambda name: name == "lie_down", degrees=lambda raw: b.senses.joints)
     return b
 
 

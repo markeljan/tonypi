@@ -20,7 +20,9 @@ A move is JSON, angles in simulator degrees per named joint (see joints.MEANING 
 - `limits`: what the simulation gate accepts: `max_tilt_deg` (default 20, up to 45), `allow_ground_contact`
   (kneeling, sitting, lying), `locomotion` (feet may travel; refused while tethered), `objective`: "recover" for a
   get-up, which starts on the floor, may roll and push off anywhere, and has to end standing; "lie_down" for the way
-  to the floor, which starts standing and has to end lying, without a drop.
+  to the floor, which starts standing and has to end lying, without a drop; "posture" for the way to his knees or his
+  seat, where he has to end upright and still.
+- `after`: the move that leads to where this get-up begins ("kneel"). Without it a get-up begins lying.
 
 Compilation never clamps: an angle outside the calibrated range or a step faster than the servo is an error (half a
 degree over is taken as rounding).
@@ -35,6 +37,7 @@ import re
 from pathlib import Path
 
 from tonypi.motion import balance
+from tonypi.motion.recovery import posture
 
 from .calibration import Calibration
 from .joints import JOINTS, mirror, resolve
@@ -45,7 +48,7 @@ MAX_FRAMES = 400
 SMOOTH_STEP_MS = 60
 SPEC_SPEED_DPS = 300.0  # LX-824HV no-load ~0.2 s / 60 deg; a measured speed_dps overrides it
 ROUNDING_DEG = 0.5
-OBJECTIVES = ("stable", "recover", "lie_down")
+OBJECTIVES = ("stable", "recover", "lie_down", "posture")
 
 
 class MoveError(ValueError):
@@ -105,6 +108,8 @@ def validate(move: dict) -> dict:
     getting_up = leg is not None and objective == "recover"
     if type(begin) is not int or not 0 <= begin < len(kfs) or (begin > 0) != getting_up:
         raise MoveError("balance_from: the keyframe (1 or later) of a get-up with balance in which his feet carry him")
+    if (after := move.get("after")) is not None and not (objective == "recover" and NAME_RE.match(str(after))):
+        raise MoveError("after: the name of the move that leads to where this get-up (objective recover) begins")
     ret_ms = move.get("return_ms", 900)
     if not isinstance(ret_ms, (int, float)) or not 100 <= ret_ms <= 5000:
         raise MoveError("return_ms must be 100..5000")
@@ -115,6 +120,7 @@ def validate(move: dict) -> dict:
                        "locomotion": bool(limits.get("locomotion", False)),
                        **({"objective": objective} if objective != "stable" else {})},
             **({"balance": leg} if leg else {}), **({"balance_from": begin} if begin else {}),
+            **({"after": after} if after else {}),
             "tags": [str(t)[:30] for t in (move.get("tags") or [])][:10],
             "author": str(move.get("author", ""))[:80]}
 
@@ -147,8 +153,10 @@ def file_digest(path: Path, read=read_file) -> str:
     """Of everything that decides what he does: the angles, the parts of a sequence, the code of a gait."""
     row = read(path)
     if "move" in row:
-        return move_digest(row["move"])
-    if "gait" in row:
+        if not (after := row["move"].get("after")):
+            return move_digest(row["move"])
+        what = [move_digest(row["move"]), file_digest(path.with_name(f"{after}.json"), read)]
+    elif "gait" in row:
         from tonypi.motion import body_model, gait
 
         what = [row["gait"], *(Path(m.__file__).read_text() for m in (gait, balance, body_model))]
@@ -181,21 +189,29 @@ def steering(c: dict) -> tuple[int, balance.Balanced | None]:
     return k, balanced(frames[k:], frames[k - 1]["pose"] if k else c["start_deg"], m["balance"])
 
 
-def lies_down(move: dict) -> bool:
-    return (move.get("limits") or {}).get("objective") == "lie_down"
+def objective_of(move: dict) -> str:
+    return (move.get("limits") or {}).get("objective", "stable")
+
+
+def ends(move: dict) -> str:
+    """How he is after a move: "standing", "lying", "kneeling" or "sitting"."""
+    if objective_of(move) == "posture":
+        joints = {JOINTS[s].name: deg for s, deg in full_pose(move, -1).items()}
+        return posture({"up": (-1, 0, 0), "joints": joints})
+    return "lying" if objective_of(move) == "lie_down" else "standing"
 
 
 def from_anywhere(move: dict) -> bool:
     """It names every joint at once and does not go back to where it began, like `stand` and the get-ups: it begins
     where the joints are. Every other move begins standing."""
-    first = move["keyframes"][0]["pose"]
-    return (not lies_down(move) and len(first) * (2 if move.get("symmetric") else 1) >= len(JOINTS)
+    named = len(move["keyframes"][0]["pose"]) * (2 if move.get("symmetric") else 1)
+    return (objective_of(move) not in ("lie_down", "posture") and named >= len(JOINTS)
             and not move.get("return_to_start") and not move.get("relative"))
 
 
-def opening(move: dict) -> dict[int, float]:
-    """The first pose of a move that names every joint, by servo."""
-    pose = _pose(move["keyframes"][0]["pose"], "keyframe 0")
+def full_pose(move: dict, k: int = 0) -> dict[int, float]:
+    """Keyframe k of a move that names every joint there, by servo."""
+    pose = _pose(move["keyframes"][k]["pose"], f"keyframe {k}")
     return {**mirror(pose), **pose} if move.get("symmetric") else pose
 
 

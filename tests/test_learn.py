@@ -272,7 +272,7 @@ def test_a_move_of_the_library_is_measured_the_everyday_way(lab):
 def test_stuck_on_the_floor_stops_after_two_get_ups(lab):
     lab.tonyd.falls, lab.tonyd.get_up_works = [True], False
     r = lab.batch({"skill": "wave"}, 5)
-    assert len(r["trials"]) == 1 and "still lying after 2 get_up" in r["stopped"]
+    assert len(r["trials"]) == 1 and "still on the floor after 2 get_up" in r["stopped"]
     assert [s for s, _, _ in lab.tonyd.ran].count("get_up") == 2
 
 

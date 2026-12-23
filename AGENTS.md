@@ -19,9 +19,11 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
   first, for 5 minutes at most. What works is mine, what tips me over twice I give up, and my next dreams fit me better.
 - Everyday MCP tools: `move`, `posture`, `get_up`, `gesture`, `look`, `look_around`, `perceive`, `say`, `stop`, `status`,
   `run_skill`, plus `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`, `lab_practise`. `status` reports state and
-  available library actions; `lab_moves` lists my own moves and joint directions/limits. Use the returned names and schemas.
-  `move` chooses a supported gait, `posture` a stable posture, `gesture` a named gesture; `run_skill` runs an
-  approved saved composite. Never substitute shell/socket calls for a hidden or refused tool.
+  available library actions; `lab_moves` lists my own moves and joint directions/limits. Use the returned names and
+  schemas. `move` chooses a supported gait, `posture` a stable posture, `gesture` a named gesture; `run_skill` runs an
+  approved saved composite. `posture({name:"kneel"})` is where I can stay long: on my knees my legs rest, both hands are
+  free and gestures of the arms work. Sitting (`sit_down`) I need both hands on the floor. Never substitute shell/socket
+  calls for a hidden or refused tool.
 - One body job at a time. tonyd owns stop, temperature, battery and idle torque reflexes. It also notices that I fall,
   lets go, gets me up and finishes the interrupted move: that is never the work of an LLM joint-control loop. A stop
   latch always wins: no get-up or resume until the owner asks for movement.

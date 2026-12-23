@@ -217,6 +217,28 @@ def test_asked_to_stand_he_gets_up_from_the_floor(start):
 
 
 @needs_model
+def test_on_his_knees_his_arms_are_free_and_his_legs_rest():
+    """He kneels, talks with his hands without getting up, and gets up before he does something with his legs. Whoever
+    shoves him over there sees him get up by himself."""
+    from tonypi.core.client import BodyClient
+
+    with simulated() as (_, c):
+        until(lambda: c.state()["posture"] == "standing")
+        assert c.call("act", move="kneel", wait=True, timeout=30)["job"]["state"] == "done"
+        until(lambda: not c.state(fresh=True)["torque_on"], 6)
+        now = c.state()
+        assert now["posture"] == "kneeling" and not now["lying"] and "kneeling" in BodyClient().context()
+        time.sleep(c.call("aside", move="talk_beat_both")["ms"] / 1000)
+        assert c.state(fresh=True)["torque_on"] == 6 and c.state()["posture"] == "kneeling"  # his arms, not his legs
+        job = c.call("act", move="wave", wait=True, timeout=30)["job"]
+        assert job["state"] == "done" and not job["params"]["got_up_first"] and c.state()["posture"] == "kneeling"
+        bus.publish("sim.push", {"n": 9, "deg": 0})
+        until(lambda: c.state()["lying"], 5)
+        until(lambda: c.state()["posture"] == "standing" and not c.state()["busy"], 25)
+        assert c.job()["skill"] == "get_up" and c.job()["state"] == "done"
+
+
+@needs_model
 def test_something_new_half_way_up_or_deep_in_a_bow():
     """He gets up first, and out of a bow he goes straight on. Before, he refused both and stayed bent as he was."""
     with simulated("--start", "on_back") as (_, c):

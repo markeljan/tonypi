@@ -1,0 +1,90 @@
+{
+ "name": "kneel",
+ "description": "bow onto both hands and kneel down; on his knees both hands are free and his legs rest",
+ "symmetric": true,
+ "limits": {
+  "objective": "posture",
+  "allow_ground_contact": true
+ },
+ "tags": [
+  "legs",
+  "rest"
+ ],
+ "author": "movement thread",
+ "keyframes": [
+  {
+   "ms": 1200,
+   "pose": {
+    "left_shoulder_pitch": -60,
+    "left_shoulder_roll": 20,
+    "left_elbow": -10,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -45.9,
+    "left_knee": 140.9,
+    "left_ankle_pitch": -97,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 1100,
+   "pose": {
+    "left_shoulder_pitch": -73,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8.0,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -81.4,
+    "left_knee": 132,
+    "left_ankle_pitch": -104.6,
+    "left_ankle_roll": 0
+   },
+   "hold_ms": 100
+  },
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": -66,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8.0,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -80,
+    "left_knee": 144,
+    "left_ankle_pitch": -28,
+    "left_ankle_roll": 0
+   }
+  },
+  {
+   "ms": 650,
+   "pose": {
+    "left_shoulder_pitch": -67,
+    "left_shoulder_roll": 20,
+    "left_elbow": -8.0,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -84,
+    "left_knee": 144,
+    "left_ankle_pitch": 23,
+    "left_ankle_roll": 0
+   },
+   "hold_ms": 50
+  },
+  {
+   "ms": 900,
+   "pose": {
+    "left_shoulder_pitch": 4.0,
+    "left_shoulder_roll": 10.0,
+    "left_elbow": -8.0,
+    "left_hip_roll": 0,
+    "left_hip_pitch": -51,
+    "left_knee": 143.5,
+    "left_ankle_pitch": 23,
+    "left_ankle_roll": 0
+   }
+  }
+ ],
+ "verified": {
+  "digest": "253b3a15c4c76e6598d4",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 62.2,
+  "t": "2026-12-23"
+ }
+}

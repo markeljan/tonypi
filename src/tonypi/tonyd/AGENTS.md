@@ -17,6 +17,9 @@ body samples, camera frames and events are in shared memory (docs/CORE.md). Acti
   cancellation, a latch, heat, an empty battery or while somebody moves him. Still and leaning 20 to 60 degrees counts as
   lying, unless his own pose bends him that far on a flat foot (a bow) or somebody holds him. Raw learning jobs have the
   opt-in `guard_tilt_deg` and no recovery.
+- Kneeling and sitting are told from the joints as they are, never from the last move (`motion/recovery.py` `posture`,
+  `Body.posture`). On his knees a gesture of the arms moves the arm servos alone and the legs stay off; everything else
+  first gets him up. Half way down (a stop, a push) he is simply somewhere on the floor, and the usual get-ups fit.
 - The newest request takes over at once, only from a get-up it does not: half way up nothing else can begin (`Body.recover`).
 - After a fall outside a job he gets up by himself, five times in ten minutes at most (`TONYPI_SELF_RIGHT=0` turns this
   off): only after a fast fall with a hit that ends within 3 s, never in somebody's hands, and never after any `stop` or

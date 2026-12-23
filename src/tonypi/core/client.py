@@ -204,7 +204,9 @@ class BodyClient:
         s = self.now()
         if s is None:
             return "Your body does not answer right now."
-        pose = "lying down" if s.lying else "standing" if s.tilt < 20 else f"leaning over by {s.tilt:.0f} degrees"
+        pose = ("lying down" if s.lying else f"leaning over by {s.tilt:.0f} degrees" if s.tilt >= 20 else
+                "kneeling, with both hands free" if s.kneeling else
+                "sitting on the floor, leaning on both hands" if s.sitting else "standing")
         doing = f"doing {s.move}" if s.busy else "being handled by someone" if s.held else "still"
         power = next((word for mv, word in POWER if s.battery_mv >= mv), "unknown")
         out = [f"You are {pose}, {doing}{', and you were told to stop' if s.latched else ''}.",

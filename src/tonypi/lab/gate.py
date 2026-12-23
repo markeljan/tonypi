@@ -57,6 +57,13 @@ def checks(compiled: dict, physics: dict) -> list[dict]:
             why="he falls part of the way; get the hands or the seat to the floor first")
         add("lies still at the end", physics["end_speed_m_s"] <= STILL_M_S, physics["end_speed_m_s"], STILL_M_S)
         return rows
+    if lim.get("objective") == "posture":  # from his feet to his knees or his seat, over his hands
+        add("ends upright", tilt[1] <= END_TILT_DEG, tilt[1], END_TILT_DEG)
+        add("rests on more than his feet", physics["end_ground_contacts"], physics["end_ground_contacts"], True)
+        add("goes down gently", physics["drop_m_s"] <= DROP_M_S, physics["drop_m_s"], DROP_M_S,
+            why="he falls part of the way; get the hands to the floor first")
+        add("stays still at the end", physics["end_speed_m_s"] <= STILL_M_S, physics["end_speed_m_s"], STILL_M_S)
+        return rows
     add("peak torso tilt", tilt[0] <= lim["max_tilt_deg"], tilt[0], lim["max_tilt_deg"],
         why="leaned further than the move allows (raise limits.max_tilt_deg only if intended)")
     if not lim["allow_ground_contact"]:
@@ -113,6 +120,8 @@ def preflight(robot, compiled: dict) -> dict:
         raise RobotError(f"servo {hottest[0]} at {hottest[2]} C; pause body work below {MAX_TEMP_C} C")
     if not lim["allow_ground_contact"] and (st.get("lying") or (st.get("tilt_deg") or 0) > UPRIGHT_DEG):
         raise RobotError(f"Tony is not upright (tilt {st.get('tilt_deg')}); get_up first")
+    if not lim["allow_ground_contact"] and (now := st.get("posture")) in ("kneeling", "sitting"):
+        raise RobotError(f"Tony is {now}; get_up first, or allow_ground_contact for a move that stays down there")
     if lim["locomotion"] and st.get("tether", {}).get("on", True):
         raise RobotError("locomotion moves are refused while the tether is on (tonyd tether accounting)")
     raw = robot.joints_held()
