@@ -53,7 +53,7 @@ def lab(tony, world, tmp_path):
     lab = Lab(world, RobotLink(), root=tmp_path / "lab", live=False)
     stand = {i: lab.cal.to_pulse(i, deg) for i, deg in standing().items()}
     tony.puppet.pos.update(stand)
-    until(lambda: tony.body.senses.positions() == stand)
+    until(lambda: lab.feed.latest().joints == tuple(stand[i] for i in range(1, 17)))  # whoever reads the feed knows it, too
     return lab
 
 
