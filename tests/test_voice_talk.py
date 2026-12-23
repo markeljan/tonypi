@@ -508,6 +508,28 @@ def test_he_looks_up_at_whoever_talks_to_him(house):
     asyncio.run(run())
 
 
+def test_what_is_wrong_with_him_waits_until_somebody_is_there(house):
+    async def run():
+        async with house() as h:
+            for volts in (10.9, 10.8):
+                bus.publish("warn", {"text": f"My battery is low, at {volts} volts. Please charge me."})
+            bus.publish("warn", {"text": "I am plugged in, but it goes down.", "kind": "charger"})
+            await soon(lambda: len(h.hub.untold) == 2)
+            await asyncio.sleep(0.3)
+            assert h.hub.voice == "off" and not h.eleven.prompt  # nothing is said into an empty room
+
+            await h.somebody_says("Teddy, hello.", lambda e: e.speaks("Evening.", 0.4))
+            await soon(lambda: h.hub.live.talk and h.hub.live.talk.saying)
+            assert h.hub.untold  # not into the greeting
+            told = await soon(lambda: [m["text"] for m in h.eleven.got if m["type"] == "user_message"], 5)
+            assert len(told) == 1 and "10.8 volts" in told[0] and "10.9" not in told[0] and "plugged in" in told[0]
+            assert not h.hub.untold
+
+            bus.publish("warn", {"text": "Camera disconnected.", "kind": "camera"})  # somebody is there now
+            await soon(lambda: "Camera" in h.eleven.got[-1].get("text", ""), 4)
+    asyncio.run(run())
+
+
 async def tells_a_story(h, seconds: float = 8.0) -> str:
     """He is in the middle of a long sentence, and nobody answers him any more."""
     story = "I would like to tell you a very long story about a kettle and a bear"

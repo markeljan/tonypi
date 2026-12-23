@@ -68,6 +68,7 @@ LOOK_UP_DEG = 20  # whoever talks to him is far above him
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
 LOOK_GAP_S = {"gemini": 8, "anthropic": 8}  # between two looks by a model; a subscription's route gets a minute
 SOMEONE_NEAR_S = 900
+HERE_S = 150  # whoever he saw, heard or felt this long ago is still here: after 120 s without any motion he looks again
 SWITCH_LABEL = {"local": "the local agent", "live": "live mode"}
 
 
@@ -108,6 +109,7 @@ class Hub:
         self.word_over_t = NEVER  # somebody said a word while he talked
         self._word_alone: asyncio.TimerHandle | None = None
         self.looks_up = False  # at whoever talks to him
+        self.untold: dict[str, str] = {}  # what is wrong with his body, until somebody is there to hear it
         self.last_stop_latched = False
         self.unlatching: threading.Thread | None = None
         self.wake_failures = self.brain_failures = 0  # in a row
@@ -285,8 +287,12 @@ class Hub:
         self.say(f"Switching to {SWITCH_LABEL[target]}.")
         asyncio.get_running_loop().call_later(3.0, switch.request_switch, target)  # let it say so first
 
-    def notice(self, text: str) -> None:
-        asyncio.create_task(self.live.notice(text))
+    def notice(self, text: str = "") -> None:
+        """What he notices, for the voice. What is wrong with him goes along once somebody is there who can help."""
+        if self.engine.someone_near(HERE_S):
+            text, self.untold = " ".join([text, *self.untold.values()]).strip(), {}
+        if text:
+            asyncio.create_task(self.live.notice(text))
 
     def attention(self, verdict: Verdict, early: bool = False) -> None:
         asyncio.create_task(self.live.attention(verdict, early))
@@ -487,8 +493,8 @@ class Hub:
             return  # our own look; the engine has seen to it
         if ev.topic.startswith("felt.") and self.engine.on_felt(ev.topic.partition(".")[2], text):
             return
-        if ev.topic == "warn":  # tonyd does not repeat itself often
-            self.notice(text)
+        if ev.topic == "warn":  # tonyd does not repeat itself often; watch_body tells it
+            self.untold[str(ev.data.get("kind") or text[:12])] = f"{text} (at {time.strftime('%H:%M')})"
         else:
             self.live.happened(ev)
 
@@ -497,6 +503,8 @@ class Hub:
             await asyncio.sleep(BODY_POLL_S)
             if s := self.body_now():
                 self.engine.on_body(s.busy, s.held)
+            if self.untold and self.voice != "starting" and self.voice_idle_s() > 2:  # not into somebody's sentence
+                self.notice()
 
     async def read_along(self) -> None:
         """A second pair of ears for the engine, while his body moves or an ElevenLabs conversation goes on. It has the
