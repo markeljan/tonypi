@@ -56,7 +56,7 @@ class FakeHub:
         self.last_stop_latched = True
         self.switch_brain, self.on_transcript, self.on_live_delegation = (lambda text: None,) * 3
         self.body_now = lambda: None
-        self.woke, self.when_up = [], []
+        self.woke, self.when_up, self.news, self.asleep = [], [], [], 0.0
 
     async def wake(self, why, hold=True):
         self.woke.append((why, hold))
@@ -396,6 +396,11 @@ def test_worker_result_is_spoken_once_logged_and_remembered(mk):
     assert [n["text"] for n in memory().notes(("lesson",))] == ["Shorter steps fall less."]
     inject = [p for m, p in brain.calls if m == "thread/inject_items"][-1]
     assert "do not repeat" in inject["items"][0]["content"][0]["text"]
+
+    brain.hub.asleep = 1.0  # told to sleep until he is called
+    brain.workers["1030-t1"].update(status="running", done=False)
+    asyncio.run(brain._worker_done("1030-t1", {"status": "completed"}))
+    assert len(brain.spoken) == 1 and "Walking is 20 percent faster." in brain.hub.news[0]
 
 
 @pytest.mark.parametrize("fork", [False, True])

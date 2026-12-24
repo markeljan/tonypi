@@ -265,10 +265,22 @@ def _words(text: str) -> list[str]:
     return [w for w in re.findall(r"[a-z0-9']+", (text or "").lower()) if w not in ("teddy", "tony", "hey", "toni")]
 
 
-def part_of(text: str, line: str) -> bool:
+def aloud(text: str) -> str:
+    """As it can be said: without the marks of a printed page. Of a link its words, of an address only whose it is, and
+    nothing of those that come after the sentence as its source."""
+    link = r"\[([^\]]*)\]\((?:[^()\s]|\([^()\s]*\))*\)"
+    text = re.sub(rf"(?<=[.!?:])(?:[\s,;]*\(?{link}\)?)+[.,;]?|\s+\(https?://[^\s)]+\)", "", text)
+    text = re.sub(link, r"\1", text)
+    text = re.sub(r"https?://(?:www\.)?([\w.-]*\w)(?:/\S*?)?(?=[.,;:!?)]*(?:\s|$))", r"\1", text)
+    text = re.sub(r"(?m)^\s*(?:#+|[-*•])\s+", "", text)
+    text = re.sub(r"`+|(?<!\w)[*_]+(?=\S)|(?<=\S)[*_]+(?!\w)", "", text)
+    return re.sub(r"(?<=\w)_(?=\w)", " ", text).strip()  # turn_left
+
+
+def part_of(text: str, line: str, close: float = 0.85) -> bool:
     """Is `text` a piece of `line`, give or take what speech recognition makes of it?"""
     a, b = (re.findall(r"[a-z0-9']+", t.lower()) for t in (text, line))
-    n, close = len(a), 0.85 if len(text) > 4 else 1.0
+    n, close = len(a), close if len(text) > 4 else 1.0
 
     def like(piece: list[str]) -> bool:  # "for 40 years" is "for forty years"
         heard = [y if x.isdigit() else x for x, y in itertools.zip_longest(a, piece, fillvalue="")]
@@ -430,6 +442,7 @@ class LiveBrain(Codex):
 
     def speak(self, text: str) -> None:
         """say(), for when nobody asks how it went."""
+        text = aloud(text)
         if not self.gpt_live_say(text):
             asyncio.get_running_loop().create_task(self.say(text))
 
@@ -440,7 +453,7 @@ class LiveBrain(Codex):
                 log.warning("can't say %r: the loudspeaker is gone", text)
                 return False
             try:
-                return await self._say(text)
+                return await self._say(aloud(text))
             except Exception:
                 log.exception("could not say %r", text)
                 return False
@@ -515,12 +528,17 @@ class LiveBrain(Codex):
         if STOP_WORDS.match(text):  # better stop once too often
             return any(STOP_WORDS.match(line) for line in lines)
         words, texts = text.split(), {text}
-        if len(words) < 3 and time.monotonic() > self.audio.voice_until:
-            # "No." or "And then?" is somewhere in every tenth of his sentences, but now he can only hear the end of the last
-            lines = [" ".join(line.split()[-6:]) for line in lines[-1:]]
-        if len(words) > 2 and not whole and not re.search(r"\w[.!?]$", text):  # the last may be half a word
+        if len(words) < 3:
+            if time.monotonic() > self.audio.voice_until:
+                # "No." or "And then?" is somewhere in every tenth of his sentences, but now he can only hear the end of the
+                # last. "Where?" is not his "were"
+                return any(part_of(text, " ".join(line.split()[-6:]), close=1) for line in lines[-1:])
+        elif not whole and not re.search(r"\w[.!?]$", text):  # the last may be half a word
             texts.add(" ".join(words[:-1]))
-        return any(part_of(t, line) for t in texts for line in lines)
+        if any(part_of(t, line) for t in texts for line in lines):
+            return True
+        # what he is saying at this very moment is recognised even when his ears made something else of every fourth letter
+        return len(words) > 2 and self.talk is not None and any(part_of(t, self.talk.near(), 0.75) for t in texts)
 
     async def think(self, task: str) -> dict:
         """Its `think` tool. L takes it from here, and what L finds is spoken when it comes."""
@@ -590,7 +608,7 @@ class LiveBrain(Codex):
         if ev.topic == "practising" and ev.data.get("state") == "over":
             self.talk.practises_until = NEVER
         if text := describe(ev.topic, ev.data):
-            news = ev.topic in ("recovered", "dreamed", "practising") or (ev.data.get("job") in self.talk.jobs
+            news = ev.topic in ("recovered", "dreamed", "practising", "learned") or (ev.data.get("job") in self.talk.jobs
                                                                           and ev.data.get("result") == "failed")
             asyncio.create_task(self.tell_voice(f"<senses>{text}</senses>", answer=news))
 
@@ -782,11 +800,15 @@ class LiveBrain(Codex):
                                "until asked.")
 
     def busy(self) -> bool:
-        """The voice stays awake while L works, a background task runs (its result is spoken) or a spoken request
-        may still be bridged. An autonomy session doesn't count: that is Tony's own work."""
-        return (self.l_turn is not None or bool(self._frags) or self.restart_after_turn is not None
-                or bool(self.talk and (self.talk.calls or time.monotonic() < self.talk.practises_until))
+        """The voice stays awake while somebody waits for an answer, he practises, or a background task runs (its result is
+        spoken). An autonomy session doesn't count: that is Tony's own work."""
+        return (self.answering() or bool(self.talk and time.monotonic() < self.talk.practises_until)
                 or any(w["status"] == "running" for w in self.workers.values()))
+
+    def answering(self) -> bool:
+        """L works, he uses a tool, or a spoken request may still be bridged."""
+        return (self.l_turn is not None or bool(self._frags) or self.restart_after_turn is not None
+                or bool(self.talk and self.talk.calls))
 
     def last_activity(self) -> float:
         """The last real exchange (monotonic): the session started, he spoke or was given words to say or to answer, L
@@ -1322,8 +1344,11 @@ class LiveBrain(Codex):
         if res.get("status") == "blocked" and res.get("question"):
             sentence += " " + res["question"]
         log.info("task %s %s (%s): %s", task_id, w["status"], res.get("status"), sentence)
-        if spoken := w["status"] != "interrupted" and await self.say(sentence):  # a stopped task isn't announced
+        # a stopped task isn't announced, and a finished one does not break his sleep
+        if spoken := w["status"] != "interrupted" and not self.hub.asleep and await self.say(sentence):
             self.convo.add("assistant", sentence, source=f"task {task_id}")
+        elif w["status"] != "interrupted" and self.hub.asleep:
+            self.hub.news.append(f"While you slept, a background task came to its end, tell your human: {sentence}")
         lesson = (res.get("lesson") or "").strip() if isinstance(res.get("lesson"), str) else ""
         remember_event("task", f"{w['title']} ({res.get('status')}): {sentence}", {
             "id": task_id, "for": w.get("source", "owner"), "goal": w.get("goal_id"), "start": w.get("t_start"),

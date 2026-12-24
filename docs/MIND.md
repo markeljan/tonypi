@@ -5,7 +5,7 @@ together, which model does what, how the memory works, and what all of it was me
 
 ```
 microphone ─> companion engine ─ wakes ─> THE QUICK HALF: a live voice (ElevenLabs, voice/eleven.py)
-camera ────>  (docs/COMPANION.md)          hears, talks and acts by itself, 12 tools
+camera ────>  (docs/COMPANION.md)          hears, talks and acts by itself, 13 tools
 body ──────>   stops the body itself         │ think                         ▲ the answer, spoken
                                              ▼                               │
                                            THE DEEP HALF: Codex or Claude (voice/live.py, docs/BRAIN.md)
@@ -58,10 +58,17 @@ The answer says `finished: false`, or some models describe the room before they 
 
 Asked to look around or to find something, he turns his head to both sides, or all of himself where his neck may not
 (`see` with the eye `around`, `motion/around.py`, 10 or 33 s). He goes on talking meanwhile, and says where things are once a model with eyes
-has seen the wide picture. "Look at me" is a move of the same kind, `face_human`: he looks, turns by the angle at which he
-sees somebody and looks again, up to half a circle. Turns go by degrees, as many steps as it takes ("turn left by 90
-degrees"). For what is on his left or right he turns there, takes a picture and turns back while the model looks at it (the
-eyes `left` and `right`); asked for the other side before he is back, he still reckons from where he looked at first.
+has seen the wide picture. "Look at me" is for his head, too (`look` with `human`): a picture ahead, one to each side, and it
+stays with whoever a model sees there, best somebody who looks at him. "Turn to me" is a move of all of him, `face_human`:
+he looks, turns by the angle at which he sees somebody and looks again, up to half a circle. Turns go by degrees, as many
+steps as it takes ("turn left by 90 degrees"). For what is on his left or right his head turns there, 16 degrees are enough
+for a lens that sees 45 to each side, takes a picture and turns back while the model looks at it (the eyes `left` and
+`right`). While his neck may not turn, all of him does all of this, by 40 degrees; asked for the other side before he is
+back, he still reckons from where he looked at first.
+
+His head goes 20 degrees to each side, 25 up and 40 down. `look` answers with how far it goes and refuses when it goes no
+further: told only "ok", he went on saying that he turned it while it was at its limit (2026-12-23). His body tells nobody
+when a look or a nod is over, so the voice waits for it itself, and "look left, then wave" gets to the wave.
 
 His arms go with what he says (`voice/hands.py`). The small gestures no model picks. The ones with a meaning he writes
 into his own words: "👋 Goodnight." The voice leaves the sign out by itself and tells when it gets there, and his arm
@@ -142,7 +149,12 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   `eleven:gpt-6-sol:none:fast` for OpenAI, `eleven:gemini-helium:minimal` for Google.
 - **Asleep and awake.** The conversation is open only while there is something to hear. Someone talking wakes it (what
   was said meanwhile is held and played to it, so nothing is lost), and it closes after three minutes of quiet
-  (`TONYPI_TALK_IDLE_S`; GPT-Live one minute, `TONYPI_VOICE_IDLE_S`).
+  (`TONYPI_TALK_IDLE_S`; GPT-Live one minute, `TONYPI_VOICE_IDLE_S`). Told to sleep until he is called, he opens it for
+  nothing but his name (`sleep`, docs/COMPANION.md).
+- **What he did while nobody talked to him** is in the prompt of the next conversation (`Hub.lately`): what he tried out in
+  his head and which moves came of it, what he found out about his body, background tasks that ended while he slept.
+- **What he says is written like a page now and then**, above all by the deep half: links, stars, `turn_left`. `aloud`
+  leaves of a link its words, of a source after a sentence nothing, of a bare address whose it is.
 - **Not for him.** The engine judges every utterance while it is being said and tells the voice when it doubts that he
   was meant. He can also choose silence himself.
 - **Exact words** (a reminder, a warning, `tony say`) are spoken as they are in the same voice; the conversation is told

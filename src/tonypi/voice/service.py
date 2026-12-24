@@ -34,11 +34,21 @@ from pathlib import Path
 import numpy as np
 
 from tonypi import local_models, switch
+from tonypi.brain import live_dir, store
 from tonypi.companion import CompanionEngine
-from tonypi.companion.attention import STOP_ANY, STOP_WORDS, WAIT_WORDS, Verdict
+from tonypi.companion.attention import (
+    SENTENCE,
+    STOP_ANY,
+    STOP_WORDS,
+    WAIT_WORDS,
+    Verdict,
+    called,
+)
 from tonypi.companion.sight import look
 from tonypi.core import bus
+from tonypi.core.client import LabClient
 from tonypi.core.feed import BodyFeed, BodyState, Eye
+from tonypi.core.files import keep, kept
 from tonypi.mind import models
 from tonypi.mind.loop import Mind
 from tonypi.tonyd.client import TonydClient, TonydError
@@ -65,8 +75,14 @@ EARS_STAY_S = 10  # the second pair of ears goes this long after it was last nee
 READ_LATE_S = 0.6  # ... and has read every word this long after it was said
 WORD_ALONE_S = 0.6  # after "Wait." and nothing new from the second pair of ears for so long, nobody says more
 PAUSED_S = 0.15  # ... and so long after a pause whoever talks over him has finished, if the engine does not hear them go on
+HALFWAY_S = 1.0  # ... or in the middle of a sentence
+FINISHED = re.compile(r"[^.][.!?]\W*$")  # the ears at ElevenLabs write a full stop only then, and "..." when it trails off
 SILENT_S = 1.5  # ... or after their last word, when nobody notices a pause
 LITTLE_S = 0.35  # of a sentence he may have heard as sound before he is told all of it in words instead
+GOODNIGHT_S = 4  # told to sleep, he goes after so much silence: somebody may have one more thing to say
+NAME_S = 1.5  # asleep, he listens for his name until nobody has talked for this long
+WISHES = re.compile(r"\b(good ?(?:night|bye)|night,? night|sleep (?:well|tight)|sweet dreams|bye)\b", re.I)
+DREAMS_S, DREAMS_EVERY_S = 3 * 3600, 600  # so far back he knows what he dreamed; how often he asks the lab
 LOOK_UP_DEG = 20  # whoever talks to him is far above him
 UPRIGHT_DEG = 20  # he stands when he leans less than that
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
@@ -74,6 +90,11 @@ LOOK_GAP_S = {"gemini": 8, "anthropic": 8}  # between two looks by a model; a su
 SOMEONE_NEAR_S = 900
 HERE_S = 150  # whoever he saw, heard or felt this long ago is still here: after 120 s without any motion he looks again
 SWITCH_LABEL = {"local": "the local agent", "live": "live mode"}
+
+
+def wakes(text: str) -> bool:
+    """Do these words end his sleep? His name does, but not in "goodnight, Teddy"."""
+    return any(called(s) and not WISHES.search(s) for s in SENTENCE.split(text))
 
 
 def parse_switch(text: str) -> str | None:
@@ -114,11 +135,15 @@ class Hub:
         self.read_t = 0.0  # when the second pair of ears had the first word of what is being said, 0: nothing is
         self.opened_t = NEVER  # when his own were opened later than usual
         self.over: list[str] = []  # somebody talks over him: what they have said so far, pause by pause
-        self._word_alone: asyncio.TimerHandle | None = None
+        self._next: asyncio.TimerHandle | None = None  # what comes unless somebody says more
         self.looks_up = False  # at whoever talks to him
         self.reading = False  # the second pair of ears hears
         self.fell = False  # ... and has not stood upright since
         self.untold: dict[str, str] = {}  # what is wrong with his body, until somebody is there to hear it
+        self.asleep = 0.0  # since when (epoch): nothing wakes him but his name. Lasts over a restart
+        self._listens: asyncio.Task | None = None  # ... for it
+        self.dreamed = ""  # what he tried out in his head lately
+        self.news: list[str] = []  # what he found out and what came to an end while nobody talked to him: for the next talk
         self.last_stop_latched = False
         self.unlatching: threading.Thread | None = None
         self.wake_failures = self.brain_failures = 0  # in a row
@@ -220,15 +245,13 @@ class Hub:
             if ago < 1 or audio.others_s():
                 self.over, audio.shut = list(self.word_over) if ago < 1 else [""], True
                 # as long as no pause was read, the word can be the first of a sentence, or is still being read
-                self._word_alone = asyncio.get_running_loop().call_later(PAUSED_S if len(self.over) > 1 else SILENT_S,
-                                                                         self._pass_on, now)
+                self._then(PAUSED_S if len(self.over) > 1 else SILENT_S, self._pass_on, now)
             elif audio.whirrs:
                 # Nobody can hear whether somebody else is talking. If they are, the end of a word would reach him, and he waits
                 # 7 s for the rest of it, whatever he is told (3 of 8 short answers got nothing back, 2026-12-23). So he
                 # hears nothing before that word would have been read.
                 self.over, audio.shut = [""], True
-                self._word_alone = asyncio.get_running_loop().call_later(
-                    audio.voice_until + ECHO_TAIL_S + READ_LATE_S - now, self._pass_on, now)
+                self._then(audio.voice_until + ECHO_TAIL_S + READ_LATE_S - now, self._pass_on, now)
             return
         since = 0 if stopped else audio.others_s()  # what was said before a stop must not come after it
         if ago < 1:
@@ -243,7 +266,8 @@ class Hub:
         first_t, self.read_t = self.read_t or now, 0.0 if paused else self.read_t or now
         if self.live.own_words(text, paused):
             return
-        short = len(text.split()) < 3 and re.search(r"[^.][.!?]$", text)
+        whole = FINISHED.search(text)
+        short = whole and len(text.split()) < 3
         if self.over:
             self.over[-1] = text
         elif self.live.talk and audio.let_in_t < audio.began_t:
@@ -255,32 +279,37 @@ class Hub:
             elif first_t - open_t < missed_s and not (talks and talks.start > open_t + 0.1):
                 self.over, audio.shut = [text], True  # it was begun before the microphone was open again
         self.engine.on_partial(text)
-        if self._word_alone:
-            self._word_alone.cancel()
-        later = asyncio.get_running_loop().call_later
+        self._then(0, None)
         if self.over:
             if self.live.talk:
                 self.live.talk.hush()
             if paused:
                 self.over.append("")
-            self._word_alone = later(PAUSED_S if paused else SILENT_S, self._pass_on, now)
+            self._then(SILENT_S if not paused else PAUSED_S if whole else HALFWAY_S, self._pass_on, now)
         elif self.live.talk and short:
-            self._word_alone = later(WORD_ALONE_S, self._no_more, now)
+            self._then(WORD_ALONE_S, self._no_more, now, text)
 
-    def _no_more(self, since: float) -> None:
+    def _then(self, seconds: float, what: Callable | None, *args) -> None:
+        """What comes next unless somebody says more. Only one thing at a time: with two of these, he was told the first half
+        of a quick answer while the other half was still being said, and answered both."""
+        if self._next:
+            self._next.cancel()
+        self._next = asyncio.get_running_loop().call_later(seconds, what, *args) if what else None
+
+    def _no_more(self, since: float, word: str) -> None:
         if not self.live.talk:
             return
         # the word is still on its way to him, or waits until he has finished; or somebody goes on
         if self.audio.talking or self.audio.replaying or self.engine.hearing.speaking and not self._whirrs():
-            self._word_alone = asyncio.get_running_loop().call_later(0.1, self._no_more, since)
+            self._then(0.1, self._no_more, since, word)
         else:
-            self.live.talk.no_more(since)
+            self.live.talk.no_more(since, word)
 
     def _pass_on(self, since: float) -> None:
         """Whoever talked over him has finished. He is told in words what they said: he would have to hear it cut out of his
         own voice, and made "Talk." or "Door." of every tenth "Stop."."""
         if self.engine.hearing.speaking and not self._whirrs() and time.monotonic() - since < SILENT_S:
-            self._word_alone = asyncio.get_running_loop().call_later(0.1, self._pass_on, since)
+            self._then(0.1, self._pass_on, since)
             return
         text, now = " ".join(filter(None, self.over)), time.monotonic()
         self.audio.shut, self.opened_t = False, now  # from now on he hears for himself again
@@ -375,8 +404,10 @@ class Hub:
 
     def notice(self, text: str = "", aside: bool = False) -> None:
         """What he notices, for the voice. What is wrong with him goes along once somebody is there who can help."""
+        if self.asleep and self.voice == "off":
+            return
         if self.engine.someone_near(HERE_S):
-            text, self.untold = " ".join([text, *self.untold.values()]).strip(), {}
+            text, self.untold = "\n".join(filter(None, [text, *self.untold.values()])), {}
         if text:
             asyncio.create_task(self.live.notice(text, aside))
 
@@ -445,6 +476,10 @@ class Hub:
         """The engine noticed somebody."""
         if self.mode != "live":
             return
+        if self.asleep:
+            if self._listens is None or self._listens.done():
+                self._listens = asyncio.create_task(self._listen_for_name())
+            return
         self.wakes += 1
         self.last_wake_t = time.monotonic()
         self.live._user_activity()  # someone is here: an autonomy session ends
@@ -487,11 +522,47 @@ class Hub:
                     await self.say_local(eleven.CANNOT)
                 return False
             self.voice, self.wake_failures = "on", 0
+            self.news.clear()  # he knows it now
             if self.local_fallback:
                 self.local_fallback = False
                 log.info("the cloud voice is back: the local ears stand down")
             self.audio.release_hold(**live.replay())
             return True
+
+    def fall_asleep(self) -> bool:
+        """Until somebody calls him by his name, or writes to him, he does not listen, look, wander or speak up, unless he was
+        asked to remind somebody. It costs nothing but some seconds of the second pair of ears whenever somebody talks.
+        False: he has none, and would not hear his name."""
+        if models.missing("eleven"):
+            return False
+        self.asleep = time.time()
+        keep(live_dir() / "asleep.json", {"since": self.asleep})
+        store.set_autonomy(run_now=False, wander_until=0, stop_at=self.asleep)
+        log.info("he sleeps until he is called")
+        return True
+
+    def wake_up(self, why: str) -> None:
+        log.info("awake: %s", why)
+        self.asleep = 0.0
+        keep(live_dir() / "asleep.json", {})
+
+    async def _listen_for_name(self) -> None:
+        """He sleeps, and somebody talks. "Tony is asleep" does not wake him, so a name alone counts only before a pause."""
+        t0, hearing, since = time.monotonic(), self.engine.hearing, time.strftime("%H:%M", time.localtime(self.asleep))
+
+        def words(text: str, paused: bool) -> None:
+            if self.asleep and wakes(text) and (paused or len(text.split()) > 3):
+                self.wake_up(repr(text))
+                self.wake_voice(f"somebody called you by your name. You slept since {since}")
+        try:
+            await eleven.read_along(self.audio, words, lambda: self.asleep and (
+                hearing.speaking or time.monotonic() - max(t0, hearing.speech_t) < NAME_S))
+        except Exception as e:
+            log.warning("asleep, and nobody reads along (%s: %s)", type(e).__name__, e)
+
+    def lately(self) -> str:
+        """What he did and found out while nobody talked to him, for the beginning of a conversation."""
+        return " ".join(filter(None, [self.dreamed, *self.news[-5:]]))
 
     async def sleep_voice(self, why: str) -> None:
         async with self._voice_lock:
@@ -524,7 +595,7 @@ class Hub:
                             self.mode = "local"
                     continue
                 if self.voice == "on" and not live.voice_on:
-                    self.voice, self.next_retry_t, self.reconnect = "off", NEVER, True
+                    self.voice, self.next_retry_t, self.reconnect = "off", NEVER, not self.asleep
                     log.warning("the voice dropped")
                     await live.stop_voice()
                 if self.voice == "on" or not (live.busy() or self.voice_idle_s() < 20):
@@ -532,6 +603,9 @@ class Hub:
                 limit = TALK_IDLE_S if live.talk else VOICE_IDLE_S
                 if self.voice == "off" and not self.reconnect:
                     self.look_up(False)
+                if (self.asleep and self.voice == "on" and min(time.time() - self.asleep, self.voice_idle_s()) > GOODNIGHT_S
+                        and not self.talks() and not live.answering()):
+                    await self.sleep_voice("he sleeps until he is called")
                 if self.voice == "off":
                     if self.reconnect and now >= self.next_retry_t:
                         await self.wake("it dropped in the middle", hold=False)
@@ -574,8 +648,8 @@ class Hub:
         self.audio.mic_listeners.append(self._hear)
         self.senses = True
         loop = self._loop = asyncio.get_running_loop()
-        bus.subscribe("felt", "moved", "fell", "recovered", "dreamed", "practised", "practising", "warn", "home", "seen",
-                      on_event=lambda ev: loop.call_soon_threadsafe(self.on_event, ev))
+        bus.subscribe("felt", "moved", "fell", "recovered", "dreamed", "practised", "practising", "learned", "warn", "home",
+                      "seen", on_event=lambda ev: loop.call_soon_threadsafe(self.on_event, ev))
 
     def on_event(self, ev: bus.Event) -> None:
         """What the body, the eyes and the house report."""
@@ -585,8 +659,11 @@ class Hub:
         self.fell |= ev.topic == "fell"
         if ev.topic.startswith("felt.") and self.engine.on_felt(ev.topic.partition(".")[2], text):
             return
+        if ev.topic == "learned" and not self.live.talk:
+            self.news.append(f'At {time.strftime("%H:%M")} you found out about yourself: "{text}"')
         if ev.topic == "warn":  # tonyd does not repeat itself often; watch_body tells it
-            self.untold[str(ev.data.get("kind") or text[:12])] = f"{text} (at {time.strftime('%H:%M')})"
+            noticed = f'Noticed at {time.strftime("%H:%M")}, tell your human: "{text}"'
+            self.untold[str(ev.data.get("kind") or text[:12])] = noticed
         else:
             self.live.happened(ev)
 
@@ -629,11 +706,28 @@ class Hub:
                 log.warning("nobody reads along (%s: %s)", type(e).__name__, e)
                 await asyncio.sleep(0.25 * 2 ** broke)  # 0.5 s, 1 s ... 32 s
 
+    async def watch_dreams(self) -> None:
+        """He dreams whenever nobody needs him, and does not notice it: asked what he had been doing, he said nothing."""
+        lab = LabClient()
+        while True:
+            try:
+                got = (await asyncio.to_thread(lab.dreams, time.time() - DREAMS_S))["lately"]
+                last = "; ".join(f"{m['name']} ({m['says']})" for m in got["new"][-3:])
+                new = f"{len(got['new'])} became moves of yours, the last: {last}." if last else "Nothing new came of it."
+                self.dreamed = got["tried"] and (
+                    f"In the last {DREAMS_S // 3600} hours you tried out {got['tried']:,} movements in your head, in the "
+                    f"simulator. {new}")
+            except Exception as e:
+                log.debug("no word about his dreams: %s", e)
+            await asyncio.sleep(DREAMS_EVERY_S)
+
     async def watch_eyes(self) -> None:
         """What changes in front of him costs nothing to notice; then a model looks what it is."""
         eye = Eye("head")
         while SIGHT_EVERY_S > 0:
             await asyncio.sleep(SIGHT_EVERY_S)
+            if self.asleep:
+                continue
             try:
                 if not (frame := eye.latest()):
                     continue
@@ -724,6 +818,8 @@ class Hub:
         if op == "say":
             return {"spoken": await self.live.say_soon(str(msg.get("text") or ""))}
         if op == "text":
+            if self.asleep and (msg.get("source") != "phone_mic" or called(str(msg.get("text", "")))):
+                self.wake_up("somebody wrote to him")
             return await self.live.send_text(str(msg.get("text", "")), str(msg.get("source", "typed")))
         if op == "tasks":
             return {"tasks": {k: {kk: vv for kk, vv in w.items() if kk not in ("started", "brief")}
@@ -762,7 +858,8 @@ class Hub:
 
     def status(self) -> dict:
         a, live = self.audio, self.live
-        return {"mode": self.mode, "session": self.voice, "voice": live.voice_name, "deep_brain": live.up,
+        return {"mode": self.mode, "session": self.voice, "asleep_since": self.asleep or None, "voice": live.voice_name,
+                "deep_brain": live.up,
                 "idle_s": round(self.voice_idle_s(), 1) if self.voice == "on" else None, "busy": live.busy(),
                 "wakes": self.wakes, "held_s": round(len(a.hold or ()) * CHUNK_S, 1),
                 "replay": {k: (round(v, 1) if isinstance(v, float) else v) for k, v in a.replay.items()},
@@ -803,12 +900,13 @@ class Hub:
             switch.request_switch("local")
             await asyncio.Event().wait()
         await self.audio.start()
+        self.asleep = kept(live_dir() / "asleep.json", {}).get("since", 0.0)
         self.start_senses()
         Mind(self.remind).start()
-        if self.live.was_restarted():
+        if self.live.was_restarted() and not self.asleep:
             self.say("I'm back.")
         await asyncio.gather(self.serve(), self.keep_brain(), self.keep_voice(), self.watch_body(), self.watch_eyes(),
-                             self.read_along())
+                             self.watch_dreams(), self.read_along())
 
 
 def main() -> None:

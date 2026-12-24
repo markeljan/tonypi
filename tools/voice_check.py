@@ -138,6 +138,12 @@ class Brain:
     def wait_unlatched(self) -> None:
         pass
 
+    def fall_asleep(self) -> bool:
+        return True
+
+    def lately(self) -> str:
+        return ""
+
     def talks(self) -> bool:
         return time.monotonic() < self.audio.speaker.until
 
