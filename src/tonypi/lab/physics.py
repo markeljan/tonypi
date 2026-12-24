@@ -48,6 +48,7 @@ class Variant:
     strength: float = 1.0  # servo torque limit (battery voltage, heat)
     stiffness: float = 1.0  # servo position gain
     soft: float = 0.0  # how deep the soles sink into the floor when he stands, mm. A carpet: 0.5 to 1.4, Tony's 0.9
+    damping: float = 1.0  # of a soft floor: 1 = it only gives way, less = it swings back, as a carpet does
     slope: tuple[float, float] = (0.0, 0.0)  # floor slope in degrees, to the left and backward
     offsets: tuple[float, ...] = (0.0,) * 16  # true joint angle minus what we think it is, degrees (servo id order)
     ahead: float = 0.0  # mm that all of his weight together sits further in front than the model's
@@ -179,7 +180,7 @@ class Physics:
             m.pair_friction[:, :2] *= v.friction
         if v.soft > 0:
             m.geom_solimp[self.pads, :2] = SPRINGY
-            m.geom_solref[self.pads] = math.sqrt(v.soft / SPRING), 1
+            m.geom_solref[self.pads] = math.sqrt(v.soft / SPRING) / v.damping, v.damping  # he sinks in by the product
             m.geom_solref[self.pads[:, 0], 0] /= math.sqrt(MIDDLE)
         if v.stiffness != 1:
             m.actuator_gainprm[self.act, 0] *= v.stiffness
@@ -196,6 +197,15 @@ class Physics:
             g = float(np.linalg.norm(m.opt.gravity))
             x, y = np.sin(np.radians(v.slope))
             m.opt.gravity[:] = (g * x, g * y, -g * math.sqrt(1 - x * x - y * y))
+        return m
+
+    def calm(self, model):
+        """The same world with a floor that gives way as far and does not swing back: he comes to rest on it at once."""
+        if (model.geom_solref[self.pads, 1] == 1).all():
+            return model
+        m = copy.copy(model)
+        m.geom_solref[self.pads, 0] *= m.geom_solref[self.pads, 1]
+        m.geom_solref[self.pads, 1] = 1
         return m
 
     def limp(self, model, which=slice(None)):
@@ -284,7 +294,7 @@ class Physics:
     def settle(self, joints_rad: np.ndarray, worlds: list[Variant], models: list, up=None, seconds: float = 0.4) -> np.ndarray:
         """States [world, nstate] after holding a pose for a moment in each world. joints_rad: one pose or one per
         world, as Tony's encoders read it; up: the same for the world's up direction in the torso frame (default:
-        standing)."""
+        standing). He has stood there for long, so the floor does not swing meanwhile."""
         n = len(worlds)
         joints = np.broadcast_to(np.asarray(joints_rad, float), (n, 16))
         ups = [None] * n if up is None else np.broadcast_to(np.asarray(up, float), (n, 3))
@@ -294,7 +304,8 @@ class Physics:
             self.place(d, q + np.radians(v.offsets), u, m)
             starts.append(self.state_of(d, m))
         end = np.array([max(1, round(seconds / self.dt))])
-        return self.run(np.array(starts), [Program(end, q[None]) for q in joints], worlds, models, settle_s=0).end
+        rest = [Program(end, q[None]) for q in joints]
+        return self.run(np.array(starts), rest, worlds, [self.calm(m) for m in models], settle_s=0).end
 
     def falls(self, joints_rad: np.ndarray, worlds: list[Variant], models: list, rng, seconds: float = 2.0) -> np.ndarray:
         """States after Tony, limp, was knocked over from this pose in a random direction: how he lies on the floor."""

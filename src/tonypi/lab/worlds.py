@@ -15,13 +15,14 @@ from tonypi.core.files import keep
 from .physics import SIDS, Variant
 
 # What stays the same from move to move: (typical, spread) before he learned anything from his own moves. How stiffly
-# his servos hold (stiffness 1 = 12 N m/rad) comes from four recorded get-ups of the real Tony, played again in here.
-FIELDS = {"friction": (0.95, 0.2), "mass": (1.02, 0.04), "strength": (0.9, 0.07), "stiffness": (2.7, 0.5),
+# his servos hold (stiffness 1 = 12 N m/rad) and how the carpet swings come from his recordings of 2026-12-24.
+FIELDS = {"friction": (0.95, 0.2), "mass": (1.02, 0.04), "strength": (0.9, 0.07), "stiffness": (2.4, 0.45),
           "lean": (0.0, 1.5), "roll": (0.0, 1.0),  # degrees both ankles are off, forward and sideways
           "soft": (0.7, 0.35),  # mm he sinks in: 0 is a board, and on his carpet it was 0.9 (2026-12-22)
-          "ahead": (0.0, 8.0)}  # mm his weight is further in front than the model's: the battery, cables, his head
-LOW = np.array([0.4, 0.9, 0.7, 1.0, -5, -4, 0.0, -25])
-HIGH = np.array([1.5, 1.2, 1.1, 4.4, 5, 4, 1.4, 25])
+          "ahead": (0.0, 8.0),  # mm his weight is further in front than the model's: the battery, cables, his head
+          "damping": (0.2, 0.12)}  # of the floor. After a stop he swings on, 0.27 s a cycle
+LOW = np.array([0.4, 0.9, 0.7, 1.0, -5, -4, 0.0, -25, 0.03])
+HIGH = np.array([1.5, 1.2, 1.1, 4.4, 5, 4, 1.4, 25, 1.0])
 KEEPS = 0.98  # from move to move a property keeps so much of its distance from the typical one: floors change, batteries
 # run down, and what his moves do not show slowly becomes a guess again
 # What he would say about it once he knows better, in the unit he says it in: (unit, there is more of it, there is less)
@@ -35,9 +36,9 @@ SLOPE_DEG = 1.5  # the floor under him
 
 
 def _dice(n: int, rng) -> np.ndarray:
-    """A normal random number for every property of n worlds. What came to FIELDS after the first seven has numbers of its
-    own: with it a seed still gives the worlds that it gave before."""
-    return np.hstack([rng.standard_normal((n, 7)), rng.spawn(1)[0].standard_normal((n, len(FIELDS) - 7))])
+    """A normal random number for every property of n worlds. Whatever came to FIELDS after the first seven has numbers of
+    its own: with it a seed still gives the worlds that it gave before."""
+    return np.hstack([rng.standard_normal((n, 7)), *(r.standard_normal((n, 1)) for r in rng.spawn(len(FIELDS) - 7))])
 
 
 def prior(n: int, rng) -> np.ndarray:
@@ -48,14 +49,14 @@ def prior(n: int, rng) -> np.ndarray:
 
 def variant(row, rng=None) -> Variant:
     """One world. With rng also what changes from moment to moment: the slope and the error of each joint."""
-    friction, mass, strength, stiffness, lean, roll, soft, ahead = (float(v) for v in row)
+    friction, mass, strength, stiffness, lean, roll, soft, ahead, damping = (float(v) for v in row)
     off = dict.fromkeys(SIDS, 0.0) if rng is None else dict(zip(SIDS, rng.normal(0, JOINT_ERROR_DEG, 16)))
     for sid in (2, 10):
         off[sid] += lean
     for sid in (1, 9):
         off[sid] += roll
     slope = (0.0, 0.0) if rng is None else tuple(rng.normal(0, SLOPE_DEG, 2))
-    return Variant(friction, mass, strength, stiffness, soft, slope, tuple(off[s] for s in SIDS), ahead)
+    return Variant(friction, mass, strength, stiffness, soft, damping, slope, tuple(off[s] for s in SIDS), ahead)
 
 
 def sample(n: int, seed: int = 0) -> list[Variant]:

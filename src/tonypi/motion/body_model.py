@@ -25,6 +25,12 @@ lab/calibration.py; that was the largest error of all.
    stood leaning 3 degrees forward with his joints at 1, and of six turns to the left five ended on his face
    (2026-12-23). In here he does the same with 15 to 25 mm and not with less than 10. Hiwonder's own moves say it more
    exactly. They were made on a real robot, and with 15 mm they hold in 96 of 100 tries, with none in 79, with 27 in 80.
+6. Servos. All sixteen are the same. In the pinned model those that roll the ankles and the hips hold five times as
+   firmly as the others, because that kept the feet apart in its own walk; Tony's do not. And his servos rub inside:
+   told the same angle he stands 2 to 3 degrees apart, depending on the side he comes from (`RUBS`), and what swings on
+   his carpet after a stop is the whole stiff body, just the same when the motors let go. The ankles give way more than
+   the rest (`ANKLES`), or it is the foot plates that bend. Before, he leaned 2 to 4 times as far in his steps as in
+   here. Found by playing his recordings of 2026-12-24 again: rocking, steps, poses, a dance (docs/MOVES.md).
 """
 
 from __future__ import annotations
@@ -52,6 +58,9 @@ FLOOR_ONLY = 2  # contact bit shared by the floor and what only touches the floo
 NOT_THE_FLOOR = 4  # ... and by all parts of the body, so that a foot plate still bumps into the other leg
 PAD = 0.003  # m, radius of the pads
 OUTLINE_FRICTION = (0.7, 0.005, 0.0001)  # painted aluminium and plastic, less grip than the rubber soles
+RUBS = 0.15  # N m inside a servo: at rest it is 0.3 to 0.4, on the move 0.1
+HOLDS, ANKLES = 12.0, 0.6  # N m/rad, before a world makes all of them firmer (lab/worlds.py), and the ankles' share of it
+DAMPED = 0.5  # MuJoCo's dampratio, on top of what the speed limit of the motors does
 
 
 def range_deg(joint: str) -> tuple[float, float] | None:
@@ -93,6 +102,18 @@ def _hand(spec, side: str) -> None:
     hand.fromto = [*hand.fromto[:2], hand.fromto[2] + HAND_SHORTER, *hand.fromto[3:]]
 
 
+def _servos(spec) -> None:
+    for actuator in spec.actuators:
+        side, _, part = actuator.name.partition("_")
+        if side not in ("l", "r") or part not in RANGE_DEG:
+            continue
+        holds = HOLDS * (ANKLES if part.startswith("ankle") else 1.0)
+        actuator.gainprm[0], actuator.biasprm[1], actuator.biasprm[2] = holds, -holds, DAMPED
+        joint = spec.joint(actuator.name)
+        joint.frictionloss = RUBS
+        joint.solimp_friction[:2] = 0.999  # by default a loaded joint creeps through its friction
+
+
 def load_spec(path: Path | str):
     """The corrected model as an editable MjSpec."""
     import mujoco as mj
@@ -106,6 +127,7 @@ def load_spec(path: Path | str):
     for actuator in spec.actuators:
         if actuator.name in ranges:
             actuator.ctrlrange = ranges[actuator.name]
+    _servos(spec)
     battery, inside = spec.geom("torso_battery"), [spec.geom(f"torso_{part}") for part in INSIDE]
     battery.pos = [0.0, *battery.pos[1:]]
     further = FRONT_MM / 1000 * sum(spec.compile().body_mass) / sum(g.mass for g in inside)
