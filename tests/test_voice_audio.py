@@ -517,6 +517,8 @@ def test_numbers_from_his_log_without_a_word_of_it(monkeypatch):
         ("12", "companion: heard {'text': 'the moon is a lamp', 'addressed': 'no', 'p': 0.2, 'source': 'mic', 'db': None}"),
         ("13", "he stays silent"),
         ("20", "somebody talked over him: 'a lamp that nobody'"),
+        ("28", "nothing more after 'It fell off the moon.': quiet for the agent"),
+        ("29", "he answers 1.12 s after the last word"),
         ("30", "somebody talked over him: 'Which lamp do you mean?'"),
         ("31", "companion: stop {'why': \"heard 'stop' while moving\", 'latch': True}"),
         ("32", "companion: stop {'why': 'startled by a sudden loud sound (52 dB)', 'latch': False}"),
@@ -532,7 +534,9 @@ def test_numbers_from_his_log_without_a_word_of_it(monkeypatch):
     got = "\n".join(numbers(log, [(t, "The moon is a lamp that nobody has to dust.")]))
     assert not any(word in got for word in ("moon", "lamp", "hot", "sing"))
     for line in ("conversations: 1, broken off 0", "for him, 0 perhaps, 1 not", "with three words or more, his own: 1",
-                 "talked over him: 2, his own words: 1", "silent: 1", "first sound: 1: median 0.7",
+                 "talked over him: 2, his own words: 1", "silent: 1",
+                 "first sound: 2: median 0.9, the highest tenth from 1.1, highest 1.1; did not wait for more 1 times, cut in "
+                 "perhaps 1 times",
                  "for him, dB over the quiet: 1: median 31", "by words: 1, by hands: 0, by a loud sound: 1 [52] dB",
                  "tools: think 1, act 1 (1 refused)", "sentence was for: 1: median 0.7", "not in time 0, nobody could tell 1",
                  "somebody else: 2, he fell silent in the middle: 1, for him after all: 1", "was meant: 1: median 0.4"):
