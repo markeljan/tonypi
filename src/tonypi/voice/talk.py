@@ -191,7 +191,7 @@ def in_rows(rows: list[dict]) -> list[dict]:
     dreamed up differs in one number, so crouch_2cm to crouch_5cm are one row, crouch_2cm/3cm/4cm/5cm."""
     rows, series = [m for m in rows if not m["name"].startswith("factory_")], {}
     for m in rows:
-        if n := re.fullmatch(r"(\w+_)(\d+)(cm|deg)", m["name"]):
+        if n := re.fullmatch(r"(\w+_)(\d+)(cm|deg|s|x)", m["name"]):
             series.setdefault((n[1], n[3], m.get("ok")), {})[int(n[2])] = m
     for (does, unit, _), row in series.items():
         if len(row) > 1:

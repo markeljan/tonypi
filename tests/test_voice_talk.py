@@ -76,10 +76,11 @@ def test_he_knows_his_moves_by_name_and_not_how_they_were_made(tony):
 
 def test_what_he_is_told_about_his_moves_stays_short():
     rows = [{"name": n, "ok": True, "description": f"Do {n}"} for n in (
-        "bow", "factory_twist", "lean_back_20deg", "crouch_4cm", "crouch_2cm", "crouch_3cm", "lean_back_35deg", "reach_8cm")]
+        "bow", "factory_twist", "lean_back_20deg", "crouch_4cm", "crouch_2cm", "crouch_3cm", "lean_back_35deg", "reach_8cm",
+        "bob_2x", "bob_3x", "on_left_leg_5s", "on_left_leg_9s")]
     assert [(m["name"], m["description"]) for m in in_rows(rows)] == [
         ("bow", "Do bow"), ("lean_back_20deg/35deg", "Do lean_back_20deg"), ("crouch_2cm/3cm/4cm", "Do crouch_2cm"),
-        ("reach_8cm", "Do reach_8cm")]
+        ("reach_8cm", "Do reach_8cm"), ("bob_2x/3x", "Do bob_2x"), ("on_left_leg_5s/9s", "Do on_left_leg_5s")]
     own = [m | {"source": "lab" if m["name"] == "bow" else "self-made"} for m in rows]
     text = moves_text(SimpleNamespace(moves=lambda: own, tools=dict))  # he knows which ones he has dreamed up
     assert "smallest number first: lean_back_20deg/35deg (Do lean_back_20deg), crouch_2cm/3cm/4cm" in text

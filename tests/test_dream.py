@@ -306,17 +306,20 @@ def test_what_counts_is_how_long_how_far_and_that_he_stands(world):
         return Idea((pose - mind.stand)[None], np.array([900]), np.array([600]))
 
     _, _, got = mind.play([known("one_leg_left"), known("kick_right"), known("arms_out"), feet(left=(0, 2), right=(0, -2)),
-                           feet(left=(2, 0), right=(-2, 0))])
+                           feet(left=(2, 0), right=(-2, 0)), known("sway"), known("flap_wings"), known("squat")])
     assert 5 < got["on_left_leg"][0] < 7 and got["on_right_leg"][0] < 0.3
     assert 4 < got["right_kick"][1] < 7 and got["left_kick"][1] < 1 and 2 < got["on_left_leg"][1] < 4
     assert got["both_hands_out"][2] > 8 and got["both_hands_out"][1] < 4
     assert 2 < got["left_foot_ahead"][3] < 4.5 and got["right_foot_ahead"][3] < 0.5 and got["feet_apart"][3] < 0.5
     assert 3 < got["feet_apart"][4] < 4.5 and abs(got["left_foot_ahead"][4]) < 0.5
+    assert [[got[k][i] for k in ("sway", "flap", "bob")] for i in (5, 6, 7)] == [[2, 0, 0], [0, 4, 0], [0, 1, 1]]
     apart, feet, tilt = np.zeros((4, 300)), np.ones((4, 300, 2), bool), np.zeros((4, 300))  # simulator steps of 4 ms
     apart[0, 100:150], apart[1:, 100:200] = 5, 5  # the first only passes through it, the others stay
     feet[2, 140:160], tilt[3, 100:200] = False, 40  # but one lifts a foot meanwhile, and one is falling
     assert dream._stood(apart, feet, tilt).round(1).tolist() == [0, 5, 0, 0]
     assert dream._longest(np.array([[1, 1, 0, 1, 1, 1], [0, 0, 0, 0, 0, 0], [1, 1, 1, 1, 1, 1]], bool)).tolist() == [3, 0, 6]
+    there_and_back = np.array([[0, 3, 0, 3, 1, 3, 0], [0, 2, -2, 2, -2, 0, 0], [0, 1, 0, 1, 0, 1, 0]], float).repeat(20, axis=1)
+    assert [n.tolist() for n in dream._swings(there_and_back, 3)] == [[2, 1, 0], [2, 2, 0]]
 
 
 def test_he_builds_on_what_he_found_however_many_moves_he_knows(world):
@@ -332,6 +335,23 @@ def test_he_builds_on_what_he_found_however_many_moves_he_knows(world):
     assert {*other} == {"standing"}
     mind.wish = mind.ideas[0].copy(origin="asked")
     assert of("crouch").count("asked") == 1000
+
+
+def test_some_of_his_ideas_are_the_same_once_more(world):
+    """That is how a crouch becomes a rhythm."""
+    from tonypi.lab.calibration import Calibration
+    from tonypi.lab.dream import Mind
+
+    mind = Mind(world, Calibration(), standing(), seed=1)
+    crouch = mind.idea_of({"name": "crouch", "keyframes": [{"ms": 600, "hold_ms": 120, "pose": {"left_knee": 60, "right_knee": -60}}]})
+    kids = [k for k in (mind.vary(crouch, crouch) for _ in range(300)) if len(k.ms) == 3]
+    assert kids
+    for k in kids:
+        assert np.allclose(k.angles[[0, 2]], crouch.angles) and (np.abs(k.angles[1]) <= 0.31 * np.abs(crouch.angles[0]) + 0.01).all()
+        assert k.hold.tolist() == [120, 0, 120]
+    twice = kids[0].copy(angles=kids[0].angles[:2], ms=kids[0].ms[:2], hold=kids[0].hold[:2])
+    again = [k for k in (mind.vary(twice, twice) for _ in range(300)) if len(k.ms) == 4]
+    assert again and all(np.allclose(k.angles[:2], k.angles[2:]) for k in again)
 
 
 def test_a_move_he_could_not_do_is_a_start_for_dreams(world, tmp_path):

@@ -1,10 +1,10 @@
 """Daydreaming: while Tony has nothing to do he tries movements in his head and keeps the good ones.
 
-A round takes moves he knows, changes them a little (the torso a bit lower, a hand further, another rhythm, the arms of
-one with the legs of another, one ankle that keeps his balance), plays all of them in MuJoCo at once and looks at what
-they do. EFFECTS says what counts: how low he crouched, how high a hand came, how long he stood on one leg, in small steps.
-For every step he remembers the cleanest move that gets there, and builds the next ones on it (MAP-Elites: many small
-discoveries feed each other).
+A round takes moves he knows, changes them a little (the torso a bit lower, a hand further, another rhythm, the same
+twice, the arms of one with the legs of another, one ankle that keeps his balance), plays all of them in MuJoCo at once
+and looks at what they do. EFFECTS says what counts: how low he crouched, how high a hand came, how long he stood on one
+leg, in small steps. For every step he remembers the cleanest move that gets there, and builds the next ones on it
+(MAP-Elites: many small discoveries feed each other).
 
 What he finds has to hold up in worlds he may really be in (worlds.Belief), and before it is saved in the lab's library
 in 64 of them. It is saved under a name that says what it does, `crouch_4cm`, `turn_left_20deg`, and runs on the body
@@ -56,14 +56,14 @@ from .worlds import Belief, sample
 log = logging.getLogger(__name__)
 GIVEN = REPO_DATA_DIR / "dreams.json"  # what he dreamed on a faster computer
 GRID_MS = 60  # all timings are multiples of this: moves that change frames together simulate fastest
-KIDS, KEYFRAMES = 48, 6  # moves tried per round, keyframes a move may grow to
+KIDS, KEYFRAMES = 48, 8  # moves tried per round, keyframes a move may grow to
 AT_ONCE = 64  # moves simulated side by side: more would need a lot of memory
 LONGEST_MS = 20_000  # moves longer than this are no start for a dream
 COOL_C, HOT_C = 58.0, 75.0  # in between he thinks less and less of the time, above not at all
 SAY_S, SCENE_S = 10.0, 4.0  # how often he says how far he is, and shows something of what he dreams
 TRY_WORLDS, FINAL_WORLDS, HOLDS_UP = 10, 64, 0.9
 MOVES_DEG = 1.5  # joints that never move further than this are left out of a saved move
-STOOD_EVERY, STOOD = 14, 6  # simulator steps between two looks, and looks in a row, to call it standing
+LOOK_EVERY, STOOD = 14, 6  # simulator steps between two looks at a dream, and looks in a row, to call it standing
 OTHER = {"left": "right", "right": "left", "both": "both", "": ""}  # legs, seen in a mirror
 
 
@@ -104,6 +104,9 @@ EFFECTS = {e.name: e for e in (
     Effect("left_hand_out", 4, "cm", "reach {} cm out to the left with the left hand", least=2),
     Effect("right_hand_out", 4, "cm", "reach {} cm out to the right with the right hand", least=2),
     Effect("both_hands_out", 4, "cm", "spread both arms {} cm", least=2),
+    Effect("bob", 1, "x", "bob down and up {} times", least=2),
+    Effect("sway", 1, "x", "sway from side to side {} times", least=2),
+    Effect("flap", 1, "x", "flap both arms {} times", least=2),
     Effect("left_foot_ahead", 1, "cm", "stand with the left foot {} cm ahead and take it back", least=2, lifts=True),
     Effect("right_foot_ahead", 1, "cm", "stand with the right foot {} cm ahead and take it back", least=2, lifts=True),
     Effect("feet_apart", 1, "cm", "stand with the feet {} cm further apart and come back", least=2, lifts=True),
@@ -149,6 +152,8 @@ def effects(t: Trace) -> dict[str, np.ndarray]:
     gap = (t["l_pos"] - t["r_pos"]) * 100
     gap = gap - gap[:, :1]
     out["feet_apart"] = _stood(gap[..., 0], feet, tilt)
+    out["bob"] = _swings(-z, 1.5)[0]
+    out["sway"] = (sum(_swings(t["com"][..., 0] * 100, 3)) + 1) // 2  # left, right, left, right: twice
     for k, side in enumerate(("left", "right")):
         foot = (t[f"{side[0]}_pos"] - t[f"{side[0]}_pos"][:, :1]) * 100
         lifted = feet[..., 1 - k] & ~feet[..., k]
@@ -159,6 +164,7 @@ def effects(t: Trace) -> dict[str, np.ndarray]:
         hand = (t[f"{side[0]}_hand"] - t[f"{side[0]}_hand"][:, :1]) * 100
         out[f"{side}_hand_up"], out[f"{side}_hand_forward"] = hand[..., 2], -hand[..., 1]
         out[f"{side}_hand_out"] = hand[..., 0] * (1 - 2 * k)
+    out["flap"] = _swings(np.minimum(out["left_hand_up"], out["right_hand_up"]), 4)[0]
     for way in ("up", "forward", "out"):
         a, b = out[f"left_hand_{way}"], out[f"right_hand_{way}"]
         out[f"both_hands_{way}"] = peak(np.minimum(a, b))
@@ -168,8 +174,20 @@ def effects(t: Trace) -> dict[str, np.ndarray]:
 
 def _stood(x: np.ndarray, feet: np.ndarray, tilt: np.ndarray) -> np.ndarray:
     """The most every run had of it for a third of a second, upright and with both feet on the floor."""
-    x = np.where(feet.all(-1) & (tilt < 30) & np.isfinite(x), x, -1.0)[:, ::STOOD_EVERY]
+    x = np.where(feet.all(-1) & (tilt < 30) & np.isfinite(x), x, -1.0)[:, ::LOOK_EVERY]
     return np.lib.stride_tricks.sliding_window_view(x, STOOD, axis=1).min(-1).max(1)
+
+
+def _swings(x: np.ndarray, size: float) -> tuple[np.ndarray, np.ndarray]:
+    """How many times every run went up, and down, by at least `size`, each time after the other."""
+    low, high = x[:, 0].copy(), x[:, 0].copy()  # since it last turned round
+    way, ups, downs = (np.zeros(len(x), int) for _ in range(3))
+    for now in x[:, ::LOOK_EVERY].T:
+        low, high = np.minimum(low, now), np.maximum(high, now)
+        up, down = (way <= 0) & (now - low >= size), (way >= 0) & (high - now >= size)
+        ups, downs, way = ups + up, downs + down, np.where(up, 1, np.where(down, -1, way))
+        low, high = np.where(down, now, low), np.where(up, now, high)
+    return ups, downs
 
 
 def _longest(on: np.ndarray) -> np.ndarray:
@@ -288,8 +306,8 @@ class Mind:
         """One change. b: another move to borrow from."""
         rng, kid = self.rng, a.copy()
         k, n = rng.integers(len(a.ms)), len(a.ms)
-        kind = rng.choice(["torso", "foot", "hand", "joints", "scale", "mix", "borrow", "mirror", "time", "frames", "leg"],
-                          p=[.17, .12, .14, .13, .10, .08, .08, .04, .06, .06, .02])
+        kind = rng.choice(["torso", "foot", "hand", "joints", "scale", "mix", "borrow", "mirror", "time", "frames", "leg", "again"],
+                          p=[.17, .12, .14, .11, .08, .08, .08, .04, .06, .06, .02, .04])
         pose = self.stand + kid.angles[k]
         if kind in ("torso", "foot", "hand"):
             size = rng.choice([0.5, 1.0, 2.0])
@@ -328,6 +346,10 @@ class Mind:
         elif kind == "time":
             kid.ms = kid.ms * (rng.lognormal(0, 0.35) if rng.random() < 0.5 else rng.lognormal(0, 0.35, n))
             kid.hold = kid.hold + rng.choice([0, 0, 240, 960]) - rng.choice([0, 0, 240])
+        elif kind == "again" and n <= KEYFRAMES // 2:  # the same once more, with a way back in between where it has none
+            back = slice(0, int(n == 1))
+            kid.angles = np.concatenate([kid.angles, kid.angles[back] * rng.uniform(0, 0.3), kid.angles])
+            kid.ms, kid.hold = (np.concatenate([x, y * x[back], x]) for x, y in ((kid.ms, 1), (kid.hold, 0)))
         elif n < KEYFRAMES and (n == 1 or rng.random() < 0.6):  # another keyframe: a copy that the next rounds change
             new = kid.angles[k] * rng.uniform(0, 1.1) + np.where(rng.random(16) < 0.2, rng.normal(0, 6, 16), 0)
             kid.angles, kid.ms, kid.hold = (np.insert(x, k, v, axis=0) for x, v in (

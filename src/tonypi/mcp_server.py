@@ -177,7 +177,7 @@ def _in_rows(moves: list[dict]) -> dict:
     moves take few words."""
     made, kinds = [], {}
     for m in moves:
-        n = re.fullmatch(r"(\w+_)(\d+)(cm|deg)", m["name"]) if m["author"] == "dream" else None
+        n = re.fullmatch(r"(\w+_)(\d+)(cm|deg|s|x)", m["name"]) if m["author"] == "dream" else None
         if n:
             kinds.setdefault((n[1], n[3]), {})[int(n[2])] = m
         else:

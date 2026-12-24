@@ -207,18 +207,18 @@ No brain is needed for these and none can switch them off:
   three seconds, with the frames he was given: `~/.local/share/tonypi/recordings/<time>-<move>.npz`, and `-fell` when he
   fell. The last 60 stay and 400 falls, about 100 KB each. `rows, about = recorder.read(path)`: which way he tipped first,
   and which joint gave way.
-- **Dreamer** (`lab/dream.py`, `tonypi-dream.service`): varies the moves he knows, keeps the best one for every step of 29
-  effects (crouch 1 cm, 2 cm ..., reach, balance on one leg, kick, put a foot ahead), and builds the next ones on those. Where a foot leaves the
-  floor he also tries out which ankle should keep his balance meanwhile (`motion/balance.py`). What passes the gate in
-  90 % of 64 likely worlds becomes a move of the library (`crouch_5cm`, `lean_forward_30deg`). It waits while he moves,
-  below 11.1 V, while his charger does not charge him, and above 75 C, rests more and more from 58 C on, and thinks less and
-  less when nothing new turns up. With `tony autonomy dream` it skips that last delay and thinks about one effect after the
-  other, except the six that take him somewhere: those only on request, because after 680 rounds they got him 2 cm and
-  20 degrees far, and his steered walks do it better. All battery and thermal checks still apply. It only saves simulated
-  moves.
-  On a separate request for physical practice, check the body pause, lock, stop latch, battery and servo heat
-  before starting the lab's guarded practice. It excludes travel moves and simulates each move again from
-  the measured pose. The library records hardware results separately.
+- **Dreamer** (`lab/dream.py`, `tonypi-dream.service`): varies the moves he knows, keeps the best one for every step of
+  32 effects (crouch 1 cm, 2 cm ..., reach, balance on one leg, kick, bob up and down 2 times, 3 times ...), and builds
+  the next ones on those. Where a foot leaves the floor he also tries out which ankle should keep his balance meanwhile
+  (`motion/balance.py`). What passes the gate in 90 % of 64 likely worlds becomes a move of the library (`crouch_5cm`,
+  `lean_forward_30deg`). It waits while he moves, below 11.1 V, while his charger does not charge him, and above 75 C,
+  rests more and more from 58 C on, and thinks less and less when nothing new turns up. With `tony autonomy dream` it
+  skips that last delay and thinks about one effect after the other, except the six that take him somewhere: those only
+  on request, because after 680 rounds they got him 2 cm and 20 degrees far, and his steered walks do it better. All
+  battery and thermal checks still apply. It only saves simulated moves. On a separate request for physical practice,
+  check the body pause, lock, stop latch, battery and servo heat before starting the lab's guarded practice. It
+  excludes travel moves and simulates each move again from the measured pose. The library records hardware results
+  separately.
 - **Practice** (`lab/practice.py`, `LabClient().practise()`): when somebody asks for it, his body does what he has only
   dreamed, one move after the other (docs/MOTION_LAB.md, "Learning").
 - **Check** (`tonypi-lab check FILE`): the same worlds for the moves in `data/moves`; tonyd plays only what has passed.

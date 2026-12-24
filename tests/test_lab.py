@@ -915,7 +915,9 @@ def test_everyday_mcp_lab_tools(tmp_path, world):
         for r in json.loads((REPO_DATA_DIR / "dreams.json").read_text())["dreams"]:
             there.library.save(r["move"])
         there.library.note_trial(there.library.get("lean_back_10deg")["move"], {"ok": True, "broken_off": False})
-        name, row = next(r for r in server.lab_moves()["dreamed"].items() if r[0].startswith("lean_back_"))
+        moves = server.lab_moves()
+        assert moves["moves"] == []  # all of them are in rows, whatever is counted
+        name, row = next(r for r in moves["dreamed"].items() if r[0].startswith("lean_back_"))
         assert name.startswith("lean_back_10/") and name.endswith("deg")
         assert row == {"does": "Lean so many degrees back and straighten up", "ok on the body": ["lean_back_10deg"]}
         assert server.lab_save(ARM_UP)["saved"] == "salute_low"

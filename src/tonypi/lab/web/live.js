@@ -7,7 +7,7 @@ const GROUPS = [["own", "Made up by himself"], ["greet", "Say hello"], ["feeling
   ["point", "Point"], ["walk", "Walk"], ["rest", "Down to the floor"], ["recover", "Get up"], ["legs", "Legs"], ["arms", "Arms"]];
 const START = { get_up_back: "on_back", get_up_front: "face_down" };  // everything else is imagined from the stand
 const APART = 0.25;  // the real one stands this far to the left of the imagined one, in metres
-const FAR = /^(.+)_(\d+)(cm|deg)$/;  // what he dreamed up: crouch_4cm
+const FAR = /^(.+)_(\d+)(cm|deg|s|x)$/;  // what he dreamed up: crouch_4cm, on_left_leg_9s, bob_3x
 const words = (name) => name.replaceAll("_", " ");
 
 // ---- the room ----------------------------------------------------------------------------------------------------
@@ -178,7 +178,7 @@ function shelf(rows) {
         const steps = make("div", ""), same = rows.filter((r) => r.own && FAR.exec(r.name)?.[1] === kind).sort((a, b) => far(a) - far(b));
         for (const r of same) { steps.append(Object.assign(button(r, far(r) + (r.done ? "\u2009✓" : "")), { className: r.done ? "done" : "" })); left.delete(r.name); }
         const last = make("div", "");
-        last.append(steps.lastChild, make("span", unit === "deg" ? "°" : unit)); steps.append(last);
+        last.append(steps.lastChild, make("span", { deg: "°", x: "×" }[unit] || unit)); steps.append(last);
         item.className = "far"; item.append(make("span", words(kind)), steps);
       } else if (m.name.includes("left") && other) {
         item.append(make("span", words(m.name.replace(/_?left_?/, "_")).trim()), button(m, "left"), button(other, "right")); left.delete(other.name);
