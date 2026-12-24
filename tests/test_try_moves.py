@@ -1,9 +1,12 @@
 """tools/try_moves.py: what the desk camera says decides whether a round goes on."""
 
 import importlib.util
+import json
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 TOOLS = Path(__file__).parents[1] / "tools"
@@ -110,3 +113,47 @@ def test_it_tells_where_he_sees_himself_on_the_carpet():
 def test_it_knows_which_moves_leave_him_lying():
     assert all(map(try_moves.ends_lying, ("lie_down", "lie_down_front", "push_ups")))
     assert not any(map(try_moves.ends_lying, ("kneel", "sit_down", "wave", "walk_forward", "somebody_elses_move")))
+
+
+def test_a_careful_round_ends_with_his_first_fall_and_asks_why(tmp_path, monkeypatch, capsys):
+    """tonyd gets him up and finishes the move, so the job itself says "done"."""
+    jobs = []
+
+    class Robot:
+        def state(self, fresh):
+            return {"temps": {"1": 30}, "stop_latched": False, "battery_mv": 11_800, "lying": False}
+
+        def call(self, op, move="", **_):
+            if op == "moves":
+                return {"moves": [{"name": n, "ok": True, "source": "basic moves"} for n in ("wave", "turn_left")]}
+            if op == "skills":
+                return {"details": {}}
+            jobs.append(move)
+            return {"job": {"id": len(jobs), "state": "done", "lying_after": False, "max_tilt_deg": 9, "yaw_deg": 20}}
+
+    class Tape:
+        __enter__ = lambda self: self  # noqa: E731
+        __exit__ = lambda self, *_: None  # noqa: E731
+        wait = save = lambda self, *_, **__: None  # noqa: E731
+        events = property(lambda self: [{"event": "fell"}] if len(jobs) == 3 else [])
+
+    (tmp_path / "recordings").mkdir()
+    for n, name in enumerate(("wave", "turn_left", "turn_left-fell"), 1):
+        np.savez(tmp_path / "recordings" / f"2026122{n}-{name}.npz", rows=np.zeros(1), about=json.dumps({"job": n}))
+    for name, fake in {"TonydClient": Robot, "Tape": Tape, "robot_lock": nullcontext, "USER_DIR": tmp_path}.items():
+        monkeypatch.setattr(try_moves, name, fake)
+    asked = []
+    monkeypatch.setattr(try_moves.subprocess, "run", lambda args, **_: asked.append(args[-1].name))
+    monkeypatch.setattr(sys, "argv", ["try_moves.py", "--careful", "wave", "turn_left:2", "turn_left:2", "bow"])
+    try_moves.main()
+    assert jobs == ["wave", "turn_left", "turn_left"]
+    assert asked == ["20261222-turn_left.npz", "20261223-turn_left-fell.npz"]  # every turn, and every fall
+    out = capsys.readouterr().out
+    assert "FELL" in out and "2 of 3 worked, 1 not tried (he fell)" in out
+
+
+def test_without_a_recording_nobody_can_say_why(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(try_moves, "USER_DIR", tmp_path)
+    monkeypatch.setattr(try_moves, "RECORDED_S", 0)
+    assert not try_moves.explained({"id": 5})
+    assert "nobody recorded it" in capsys.readouterr().out

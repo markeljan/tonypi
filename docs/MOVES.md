@@ -443,7 +443,8 @@ Everything else on this page still has to be tried on him. In this order, the ge
 1. `tools/find_middle.py`: is his weight now where the model has it? With `--write` when it says that it is not. Then
    `wave_left`, `sway`, `hands_on_hips`, `shrug`, and a pose that balances with both feet on the floor: does the ankle
    answer the right way?
-2. `step_in_place`, `step_left` and `step_right`, then `turn_left` and `turn_right`, one or two at a time. The desk camera
+2. With `tools/try_moves.py --watch --careful`, which ends with his first fall and says at once what explains it:
+   `step_in_place`, `step_left` and `step_right`, then `turn_left` and `turn_right`, one or two at a time. The desk camera
    says how many cm are free each way, and the tool lets him go only so far. After each it tells where he sees himself on
    the carpet. Does that agree with the desk camera's numbers before and after? It has never been tried on his carpet.
 3. `lie_down`, `stand`, `lie_down_front`, `stand`, and a few seconds of rest each time he lies: both get-ups without a
