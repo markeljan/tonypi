@@ -113,7 +113,8 @@ lies beside his feet. `into_view` are the free ways that bring him back into the
 one or two steps that way, and another look. It never steers him while he walks.
 
 When a look does not show him, or he stands with a part of him outside, the camera was knocked round or he was put down
-elsewhere. Then he says so and asks for it to be turned (`warn`, kind `desk camera`, at most once an hour).
+elsewhere. Then he says so and asks for it to be turned (`warn`, kind `desk camera`; at most once an hour, but again when it
+goes wrong anew ten minutes after a look that showed all of him).
 
 A look, too, shows no more of the room than it has to: the floor around him and nothing above his head (1.2 times his size
 above his feet), so hardly ever a face. That is two thirds of the picture when he is 50 to 80 cm from the camera and less

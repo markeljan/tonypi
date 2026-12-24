@@ -54,7 +54,8 @@ DOWN = ("lie_down", "sit_down", "kneel")  # ... after these not, and he does not
 UP = ("get_up", "push_ups")  # ... after these not ...
 HANDS = ("felt.lifted", "felt.tilted", "felt.turned", "felt.set_down", "fell")  # ... and after these neither
 SWAY_CM = 2  # his feet stay where they are, and yet his body reckons with so much after some moves
-MISSED_S = 3600.0  # he does not say more often than this that his camera does not show him
+MISSED_S, AGAIN_S = 3600.0, 600.0  # he does not say more often than this that his camera does not show him; so soon after
+# it showed all of him that is news again
 BATTERY_MINUTES = 10.0  # Blink's two years on one set of batteries include 98 minutes of live view in all
 PLUGGED_IN_MINUTES = 120.0
 
@@ -289,8 +290,10 @@ class Home:
 
     def _miss_him(self, look: dict) -> None:
         """The camera was knocked round, or he was put down elsewhere. He may not walk then, and somebody with hands has to
-        help, so he says it; not more than once an hour."""
+        help, so he says it; not more than once an hour while it stays like that."""
         missed = "me" if not look["visible"] else "all of me" if look["pose"] == "standing" and not look["whole"] else ""
+        if look["whole"]:
+            self._missed = min(self._missed, time.time() - MISSED_S + AGAIN_S)
         if missed and time.time() - self._missed > MISSED_S and self._on_cables():
             self._missed = time.time()
             self.publish("warn", {"kind": "desk camera", "text": f"My camera on the desk doesn't show {missed} any more, so "

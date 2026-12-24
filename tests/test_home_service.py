@@ -387,7 +387,11 @@ def test_he_says_that_his_camera_does_not_show_him_any_more(home):
 
     assert says() == [] and says(whole=False, pose="held") == []
     assert "doesn't show all of me any more" in says(pose="standing")[0]
-    assert says() == [] and says(**SEEN) == [] and says(visible=False, whole=False, box=[]) == []  # not again so soon
+    home._missed -= 3000
+    assert says() == []  # not again so soon
+    assert says(**SEEN) == [] and says(visible=False, whole=False, box=[]) == []
+    home._missed -= home_service.AGAIN_S  # ten minutes after it was right again
+    assert "doesn't show me any more" in says()[0] and says() == []
     home._missed -= home_service.MISSED_S
     keep(user_dir() / "tether.json", {"on": False})  # without his cables he may walk where nobody sees him
     assert says() == []
