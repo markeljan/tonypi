@@ -99,7 +99,8 @@ wander until ChatGPT is back.
 Subscriptions first: Claude through `claude -p` and ChatGPT through `codex exec`, on the owner's plans. API keys are
 for what has no plan to use (ElevenLabs, Google) and for the day a plan is out of reach. A route that fails rests for
 one, two, four minutes and so on, and the next one answers. `tony models` shows what works now and what is missing.
-`TONYPI_MODEL_<JOB>` replaces a list, for example `TONYPI_MODEL_DEEP=claude:claude-opus-5-6:medium`.
+`TONYPI_MODEL_<JOB>` replaces a list, for example `TONYPI_MODEL_DEEP=claude:claude-opus-5-6:medium`, and `none` leaves
+the job undone.
 
 | Job | First choice | Then | Why |
 |---|---|---|---|
@@ -108,6 +109,7 @@ one, two, four minutes and so on, and the next one answers. `tony models` shows 
 | `hard` | `gpt-6.3-astra` medium | `claude-fable-5-2` high | only when the deep half says so itself |
 | `ask` | `claude-opus-5-6` low | `gpt-6.2-sol`, `gemini-4-neon` | one question, one answer |
 | `judge` | `claude-opus-5-6` medium | `gpt-6.2-sol`, `gemini-4-neon` | did the move look right? Nobody waits, being right matters |
+| `whom` | `claude-opus-5-6` low, held open (`models.Open`) | he goes by the engine's cues | who was that said to? Asked several times a minute while people talk, and he waits for it (measured below) |
 | `look` | `gemini-helium` low | `gpt-6-luna`, `claude-haiku-5-5` | what do I see? Many times an hour |
 | `point` | `gemini-robotics-er-2-preview` | `gemini-helium` | where exactly is it? Made for robots: points and boxes |
 | `note` | `claude-haiku-5-5` medium | `gpt-6-luna`, `gemini-helium` | what of this conversation is worth keeping |
@@ -167,7 +169,8 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
 - **What he says is written like a page now and then**, above all by the deep half: links, stars, `turn_left`. `aloud`
   leaves of a link its words, of a source after a sentence nothing, of a bare address whose it is.
 - **Not for him.** The engine judges every utterance while it is being said and tells the voice when it doubts that he
-  was meant. He can also choose silence himself.
+  was meant. He can also choose silence himself. And a stronger model is asked who was meant while the sentence is still
+  being said: what it takes for talk with somebody else he neither answers nor does (`voice/whom.py`, docs/COMPANION.md).
 - **Exact words** (a reminder, a warning, `tony say`) are spoken as they are in the same voice; the conversation is told
   that he has said them.
 
@@ -207,6 +210,33 @@ what ElevenLabs reports from the words to his first sentence, without ears and m
 
 GPT-6 Sol is the one to take instead: as reliable, about 0.4 s later with an answer or a move and about 1 s later with a
 remark after the move.
+
+Who was that said to (job `whom`)? Twelve made-up scenes that the prompt was not written for: phone calls, guests, a
+television, children and a dog, and in between somebody who talks to him. "So far" is a sentence without its last two words.
+One `claude` process for each scene, on a Mac (2026-12-24).
+
+| Model, low effort | Taken from him, of 46 lines for him | Recognised, of 92 for others | So far, of 33 and 76 | Seconds, median and highest tenth |
+| --- | --- | --- | --- | --- |
+| **`claude-opus-5-6`** | **0** | **86** | 1 and 65 | 0.69, 0.84 |
+| `claude-sonnet-5-6` | 2 | 82 | | 0.56, once 4.1 |
+
+The six that Opus missed all came right after he had said something ("Good boy!"). The first answer of a fresh process takes
+1 s, and it holds 160 MB of memory. Each question in one process adds to a conversation that the provider keeps in its cache.
+
+The same in whole conversations with his real voice, fourteen scenes (computed rooms, the second pair of ears simulated,
+2026-12-24). He begins to answer 0.6 s after the last word, and the verdict is there after 1.1 s. So whoever talks with him
+does not wait, and an answer to somebody else's line is cut off when it has just begun:
+
+| | Without | With |
+| --- | --- | --- |
+| Lines for others that he talked into, eight scenes | 48 of 63 | 13 |
+| ... seconds of him that were heard | 255 | 36 |
+| ... and that made him do something | 4 | 0 |
+| All fourteen scenes, twice: talked into | | 28 of 206 |
+| ... of these cut off within a second or so | | 9 |
+| Lines for him that he answered | | 109 of 114 |
+| First sound after the last word, in a talk with him, median | 0.88 s | 0.71 s |
+| ... after a line for somebody else | 0.76 s | 1.2 s |
 
 "Stop." in the first table is the model's, the net behind the engine. The engine does not wait for it: in simulation it
 stops the body within 0.8 s of the first sound, while the sentence still goes on. How early the second pair of ears

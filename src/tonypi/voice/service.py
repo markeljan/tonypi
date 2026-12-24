@@ -38,6 +38,7 @@ from tonypi import local_models, switch
 from tonypi.brain import live_dir, store
 from tonypi.companion import CompanionEngine
 from tonypi.companion.attention import (
+    FINISHED,
     SENTENCE,
     STOP_ANY,
     STOP_WORDS,
@@ -68,7 +69,8 @@ from tonypi.voice.audio import (
     Audio,
     resample,
 )
-from tonypi.voice.live import LiveBrain, part_of
+from tonypi.voice.live import LiveBrain
+from tonypi.voice.talk import part_of
 
 log = logging.getLogger("tonypi.voice")
 
@@ -91,7 +93,6 @@ READ_LATE_S = 0.6  # ... and has read every word this long after it was said
 WORD_ALONE_S = 0.6  # after "Wait." and nothing new from the second pair of ears for so long, nobody says more
 PAUSED_S = 0.15  # ... and so long after a pause whoever talks over him has finished, if the engine does not hear them go on
 HALFWAY_S = 1.0  # ... or in the middle of a sentence
-FINISHED = re.compile(r"[^.][.!?]\W*$")  # the ears at ElevenLabs write a full stop only then, and "..." when it trails off
 SILENT_S = 1.5  # ... or after their last word, when nobody notices a pause
 LITTLE_S = 0.35  # of a sentence he may have heard as sound before he is told all of it in words instead
 GOODNIGHT_S = 4  # told to sleep, he goes after so much silence: somebody may have one more thing to say
@@ -301,6 +302,8 @@ class Hub:
             elif first_t - open_t < missed_s and not (talks and talks.start > open_t + 0.1):
                 self.over, audio.shut = [text], True  # it was begun before the microphone was open again
         self.engine.on_partial(text)
+        if self.live.talk:
+            self.live.talk.reads(text, paused)
         self._then(0, None)
         if self.over:
             if self.live.talk:

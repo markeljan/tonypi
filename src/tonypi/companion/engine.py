@@ -254,6 +254,12 @@ class CompanionEngine:
             self._was_for_him()
         return True
 
+    def was_for_others(self) -> None:
+        """A second opinion (voice/whom.py): the last utterance was said to somebody else, whatever the cues told. It changes
+        nothing about a stop, only what interrupts him and whether he speaks up."""
+        self.others_t = self.clock()
+        self._event("for others")
+
     def _was_for_him(self) -> None:
         self.social.addressed_t, self.social.ambient_since = self.clock(), None
         if self.utterance is not None:
