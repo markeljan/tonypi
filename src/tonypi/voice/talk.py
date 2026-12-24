@@ -269,9 +269,10 @@ def moves_text(body: BodyClient) -> str:
         (own if m.get("source") == "self-made" else learns if name in LEARNING else can).append(
             name + (f" ({text})" if text and text != name.replace("_", " ") else ""))
     cannot = [m["name"] for m in rows if not m.get("ok")]
-    return ("# Your moves\n\nFor `act`: " + (", ".join(can) or "none") + "." +
-            (f"\nYour body is still learning these, so they are not among what you can do, and you never offer them. For "
-             f"`act` all the same when you are asked for one: {', '.join(learns)}." if learns else "") +
+    return ("# Your moves\n\nFor `act`, and what you can do, show and offer: " + (", ".join(can) or "none") + "." +
+            (f"\nNot yet: your body is still learning these and falls with them. For `act` only when you are told to do that "
+             f"very thing, never to show something. Asked what you can do, you are still learning them: {', '.join(learns)}."
+             if learns else "") +
             (f"\nDreamed up by yourself, and most of them your real body has never done. For `act` only when you are asked for "
              f"one of them, and then the smallest number first: {', '.join(own)}." if own else "") +
             (f"\nNot possible right now: {', '.join(cannot)}." if cannot else "") +
@@ -314,6 +315,7 @@ class Talk:
         self.last_heard = ""  # the last words of the answer that somebody talked over
         self.was_cut = False  # somebody has talked over him in this conversation
         self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
+        self.acted = False  # these words are what became of a move
         self.to_somebody = False  # what he says or does next answers what somebody said
         self.kept = False  # he has kept how he stands, and nobody has moved his joints since
         self.owned_up: set[str] = set()  # what he has said he is still learning: turning, walking ...
@@ -397,6 +399,7 @@ class Talk:
         if answer:
             self.asked_t = time.monotonic()
             self.to_somebody = self.to_somebody and not text.startswith("<")
+            self.acted = self.acts and text.startswith("<")
             self.at_it.clear()
             if not text.startswith("<senses>"):
                 self.n_said, self.unfinished, self.astray = 0, False, False
@@ -423,7 +426,7 @@ class Talk:
 
     def heard(self, text: str) -> None:
         self._was_said()  # whoever answers has heard him
-        self.gone_on, self.n_said, self.astray, self.unfinished = 0, 0, False, False
+        self.gone_on, self.n_said, self.astray, self.unfinished, self.acted = 0, 0, False, False, False
         self.at_it.clear()
         self.by_itself.clear()
         if text := text.strip():
@@ -638,8 +641,8 @@ class Talk:
 
     @property
     def acts(self) -> bool:
-        """His body was asked for a move since he last got words to answer, and it did not refuse."""
-        return any(call.startswith("act ") for call in self.at_it)
+        """His body was asked for a move since he last got words to answer, and it did not refuse, or he hears of its end."""
+        return self.acted or any(call.startswith("act ") for call in self.at_it)
 
     def later(self, work: Coroutine) -> None:
         """What takes longer than the answer to a tool call. When something goes wrong with it, the conversation goes on."""
