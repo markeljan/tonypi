@@ -7,7 +7,8 @@ const $ = (id) => document.getElementById(id);
 const css = (name) => { $("says").style.setProperty("outline-color", `var(${name})`); return getComputedStyle($("says")).outlineColor; };  // as rgb()
 const CALLED = { push_ups: "push-ups", lie_down_front: "lie down on his front", get_up_back: "get up from his back", get_up_front: "get up from his front",
   get_up_kneeling: "get up from his knees", get_up_sitting: "get up from his seat" };
-const words = (name) => CALLED[name] || (/^\d+$/.test(name) ? `dance ${name}` : name.replaceAll("_", " ").replace(/(\d)cm$/, "$1 cm").replace(/deg$/, "°"));
+const words = (name) => CALLED[name] || (/^\d+$/.test(name) ? `dance ${name}` : name.replaceAll("_", " ").replace(/^on (\w+) leg/, "on his $1 leg")
+  .replace(/(\d)(cm|s)$/, "$1 $2").replace(/(\d)deg$/, "$1°").replace(/(\d)x$/, "$1 times"));
 const title = (text) => text[0].toUpperCase() + text.slice(1);
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const GROUPS = [["greet", "Say hello"], ["feeling", "Show a feeling"], ["fun", "Have fun"], ["pose", "Pose"], ["walk", "Walk"],
