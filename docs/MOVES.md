@@ -428,6 +428,12 @@ were told, from the pose and the lean he had, until it knows in which world it e
 ankle is off, how the floor slopes. Tried on simulated falls whose cause it was not told: his weight 19 mm in front, found
 18; 16 behind, found 17. One short fall alone gives a rough answer, several of them a good one.
 
+**How much does his carpet grip?** Only a turn on the spot tells, because there his soles slide: the more it grips, the
+more steps he needs for the same angle. A simulated Tony does `turn_left:2` in 5 s on a floor with friction 1, in 7 s at
+1.8 and in 11 s at 2.6. `tools/why_he_fell.py turn_left` compares how far he turned as well; what it says is too low by a
+third (2.6: found 1.9), but it tells the floors apart. Above about 2 he should turn still more gently (`SPIN.max_turn`
+10: 5 falls in 192 turns, but slow).
+
 Everything else on this page still has to be tried on him. In this order, the gentlest first:
 
 1. `tools/find_middle.py`: is his weight now where the model has it? With `--write` when it says that it is not. Then

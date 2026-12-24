@@ -12,7 +12,8 @@ from tonypi.lab import worlds
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import standing
 from tonypi.lab.physics import SIDS, Physics, Program
-from tonypi.lab.sim import model_path, radians
+from tonypi.lab.sim import controller, model_path, radians
+from tonypi.motion import gait
 
 from test_lab import needs_model
 
@@ -23,26 +24,36 @@ spec.loader.exec_module(why)
 ROCK_DEG = 7.0
 
 
-def recording(p: Physics, path, **facts) -> None:
-    """What the lab would keep of him rocking on his ankles in a world like this, 100 samples a second."""
+def recording(p: Physics, path, turn: float = 0.0, **facts) -> None:
+    """What the lab would keep of him in a world like this, 100 samples a second: he rocks on his ankles, or turns."""
     cal, here = Calibration(), worlds.variant(({k: t for k, (t, _) in worlds.FIELDS.items()} | facts).values())
     counts = lambda q: np.array([cal.to_pulse(s, d) for s, d in zip(SIDS, np.degrees(q))])  # noqa: E731
-    stand = radians(standing())
-    rock = [stand + np.radians(deg) * np.isin(SIDS, (2, 10)) for deg in (-ROCK_DEG, ROCK_DEG, 0)]
-    frames, model = list(zip((500, 800, 500), rock)), p.variant(here)
-    program = Program(np.round(np.cumsum([ms for ms, _ in frames]) / 1000 / p.dt).astype(int), np.array(rock))
-    trace = p.run(p.settle(stand, [here], [model]), [program], [here], [model], settle_s=1.2)
+    stand, model = radians(standing()), p.variant(here)
+    start, frames = p.settle(stand, [here], [model]), []
+    if turn:
+        trace = p.steer(start, [controller(gait.Walk(heading=turn), cal)], [here], [model], gait.FRAME_S, settle_s=1.2)
+    else:
+        rock = [stand + np.radians(deg) * np.isin(SIDS, (2, 10)) for deg in (-ROCK_DEG, ROCK_DEG, 0)]
+        frames = list(zip((500, 800, 500), rock))
+        program = Program(np.round(np.cumsum([ms for ms, _ in frames]) / 1000 / p.dt).astype(int), np.array(rock))
+        trace = p.run(start, [program], [here], [model], settle_s=1.2)
     at = np.round(np.arange(0, trace.tilt.shape[1] - 1, 0.01 / p.dt)).astype(int)
     rows = np.zeros(len(at) + 20, BODY_DTYPE)
     rows["mono"] = 100 + 0.01 * (np.arange(len(rows)) - 20)
-    rows["up"][20:], rows["tilt"][20:] = trace.up[0, at], trace.tilt[0, at]
+    rows["up"][20:], rows["tilt"][20:], rows["heading"][20:] = trace.up[0, at], trace.tilt[0, at], trace.yaw()[0, at]
     rows["joints"][20:], rows["battery_mv"] = [counts(q) for q in trace.joints[0, at]], 12000
-    rows["goals"] = UNKNOWN
     for name in ("up", "tilt", "joints"):
         rows[name][:20] = rows[name][20]
+    program = trace.programs[0]
+    rows["goals"] = UNKNOWN
+    if turn:  # he steers it himself: only what he told his servos is known
+        frame = np.minimum(np.searchsorted(program.ends, at, "right"), len(program.ends) - 1)
+        rows["goals"][20:] = [counts(q) for q in program.goals[frame]]
+        rows["goals"][:20] = rows["joints"][20]
     frames = [[ms, {str(s): int(c) for s, c in zip(SIDS, counts(q))}] for ms, q in frames]
-    told = [{"topic": "moving", "mono": 99.98, "frames": frames}, {"topic": "moved", "mono": 101.8}]
-    about = {"job": 1, "move": "rock", "fell": bool(trace.tilt[0].max() > 45), "told": told}
+    told = [{"topic": "moving", "mono": 99.98} | ({"frames": frames} if frames else {}),
+            {"topic": "moved", "mono": 100 + program.ends[-1] * p.dt}]
+    about = {"job": 1, "move": "turn" if turn else "rock", "fell": bool(trace.tilt[0].max() > 45), "told": told}
     np.savez_compressed(path, rows=rows, about=json.dumps(about))
 
 
@@ -65,6 +76,18 @@ def test_it_finds_a_weight_that_nobody_told_it_about(tmp_path, monkeypatch, caps
     said = capsys.readouterr().out
     assert ("he did not fall" in said) != fell and ("30 degrees forward after" in said) == fell, said
     assert abs(found["more"][0] - ahead) < close and abs(found["more"][1]) < close, said
+
+
+@needs_model
+def test_a_turn_shows_how_much_the_floor_grips(tmp_path, monkeypatch, capsys):
+    """His soles slide in a turn, so on a floor that grips he turns less with the same steps."""
+    p, cal, found = Physics(model_path()), Calibration(), {}
+    recording(p, tmp_path / "turn.npz", turn=30, friction=2.4)
+    angles = lambda counts: np.radians([cal.to_deg(s, float(c)) for s, c in zip(SIDS, counts)])  # noqa: E731
+    explain = why.explain
+    monkeypatch.setattr(why, "explain", lambda *a: found.update(world=explain(*a, rounds=4)[0]))
+    why.look(tmp_path / "turn.npz", p, angles, 32)
+    assert found["world"].friction > 1.5, capsys.readouterr().out
 
 
 def test_nobody_told_him_to_move(tmp_path):
