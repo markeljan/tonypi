@@ -691,8 +691,9 @@ class Hub:
         self.audio.open_listeners.append(self._hear)
         self.senses = True
         loop = self._loop = asyncio.get_running_loop()
-        bus.subscribe("felt", "moving", "moved", "stopped", "fell", "recovered", "dreamed", "practised", "practising",
-                      "learned", "warn", "home", "seen", on_event=lambda ev: loop.call_soon_threadsafe(self.on_event, ev))
+        bus.subscribe("felt", "moving", "moved", "stopped", "fell", "recovered", "dreamed", "dreaming", "practised",
+                      "practising", "learned", "warn", "home", "seen",
+                      on_event=lambda ev: loop.call_soon_threadsafe(self.on_event, ev))
 
     def on_event(self, ev: bus.Event) -> None:
         """What the body, the eyes and the house report."""

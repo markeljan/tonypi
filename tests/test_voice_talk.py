@@ -42,7 +42,7 @@ from tonypi.voice.eleven import Account, ElevenTalk
 from tonypi.voice.gemini_live import GeminiTalk
 from tonypi.voice.live import LiveBrain, aloud
 from tonypi.voice.echo import SILENCE
-from tonypi.voice.talk import NOT_TWICE, SAID, TOOLS, Talk, in_rows, moves_text, spelled
+from tonypi.voice.talk import GO_ON, NOT_TWICE, SAID, TOOLS, Talk, in_rows, moves_text, spelled
 
 ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
 PCM = base64.b64encode(pcm(0.2)).decode()
@@ -1226,25 +1226,70 @@ def test_from_the_floor_he_gets_up_first_and_knows_it():
     assert talk._act("bow", None, [])["doing"] == "bow"
 
 
-def test_he_dreams_up_a_move_and_says_so(house, monkeypatch):
-    monkeypatch.setattr("tonypi.core.client.LabClient.call", lambda self, op, **_: {
-        "moves": {"moves": []}, "dreams": {"about": {"crouch": "crouch N cm down"}}, "dream": {"asked": True}}[op])
+def test_he_says_what_came_of_a_daydream(house, monkeypatch):
+    """The first move that came of it, or that none did. He used to keep quiet then, and his human waited."""
+    kinds = {"crouch": "crouch N cm down", "sway": "sway N cm to both sides"}
+
+    def lab(self, op, about=None, **_):
+        if op == "dream" and about not in kinds:
+            raise BodyError(f"he can dream about: {', '.join(kinds)}")
+        return {"moves": {"moves": []}, "dreams": {"about": kinds}, "dream": {"asked": True}}[op]
+    monkeypatch.setattr("tonypi.core.client.LabClient.call", lab)
 
     async def run():
         async with house() as h:
-            async def practise(e):
-                assert (await e.calls("daydream", about="crouch"))["result"]["ok"]
-                assert "`act`" in (await e.calls("daydream", about="wave_left"))["result"]["why"]  # he has that one
-            await h.somebody_says("Teddy, practise crouching.", practise)
-            await soon(lambda: any(m["type"] == "client_tool_result" for m in h.eleven.got))
-            assert "For `daydream`: crouch." in h.eleven.prompt
-            for name in ("left_foot_up_7cm", "crouch_4cm", "crouch_5cm"):
-                bus.publish("dreamed", {"name": name, "says": "crouch and come back up"}, src="lab")
-            await soon(lambda: any("crouch_4cm" in m.get("text", "") for m in h.eleven.got))
-            bus.publish("home", {"text": "The door opened."})
-            await soon(lambda: any("door" in m.get("text", "") for m in h.eleven.got))
-            dreams = [m for m in h.eleven.got if "daydream:" in m.get("text", "")]  # he speaks up once, about this one
-            assert len(dreams) == 1 and dreams[0]["type"] == "user_message"
+            async def dream(e, meanwhile="Very well.", about="crouch"):
+                h.eleven.got.clear()
+                assert (await e.calls("daydream", about=about))["result"]["thinking_about"] == "crouch"
+                await e.speaks(meanwhile)
+
+            async def news(*came: str, over: list[str] | None) -> list[tuple[str, str]]:
+                for name in came:
+                    effect, _, far = name.rpartition("_")
+                    bus.publish("dreamed", {"name": name, "effect": effect, "value": float(far[0]), "says": ""}, src="lab")
+                bus.publish("dreaming", {"state": "thinking", "about": "crouch"}, src="lab")
+                if over is not None:
+                    for about in ("left_foot_up", "crouch"):  # somebody else has asked for the one
+                        bus.publish("dreaming", {"state": "over", "about": about, "found": over}, src="lab")
+                bus.publish("home", {"text": "The door opened."})
+                await soon(lambda: any("door" in m.get("text", "") for m in h.eleven.got))
+                await h.hub.pause()  # he does not speak up in the middle of a sentence
+                await asyncio.sleep(0.1)
+                return [(m["type"], m["text"]) for m in h.eleven.got if "daydream" in m.get("text", "")]
+
+            async def had(e):
+                assert "`act`" in (await e.calls("daydream", about="wave_left"))["result"]["why"]
+                assert "crouch, sway" in (await e.calls("daydream", about="crouch, then sway"))["result"]["why"]  # which one?
+            await ask(h, "Teddy, dream up a wave.", had)
+            assert "For `daydream`: crouch, sway." in h.eleven.prompt and not h.hub.live.busy()
+
+            await ask(h, "Then a new way to crouch.", partial(dream, about="a new crouch"))
+            told = await news("left_foot_up_7cm", "crouch_4cm", "crouch_3cm", over=None)
+            assert sorted(kind for kind, _ in told) == ["contextual_update", "user_message"]  # he speaks up once ...
+            assert all(("crouch_4cm" in text) == ("offer" in text) == (kind == "user_message") for kind, text in told)
+            assert h.hub.live.busy()  # ... and the conversation stays open until he is through with it
+            h.eleven.got.clear()
+            (kind, text), = await news("crouch_5cm", over=["crouch_4cm", "crouch_3cm", "crouch_5cm"])
+            assert kind == "user_message" and "crouch_5cm" in text and not h.hub.live.busy()  # and once more for a better one
+
+            await ask(h, "Try again.", dream)
+            (kind, text), = await news(over=[])
+            assert kind == "user_message" and "Nothing came of it" in text and NOT_TWICE not in text
+            await ask(h, "Again, and a joke.", partial(dream, meanwhile="A robot goes to the doctor. " * 3))
+            (kind, text), = await news(over=[])
+            assert text.endswith(f"what I can do already.{NOT_TWICE}</senses>")  # else he tells the joke once more
+            await ask(h, "And again.", dream)
+            (kind, text), = await news(over=["crouch_4cm"])  # not new, but better
+            assert kind == "user_message" and "better than before: crouch_4cm" in text
+            h.eleven.got.clear()
+            assert not await news("crouch_6cm", over=["crouch_6cm"])  # nobody has asked
+
+            async def two(e):
+                h.eleven.got.clear()
+                assert "instead_of" not in (await e.calls("daydream", about="crouch"))["result"]
+                assert (await e.calls("daydream", about="sway"))["result"]["instead_of"] == "crouch"
+            await ask(h, "Think about crouching and about swaying.", two)
+            assert not await news(over=[])  # the one he has dropped
     asyncio.run(run())
 
 
@@ -1555,7 +1600,7 @@ def test_a_story_without_an_end_goes_on(house):
     async def run():
         async with house() as h:
             def told():
-                return sum("Go on from there" in m.get("text", "") for m in h.eleven.got)
+                return sum(m.get("text") == GO_ON for m in h.eleven.got)
             await h.somebody_says("Teddy, tell me a story.", lambda e: e.speaks(
                 "There was a bear who lived on a hill, and every morning he walked down to...", 1.0))
             await soon(lambda: h.hub.live.talk and h.hub.live.talk.saying)
@@ -1887,11 +1932,11 @@ def test_he_plays_the_tune_of_a_dance(house):
 
             h.hub.tunes, dreams = tunes, json.loads(GIVEN.read_text())["dreams"]
             for move in [d["move"] for d in dreams if d["effect"] == "dance"][:2]:  # the second is livelier, say
-                keep(user_dir() / "lab/moves/dance_10s.json", {"move": move})
-                assert not await dances("dance_10s")
-                bus.publish("dreamed", {"name": "dance_10s", "effect": "dance"})
-                await soon(lambda: tunes.get("dance_10s") is not None)
-                assert await dances("dance_10s") and np.array_equal(speaker.tune[-9600:], tune_to(move)[-9600:])
+                keep(user_dir() / "lab/moves/dance_6.json", {"move": move})
+                assert not await dances("dance_6")
+                bus.publish("dreamed", {"name": "dance_6", "effect": "dance"})
+                await soon(lambda: tunes.get("dance_6") is not None)
+                assert await dances("dance_6") and np.array_equal(speaker.tune[-9600:], tune_to(move)[-9600:])
     asyncio.run(run())
 
 

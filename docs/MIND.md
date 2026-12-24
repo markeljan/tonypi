@@ -43,8 +43,9 @@ giving it the voice.
 
 **The quick half** is one live conversation with a model that hears the room and speaks in his voice. It moves the
 body by itself (`act`, `stop`, `look`), sees (`see`), feels (`feel`), remembers (`recall`, `remember`, `forget`) and
-lets the lab try out moves (`daydream`), which his body then practises when he is asked to (`practise`; the conversation
-stays open until it is over). It answers in less than a second and never waits for the deep half.
+lets the lab try out moves (`daydream`), which his body then practises when he is asked to (`practise`). For both the
+conversation stays open until he can tell what came of it, also when that is nothing. It answers in less than a second and
+never waits for the deep half.
 
 Asked for a picture, he takes it (`see` with `keep`), of what is in front of him or of himself from the desk. It goes to
 the dashboard's page "Pictures and clips" and what is on it into his memory; asked to forget it, he deletes both, and
@@ -54,7 +55,9 @@ of his own (`act` with `film`) he opens the desk camera before he begins.
 
 Whatever takes him longer than a breath answers at once and tells its end when it is there: `see` (2 to 4 s, the desk
 camera up to half a minute), `act`, looking around. So he says "Let me look." while he looks, instead of nothing for 3.7 s.
-The answer says `finished: false`, or some models describe the room before they have seen it.
+The answer says `finished: false`, or some models describe the room before they have seen it. Asked for a joke or a story
+meanwhile, he told another one with the news, half of the time and more. Now he hears with the news that everything else
+has been told (`NOT_TWICE` in `voice/talk.py`): 16 of 16 answers were the news alone.
 
 Asked to look around or to find something, he turns his head to both sides, or all of himself where his neck may not
 (`see` with the eye `around`, `motion/around.py`, 10 or 33 s). He goes on talking meanwhile, and says where things are once a model with eyes

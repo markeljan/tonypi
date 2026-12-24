@@ -22,8 +22,8 @@ log = logging.getLogger(__name__)
 
 # What is remembered from the event bus: topic -> (kind, weight). Weight 2 is worth a look by the observer on its own.
 KEEP = {"felt": ("felt", 1), "moved": ("moved", 1), "fell": ("fell", 3), "recovered": ("felt", 2), "warn": ("felt", 2),
-        "seen": ("seen", 1), "home": ("home", 1), "eval": ("learn", 2), "dreamed": ("learn", 3), "practised": ("learn", 2),
-        "practising": ("learn", 2), "learned": ("learn", 3)}
+        "seen": ("seen", 1), "home": ("home", 1), "eval": ("learn", 2), "dreamed": ("learn", 3), "dreaming": ("learn", 1),
+        "practised": ("learn", 2), "practising": ("learn", 2), "learned": ("learn", 3)}
 TICK_S = 2
 QUIET_S = 45  # after the last word: the conversation is over, read it
 FULL = 6000  # unread characters: read them even in the middle of a conversation
@@ -54,6 +54,11 @@ def describe(topic: str, d: dict) -> str:
         return f"Got up again after {d['tries']} tries" if d.get("tries", 1) > 1 else "Got up again"
     if topic == "dreamed" and d.get("name"):
         return f"Worked out a new move in a daydream: {d['name']} ({d.get('says') or 'no description'})"
+    if topic == "dreaming" and d.get("state") == "over":  # somebody asked for it
+        about, found = str(d.get("about") or "new moves").replace("_", " "), ", ".join(d.get("found") or [])
+        return f"Through with a daydream about: {about}. " + (
+            f"What I can do now, or do better than before: {found}" if found else
+            "Nothing came of it that is new, or better than what I can do already")
     if topic == "practised" and d.get("name"):
         went = "it worked" if d.get("worked") else f"{d.get('why')}{', so I gave it up' if d.get('gone') else ''}"
         return f"Practised a dreamed move with my body: {d['name'].replace('_', ' ')}: {went}"

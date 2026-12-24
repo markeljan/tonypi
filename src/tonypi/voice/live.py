@@ -43,7 +43,7 @@ from tonypi.mind.memory import memory, remember_event, working_memory
 from tonypi.voice import eleven
 from tonypi.voice.audio import NEVER
 from tonypi.voice.codex import VOICE, Codex
-from tonypi.voice.talk import Talk, part_of
+from tonypi.voice.talk import OFFER, Talk, part_of
 
 log = logging.getLogger("tonypi.voice.live")
 
@@ -608,10 +608,9 @@ class LiveBrain(Codex):
             # took it for somebody else's then, said nothing, and thought that he was still at it.
             asyncio.get_running_loop().call_later(0.02, self.happened, ev)
             return
-        if ev.topic == "dreamed":  # he dreams all night; only what he was asked for is news
-            if not (self.talk.dreaming and str(ev.data.get("name")).startswith(self.talk.dreaming)):
-                return
-            self.talk.dreaming = ""
+        news = ev.topic in ("recovered", "practising", "learned")
+        if ev.topic in ("dreamed", "dreaming") and (news := self.talk.dreamed(ev)) is None:
+            return
         wrong, left = "", []
         if ev.topic == "moved":
             if self.talk.turning or ev.mono < self.talk.whole_t + 0.3:
@@ -620,8 +619,8 @@ class LiveBrain(Codex):
         if ev.topic == "practising" and ev.data.get("state") in ("over", "waits"):
             self.talk.practises_until = NEVER
         if text := describe(ev.topic, ev.data):
-            news = ev.topic in ("recovered", "dreamed", "practising", "learned") or bool(wrong) or (
-                ev.data.get("job") in self.talk.jobs and ev.data.get("result") == "failed")
+            text += OFFER * (news and ev.topic == "dreamed")
+            news = news or bool(wrong) or ev.data.get("job") in self.talk.jobs and ev.data.get("result") == "failed"
             asyncio.create_task(self.tell_voice(f"<senses>{self.talk.left_out(text, wrong, left)}</senses>", answer=news))
 
     # ---- thread L ------------------------------------------------------------------------------------------
@@ -812,9 +811,10 @@ class LiveBrain(Codex):
                                "until asked.")
 
     def busy(self) -> bool:
-        """The voice stays awake while somebody waits for an answer, he practises, or a background task runs (its result is
-        spoken). An autonomy session doesn't count: that is Tony's own work."""
-        return (self.answering() or bool(self.talk and time.monotonic() < self.talk.practises_until)
+        """The voice stays awake while somebody waits for an answer, he practises or thinks about a new move, or a background
+        task runs (its result is spoken). An autonomy session doesn't count: that is Tony's own work."""
+        until = max(self.talk.practises_until, self.talk.dreams_until) if self.talk else NEVER
+        return (self.answering() or time.monotonic() < until
                 or any(w["status"] == "running" for w in self.workers.values()))
 
     def answering(self) -> bool:

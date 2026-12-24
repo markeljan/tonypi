@@ -44,6 +44,8 @@ def test_body_events_become_sentences():
     assert describe("recovered", {"tries": 2}) == "Got up again after 2 tries"
     assert describe("felt.lifted", {"text": "Somebody picked me up."}) == "Somebody picked me up."
     assert describe("home.motion", {"device": "x"}) == ""
+    assert describe("dreaming", {"state": "thinking", "about": "crouch"}) == ""
+    assert "left foot up. Nothing came of it" in describe("dreaming", {"state": "over", "about": "left_foot_up", "found": []})
 
 
 def test_what_the_bus_reports_is_remembered():

@@ -74,7 +74,9 @@ NOT_YET = f"not taken yet, it will be {PAGE}"  # he has to turn first, or the de
 SAID = "If you have already said something about it, end your turn without another word."
 GOODNIGHT = "Say a word of goodnight, if you have not said it yet. Then you are asleep."
 LONG = 15  # words: a joke, and not "Looking."
-NOT_TWICE = " What you have said already, do not say again."
+# When he has told a story or a joke meanwhile. "What you have said already, do not say again" did not keep him from telling
+# another one. Of two more ways to put it 12 of 32 answers were the news alone, of this one 16 of 16 (2026-12-24).
+NOT_TWICE = " Tell this and nothing else. Whatever else they wanted to hear, they have heard from you."
 ENOUGH = "A word, or none. What you were telling is over, too, until your human asks you to go on."
 MOVED_SINCE = ("<senses>Hands have moved your joints since you kept how you stand. This is another pose, and it is not "
                "saved.</senses>")
@@ -131,7 +133,7 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          (), None),
     *memory_tools.TOOLS.values(),
     Tool("daydream", "Try out ways to move in your head for a minute while your body rests. One that works becomes a move "
-         "of yours; you will notice when it does.",
+         "of yours, and you will notice what comes of it.",
          {"about": {**_S, "description": "What kind of move, exactly as listed in your instructions."}}, ("about",), None),
     Tool("practise", "Do with your real body what you have only dreamed so far, the gentle things first. It goes on by itself "
          "for some minutes, and anything else that you do ends it. You will notice when it is over.",
@@ -160,6 +162,8 @@ WIDE = "You have just turned your head left and right to take this one wide pict
        "say so when it cannot be told." + MODEST
 BLIND = "nobody could tell you what is on it"
 GO_ON = "<senses>You have stopped in the middle, and nobody talked over you. Go on from there, without a word about it.</senses>"
+OFFER = ". Show it if your human has asked to see it, else only offer to"  # his body has never done it
+DREAM_S = 360  # he thinks about a new move for a minute, about a dance for five at most, and then looks what holds up
 GO_ONS = 6  # so often for one story: whatever else he says is over when it is over, and more he would have to make up
 MAKERS_NOTE = re.compile(r"\s*(\((?:[^()]|\([^()]*\))*\)|;.*|\.$)")  # in a move's description, not for him
 
@@ -278,8 +282,10 @@ class Talk:
         self.wholes = 0  # moves made of many: their jobs count down from here
         self.whole_t = NEVER  # when the last one of them was over
         self.ahead = NEVER, 0.0  # when he last looked aside, and which way he faced before
-        self.dreaming = ""  # the kind of move he was asked for and has not found yet
-        self.practises_until = NEVER  # at the latest; until it is over the conversation is not closed for quiet
+        self.dreaming = ""  # the kind of move he was asked to think about, until he is through with it
+        self.came_of_it: float | None = None  # ... and how far the best move goes that has come of it, if one has
+        # at the latest: he practises, or dreams, and will tell how it went. Until then the conversation is not closed for quiet
+        self.practises_until = self.dreams_until = NEVER
         self.asked_t = NEVER  # when it last got words to answer
         self.saying = ""  # his answer, on its way through the loudspeaker
         self.gone_on = 0  # how often he was told to go on with his story
@@ -372,6 +378,9 @@ class Talk:
             self.n_said *= text.startswith("<senses>")
             self.astray = self.astray and text.startswith("<senses>")
             self.gone_on = self.gone_on + 1 if text is GO_ON else GO_ONS if text.startswith("<senses>") else 0
+            if self.n_said >= LONG and text is not GO_ON:
+                # asked for a look and a joke, he told the joke while he looked, and once more with what he had seen
+                text = text.removesuffix("</senses>") + NOT_TWICE + "</senses>"
         await self._tell(text, answer)
 
     # ---- what is said --------------------------------------------------------------------------------------------
@@ -554,9 +563,12 @@ class Talk:
             except BodyError as e:
                 return {"ok": False, "why": str(e)}
         if name == "daydream" and (dream := self.body.tools().get(name)):
-            about = args.get("about")
-            if about not in dream.properties["about"]["enum"] and about in {m["name"] for m in self.body.moves()}:
+            about, kinds = str(args.get("about")), dream.properties["about"]["enum"]
+            if about not in kinds and about in {m["name"] for m in self.body.moves()}:
                 return {"ok": False, "why": "you have that move already, so there is nothing to dream about: it is for `act`"}
+            words = f"_{re.sub(r'[^a-z]+', '_', about.lower())}_"
+            if len(named := [k for k in kinds if f"_{k}_" in words]) == 1:  # "a new dance" is about "dance"
+                args["about"] = named[0]
         if name == "look" and (way := str(args.get("to"))) in HEAD:
             self.hub.wait_unlatched()
             more = int(args.get("further") or 0)
@@ -567,8 +579,10 @@ class Talk:
         if name == "feel":
             got["internet"] = f"over {network()}. It works, or you would have no voice"
         if name == "daydream" and got["ok"]:
-            self.dreaming = str(args.get("about"))
-            return got | begun("trying it out in your head")
+            before = self.dreaming if time.monotonic() < self.dreams_until else ""  # he thinks about one thing at a time
+            self.dreaming, self.came_of_it = str(args.get("about")), None
+            self.dreams_until = time.monotonic() + DREAM_S
+            return got | begun("trying it out in your head", instead_of=before != self.dreaming and before)
         if name == "practise" and got["ok"]:
             if got["will_try"]:  # the last one may take longer
                 self.practises_until = time.monotonic() + 60 * min(30, got["for_minutes_at_most"]) + 60
@@ -879,7 +893,7 @@ class Talk:
         if not left and (doing == TURNS[BACK] or there and not found):
             await self.tell(f"<senses>{text}</senses>", answer=False)
         else:
-            await self.news(self.left_out(text, wrong, left) + NOT_TWICE * told)
+            await self.news(self.left_out(text, wrong, left))
 
     def left_out(self, news: str, wrong: str = "", steps: Iterable[str] = ()) -> str:
         """What went wrong, with the moves that were to come after it. Told only that his cable had cut a turn short, he took
@@ -909,6 +923,22 @@ class Talk:
             self.row = (None, then[0], then[1:])
             self.later(self._next())
         return (name, then) if result == "failed" else ("", [])
+
+    def dreamed(self, ev: bus.Event) -> bool | None:
+        """A move has come of what he tries out in his head, or he is through with it. Is that worth a word? None: not even
+        worth knowing. He dreams all night, and only what he was asked for is news: the first move that comes of it, one that
+        goes further, or that there is none. Of the others he just knows."""
+        if not self.dreaming or self.dreaming not in (ev.data.get("effect"), ev.data.get("about")):
+            return None
+        if ev.topic == "dreamed":
+            far = float(ev.data.get("value") or 0)
+            if further := self.came_of_it is None or far > self.came_of_it:
+                self.came_of_it = far
+            return further
+        if ev.data.get("state") != "over":
+            return None
+        self.dreaming, self.dreams_until = "", NEVER
+        return True if self.came_of_it is None else None
 
     async def _next(self) -> None:
         _, move, then = self.row
