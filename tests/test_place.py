@@ -1,5 +1,6 @@
 """He sees where he stands (tonyd/place.py): drawn carpets through his own lens."""
 
+import itertools
 import math
 import time
 
@@ -8,10 +9,10 @@ import pytest
 from conftest import until
 
 from tonypi.core import bus
-from tonypi.core.feed import EyeWriter
+from tonypi.core.feed import EyeWriter, Frame
 from tonypi.tonyd import place
 from tonypi.tonyd.leash import At, Leash, Step
-from tonypi.tonyd.place import MISSES, Places, between, floor, seen_from
+from tonypi.tonyd.place import MISSES, SURE, Exposure, Places, between, floor, seen_from
 
 cv2 = pytest.importorskip("cv2")
 HERE = At()
@@ -29,7 +30,8 @@ class Carpet:
         pixels = np.stack(np.meshgrid(np.arange(640.0), np.arange(480.0)), -1).reshape(-1, 2)
         self.rays, self.rng = place.neck.Lens.load().rays(pixels), rng
 
-    def seen(self, at: At, lean: float = 0.0, light: float = 1.0, head=(0.0, 0.0), joints=None) -> tuple[np.ndarray, tuple]:
+    def seen(self, at: At, lean: float = 0.0, light: float = 1.0, head=(0.0, 0.0), joints=None,
+             noise: float = 4.0) -> tuple[np.ndarray, tuple]:
         """The picture, and what his balance sensor says when he leans forward so many degrees."""
         up = (-math.cos(math.radians(lean)), 0.0, math.sin(math.radians(lean)))  # as the board has its axes
         rays, lens = self.rays @ (place.neck.attitude(up) @ place.neck.axes(*head)).T, seen_from(up, *head, joints)
@@ -39,7 +41,7 @@ class Carpet:
         x, y = at.x + c * ahead - s * left, at.y + s * ahead + c * left
         u, v = ((k / 0.004 % 1023).astype(np.float32).reshape(480, 640) for k in (x, y))
         grey = np.where(far.reshape(480, 640) > 0, cv2.remap(self.wool, u, v, cv2.INTER_LINEAR), 220)
-        noisy = light * cv2.GaussianBlur(grey.astype(np.float32), (0, 0), 0.8) + self.rng.normal(0, 4, grey.shape)
+        noisy = light * cv2.GaussianBlur(grey.astype(np.float32), (0, 0), 0.8) + self.rng.normal(0, noise, grey.shape)
         return np.clip(noisy, 0, 255).astype(np.uint8)[..., None].repeat(3, 2), up
 
 
@@ -164,6 +166,30 @@ def test_what_lies_in_front_of_him_now_does_not_carry_him_off(carpet, leash):
     leash.moved(Step(0.05), 1, 2.0, True, 0.0)
     assert places.look(*other.seen(At(0.08, 0.0, 16.0)))["points"] > 60  # now he knows that one
     assert leash.at.x == pytest.approx(0.08, abs=0.02)
+
+
+def test_in_the_dark_he_looks_longer(carpet, leash, tmp_path):
+    """One picture is mostly noise then. So he lays up to twelve on top of each other, as long as he and his head stay still."""
+    places, long, frames, there = Places(leash), Exposure(), itertools.count(1), At(-0.06, 0.04, 0.0)
+
+    def looks(at: At, light: float, lean: float = 0.0, head: float = 0.0):
+        i = next(frames)
+        picture, up = carpet.seen(at, lean, light, (0.0, head), noise=8)
+        return long.add(Frame(picture, 0.0, i * 0.17, i, "head", {"head_deg": {"pan": 0.0, "tilt": head}}), up), up
+
+    assert looks(HERE, 1.0)[0] is not None  # by day one is enough
+    seen = [looks(HERE, 0.12) for _ in range(12)]
+    assert [grey is None for grey, _ in seen] == [True] * 11 + [False]
+    places.look(*seen[-1])
+    for bad in ({"lean": 1.0}, {"head": -4.0}):  # he sways, or looks elsewhere: from the beginning
+        assert all(looks(there, 0.12)[0] is None for _ in range(8)) and looks(there, 0.12, **bad)[0] is None
+        next(frames)
+    seen = [looks(there, 0.12) for _ in range(12)]
+    assert [grey is None for grey, _ in seen] == [True] * 11 + [False]
+    assert places.look(*seen[-1])["points"] > SURE and near(leash.at, there)
+    one = Places(Leash(tmp_path / "other.json", tmp_path / "another.json"))
+    one.look(*carpet.seen(HERE, light=0.12, noise=8))
+    assert one.look(*carpet.seen(there, light=0.12, noise=8)) is None
 
 
 def test_he_looks_once_he_stands_still_after_a_step(tony, carpet):

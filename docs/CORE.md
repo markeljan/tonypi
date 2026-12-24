@@ -137,8 +137,9 @@ On the simulated Tony, with a drawn room in front of his eyes (three kinds of ca
 | The same after a fall that he got up from | 10 cm | 1 cm |
 | "Go back to your place" ends so far from it | up to 13 cm | 1 to 4 cm |
 
-On a carpet without any pattern he recognizes two of three places and is 2 cm off on average, 10 at worst. In the dark, or
-with somebody's feet in front of him, he recognizes nothing and the reckoning goes on alone. On the real carpet he
+On a carpet without any pattern he recognizes two of three places and is 2 cm off on average, 10 at worst. In the dark one
+picture is mostly noise: there he lays up to twelve on top of each other, for two seconds. When it is quite dark, or with
+somebody's feet in front of him, he recognizes nothing and the reckoning goes on alone. On the real carpet he
 recognized it after both turns that he looked at (2026-12-23), 1.7 and 1.9 cm from where he had reckoned; the event
 `placed` tells how it goes on.
 

@@ -57,7 +57,7 @@ from tonypi.tonyd.leash import At, Leash, Step, older
 from tonypi.tonyd.look import Look
 from tonypi.tonyd.motor import IDS
 from tonypi.tonyd.movebook import ARMS, MAX_COUNT, READY
-from tonypi.tonyd.place import Places
+from tonypi.tonyd.place import Exposure, Places
 from tonypi.tonyd.pulse import Now, Pulse
 from tonypi.tonyd.stance import HANDS, Pose, Shown
 from tonypi.tonyd.studio import parse_frames
@@ -156,7 +156,7 @@ class Tonyd:
         self.stop_latched = self.latch_file.exists()
         self.head.overrule(blocked=self.stop_latched)
         self.leash = Leash(body.studio.user_dir / "tether.json", self.run_dir / "leash.json")
-        self.places, self.eye, self.looked = Places(self.leash), Eye("head"), -1e9
+        self.places, self.eye, self.exposure, self.looked = Places(self.leash), Eye("head"), Exposure(), -1e9
         self.looked_after: int | None = None  # the job before the last look
         self.torque_maybe_on = True
         self.limp_t = 0.0  # since then
@@ -781,14 +781,14 @@ class Tonyd:
             self.places.blind()
             return
         stood = frame.age() < LOOK_STILL_S / 2 and not frame.meta.get("head_moving") and s.attitude_at(frame.mono)
-        if not stood:
+        if not stood or (picture := self.exposure.add(frame, stood[0])) is None:
             return
         job, was = self.recent[-1]["id"] if self.recent else None, self.leash.at
         pushed = shaken and job == self.looked_after  # if he is somewhere else, he has not gone there himself
         self.looked, self.looked_after = now, job
         head = frame.meta.get("head_deg") or {}
         try:
-            at = self.places.look(frame.bgr, stood[0], head.get("pan") or 0.0, head.get("tilt") or 0.0,
+            at = self.places.look(picture, stood[0], head.get("pan") or 0.0, head.get("tilt") or 0.0,
                                   self.body.book.degrees(s.positions()), pushed)
         except Exception:
             self.places.blind()  # not again before the next step
