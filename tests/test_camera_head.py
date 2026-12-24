@@ -346,6 +346,19 @@ def test_asked_to_look_further_he_says_where_his_neck_ends(watching):
     until(lambda: neck.stays, 2)  # and he goes on looking there
 
 
+def test_his_head_came_back_by_itself_and_looking_up_is_straight_up(watching, monkeypatch):
+    """The state says where it went, and the next look does not turn it aside again."""
+    monkeypatch.setattr("tonypi.motion.neck.FAR_HOLD_S", 0.2)
+    head = watching.d.head
+    head.aim(20, 0)
+    until(lambda: head.neck.angle["pan"] > 18, 8)
+    until(lambda: head.state()["goal_deg"]["pan"] == 0, 3)
+    until(lambda: abs(head.neck.angle["pan"]) < 1.5 and not head.neck.moving, 8)
+    head.gesture("look_up")
+    until(lambda: head.neck.angle["tilt"] > 15, 8)
+    assert abs(head.neck.angle["pan"]) < 1.5
+
+
 def test_a_newer_command_overrules_an_older_one(watching):
     head = watching.d.head
     head.aim(20, 0)

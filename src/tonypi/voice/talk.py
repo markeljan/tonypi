@@ -650,7 +650,7 @@ class Talk:
     def _head_goes(self, pan: float | None, tilt: float | None) -> tuple[bool, str]:
         """In small steps that the camera checks, for a second or two."""
         with self._keeping_still(), bus.subscribe("looked") as ends:
-            goal = self.body.look(pan, tilt)
+            goal = self.body.look(pan, tilt, stays=True)
             asked = {axis: round(goal[axis], 1) for axis, deg in (("pan", pan), ("tilt", tilt)) if deg is not None}
             while (end := ends.get(LOOK_S)) and "stop" in end.data["why"]:  # this look, or the one before it?
                 time.sleep(0.1)

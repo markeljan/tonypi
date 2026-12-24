@@ -316,16 +316,20 @@ class Neck:
         out.turn_body_deg = left if abs(left) > 5 else 0.0
         if abs(self.angle["pan"]) < FAR_DEG:
             self.far_until = None
-        elif stays or self.far_until is None or self.stays and abs(self.angle["pan"] - was) > 2:
+        elif stays or self.far_until is None or self.angle["pan"] * was < 0 or self.stays and abs(self.angle["pan"] - was) > 2:
             self.far_until, self.stays = self._clock() + (ASKED_HOLD_S if stays else FAR_HOLD_S), stays
         return out
 
-    def rest(self, cancelled: Callable[[], bool] = lambda: False) -> Look | None:
-        """Call this now and then: brings the head back when it has been turned far for too long."""
+    def easier(self) -> float | None:
+        """Where the head has to go back to by now, because it has been turned far for too long. None: it may stay."""
         if self.far_until is None or self._clock() < self.far_until:
             return None
-        pan = math.copysign(EASY_DEG, self.angle["pan"]) if self.stays else 0.0
-        return self.aim(pan, self.angle["tilt"], cancelled=cancelled)
+        return math.copysign(EASY_DEG, self.angle["pan"]) if self.stays else 0.0
+
+    def rest(self, cancelled: Callable[[], bool] = lambda: False) -> Look | None:
+        """Call this now and then: brings the head back when it is time (`easier`)."""
+        pan = self.easier()
+        return None if pan is None else self.aim(pan, self.angle["tilt"], cancelled=cancelled)
 
     def swing(self, axis: str = "tilt", times: int = 2, deg: float = 7.0, ms: int = 260,
               cancelled: Callable[[], bool] = lambda: False) -> Look:

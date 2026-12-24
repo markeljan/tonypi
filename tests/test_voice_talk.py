@@ -834,7 +834,7 @@ def neck(tony, monkeypatch):
     """His neck turns to the side as well, and gets wherever it is sent. Where it went."""
     head, went = tony.d.head, []
 
-    def aim(pan, tilt, ms=400, cancelled=lambda: False):
+    def aim(pan, tilt, ms=400, cancelled=lambda: False, stays=False):
         head.neck.moving = True
         try:
             for _ in range(10):

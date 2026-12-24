@@ -233,6 +233,19 @@ def test_asked_to_look_there_he_looks_longer_than_at_a_glance():
     assert abs(n.rest().pan) < 1.2
 
 
+def test_a_glance_to_the_other_side_counts_anew():
+    """Looking around he glances left and then right: his neck has not been on one side all the while."""
+    head = Head()
+    n = make(head)
+    n.aim(16, 0)
+    head.t += neck.FAR_HOLD_S - 2
+    n.aim(-16, 0)
+    head.t += neck.FAR_HOLD_S - 2
+    assert n.rest() is None
+    head.t += 3
+    assert abs(n.rest().pan) < 1.2
+
+
 def test_no_picture_means_few_steps():
     head = Head(world=np.full_like(ROOM, 100))
     got = make(head).aim(30, 0)

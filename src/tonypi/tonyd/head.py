@@ -91,8 +91,9 @@ class Head:
                 self._cond.wait_for(lambda: self._todo or self._never or not self.running, 1.0)
                 todo, self._todo = self._todo, None
                 never, self._never = self._never, []
-                if todo is None and not self.blocked:  # nothing asked: bring a head back that stayed far to one side
-                    todo = (self.epoch, self.neck.rest, None)
+                if todo is None and not self.blocked and (pan := self.neck.easier()) is not None:
+                    todo = (self.epoch, self.neck.rest, None)  # nothing asked: a head that stayed far to one side comes back
+                    self.goal = self.goal | {"pan": pan}  # else the next look up would turn it aside again
                 if todo is not None:
                     self._running = todo[0]
             for done in never:
