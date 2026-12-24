@@ -12,7 +12,7 @@
     "left_hip_roll": 18.5,
     "left_hip_pitch": -18.2,
     "left_knee": 30.0,
-    "left_ankle_pitch": -11.8,
+    "left_ankle_pitch": -12.8,
     "left_ankle_roll": -16.5,
     "right_hip_roll": 19.1,
     "right_hip_pitch": -20.0,
@@ -34,7 +34,7 @@
     "left_hip_roll": 21.2,
     "left_hip_pitch": -11.2,
     "left_knee": 11.1,
-    "left_ankle_pitch": 0.2,
+    "left_ankle_pitch": -0.8,
     "left_ankle_roll": -19.2,
     "right_hip_roll": 24.0,
     "right_hip_pitch": -55.0,
@@ -56,7 +56,7 @@
     "left_hip_roll": 18.5,
     "left_hip_pitch": -18.2,
     "left_knee": 30.0,
-    "left_ankle_pitch": -11.8,
+    "left_ankle_pitch": -12.8,
     "left_ankle_roll": -16.5,
     "right_hip_roll": 19.1,
     "right_hip_pitch": -20.0,
@@ -95,10 +95,10 @@
   }
  ],
  "verified": {
-  "digest": "13e422d23d77ab251296",
+  "digest": "1ffae9be0e26b10a6ec8",
   "worlds": 64,
   "passed": 63,
   "tilt_deg": 12.3,
-  "t": "2026-12-23"
+  "t": "2026-12-24"
  }
 }

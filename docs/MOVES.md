@@ -16,6 +16,7 @@ shown and what it still has to confirm.
 | 51 gestures | `data/moves/` | Designed for this body: arms, waving (`wave` is `wave_right`), pointing, bowing, squatting, punches, kicks, a dance, and seven with people (`high_five`, `shake_hands`, `fist_bump`, `peekaboo` ...). The kicks balance (`motion/balance.py`) |
 | `push_ups` | `data/moves/` | Over his hands into a plank, three times down and up, and then he stays on his front |
 | 10 gestures for talking | `data/moves/talk_*.json`, picked by `voice/hands.py` | Small, 1.5 to 2.2 s: a hand opens, offers, beats time, weighs. No brain knows them; tonyd plays them by the way (`aside`), as it does the gestures of the arms alone that he puts into his words as a sign (`SIGNS` in `voice/hands.py`). The tag `talk` is all a new one needs |
+| `one_leg_left`, `one_leg_right` | `data/moves/` | "Can you balance on one leg?": five seconds on that leg, the other knee up, arms out like on a tightrope. The ankle balances |
 | 10 poses and `model` | `data/moves/pose_*.json`, `model.json` | Held for a photo: hand on the hip, disco, hero, archer, teapot, victory, fly, ta-da, robot, crane. `model` goes through six of them. The ones on one leg balance |
 | Look around | `motion/around.py` `look_around` | Turns his head, or his whole body, to the left, to the right and back, and joins what he saw into one wide picture |
 | Turn to somebody | `motion/around.py` `face`, `turn_by` | Looks who is there, ahead, to the left and to the right, and turns to them; or turns by so many degrees |
@@ -131,9 +132,12 @@ in which his weight is also up to 2 cm from where the model has it:
 | | clean | fell |
 |---|---|---|
 | `kick_left`, `kick_right` | 177, 184 | 13, 7 |
-| `pose_crane`, `pose_disco`, `pose_hip`, `model` | 185, 179, 180, 175 | 7, 11, 11, 12 |
+| `one_leg_left`, `one_leg_right`, `pose_crane` | 187, 183, 186 | 5, 6, 5 |
+| `pose_disco`, `pose_hip`, `model` | 179, 180, 175 | 11, 11, 12 |
 
 With his weight where the model has it 384 worlds each had given 0 to 7 falls: on one leg it is his weight that counts.
+How long he stands there does not: ten seconds went as well as two. On one leg he leans 1 degree further forward than
+the middle of the sole asks for. Like this 14 mm more weight in front or behind cost him the same, 5 falls of 64.
 
 The numbers in `balance.py` were picked so that they also hold when his servos answer 24 ms later than we think (59 to
 62 of 64). A stop freezes him in the middle of it like in any other move, and the twin beside him balances the same way,
@@ -448,7 +452,7 @@ Everything else on this page still has to be tried on him. In this order, the ge
    servos hold? (`knee_bends`: joint error against load at three depths.)
 5. The other gestures and the poses. Then `turn_left:3 turn_right:3` a few times. How far does it carry him off? In the
    simulator nothing on average, but 5 cm one way or the other in a single turn. Then `tools/look_around.py --watch` and
-   walking. The kicks and the crane last.
+   walking. The kicks, the crane, `one_leg_left` and `one_leg_right` last.
 6. The original moves that end on his feet in simulation.
 
 All three tools keep the whole course of every move (`tools/tape.py`: joints told and measured, balance, what the

@@ -1,0 +1,168 @@
+{
+ "name": "one_leg_right",
+ "description": "balances on the right leg for five seconds, the left knee up and the arms out like on a tightrope",
+ "balance": "right",
+ "tags": [
+  "pose"
+ ],
+ "keyframes": [
+  {
+   "ms": 1000,
+   "pose": {
+    "right_hip_roll": -18.5,
+    "right_hip_pitch": -18.2,
+    "right_knee": 30.0,
+    "right_ankle_pitch": -12.8,
+    "right_ankle_roll": 16.5,
+    "left_hip_roll": -19.1,
+    "left_hip_pitch": -20.0,
+    "left_knee": 36.2,
+    "left_ankle_pitch": -16.1,
+    "left_ankle_roll": 17.1,
+    "right_shoulder_pitch": 0.0,
+    "left_shoulder_pitch": 0.0,
+    "right_shoulder_roll": -85.0,
+    "left_shoulder_roll": 85.0,
+    "right_elbow": 5.0,
+    "left_elbow": -5.0
+   },
+   "hold_ms": 200
+  },
+  {
+   "ms": 1000,
+   "pose": {
+    "right_hip_roll": -21.2,
+    "right_hip_pitch": -11.2,
+    "right_knee": 11.1,
+    "right_ankle_pitch": -0.8,
+    "right_ankle_roll": 19.2,
+    "left_hip_roll": -24.0,
+    "left_hip_pitch": -55.0,
+    "left_knee": 95.0,
+    "left_ankle_pitch": -40.0,
+    "left_ankle_roll": -0.0,
+    "right_shoulder_pitch": 0.0,
+    "left_shoulder_pitch": 0.0,
+    "right_shoulder_roll": -85.0,
+    "left_shoulder_roll": 85.0,
+    "right_elbow": 5.0,
+    "left_elbow": -5.0
+   },
+   "hold_ms": 600
+  },
+  {
+   "ms": 900,
+   "pose": {
+    "right_hip_roll": -21.2,
+    "right_hip_pitch": -11.2,
+    "right_knee": 11.1,
+    "right_ankle_pitch": -0.8,
+    "right_ankle_roll": 19.2,
+    "left_hip_roll": -24.0,
+    "left_hip_pitch": -55.0,
+    "left_knee": 95.0,
+    "left_ankle_pitch": -40.0,
+    "left_ankle_roll": -0.0,
+    "right_shoulder_pitch": 0.0,
+    "left_shoulder_pitch": 0.0,
+    "right_shoulder_roll": -105.0,
+    "left_shoulder_roll": 65.0,
+    "right_elbow": 5.0,
+    "left_elbow": -5.0
+   }
+  },
+  {
+   "ms": 1200,
+   "pose": {
+    "right_hip_roll": -21.2,
+    "right_hip_pitch": -11.2,
+    "right_knee": 11.1,
+    "right_ankle_pitch": -0.8,
+    "right_ankle_roll": 19.2,
+    "left_hip_roll": -24.0,
+    "left_hip_pitch": -55.0,
+    "left_knee": 95.0,
+    "left_ankle_pitch": -40.0,
+    "left_ankle_roll": -0.0,
+    "right_shoulder_pitch": 0.0,
+    "left_shoulder_pitch": 0.0,
+    "right_shoulder_roll": -65.0,
+    "left_shoulder_roll": 105.0,
+    "right_elbow": 5.0,
+    "left_elbow": -5.0
+   }
+  },
+  {
+   "ms": 900,
+   "pose": {
+    "right_hip_roll": -21.2,
+    "right_hip_pitch": -11.2,
+    "right_knee": 11.1,
+    "right_ankle_pitch": -0.8,
+    "right_ankle_roll": 19.2,
+    "left_hip_roll": -24.0,
+    "left_hip_pitch": -55.0,
+    "left_knee": 95.0,
+    "left_ankle_pitch": -40.0,
+    "left_ankle_roll": -0.0,
+    "right_shoulder_pitch": 0.0,
+    "left_shoulder_pitch": 0.0,
+    "right_shoulder_roll": -85.0,
+    "left_shoulder_roll": 85.0,
+    "right_elbow": 5.0,
+    "left_elbow": -5.0
+   },
+   "hold_ms": 900
+  },
+  {
+   "ms": 1000,
+   "pose": {
+    "right_hip_roll": -18.5,
+    "right_hip_pitch": -18.2,
+    "right_knee": 30.0,
+    "right_ankle_pitch": -12.8,
+    "right_ankle_roll": 16.5,
+    "left_hip_roll": -19.1,
+    "left_hip_pitch": -20.0,
+    "left_knee": 36.2,
+    "left_ankle_pitch": -16.1,
+    "left_ankle_roll": 17.1,
+    "right_shoulder_pitch": 0.0,
+    "left_shoulder_pitch": 0.0,
+    "right_shoulder_roll": -85.0,
+    "left_shoulder_roll": 85.0,
+    "right_elbow": 5.0,
+    "left_elbow": -5.0
+   },
+   "hold_ms": 200
+  },
+  {
+   "ms": 1000,
+   "pose": {
+    "right_shoulder_pitch": 4.0,
+    "left_shoulder_pitch": 4.0,
+    "right_shoulder_roll": -10.0,
+    "left_shoulder_roll": 10.0,
+    "right_elbow": 8.0,
+    "left_elbow": -8.0,
+    "right_hip_roll": 0.2,
+    "right_hip_pitch": -28.3,
+    "right_knee": 48.6,
+    "right_ankle_pitch": -20.2,
+    "right_ankle_roll": -0.2,
+    "left_hip_roll": -0.2,
+    "left_hip_pitch": -28.3,
+    "left_knee": 48.6,
+    "left_ankle_pitch": -20.2,
+    "left_ankle_roll": 0.2
+   }
+  }
+ ],
+ "verified": {
+  "digest": "a5b8398d13ee6ce46dd6",
+  "worlds": 64,
+  "passed": 61,
+  "tilt_deg": 12.3,
+  "t": "2026-12-24"
+ }
+}
