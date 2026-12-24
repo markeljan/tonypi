@@ -57,7 +57,6 @@ class Lab:
         self.listeners: list = []
         self.range_recorder = None
         self.fit_samples: list[dict] = []
-        self.temp: dict[str, dict] = {}  # report id -> compiled (moves not saved)
         self._body_lock, self._practice_lock = threading.Lock(), threading.Lock()
         self.practice: Practice | None = None
         self.show_dreams = True

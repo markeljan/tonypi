@@ -477,11 +477,11 @@ class Trace:
         """Servos at their limit from the beginning, before the move has asked them for anything [run, step, 16]. His
         soles stick to the floor where he happened to stand, a degree or two off, and his hips press them against each
         other as he takes up the stand. That is how he stands, not what the move does."""
-        step = np.arange(full.shape[1])[:, None]
+        step, first = np.arange(full.shape[1])[:, None], self.joints[:, 0]
         yet = np.empty_like(full)
         for i, q in enumerate(self.programs):
             asks = np.abs(q.goals - q.goals[0]) > ASKS
-            asks[0] = np.abs(q.goals[0] - self.joints[i, 0]) > OFF
+            asks[0] = np.abs(q.goals[0] - first[i]) > OFF
             begins = np.where(asks.any(0), np.r_[0, q.ends][asks.argmax(0)], len(step))
             yet[i] = step < begins
         return np.logical_and.accumulate(yet & (full | (step * self.p.dt < AT_ONCE_S)), 1)

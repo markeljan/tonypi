@@ -30,7 +30,7 @@ import os
 import queue
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -57,8 +57,11 @@ log = logging.getLogger(__name__)
 GIVEN = REPO_DATA_DIR / "dreams.json"  # what he dreamed on a faster computer
 GRID_MS = 60  # all timings are multiples of this: moves that change frames together simulate fastest
 KIDS, KEYFRAMES = 48, 8  # moves tried per round, keyframes a move may grow to
-AT_ONCE = 64  # moves simulated side by side: more would need a lot of memory
-LONGEST_MS = 20_000  # longer moves are no start for a dream, and none becomes longer: a round lasts as long as its longest
+AT_ONCE = 64  # moves simulated side by side
+TOGETHER_S, SHORT_S = 250.0, 60.0  # and for so long all together: more needs a lot of memory, and while somebody may call
+# him away, more would take too long
+SETTLES_S = 0.6  # he has to stand still for so long at the end
+LONGEST_MS = 20_000  # longer moves are no start for a dream, and none becomes longer
 COOL_C, HOT_C = 58.0, 75.0  # in between he thinks less and less of the time, above not at all
 SAY_S, SCENE_S = 10.0, 4.0  # how often he says how far he is, and shows something of what he dreams
 TRY_WORLDS, FINAL_WORLDS, HOLDS_UP = 10, 64, 0.9
@@ -366,22 +369,35 @@ class Mind:
         """(compiled, the gate's measures, effects) of moves played side by side. In worlds other than the model's own his
         balance sensor has its faults too."""
         start = dict(zip(SIDS, map(float, self.stand)))
-        compiled = [compile_move(self.move_of(i), self.cal, start) for i in ideas]
+        made = {k: compile_move(self.move_of(i), self.cal, start) for k, i in {id(i): i for i in ideas}.items()}
+        compiled = [made[id(i)] for i in ideas]  # the same one in many worlds
         rows, got = [{}] * len(ideas), {name: np.zeros(len(ideas)) for name in EFFECTS}
-        batch = 9 if self.checkpoint else AT_ONCE  # yield between short MuJoCo batches when the owner speaks
-        for alike in ([i for i, x in enumerate(ideas) if not x.leg], [i for i, x in enumerate(ideas) if x.leg]):
-            for k in range(0, len(alike), batch):
-                if self.checkpoint:
-                    self.checkpoint()
-                some = alike[k:k + batch]
-                seed = None if worlds is None else int(self.rng.integers(1 << 30))
-                trace = self.world.run([compiled[i] for i in some], worlds and [worlds[i] for i in some], settle_s=0.6, seed=seed)
-                for i, row in zip(some, self.world.judged(trace)):
-                    rows[i] = row
-                for name, values in effects(trace).items():
-                    got[name][some] = values
+        for some in self._side_by_side(ideas):
+            if self.checkpoint:
+                self.checkpoint()
+            seed = None if worlds is None else int(self.rng.integers(1 << 30))
+            trace = self.world.run([compiled[i] for i in some], worlds and [worlds[i] for i in some], settle_s=SETTLES_S, seed=seed)
+            for i, row in zip(some, self.world.judged(trace)):
+                rows[i] = row
+            for name, values in effects(trace).items():
+                got[name][some] = values
         self.tried += len(ideas)
         return compiled, rows, got
+
+    def _side_by_side(self, ideas: list[Idea]) -> Iterator[list[int]]:
+        """Which of them are simulated together: all wait for the longest, so those that take about as long. What he
+        balances in goes apart. Somebody who calls him waits for one of these pieces at most."""
+        takes = [(i.ms.sum() + i.hold.sum()) / 1000 + SETTLES_S for i in ideas]
+        most_s = SHORT_S if self.checkpoint else TOGETHER_S
+        for balances in (False, True):
+            some: list[int] = []
+            for i in sorted((i for i, x in enumerate(ideas) if bool(x.leg) == balances), key=takes.__getitem__):
+                if some and (len(some) == AT_ONCE or (len(some) + 1) * takes[i] > most_s):
+                    yield some
+                    some = []
+                some.append(i)
+            if some:
+                yield some
 
     @staticmethod
     def _passes(compiled: dict, row: dict, effect: Effect) -> bool:

@@ -115,8 +115,8 @@ def test_speech_interrupts_a_real_simulation_between_batches(idle, monkeypatch):
     monkeypatch.setattr(d.mind.world, "run", speak)
     d.mind.checkpoint = d._checkpoint
     with pytest.raises(dream.InterruptedDream, match="quiet"):
-        d.mind.play([d.mind.ideas[0]] * 48)
-    assert len(batches) == 1 and batches[0] < 48
+        d.mind.play([d.mind.ideas[0]] * 100)
+    assert len(batches) == 1 and batches[0] < 100
 
 
 def test_one_request_does_not_reenable_idle_dreams(idle, monkeypatch):
@@ -379,6 +379,30 @@ def test_some_of_his_ideas_are_the_same_once_more(world):
     assert again and all(np.allclose(k.angles[:2], k.angles[2:]) for k in again)
     long = mind._possible(crouch.copy(angles=np.ones((8, 16)), ms=np.full(8, 4000), hold=np.full(8, 2000)))
     assert len(long.ms) == 3 and compile_move(mind.move_of(long), Calibration(), standing())["duration_ms"] <= 20_000
+
+
+def test_moves_that_take_about_as_long_are_simulated_together(world):
+    from tonypi.lab.calibration import Calibration
+    from tonypi.lab.dream import SETTLES_S, SHORT_S, TOGETHER_S, Idea, Mind
+
+    mind = Mind(world, Calibration(), standing(), seed=1)
+    ideas = [Idea(np.zeros((1, 16)), np.array([1000 * s - 1000 * SETTLES_S]), np.zeros(1), leg=leg)
+             for s in (1.6, 10, 1.8, 20) for leg in ("", "left") for _ in range(30)]
+    takes = lambda i: ideas[i].ms.sum() / 1000 + SETTLES_S  # noqa: E731
+
+    def pieces(most_s: float) -> list[tuple[int, float]]:
+        got = list(mind._side_by_side(ideas))
+        assert sorted(i for some in got for i in some) == list(range(len(ideas)))
+        assert all(len({ideas[i].leg for i in some}) == 1 for some in got)  # who balances is simulated apart
+        out = [(len(some), round(max(map(takes, some)), 1)) for some in got]
+        assert all(n * s <= most_s for n, s in out)
+        return out
+
+    big = pieces(TOGETHER_S)
+    assert big[:2] == [(60, 1.8), (25, 10)] and len(big) == 2 * 5
+    assert sum(n * s for n, s in big) < 1.1 * sum(map(takes, range(len(ideas))))  # hardly anybody waits
+    mind.checkpoint = lambda: None  # somebody may call him away
+    assert len(pieces(SHORT_S)) > 2 * len(big)
 
 
 def test_a_move_he_could_not_do_is_a_start_for_dreams(world, tmp_path):

@@ -1097,7 +1097,12 @@ class Tonyd:
         srv.listen(16)
         log.info("listening on %s", p)
         while self.running:
-            conn, _ = srv.accept()
+            try:
+                conn, _ = srv.accept()
+            except OSError as e:  # too many open files: those who are connected still have a body to talk to
+                log.error("no room for one more connection: %s", e)
+                time.sleep(1)
+                continue
             conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 1, 0))  # never wait for a stuck reader
             threading.Thread(target=self._client, args=(conn,), daemon=True).start()
 

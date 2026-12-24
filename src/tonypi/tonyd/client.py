@@ -8,6 +8,7 @@ import logging
 import socket
 import threading
 import time
+import weakref
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Callable
@@ -21,6 +22,21 @@ class TonydError(RuntimeError):
     pass
 
 
+def _read(s: socket.socket, client: weakref.ref[TonydClient]) -> None:
+    """Hands on what tonyd says until one of the two hangs up. It does not hold on to the client: one that nobody uses
+    any more hangs up by itself, or tonyd would run out of connections after some days."""
+    try:
+        with s, s.makefile("r", encoding="utf-8") as lines:
+            for line in lines:
+                if (c := client()) is not None:
+                    c._heard(json.loads(line))
+                del c
+    except (OSError, ValueError):
+        pass
+    if (c := client()) is not None:
+        c._lost(s)
+
+
 class TonydClient:
     def __init__(self, path: str | None = None, on_event: Callable[[dict], None] | None = None) -> None:
         self._path = path
@@ -29,7 +45,8 @@ class TonydClient:
         self._lock = threading.Lock()  # connect + send
         self._pending: dict[int, Future] = {}
         self._rids = itertools.count(1)
-        if on_event:  # keep a connection (and the subscription) up from the start
+        self._open = True
+        if on_event:  # keep a connection (and the subscription) up from the start, until close
             threading.Thread(target=self._keepalive, name="tonyd-client", daemon=True).start()
 
     @property
@@ -47,27 +64,24 @@ class TonydClient:
             s.close()
             raise TonydError(f"tonyd not reachable at {self.path} ({e})") from e
         self._sock = s
-        threading.Thread(target=self._reader, args=(s,), daemon=True).start()
+        threading.Thread(target=_read, args=(s, weakref.ref(self)), daemon=True).start()
         if self.on_event:
             s.sendall(b'{"op": "subscribe"}\n')
         return s
 
-    def _reader(self, s: socket.socket) -> None:
-        try:
-            for line in s.makefile("r", encoding="utf-8"):
-                msg = json.loads(line)
-                if "event" in msg:
-                    if self.on_event:
-                        try:
-                            self.on_event(msg)
-                        except Exception:
-                            log.exception("event handler failed")
-                    continue
-                fut = self._pending.pop(msg.get("rid"), None)
-                if fut is not None and not fut.done():
-                    fut.set_result(msg)
-        except (OSError, ValueError):
-            pass
+    def _heard(self, msg: dict) -> None:
+        if "event" in msg:
+            if self.on_event:
+                try:
+                    self.on_event(msg)
+                except Exception:
+                    log.exception("event handler failed")
+            return
+        fut = self._pending.pop(msg.get("rid"), None)
+        if fut is not None and not fut.done():
+            fut.set_result(msg)
+
+    def _lost(self, s: socket.socket) -> None:
         with self._lock:
             if self._sock is s:
                 self._sock = None
@@ -77,11 +91,11 @@ class TonydClient:
             self._pending.pop(rid, None)
 
     def _keepalive(self) -> None:
-        while True:
+        while self._open:
             try:
                 with self._lock:
                     self._connect()
-            except TonydError:
+            except (TonydError, OSError):
                 pass
             time.sleep(2)
 
@@ -111,10 +125,17 @@ class TonydClient:
         return msg
 
     def close(self) -> None:
+        self._open = False
         with self._lock:
             s, self._sock = self._sock, None
         if s is not None:
+            try:
+                s.shutdown(socket.SHUT_RDWR)  # wakes the reader. While it reads, close alone does not hang up
+            except OSError:
+                pass
             s.close()
+
+    __del__ = close
 
     # ---- conveniences -----------------------------------------------------------------------------------------
 

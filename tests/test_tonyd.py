@@ -784,6 +784,55 @@ def test_joint_positions_are_ready_without_waiting(tony):
     assert tony.body.joints()["raw"][6] == 500
 
 
+def test_who_does_not_need_him_any_more_hangs_up(tony):
+    def threads() -> tuple:  # one for each connection here, and one there
+        names = [t.name for t in threading.enumerate()]
+        return sum("(_client)" in n for n in names), sum("(_read)" in n for n in names)
+
+    assert tony.c.call("ping")["pong"]
+    was, path = threads(), tony.c.path
+    closed, listens = TonydClient(path), TonydClient(path, on_event=print)
+    assert closed.call("ping")["pong"] and TonydClient(path).call("ping")["pong"]  # the second one is only dropped
+    until(lambda: listens._sock is not None)
+    closed.close()
+    listens.close()
+    until(lambda: threads() == was)
+    assert closed.call("ping")["pong"]  # it can still be used
+
+
+def test_whoever_waits_on_a_connection_that_ends_hears_so_at_once(tony):
+    said = []
+
+    def wait() -> None:
+        try:
+            tony.c.act("squat", 3)
+        except TonydError as e:
+            said.append(str(e))
+
+    waits = threading.Thread(target=wait)
+    waits.start()
+    until(lambda: tony.d.doing is not None)
+    tony.c.close()
+    waits.join(1)
+    assert said == ["connection to tonyd lost"]
+
+
+def test_too_many_connections_do_not_end_him(tony, monkeypatch):
+    accept, sleep, full = server.socket.socket.accept, time.sleep, [2]
+
+    def crowded(self):
+        if full[0]:
+            full[0] -= 1
+            raise OSError(24, "Too many open files")
+        return accept(self)
+
+    monkeypatch.setattr(server.socket.socket, "accept", crowded)
+    monkeypatch.setattr(server.time, "sleep", lambda s: sleep(min(s, 0.01)))
+    for _ in range(2):  # he already waits for the first one with the real accept
+        assert TonydClient(tony.c.path).call("ping")["pong"]
+    assert full == [0]
+
+
 def test_window_gives_the_last_seconds_as_arrays(tony):
     tony.c.play(frames(700, 500, ms=200))
     a = BodyFeed().window(0.3)
