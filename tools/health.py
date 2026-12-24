@@ -20,6 +20,7 @@ from tonypi.core.paths import run_dir, user_dir
 from tonypi.tonyd.client import TonydClient
 
 SOLES_OFF_MM = 5
+DARK = 50  # the mean of a picture, 0 to 255. In the dark the camera keeps its eye open for longer and takes fewer of them
 TOOLS = "http://127.0.0.1:8765/mcp"
 
 
@@ -61,9 +62,10 @@ def body() -> str:
 def camera() -> str:
     eye = Eye()
     rate = per_second(lambda: eye.latest(1.0))
-    if rate < 10:
+    dark = (frame := eye.latest(1.0)) is not None and frame.bgr.mean() < DARK
+    if rate < (3 if dark else 10):
         raise Wrong(f"only {rate:.0f} pictures a second")
-    return f"{rate:.0f} pictures a second"
+    return f"{rate:.0f} pictures a second{', it is dark where he looks' if dark else ''}"
 
 
 def lab() -> str:
