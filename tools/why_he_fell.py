@@ -7,8 +7,9 @@ many simulated Tonys: which of them lean and tip over the way he did.
     .venv/bin/python tools/why_he_fell.py FILE ...     # these recordings
 
 It moves nothing and changes nothing. A fall is over soon and has more than one explanation; a move in which he nearly
-fell says more. What it says about his weight, his floor or his ankles belongs into the simulator (lab/worlds.py,
-motion/body_model.py) once several recordings say the same.
+fell says more, and only a turn on the spot says how much the floor grips his soles: they slide in it. What it says
+about his weight, his floor or his ankles belongs into the simulator (lab/worlds.py, motion/body_model.py) once several
+recordings say the same.
 """
 
 from __future__ import annotations
@@ -37,7 +38,8 @@ FRAME_S = 0.05  # a walk and a balanced move tell the servos anew so often
 LATE_S = 0.02  # the servos and their readings
 WIDER = 1.6  # the worlds differ so much more than the ones in which moves are checked
 ROUNDS = 6
-LEAN_SD, JOINT_SD = 1.5, 2.0  # degrees that a right world may be off
+LEAN_SD, JOINT_SD, TURN_SD = 1.5, 2.0, 4.0  # degrees that a right world may be off
+GRIP = (0.5, 3.0)  # how much the floor grips, spread and most: unlike his joints nobody has measured it
 SLOPE = [(0.0, worlds.SLOPE_DEG)] * 2  # typical and spread, like worlds.FIELDS
 LEGS = [i for i, s in enumerate(SIDS) if any(part in JOINTS[s].name for part in ("hip", "knee", "ankle"))]
 
@@ -103,17 +105,19 @@ def weight(p: Physics, here: Variant) -> np.ndarray:
     return -1000 * at[1::-1]
 
 
-def apart(p: Physics, program: Program, real: dict, many: list[Variant]) -> tuple[np.ndarray, np.ndarray]:
-    """[world, moment] how many degrees he leans differently there than he really did, and [world, moment, 10] how far
-    each joint of his legs is from where it was. He begins as he really stood, with his joints where they were and
-    leaning as he leaned: his motors may have been off until then."""
+def apart(p: Physics, program: Program, real: dict, many: list[Variant]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """[world, moment] how many degrees he leans differently there than he really did, [world, moment, 10] how far each
+    joint of his legs is from where it was, and [world, moment] how much further he has turned there, + = left. He
+    begins as he really stood, with his joints where they were and leaning as he leaned: his motors may have been off
+    until then."""
     models = [p.variant(w) for w in many]
     starts = p.settle(real["start"], many, models, real["up"], seconds=0.05)
     trace = p.run(starts, [program] * len(many), many, models, settle_s=1.0)
     step = lambda t: np.clip((t / p.dt).astype(int), 0, trace.tilt.shape[1] - 1)  # noqa: E731
     lean = np.nan_to_num(leans(trace.up[:, step(real["t"] - LATE_S)]), nan=90.0) - real["lean"]
     joints = np.degrees(trace.joints[:, step(real["seen"]), np.arange(16)] - real["joints"])
-    return np.hypot(lean[..., 0], lean[..., 1]), np.nan_to_num(np.abs(joints[..., LEGS]))
+    turned = np.nan_to_num(trace.yaw()[:, step(real["t"] - LATE_S)], nan=90.0) - real["turned"]
+    return np.hypot(lean[..., 0], lean[..., 1]), np.nan_to_num(np.abs(joints[..., LEGS])), turned
 
 
 def explain(p: Physics, program: Program, real: dict, n: int, rounds: int = ROUNDS) -> tuple[Variant, np.ndarray]:
@@ -122,17 +126,22 @@ def explain(p: Physics, program: Program, real: dict, n: int, rounds: int = ROUN
     rng = np.random.default_rng(1)
     typical, spread = np.array([*worlds.FIELDS.values(), *SLOPE]).T
     low, high = np.r_[worlds.LOW, -5, -5], np.r_[worlds.HIGH, 5, 5]
+    grip = list(worlds.FIELDS).index("friction")
+    spread[grip], high[grip] = GRIP
     mean, sd = typical, WIDER * spread
     for _ in range(rounds):
         facts = np.clip(mean + sd * rng.standard_normal((n, len(mean))), low, high)
-        far, bent = apart(p, program, real, [world(row) for row in facts])
+        far, bent, turned = apart(p, program, real, [world(row) for row in facts])
         cost = ((np.minimum(far, 10) / LEAN_SD) ** 2).mean(1) + ((np.minimum(bent, 10) / JOINT_SD) ** 2).mean((1, 2))
+        cost += (np.clip(turned / TURN_SD, -5, 5) ** 2).mean(1)
         unlikely = (((facts - typical) / (WIDER * spread)) ** 2).sum(1)
         best = np.argsort(cost + 0.05 * unlikely)[:max(4, n // 8)]
         mean, sd = facts[best].mean(0), 0.3 * sd + 0.7 * facts[best].std(0)
-    usual = apart(p, program, real, [world(typical)])[0].mean()
+    usual, _, usually_turned = apart(p, program, real, [world(typical)])
     print(f"   On average he leaned {far[best].mean():.1f} degrees differently from the simulated Tonys that are most "
-          f"like him, and {usual:.1f} from the usual one. What is different with them:")
+          f"like him, and {usual.mean():.1f} from the usual one. In the end he had turned {real['turned'][-1]:+.0f} "
+          f"degrees, they {real['turned'][-1] + turned[best, -1].mean():+.0f}, and the usual one "
+          f"{real['turned'][-1] + usually_turned[0, -1]:+.0f}. What is different with them:")
     for name, m, sure, t, was in zip([*worlds.FIELDS, "floor to left", "floor to back"], mean, facts[best].std(0),
                                      typical, spread):
         print(f"      {name:14s} {m:6.2f} give or take {sure:.2f}   usually {t:.2f}, spread {was:.2f}"
@@ -176,7 +185,8 @@ def look(path: Path, p: Physics, angles, n: int) -> None:
         was = rows[max(0, np.searchsorted(t, 0.0) - 1)]
         joints = np.where(known[some], [angles(r) for r in rows["joints"][some]], np.nan)
         real = {"start": angles(was["joints"]), "up": BOARD.T @ was["up"], "t": t[some], "lean": lean[some],
-                "seen": t[some, None] - rows["joint_age"][some] - LATE_S / 2, "joints": joints}
+                "seen": t[some, None] - rows["joint_age"][some] - LATE_S / 2, "joints": joints,
+                "turned": rows["heading"][some] - was["heading"]}
         explain(p, program, real, n)
 
 
