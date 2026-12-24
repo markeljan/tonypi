@@ -3,7 +3,8 @@
 `Account` keeps the agent in the owner's workspace the way this file describes it (the voice, the model that thinks, the
 tools, the settings) and says exact words in the same voice. `ElevenTalk` is one conversation with it. What he remembers and
 how his body is goes along with each conversation; it is not stored in the agent. `read_along` is a second pair of ears for
-the words while they are still being said, which the agent keeps to itself until the turn is over.
+the words while they are still being said, which the agent keeps to itself until the turn is over. What the agent makes of
+words that were for somebody else (whom.py) is neither heard nor done.
 
 It needs ELEVENLABS_API_KEY. His voice is the one called Teddy in that workspace, or ELEVENLABS_VOICE_ID.
 """
@@ -19,7 +20,8 @@ import math
 import os
 import re
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextvars import ContextVar
 from urllib.parse import urlencode
 
 import httpx2
@@ -32,6 +34,7 @@ from tonypi.mind.models import Route
 from tonypi.voice.audio import MIC_RATE, NEVER, Audio, Speaker
 from tonypi.voice.hands import SIGNS, about_signs
 from tonypi.voice.talk import TOOLS, Talk
+from tonypi.voice.whom import LATE_S, Line, Whom, meant
 
 log = logging.getLogger("tonypi.voice.eleven")
 
@@ -49,6 +52,14 @@ SILENT = "Stay silent. Use it whenever nothing needs saying: the words were not 
          "to each other), or silence is the better answer."
 UNSAID = re.compile(r"\W*skip(_|\s?turn\b|\W*$)", re.I)  # now and then he writes that tool's name and does not call it
 EMOJI = re.compile("[\u2600-\u27bf\u2b00-\u2bff\u200d\ufe0f\U0001f000-\U0001faff]+\\s*")  # the voice leaves them out by itself
+DOUBT = "<senses>The words you hear now are not for you: people talk to each other. Then call `skip_turn`.</senses>"
+TRUST = "<senses>The words you hear now are for you after all. Answer them.</senses>"
+ONCE_MORE = "<senses>That was said to you, and you have not answered. You get the words once more.</senses>"
+NOT_FOR_HIM = {"ok": False, "why": "nobody told you to: that was said to somebody else"}
+UNHEARD = "<senses>That was said to somebody else, so nobody has heard your answer.</senses>"
+FOR: ContextVar[Sequence[Line]] = ContextVar("for", default=())  # the words for which he is doing something
+LASTING = {"remember", "forget", "keep_stance", "sleep", "volume", "practise", "daydream", "think"}  # half a second is nothing
+AFTER_ALL_S = 1.0  # so long after his turn began it is certain that he keeps silent
 EVENTS = ["conversation_initiation_metadata", "ping", "audio", "interruption", "user_transcript", "agent_response",
           "agent_response_correction", "client_tool_call", "client_error"]
 
@@ -246,8 +257,12 @@ class ElevenTalk(Talk):
         self.hush_t = NEVER  # he was interrupted, and the agent does not know it yet ...
         self.fresh = math.inf  # ... but from this number on it answers what he has been told since then
         self.turn_t = NEVER  # when the agent last took somebody's words as finished
+        self.whom = Whom(self)
+        self.held: list[tuple[str, dict]] = []  # what he would say and do, until it is known whether he was meant
+        self.came = False  # ... was there anything, since he has these words?
 
     async def _open(self, prompt: str) -> None:
+        self.go(self.whom.open())
         self.ws = await connect(await self.account.address(), open_timeout=5, ping_interval=10, ping_timeout=10,
                                 max_size=None, compression=None)
         await self._send(type="conversation_initiation_client_data",
@@ -258,6 +273,7 @@ class ElevenTalk(Talk):
         self.go(self._read())
 
     async def _close(self) -> None:
+        self.whom.close()
         if self.ws is not None:
             await self.ws.close()
 
@@ -270,6 +286,8 @@ class ElevenTalk(Talk):
     async def _tell(self, text: str, answer: bool) -> None:
         if answer:  # when it had nothing more to say, it tells of no interruption
             self.fresh = self.last + 1
+            if text != self.whom.turn_text:
+                self.whom.leave()
         await self._send(type="user_message" if answer else "contextual_update", text=text)
 
     async def _answer(self, call_id: str, name: str, result: dict) -> None:
@@ -313,19 +331,43 @@ class ElevenTalk(Talk):
             self.hush_t = NEVER
         if kind == "user_transcript":
             self.turn_t = time.monotonic()
-        if kind == "audio":
-            number, letters = int(ev["event_id"]), ev.get("alignment")
-            if number > self.last:
-                self.last, self.begins = number, self.audio.voice_until
-            if number == self.unsaid:
-                pass
-            elif number >= self.dead and (number >= self.fresh or time.monotonic() - self.hush_t > HUSH_S):
-                self._signs(letters)
-                self.audio.speaker.say(base64.b64decode(ev["audio_base_64"]), self.rate)
+        if kind in ("audio", "agent_response", "client_tool_call"):
+            self._makes(kind, ev)
         elif kind == "ping":
             await self._send(type="pong", event_id=ev["event_id"])
         elif kind == "user_transcript":
             self.heard(ev["user_transcript"])
+        elif kind == "agent_response_correction":
+            if self.saying:  # else he has noted himself how far he got
+                self.cut_off(EMOJI.sub("", ev["corrected_agent_response"]))
+        elif kind == "interruption":  # a line that was typed gives its own number, the one of the next answer
+            self.dead = int(ev["event_id"])
+            self.held = [x for x in self.held if x[0] == "client_tool_call"]
+            self.cut_off()
+        elif kind == "client_error":
+            log.warning("ElevenLabs: %s", json.dumps(m)[:500])
+
+    def _makes(self, kind: str, ev: dict) -> None:
+        """What he says and does. Nobody hears it when he was not meant, and as long as that is not known it waits. "Stop" is
+        never held back."""
+        if kind == "audio":
+            if (number := int(ev["event_id"])) > self.last:
+                self.last, self.begins = number, self.audio.voice_until
+            if number < self.dead or number < self.fresh and time.monotonic() - self.hush_t <= HUSH_S:
+                return  # somebody has talked over it
+        self.came = True
+        if self.whom.mine is None and ev.get("tool_name") != "stop":
+            self.held.append((kind, ev))
+        elif kind == "client_tool_call":
+            if self.whom.mine or ev["tool_name"] == "stop":
+                self.go(self.call(ev["tool_call_id"], ev["tool_name"], ev.get("parameters")))
+            else:
+                self.go(self._answer(ev["tool_call_id"], ev["tool_name"], NOT_FOR_HIM))
+        elif not self.whom.mine:
+            if kind == "audio":
+                self.unsaid = self.last
+            else:
+                self.go(self.tell(UNHEARD, answer=False))
         elif kind == "agent_response":
             text = EMOJI.sub("", ev["agent_response"])
             if UNSAID.match(text):
@@ -334,16 +376,9 @@ class ElevenTalk(Talk):
                 self.audio.speaker.cut(self.begins)
             else:
                 self.says(text)
-        elif kind == "agent_response_correction":
-            if self.saying:  # else he has noted himself how far he got
-                self.cut_off(EMOJI.sub("", ev["corrected_agent_response"]))
-        elif kind == "interruption":  # a line that was typed gives its own number, the one of the next answer
-            self.dead = int(ev["event_id"])
-            self.cut_off()
-        elif kind == "client_tool_call":
-            self.go(self.call(ev["tool_call_id"], ev["tool_name"], ev.get("parameters")))
-        elif kind == "client_error":
-            log.warning("ElevenLabs: %s", json.dumps(m)[:500])
+        elif number != self.unsaid:
+            self._signs(ev.get("alignment"))
+            self.audio.speaker.say(base64.b64decode(ev["audio_base_64"]), self.rate)
 
     def _signs(self, letters: dict | None) -> None:
         """A piece of his voice tells the time of each letter, also of the signs, which it does not say. Beside a move that he
@@ -352,6 +387,86 @@ class ElevenTalk(Talk):
         for c, ms in zip(letters["chars"], letters["char_start_times_ms"]) if letters else ():
             if c in SIGNS and not self.acts:
                 self.hands.show(c, from_now + ms / 1000)
+
+    # ---- was he meant? ---------------------------------------------------------------------------------------------
+
+    def reads(self, text: str, paused: bool) -> None:
+        self.whom.reads(text, paused)
+
+    def doubted(self) -> None:
+        self.whom.doubted()
+
+    def heard(self, text: str) -> None:
+        super().heard(text)
+        if text := text.strip():
+            self.came = False
+            self.held = [x for x in self.held if x[0] == "client_tool_call"]  # what he would have said, they have talked over
+            self.whom.heard(text)
+
+    async def news(self, text: str) -> None:
+        """Of what he began for words that were for somebody else he just knows the end. It can come before he knows that: a
+        look can fail at once."""
+        if await self._meant(FOR.get()):
+            await super().news(text)
+        else:
+            await self.tell(f"<senses>{text}</senses>", answer=False)
+
+    async def _meant(self, turn: Sequence[Line]) -> bool:
+        """For what can wait until it is known."""
+        t0 = time.monotonic()
+        while turn and self.whom.judge and meant(turn) is None and time.monotonic() - t0 < LATE_S:
+            await asyncio.sleep(0.05)
+        return meant(turn) is not False
+
+    async def call(self, call_id: str, name: str, args: dict | None) -> None:
+        FOR.set(turn := self.whom.turn)  # and everything that he begins with it knows for whose words that was
+        self.whom.note(f"Teddy: ({' '.join([name, *map(str, (args or {}).values())])})"[:200])
+        if name in LASTING and not await self._meant(turn):  # else he keeps what others are to buy
+            await self._answer(call_id, name, NOT_FOR_HIM)
+        else:
+            await super().call(call_id, name, args)
+
+    def _was_said(self) -> None:
+        if self.saying:
+            self.whom.note(f"Teddy: {self.saying}")
+        super()._was_said()
+
+    def doubt(self, yes: bool) -> bool:
+        """What is being said is not for him, or it is after all. Told that before he has the turn, he keeps silent by himself
+        (17 of 17 times, 2026-12-23). False: he does not hear those words at all."""
+        hears = bool(self.hub.over) or not self.audio.sounds
+        if hears:
+            self.go(self.tell(DOUBT if yes else TRUST, answer=False))
+        return hears
+
+    def whose(self, mine: bool) -> None:
+        """It has turned out whether he was meant."""
+        held, self.held = self.held, []
+        if not mine:
+            begun = self.came and not held and bool(self.saying or self.audio.talking)
+            log.info("that was for somebody else%s", ", and he falls silent" if begun else "")
+            if begun:
+                if self.saying:
+                    self.go(self.tell(UNHEARD, answer=False))
+                self.unsaid, self.saying = self.last, ""
+                self.audio.speaker.cut()
+                self.hands.end()
+            self.brain.on_overheard()
+        elif held:
+            log.info("he waited %.2f s to know that he was meant", time.monotonic() - self.whom.turn_t)
+        for kind, ev in held:
+            self._makes(kind, ev)
+
+    def after_all(self) -> None:
+        """He was told that he was not meant, or is used to it, but he was. If he keeps silent, he gets the words once more."""
+        async def once_more(text: str) -> None:
+            await asyncio.sleep(max(0.0, self.whom.turn_t + AFTER_ALL_S - time.monotonic()))
+            if self.whom.turn_text is text and not self.came:
+                self.came = True
+                log.info("it was for him after all")
+                await self.tell(ONCE_MORE, answer=False)
+                await self.tell(text)
+        self.go(once_more(self.whom.turn_text))
 
 
 async def read_along(audio: Audio, words: Callable[[str, bool], None], needed: Callable[[], bool],

@@ -36,6 +36,7 @@ def _private_places(tmp_path, monkeypatch):
         monkeypatch.setattr(module, "ROBOT_LOCK", str(tmp_path / "robot.lock"))
     monkeypatch.setenv("TONYPI_LIVE_DIR", str(tmp_path / "live"))
     monkeypatch.setenv("TONYPI_BRAIN_DIR", str(tmp_path / "brain"))
+    monkeypatch.setenv("TONYPI_MODEL_WHOM", "none")  # it would hold a real `claude` open for every conversation
     yield
     shutil.rmtree(run, ignore_errors=True)
 

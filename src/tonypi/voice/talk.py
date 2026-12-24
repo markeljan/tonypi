@@ -11,6 +11,8 @@ stops the body itself) and the words he has to say exactly (`say`).
 from __future__ import annotations
 
 import asyncio
+import difflib
+import itertools
 import json
 import logging
 import re
@@ -70,6 +72,8 @@ PAGE = "on your page, under Pictures and clips"  # the lab's dashboard, /desk/
 NOT_YET = f"not taken yet, it will be {PAGE}"  # he has to turn first, or the desk camera to open
 SAID = "If you have already said something about it, end your turn without another word."
 GOODNIGHT = "Say a word of goodnight, if you have not said it yet. Then you are asleep."
+LONG = 15  # words: a joke, and not "Looking."
+NOT_TWICE = " What you have said already, do not say again."
 ENOUGH = "A word, or none. What you were telling is over, too, until your human asks you to go on."
 MOVED_SINCE = ("<senses>Hands have moved your joints since you kept how you stand. This is another pose, and it is not "
                "saved.</senses>")
@@ -176,6 +180,17 @@ def left_out(news: str, wrong: str = "", steps: Iterable[str] = ()) -> str:
     return " ".join([news.rstrip(".") + ".", *more]) if more else news
 
 
+def part_of(text: str, line: str, close: float = 0.85) -> bool:
+    """Is `text` a piece of `line`, give or take what speech recognition makes of it?"""
+    a, b = (re.findall(r"[a-z0-9']+", t.lower()) for t in (text, line))
+    n, close = len(a), close if len(text) > 4 else 1.0
+
+    def like(piece: list[str]) -> bool:  # "for 40 years" is "for forty years"
+        heard = [y if x.isdigit() else x for x, y in itertools.zip_longest(a, piece, fillvalue="")]
+        return difflib.SequenceMatcher(None, " ".join(heard), " ".join(piece)).ratio() >= close
+    return any(like(b[i:i + n]) for i in range(max(1, len(b) - n + 1)))
+
+
 def _jpeg(bgr: np.ndarray) -> bytes:
     import cv2
 
@@ -277,6 +292,7 @@ class Talk:
         self.asked_t = NEVER  # when it last got words to answer
         self.saying = ""  # his answer, on its way through the loudspeaker
         self.gone_on = 0  # how often he was told to go on with his story
+        self.n_said = 0  # words of his, since somebody last said something to him
         self.last_heard = ""  # the last words of the answer that somebody talked over
         self.was_cut = False  # somebody has talked over him in this conversation
         self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
@@ -361,10 +377,17 @@ class Talk:
             self.asked_t = time.monotonic()
             self.to_somebody = self.to_somebody and not text.startswith("<")
             self.at_it.clear()
+            self.n_said *= text.startswith("<senses>")
             self.gone_on = self.gone_on + 1 if text is GO_ON else GO_ONS if text.startswith("<senses>") else 0
         await self._tell(text, answer)
 
     # ---- what is said --------------------------------------------------------------------------------------------
+
+    def reads(self, text: str, paused: bool) -> None:
+        """The words so far, from the second pair of ears."""
+
+    def doubted(self) -> None:
+        """He is just being told that they are probably not for him."""
 
     def hearing(self, text: str) -> None:
         """The words so far, while someone is still talking."""
@@ -373,7 +396,7 @@ class Talk:
 
     def heard(self, text: str) -> None:
         self._was_said()  # whoever answers has heard him
-        self.gone_on = 0
+        self.gone_on = self.n_said = 0
         self.at_it.clear()
         if text := text.strip():
             self.to_somebody = True
@@ -392,6 +415,7 @@ class Talk:
         if text := text.strip():
             self._answers()
             self.saying = text
+            self.n_said += len(text.split())
             self.go(self._until_heard(text))
 
     def near(self) -> str:
@@ -848,12 +872,14 @@ class Talk:
         wrong, left = self.moved(job, "", "done" if there and not stopped else "failed")
         if stopped or not text or self.hub.last_stop_t > began:
             return  # he knows that already
-        # "I'm here." comes too early if he then walks there
-        found = doing in (FACING, HEAD["human"], TESTING) and not then
+        # "I'm here." comes too early if he then walks there. Asked to look at somebody and to tell a joke, he told it while
+        # he looked for them, and once more when he had found them (6 of 6 times, 2026-12-24)
+        told = self.n_said >= LONG
+        found = not then and (doing == TESTING or doing in (FACING, HEAD["human"]) and not told)
         if not left and (doing == TURNS[BACK] or there and not found):
             await self.tell(f"<senses>{text}</senses>", answer=False)
         else:
-            await self.news(left_out(text, wrong, left))
+            await self.news(left_out(text, wrong, left) + NOT_TWICE * told)
 
     def moved(self, job: int | None, move: str, result: str) -> tuple[str, list[str]]:
         """A move is over. The next one of the row begins, unless this one was cut short. Returns what went wrong and what he

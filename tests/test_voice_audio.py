@@ -520,12 +520,20 @@ def test_numbers_from_his_log_without_a_word_of_it(monkeypatch):
         ("30", "somebody talked over him: 'Which lamp do you mean?'"),
         ("31", "companion: stop {'why': \"heard 'stop' while moving\", 'latch': True}"),
         ("32", "companion: stop {'why': 'startled by a sudden loud sound (52 dB)', 'latch': False}"),
-        ("33", 'act({"move": "bow"}): {\'ok\': False, \'why\': \'too hot\'} in 0.02 s'))] + ["Traceback: moon"]
+        ("33", 'act({"move": "bow"}): {\'ok\': False, \'why\': \'too hot\'} in 0.02 s'),
+        ("40", "for him: 12 of 100 so far, known after 0.93 s"),
+        ("41", "for him: 9 of 100, known after 0.68 s"),
+        ("42", "that was for somebody else, and he falls silent"),
+        ("43", "that was for somebody else"),
+        ("44", "he waited 0.41 s to know that he was meant"),
+        ("45", "it was for him after all"),
+        ("46", "nobody tells whom people talk to any more: TimeoutError"))] + ["Traceback: moon"]
     t = time.mktime((2026, 12, 20, 10, 0, 10, 0, 0, -1))
     got = "\n".join(numbers(log, [(t, "The moon is a lamp that nobody has to dust.")]))
     assert not any(word in got for word in ("moon", "lamp", "hot", "sing"))
     for line in ("conversations: 1, broken off 0", "for him, 0 perhaps, 1 not", "with three words or more, his own: 1",
                  "talked over him: 2, his own words: 1", "silent: 1", "first sound: 1: median 0.7",
                  "for him, dB over the quiet: 1: median 31", "by words: 1, by hands: 0, by a loud sound: 1 [52] dB",
-                 "tools: think 1, act 1 (1 refused)"):
+                 "tools: think 1, act 1 (1 refused)", "sentence was for: 1: median 0.7", "not in time 0, nobody could tell 1",
+                 "somebody else: 2, he fell silent in the middle: 1, for him after all: 1", "was meant: 1: median 0.4"):
         assert line in got, got

@@ -154,7 +154,7 @@ before `tools/bench.py`** or anything else that opens the board.
 **docs/MIND.md** has the picture, the reasons and the measurements.
 - **Soul**: `soul.md` comes first in every prompt except GPT-Live's and is read again for each conversation. The character
   is there and nowhere else; `mind/roles/*.md` and `voice/prompts/*.md` only add what each role does.
-- **Models** (`src/tonypi/mind/models.py`): one list per job (`voice deep hard ask judge look point note sleep`), best
+- **Models** (`src/tonypi/mind/models.py`): one list per job (`voice deep hard ask judge whom look point note sleep`), best
   first. Subscriptions first (`claude -p`, `codex exec`), API keys for what has no plan. A route that fails rests and the
   next one answers. Any part of Tony: `from tonypi.mind.models import ask`. `TONYPI_MODEL_<JOB>` replaces a list,
   `tony models` shows what works. With an API key in its environment `claude -p` or `codex` bills the key, not the plan:
@@ -179,7 +179,9 @@ talks to the real voice without a robot and prints how quickly it answers.
 **No wake word** (owner, 2026-12-09; docs/COMPANION.md): the companion engine (`src/tonypi/companion/`) runs the mic, head
 camera and what tonyd feels all the time, opens the voice when someone starts talking (held mic replayed; it closes after
 3 min of quiet, GPT-Live after 60 s), judges who speech is for (name, conversation, someone facing him, imperative, loudness
-vs habituated background) and tells the voice its doubt; it notices people arriving/waving and being handled. Stop is an
+vs habituated background) and tells the voice its doubt, and Claude is asked for a second opinion while the sentence is still
+being said (`voice/whom.py`): what was for somebody else he neither answers nor does. It notices people arriving/waving and
+being handled. Stop is an
 engine intent, never a model: a moving body stops (latched) on the words so far; idle, only a stop meant for him latches;
 a shout or being held pauses a move; the latch lifts when the owner talks to him again. An ElevenLabs agent tells its words
 only when the turn is over, so `eleven.read_along` (live transcription) reads along for the engine while he moves or talks.

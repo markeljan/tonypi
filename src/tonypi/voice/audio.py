@@ -291,7 +291,7 @@ class Audio:
     async def start(self) -> None:
         self.speaker.start()
         await self._open_mic()
-        asyncio.create_task(self._read_mic())
+        self._mic = asyncio.create_task(self._read_mic())  # nobody else holds on to it
 
     # ---- his own voice -------------------------------------------------------------------------------------------
 

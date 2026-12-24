@@ -74,8 +74,33 @@ conversation:
 `<attention>… addressed=no (p=0.12: talking to Sarah −2.5, …)</attention>`. A voice with a head of its own then stays
 silent if the words weren't for him. In a test with his real voice's model he answered 106 of 108 sentences that were for
 him, none of 17 that he had been told the doubt about, and still 40 of 100 that were for others. Told to use `skip_turn` he
-often wrote that name down as his answer, and said it aloud; told to call the tool and write no word, never. With GPT-Live the note goes to L, which answers `[COMMENTARY]` only, so nothing is
-spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delegate nothing (2026-10-29).
+often wrote that name down as his answer, and said it aloud; told to call the tool and write no word, never. With GPT-Live
+the note goes to L, which answers `[COMMENTARY]` only, so nothing is spoken; GPT-Live itself is not asked to judge: an
+earlier attempt made it delegate nothing (2026-10-29).
+
+**A second opinion** (`voice/whom.py`, only for his own voice at ElevenLabs). 40 of 100 is too many, and whoever talks has to
+be quick rather than clever. So a stronger model, Claude on his owner's plan, is asked nothing but how likely the last line
+was for him, from 0 to 100. It gets what he hears and what he says and does (the prompt: `mind/roles/whom.md`; what was
+measured: docs/MIND.md). Below 20 the line was for somebody else.
+
+- It takes 0.6 s, and he answers sooner. So it is asked from the fifth word on, again with every four more, and when the
+  sentence is over, unless no word has come on top. When it says no while people are still talking, he is told so and stays
+  silent by himself.
+- Whoever talks with him never waits for it. When the no comes a moment too late (within 2.5 s), he falls silent. Only after
+  a line that was for somebody else, or when he has been told a doubt, what he says and does waits for the verdict, 1.2 s at
+  most. When the beginning of the line is clearly for him, 50 or more, that is enough. After 1.2 s the verdict on the
+  beginning has to do, whatever it is, and without one he may answer.
+- What he would have said to somebody else's line nobody hears, his tools answer that nobody told him to, the memory keeps the
+  line as `to_me: false`, and the engine knows that people talk to each other: it does not greet into that. A move that he had
+  begun before the verdict goes on, and he just knows how it ended. What would last waits for it: to remember, to forget, to
+  go to sleep, to talk louder.
+- One line for him makes it his turn, whatever else was said. When he was told a doubt and the verdict is that he was meant, he
+  is told that too. After a line for somebody else he may go on keeping quiet (3 of 57 times). So after a doubt, and after such
+  a line when this one is clearly for him, he gets the words once more if nothing has come from him for a second.
+- His name and the stop words need no opinion, the tool `stop` is never held back, and neither the latch nor what stops his
+  body knows of any of this.
+- When nobody can tell (Claude is not signed in, the plan is used up, no answer for 5 s) the cues above decide alone.
+  `TONYPI_MODEL_WHOM=none` turns it off.
 
 ## Stop and the latch (safety code, never a model)
 

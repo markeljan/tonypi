@@ -24,7 +24,6 @@ import collections
 import contextlib
 import difflib
 import hashlib
-import itertools
 import json
 import logging
 import os
@@ -44,7 +43,7 @@ from tonypi.mind.memory import memory, remember_event, working_memory
 from tonypi.voice import eleven
 from tonypi.voice.audio import NEVER
 from tonypi.voice.codex import VOICE, Codex
-from tonypi.voice.talk import Talk, left_out
+from tonypi.voice.talk import Talk, left_out, part_of
 
 log = logging.getLogger("tonypi.voice.live")
 
@@ -213,7 +212,8 @@ class Conversation:
 
     def __init__(self) -> None:
         self._seen: dict[tuple[str, str], float] = {}
-        self.overheard: int | None = None  # the last line of somebody else in the memory, if it was not said to him
+        self.heard: int | None = None  # the last line of somebody else in the memory ...
+        self.overheard: int | None = None  # ... if it was not said to him
 
     def add(self, role: str, text: str, source: str = "voice", to_me: bool = True) -> bool:
         """role: "user" or "assistant". to_me=False: overheard, said to somebody else."""
@@ -225,7 +225,7 @@ class Conversation:
         kind = "said" if role == "assistant" else "heard"
         event = remember_event(kind, text, None if to_me else {"to_me": False}, src=source)
         if kind == "heard":
-            self.overheard = None if to_me else event
+            self.heard, self.overheard = event, None if to_me else event
         bus.publish(kind, {"text": text, "via": source, **({} if to_me else {"to_me": False})}, src="voice")
         return True
 
@@ -235,6 +235,13 @@ class Conversation:
             with contextlib.suppress(sqlite3.Error, OSError):
                 memory().was_to_me(self.overheard)
             self.overheard = None
+
+    def was_to_others(self) -> None:
+        """The last line that he heard was said to somebody else."""
+        if self.heard and not self.overheard:
+            with contextlib.suppress(sqlite3.Error, OSError):
+                memory().was_to_me(self.heard, False)
+            self.overheard = self.heard
 
     def tail(self, n: int) -> list[dict]:
         """The last n lines, oldest first: {t, role, text}."""
@@ -275,17 +282,6 @@ def aloud(text: str) -> str:
     text = re.sub(r"(?m)^\s*(?:#+|[-*•])\s+", "", text)
     text = re.sub(r"`+|(?<!\w)[*_]+(?=\S)|(?<=\S)[*_]+(?!\w)", "", text)
     return re.sub(r"(?<=\w)_(?=\w)", " ", text).strip()  # turn_left
-
-
-def part_of(text: str, line: str, close: float = 0.85) -> bool:
-    """Is `text` a piece of `line`, give or take what speech recognition makes of it?"""
-    a, b = (re.findall(r"[a-z0-9']+", t.lower()) for t in (text, line))
-    n, close = len(a), close if len(text) > 4 else 1.0
-
-    def like(piece: list[str]) -> bool:  # "for 40 years" is "for forty years"
-        heard = [y if x.isdigit() else x for x, y in itertools.zip_longest(a, piece, fillvalue="")]
-        return difflib.SequenceMatcher(None, " ".join(heard), " ".join(piece)).ratio() >= close
-    return any(like(b[i:i + n]) for i in range(max(1, len(b) - n + 1)))
 
 
 class LiveBrain(Codex):
@@ -513,6 +509,16 @@ class LiveBrain(Codex):
         """He answers what somebody said, or does what it asks for: it was meant for him."""
         if self.hub.engine.on_answered():
             self.convo.was_to_me()
+
+    def on_overheard(self) -> None:
+        """It has turned out that what he heard last was said to somebody else."""
+        self.hub.engine.was_for_others()
+        self.convo.was_to_others()
+
+    def lately_said(self) -> list[str]:
+        """The last lines of the last ten minutes, for whoever judges whom people talk to."""
+        return [f"{'Teddy' if t['role'] == 'assistant' else 'Heard'}: {t['text']}" for t in self.convo.tail(8)
+                if time.time() - t["t"] < 600]
 
     def on_said(self, text: str) -> None:
         self.last_lines.append(text)
@@ -985,6 +991,7 @@ class LiveBrain(Codex):
         said (early); L, once they are over: a steer of the turn the delegation started, else a note."""
         if self.talk:
             if early:
+                self.talk.doubted()
                 await self.tell_voice("<senses>The words you hear now are probably not for you: "
                                       f"{', '.join(verdict.against)}. Then call `skip_turn`.</senses>", answer=False)
             return

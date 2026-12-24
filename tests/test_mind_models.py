@@ -1,6 +1,9 @@
 """Model routing (src/tonypi/mind/models.py) with stand-ins for the Claude and Codex command line tools."""
 
+import asyncio
 import json
+import os
+import signal
 import stat
 import sys
 from types import SimpleNamespace
@@ -73,6 +76,47 @@ def test_claude_on_the_subscription(tools):
     assert a[a.index("--model") + 1] == "claude-opus-5-6" and a[a.index("--tools") + 1] == ""
     assert a[a.index("--system-prompt") + 1] == "You watch a robot."
     assert models.ask("Did he fall?") == "No."
+
+
+OPEN_CLAUDE = """
+import json, os, sys
+print(json.dumps({"type": "system", "subtype": "init", "args": sys.argv[1:]}), flush=True)
+for n, line in enumerate(sys.stdin, 1):
+    text = json.loads(line)["message"]["content"][-1]["text"]
+    if text == "leave":
+        sys.exit()
+    print(json.dumps({"type": "assistant"}), flush=True)
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": text == "fail", "result":
+                      f"{n} {text} {os.environ.get('ANTHROPIC_API_KEY')} {os.getcwd()} "}), flush=True)
+"""
+
+
+def test_a_claude_that_stays_open_answers_one_question_after_the_other(tools, tmp_path):
+    p = tmp_path / "bin/claude"
+    p.write_text(f"#!{sys.executable}\n{OPEN_CLAUDE}")
+
+    async def run():
+        r = models.pick("ask")
+        one, two = models.Open(r, "You judge."), models.Open(r, "You judge.")
+        await one.start()
+        await two.start()
+        where = os.path.realpath(one.dir.name)
+        assert await one.ask("first", 5) == f"1 first None {where}"  # the plan pays, not the key
+        assert await one.ask("second", 5) == f"2 second None {where}" and one.asked == 2
+        with pytest.raises(RuntimeError, match="3 fail"):
+            await one.ask("fail", 5)
+        with pytest.raises(RuntimeError, match="without a result"):
+            await two.ask("leave", 5)
+        one.close(), two.close()
+        assert await one.p.wait() == -signal.SIGTERM and await two.p.wait() == 0
+        assert not os.path.exists(where)
+    asyncio.run(run())
+
+
+def test_a_job_can_be_left_undone(monkeypatch):
+    assert [str(r) for r in models.JOBS["whom"]] == ["claude:claude-opus-5-6:low"]
+    monkeypatch.setenv("TONYPI_MODEL_WHOM", "none")
+    assert models.routes("whom") == [] and models.pick("whom") is None
 
 
 def test_it_may_look_things_up(tools, monkeypatch):

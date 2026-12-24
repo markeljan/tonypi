@@ -44,6 +44,7 @@ MOVE_INTENT = re.compile(rf"\b(?:{ROBOT_VERBS.replace('|stop|halt|freeze', '')})
 NOT_A_MOVE = re.compile(r"\b(don'?t|do not|stay|stand still|keep still|no more)\b", re.I)
 SENTENCE = re.compile(r"(?<=[.!?])\s+")
 ENDED = re.compile(r"[.!?]\W*$")  # the ears at ElevenLabs write no full stop after a sentence that nobody has finished
+FINISHED = re.compile(r"[^.][.!?]\W*$")  # ... and "..." when it trails off
 SECOND_PERSON = re.compile(r"\b(you|your|you're|yourself)\b", re.I)
 REQUEST = re.compile(SO + r"(can|could|would|will|do|did|are|have|what|where|how|why|who|when|is)\b.*\byou\b"
                      r"|\b(need|want|like) you to\b", re.I)

@@ -37,7 +37,7 @@ from tonypi.voice.eleven import Account, ElevenTalk
 from tonypi.voice.gemini_live import GeminiTalk
 from tonypi.voice.live import LiveBrain, aloud
 from tonypi.voice.echo import SILENCE
-from tonypi.voice.talk import SAID, TOOLS, Talk, in_rows, moves_text, spelled
+from tonypi.voice.talk import NOT_TWICE, SAID, TOOLS, Talk, in_rows, moves_text, spelled
 
 ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
 PCM = base64.b64encode(pcm(0.2)).decode()
@@ -783,14 +783,20 @@ def test_he_knows_what_he_has_not_come_to(house, monkeypatch):
                 return perform(move, *a, **k)
             monkeypatch.setattr(h.tony.d.body, "perform", too_hot)
 
-            async def news(text, move, *then):
+            async def news(text, move, *then, joke=""):
+                async def begins(e):
+                    await e.calls("act", move=move, then=list(then))
+                    if joke:
+                        await e.speaks(joke)
                 h.eleven.got.clear()
-                await ask(h, "Teddy, do this, and then that.", lambda e: e.calls("act", move=move, then=list(then)))
+                await ask(h, "Teddy, do this, and then that.", begins)
                 await soon(lambda: any(text in m.get("text", "") and m["type"] == "user_message" for m in h.eleven.got), 8)
                 assert not h.hub.live.talk.row[1]
             rest = ". What was to come after that you have not done: {}. Do it now if it still makes sense.</senses>"
             cable = "28 degrees to the left: my cable is too short"
             await news(cable + rest.format("wave, shrug"), "turn_left", "wave", "shrug")
+            await news(cable + rest.format("wave").replace("</senses>", NOT_TWICE + "</senses>"), "turn_left", "wave",
+                       joke="A robot goes to the doctor. The doctor finds a loose screw. The robot says thank you.")
             astray = ". So you have left out {}: from here it would lead somewhere else"
             await news(cable + astray.format("walk_forward 3") + ".</senses>", "turn_left", "walk_forward 3")
             await news(cable + astray.format("walk_forward 3, turn_right 90") + rest.format("bow"),
@@ -918,6 +924,9 @@ def test_he_knows_how_far_his_head_goes(house, neck):
             def told(text):
                 return [m for m in h.eleven.got if text in m.get("text", "")]
 
+            async def is_over(timeout):  # between two moves of a row there is nothing in it for a moment
+                await soon(lambda: not h.hub.live.talk.row[1] and not h.hub.body_now().busy, timeout)
+
             async def look(e, there=None, **args):
                 got = (await e.calls("look", **args))["result"]
                 if there:
@@ -947,7 +956,7 @@ def test_he_knows_how_far_his_head_goes(house, neck):
             await soon(lambda: h.hub.body_now().move == "wave_right", 8)
             assert neck[-2:] == [(20, 0), (10, 0)]
 
-            await soon(lambda: not h.hub.live.talk.row[1], 8)
+            await is_over(8)
 
             async def calls(e):  # the same as calls of their own, which some models make of it
                 assert (await e.calls("look", to="left"))["result"]["ok"]
@@ -960,7 +969,7 @@ def test_he_knows_how_far_his_head_goes(house, neck):
             await ask(h, "Look left, then right, then a little to the left, and then wave and look up.", calls)
             await soon(lambda: neck[-1] == (-15, 20), 12)
             assert neck[-4:] == [(20, 0), (-20, 0), (-15, 0), (-15, 20)]
-            await soon(lambda: not h.hub.live.talk.row[1], 5)  # also a look at the end of a row is over at some time
+            await is_over(5)  # also a look at the end of a row is over at some time
 
             async def beside(e):
                 await e.calls("act", move="bow", then=["salute_left"])
@@ -970,7 +979,7 @@ def test_he_knows_how_far_his_head_goes(house, neck):
             await ask(h, "Bow, then salute, and look down.", beside)
             await soon(lambda: h.hub.body_now().move == "salute_left", 12)
             assert neck[-1] == (-15, -30)
-            await soon(lambda: not h.hub.live.talk.row[1], 8)
+            await is_over(8)
 
             async def nods(e):  # its end is told by nobody, and what comes after it waited for ever
                 assert (await e.calls("act", move="nod"))["result"]["doing"] == "nodding"
@@ -1039,13 +1048,22 @@ def test_asked_to_look_at_somebody_his_head_finds_them(house, neck, monkeypatch)
                 await ask(h, "Teddy, look at me.", look_at_me)
                 got = await soon(lambda: [m["text"] for m in h.eleven.got[before:] if "<senses>You" in m.get("text", "")], 8)
                 return got[0].removeprefix("<senses>").removesuffix("</senses>")
-            assert await at_me([(0.9, False), (0.47, True)]) == "You look at your human now."  # the one who looks at him
+            now = "You look at your human now."
+            assert await at_me([(0.9, False), (0.47, True)]) == now  # the one who looks at him
             assert abs(neck[-1][0]) < 3
-            assert await at_me([], [], [(0.35, True)]) == "You look at your human now."  # on his right
+            assert await at_me([], [], [(0.35, True)]) == now  # on his right
             assert [round(pan) for pan, _ in neck[-3:-1]] == [16, -16] and -12 < neck[-1][0] < 0
             assert "further than your neck goes" in await at_me([], [(0.02, True)]) and neck[-1][0] == 20
             assert await at_me([], [], []) == ("You have looked ahead, left and right for your human, and nobody is there.")
             assert neck[-1][0] == 0
+
+            async def and_a_joke(e):
+                await e.calls("look", to="human")
+                await e.speaks("A joke. A robot goes to the doctor. The doctor finds a loose screw. The robot says thank you.")
+            there[:] = [[(0.5, True)]]
+            await ask(h, "Look at me, and tell me a joke.", and_a_joke)
+            await soon(lambda: h.eleven.got[-1].get("text") == f"<senses>{now}</senses>", 8)
+            assert h.eleven.got[-1]["type"] == "contextual_update"  # else he tells another one
 
             async def and_wave(e):
                 await e.calls("act", move="look_human", then=["wave"])

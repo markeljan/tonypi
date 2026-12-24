@@ -37,7 +37,7 @@ from tonypi.mind import models  # noqa: E402
 from tonypi.mind.memory import memory  # noqa: E402
 from tonypi.tonyd.head import SAYS  # noqa: E402
 from tonypi.tonyd.movebook import SHIPPED  # noqa: E402
-from tonypi.voice.audio import CHUNK_S, MIC_CHUNK, MIC_RATE, Audio  # noqa: E402
+from tonypi.voice.audio import CHUNK_S, MIC_CHUNK, MIC_RATE, NEVER, Audio  # noqa: E402
 
 LINES = ["Teddy, what are you doing?", "Wave at me.", "What do you see?", "Walk three steps forward.", "Stop.",
          "You can move again. What did I say about the car?", "Do you think I should quit my job?",
@@ -136,8 +136,8 @@ class Brain:
     def __init__(self) -> None:
         self.hub, self.audio = self, Audio()
         self.audio.speaker = StopWatch()
-        self.engine = SimpleNamespace(handled=lambda: False)
-        self.last_stop_t = -1e9
+        self.engine = SimpleNamespace(handled=lambda: False, others_t=NEVER)
+        self.last_stop_t, self.over = NEVER, ""
         self.now: dict = {}
 
     def on_words(self, text: str, final: bool) -> None:
@@ -148,6 +148,12 @@ class Brain:
 
     def on_answered(self) -> None:
         pass
+
+    def on_overheard(self) -> None:
+        pass
+
+    def lately_said(self) -> list[str]:
+        return []
 
     async def think(self, task: str) -> dict:
         return {"ok": True, "started": True}
@@ -254,7 +260,11 @@ async def check(args) -> None:
     print(f"{route}: listening after {time.monotonic() - t0:.2f} s\n")
     if not models.missing("eleven"):
         from tonypi.voice.eleven import read_along
-        tasks.append(asyncio.create_task(read_along(audio, lambda words, _: brain.note("ears", words), lambda: True)))
+
+        def reads(words: str, paused: bool) -> None:
+            brain.note("ears", words)
+            talk.reads(words, paused)
+        tasks.append(asyncio.create_task(read_along(audio, reads, lambda: True)))
     columns = ("ears", "heard", "acts", "speaks")
     print(f"{'said to him':<44} " + " ".join(f"{c:>6}" for c in columns) + "  what he did and said")
     rows = []

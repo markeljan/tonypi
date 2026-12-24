@@ -15,6 +15,7 @@ having a bad day costs a few seconds, not Tony's mind.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -32,6 +33,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 CODEX_HOME = Path(os.environ.get("TONYPI_LIVE_CODEX_HOME", "/home/pi/.config/tonypi/codex-live"))
+NOT_THE_KEY = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")  # `claude` would bill it instead of the plan
 PLAIN = "You answer one question for a small robot. Give the answer and nothing else."
 # his own tools, for a question that may need them: the same as in the deep brain's config (codex-live.config.toml)
 SERVERS = {"tonypi": "http://127.0.0.1:8765/mcp", "phone": "http://127.0.0.1:8767/mcp"}
@@ -70,6 +72,8 @@ JOBS: dict[str, list[Route]] = {job: _routes(text) for job, text in {
     # what do I see? Many times an hour and quickly, so the fastest good eyes go first
     "look": "gemini:gemini-helium:low, codex:gpt-6-luna:low, claude:claude-haiku-5-5:low, "
             "anthropic:claude-haiku-5-5:low",
+    # who was that said to? He waits for it with his answer, so it is held open for a whole conversation (`Open`)
+    "whom": "claude:claude-opus-5-6:low",
     # where exactly is it? Points and boxes
     "point": "gemini:gemini-robotics-er-2-preview:low, gemini:gemini-helium:low",
     # what was worth remembering: small, often, in the background
@@ -91,7 +95,7 @@ class Refused(RuntimeError):
 
 def routes(job: str) -> list[Route]:
     if own := os.environ.get(f"TONYPI_MODEL_{job.upper()}"):
-        return _routes(own)
+        return [] if own == "none" else _routes(own)
     if job == "voice" and not missing("eleven"):  # he has his own voice: nobody else ever speaks for him
         return [r for r in JOBS[job] if r.via == "eleven"]
     return JOBS.get(job) or JOBS["ask"]
@@ -214,33 +218,81 @@ def _command(cmd: list[str], stdin: str, timeout: float, drop: tuple[str, ...], 
     return p.stdout
 
 
-def _claude(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float, tools: bool):
+def _claude_cmd(r: Route, system: str, *more: str, tools: str = "") -> list[str]:
+    return [binary("claude"), "-p", "--model", r.model, "--input-format", "stream-json", "--output-format",
+            "stream-json", "--verbose", "--tools", tools, "--setting-sources", "", "--strict-mcp-config",
+            "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system,
+            *(["--effort", r.effort] if r.effort else []), *more]
+
+
+def _claude_line(prompt: str, images: Iterable[bytes] = ()) -> str:
     content = [{"type": "image", "source": {"type": "base64", "media_type": _mime(i),
                                             "data": base64.b64encode(i).decode()}} for i in images]
-    line = json.dumps({"type": "user", "message": {"role": "user", "content": [*content, {"type": "text",
-                                                                                         "text": prompt}]}})
+    return json.dumps({"type": "user", "message": {"role": "user", "content": [*content, {"type": "text",
+                                                                                         "text": prompt}]}}) + "\n"
+
+
+def _claude_end(line: str | bytes) -> dict | None:
+    """The answer, if this line of its output is the one that ends a question."""
+    try:
+        d = json.loads(line)
+    except ValueError:
+        return None
+    if d.get("type") != "result":
+        return None
+    if d.get("is_error") or d.get("subtype") != "success":
+        raise RuntimeError(str(d.get("result") or d.get("errors") or d.get("subtype")))
+    d["result"] = str(d.get("result") or "").strip()
+    if d.get("stop_reason") == "refusal":
+        raise Refused(d["result"][:120])
+    return d
+
+
+def _claude(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float, tools: bool):
     web = "WebSearch,WebFetch" if tools else ""
     own = {"mcpServers": {name: {"type": "http", "url": url} for name, url in SERVERS.items()}}
-    cmd = [binary("claude"), "-p", "--model", r.model, "--input-format", "stream-json", "--output-format",
-           "stream-json", "--verbose", "--tools", web, "--setting-sources", "", "--strict-mcp-config",
-           *(["--mcp-config", json.dumps(own), "--allowedTools", ",".join((web, *(f"mcp__{name}" for name in SERVERS))),
-              "--disallowedTools", NOT_HIS] if tools else []),
-           "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system,
-           *(["--effort", r.effort] if r.effort else []), *(["--json-schema", json.dumps(schema)] if schema else [])]
+    cmd = _claude_cmd(
+        r, system,
+        *(["--mcp-config", json.dumps(own), "--allowedTools", ",".join((web, *(f"mcp__{name}" for name in SERVERS))),
+           "--disallowedTools", NOT_HIS] if tools else []),
+        *(["--json-schema", json.dumps(schema)] if schema else []), tools=web)
     with tempfile.TemporaryDirectory(prefix="ask-") as d:
-        out = _command(cmd, line + "\n", timeout, ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"), d)
+        out = _command(cmd, _claude_line(prompt, images), timeout, NOT_THE_KEY, d)
     for text in reversed(out.splitlines()):
-        try:
-            d = json.loads(text)
-        except ValueError:
-            continue
-        if d.get("type") == "result":
-            if d.get("is_error") or d.get("subtype") != "success":
-                raise RuntimeError(str(d.get("result") or d.get("errors") or d.get("subtype")))
-            if d.get("stop_reason") == "refusal":
-                raise Refused(str(d.get("result") or "")[:120])
-            return d.get("structured_output") if schema else str(d.get("result") or "").strip()
+        if d := _claude_end(text):
+            return d.get("structured_output") if schema else d["result"]
     raise RuntimeError("it stopped without a result")
+
+
+class Open:
+    """A `claude` that stays open: it knows what it was asked before, and no question waits for the program to start. A number
+    came after 0.7 s instead of 1.1 (on a Mac, 2026-12-24). As long as it is there it takes 160 MB of memory."""
+
+    def __init__(self, r: Route, system: str) -> None:
+        self.route, self.system = r, system
+        self.asked = 0
+        self.p: asyncio.subprocess.Process | None = None
+        self.dir = tempfile.TemporaryDirectory(prefix="ask-")
+
+    async def start(self) -> None:
+        self.p = await asyncio.create_subprocess_exec(
+            *_claude_cmd(self.route, self.system), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            cwd=self.dir.name, env={k: v for k, v in os.environ.items() if k not in NOT_THE_KEY}, limit=2**20)
+
+    async def ask(self, text: str, timeout: float) -> str:
+        """One question at a time. After an error nothing more can be had from it: close it."""
+        self.asked += 1
+        self.p.stdin.write(_claude_line(text).encode())
+        async with asyncio.timeout(timeout):
+            async for line in self.p.stdout:
+                if d := _claude_end(line):
+                    return d["result"]
+        raise RuntimeError("it stopped without a result")
+
+    def close(self) -> None:
+        if self.p and self.p.returncode is None:
+            self.p.terminate()
+        self.dir.cleanup()
 
 
 def _codex(r: Route, prompt: str, system: str, schema: dict | None, images: list[bytes], timeout: float, tools: bool):
