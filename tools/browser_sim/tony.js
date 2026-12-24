@@ -484,7 +484,7 @@ export class Tony {
   // queue: what to do when it is not a move from the list. again: this is already the second try.
   start(wish, { again = false, queue = null } = {}) {
     this.wish = null; this.again = again || queue ? null : wish;
-    this.motors(true); this.over = this.falling = this.idle = 0;
+    this.motors(true); this.over = this.falling = this.idle = 0; this.begun = null;  // since when he is in the move itself
     this.doing = wish; this.state = "moving"; this.program = null; this.queue = queue || this.segments(wish.name, wish.count);
     this.end = this.n;
     this.on("moves", wish);
@@ -503,7 +503,7 @@ export class Tony {
     if (row.balance) return new Array(times).fill([() => this.toStand(), () => this.steered(this.balanced(row))]).flat();
     let here = false;
     const first = () => (here = this.beginsHere(row)) || row.raw ? this.recorded([]) : this.toStand();
-    const once = () => this.recorded(frames(row.keys, here ? this.joints : this.standing, row.to === "up"), guard);
+    const once = () => (this.begun = this.n, this.recorded(frames(row.keys, here ? this.joints : this.standing, row.to === "up"), guard));
     return new Array(times).fill([first, once]).flat();
   }
 

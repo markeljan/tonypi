@@ -197,8 +197,8 @@ python3 -m http.server -d OUT 8000            # http://localhost:8000
 
 A tap pushes him, a drag pulls him by whatever it caught, a tap on the rug sends him there, the arrow keys steer him. A
 button throws balls, another shows a move in eight random worlds at once, and the floor (grip, softness, slope), his
-strength and gravity can be changed. On his knees he gestures, for anything else he gets up first, as tonyd does it.
-Nothing on the page reaches the real Tony.
+strength and gravity can be changed. On his knees he gestures, for anything else he gets up first, as tonyd does it. A
+dance that has a tune is danced to it. Nothing on the page reaches the real Tony.
 `--check` (needs node) plays every move in Python and in the page's code and names those that end differently. Build the
 folder again after a change to `data/moves`, `data/dreams.json`, `motion/gait.py`, `motion/balance.py`, `lab/physics.py`,
 `lab/worlds.py`, `lab/feel.py` or `tonyd/senses.py`; when their logic changes and not only their numbers, `tony.js` has to

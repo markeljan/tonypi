@@ -321,6 +321,7 @@ async function main() {
 
   function choose(name) {
     touched = true;
+    ear ||= new AudioContext(); ear.resume();  // a page may make a sound once somebody has pressed something
     const row = moves.get(name), count = COUNT[groupOf(row)] || 1;
     if (tony.doing?.name === name) { tony.stop(); menu.press(null); return note("He stops", ""); }
     if (row.begins && row.begins !== tony.posture) {  // a get-up begins on the floor
@@ -332,6 +333,37 @@ async function main() {
   }
   const menu = list(rows, choose, facts);
   menu.open("greet");
+
+  // ---- the tunes he dances to ---------------------------------------------------------------------------------------
+  // The sound is always where the dance is, so in slow motion it is slow too. A computer that cannot keep up dances in silence.
+  const tunes = new Map(), LATE_S = 0.12, AGAIN = 4;
+  let ear = null, heard = {};  // what sounds right now: the name, from where in the tune, since when
+  get("tunes.json").then(({ rate, sound }) => { for (const name in sound) tunes.set(name, { rate, bytes: decode(sound[name], Uint8Array) }); }).catch(() => {});
+  function sounds(name) {
+    const tune = tunes.get(name);
+    if (!tune.buffer) {  // 8 bits a sample, the quiet ones finer
+      const out = (tune.buffer = ear.createBuffer(1, tune.bytes.length, tune.rate)).getChannelData(0);
+      tune.bytes.forEach((b, i) => { const v = (b - 128) / 127; out[i] = v * Math.abs(v); });
+    }
+    return tune.buffer;
+  }
+  function hush() {
+    if (heard.gain) { heard.gain.gain.setTargetAtTime(0, ear.currentTime, 0.04); heard.source.stop(ear.currentTime + 0.3); }
+    heard.gain = null;
+  }
+  function sing() {
+    const wish = tony.state === "moving" && tony.begun !== null ? tony.doing : null;
+    if (heard.wish !== wish) { hush(); heard = { wish, tries: 0 }; }
+    if (!ear || !tunes.has(wish?.name) || heard.tries > AGAIN) return hush();
+    const at = (tony.n - tony.begun) * tony.dt, late = heard.gain ? heard.from + (ear.currentTime - heard.since) * heard.pace - at : 9;
+    if (Math.abs(late) < LATE_S && heard.pace === pace) return;
+    hush();
+    const source = ear.createBufferSource(), gain = ear.createGain();
+    source.buffer = sounds(wish.name); source.playbackRate.value = pace; gain.gain.value = 0.6;
+    source.connect(gain).connect(ear.destination); source.start(0, at);
+    Object.assign(heard, { source, gain, pace, from: at, since: ear.currentTime, tries: heard.tries + (heard.pace === pace) });
+  }
+  document.addEventListener("visibilitychange", () => { document.hidden ? ear?.suspend() : ear?.resume(); });
   get("originals.json").then((more) => {
     const raw = more.map((r) => ({ ...r, raw: 1, tags: [], name: `original/${r.name}` }));
     raw.forEach((r) => moves.set(r.name, r));
@@ -470,7 +502,7 @@ async function main() {
       if (performance.now() - begun > 24) { owed = 0; break; }  // a slow phone: he moves slower, the page stays alive
     }
     cost = 0.95 * cost + 0.05 * (performance.now() - begun);
-    haunted(passed);
+    haunted(passed); sing();
     show();
   }
   function show() {
@@ -502,7 +534,7 @@ async function main() {
   note("He stands at ease", HINT);
   setTimeout(() => { if (!touched) tony.play("wave_right"); }, 700);
   requestAnimationFrame((t) => { last = t; run(t); });
-  window.tony = { tony, ghosts, view, facts, get cost() { return cost; } };  // to look inside from the console
+  window.tony = { tony, ghosts, view, facts, get cost() { return cost; }, get heard() { return heard; }, get ear() { return ear; } };  // to look inside from the console
 }
 
 main().catch(trouble);

@@ -41,6 +41,7 @@ from tonypi.lab.sim import World, model_path
 from tonypi.motion import balance, gait
 from tonypi.motion.library import ORIGINAL_DIR, REPO_DATA_DIR
 from tonypi.motion.recovery import OFF_HIS_SOLES_DEG, SIDE_LEAN, TRIES, UPRIGHT_DEG
+from tonypi.motion.tunes import RATE, Tunes
 from tonypi.tonyd import senses
 
 HERE = Path(__file__).resolve().parent
@@ -268,6 +269,17 @@ def dreamed(folder: Path) -> list[dict]:
     return rows
 
 
+def tunes(names: list[str], dreams: Path) -> dict:
+    """The sound of those he dances to, half as many samples of 8 bits each, the quiet ones finer: a megabyte for 40 s."""
+    ready, sound = Tunes(dreams), {}
+    ready.write()
+    for name in names:
+        if (pcm := ready.get(name)) is not None:
+            v = pcm[:len(pcm) // 2 * 2].reshape(-1, 2).mean(1) / 32768
+            sound[name] = base64.b64encode((np.sign(v) * np.sqrt(np.abs(v)) * 127 + 128).round().astype(np.uint8).tobytes()).decode()
+    return {"rate": RATE // 2, "sound": sound}
+
+
 def originals() -> list[dict]:
     """Hiwonder's 116 recordings, in degrees, with how many of 24 worlds they end on his feet in."""
     cal, tried = Calibration(), json.loads((REPO_DATA_DIR / "original_moves.json").read_text())
@@ -409,7 +421,8 @@ def write(out: Path, dreams: Path) -> None:
     lines = lambda rows: "[\n" + ",\n".join(json.dumps(r, separators=(",", ":")) for r in rows) + "\n]\n"  # noqa: E731
     dump("facts.json", json.dumps(facts, indent=1))
     dump("body.json", json.dumps({"mjb": base64.b64encode(binary.tobytes()).decode()}))  # as text: not every host serves an .mjb
-    dump("moves.json", lines(everyday() + dreamed(dreams)))
+    dump("moves.json", lines(rows := everyday() + dreamed(dreams)))
+    dump("tunes.json", json.dumps(tunes([r["name"] for r in rows], dreams)))
     dump("originals.json", lines(originals()))
     dump("looks.json", lines(looks(world, model)))
     if not (out / "mujoco.wasm").exists():
