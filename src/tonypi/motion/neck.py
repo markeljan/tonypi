@@ -8,9 +8,10 @@ above all after a lot of travel in one direction (owner, 2026-12-22; one servo d
   step look wrong;
 - after every step the camera says how far the head really turned, from how the background moved in the picture
   (`turned`), and the estimate of where the head points follows that measurement, not the command;
-- a step that goes nowhere is tried once more. After one that looks like it went the wrong way, much too far or to
-  another place, the head goes back to the last good position and shows whether it still follows (`_judge`). If not, or
-  if the same happens again, that axis is locked until the owner clears it (`neck.json` survives a restart);
+- a step that goes nowhere is tried once more, but not a small one at the end of a look: turning back, the play in the
+  gears swallows up to 2 degrees, and then he is near enough. After one that looks like it went the wrong way, much too
+  far or to another place, the head goes back to the last good position and shows whether it still follows (`_judge`).
+  If not, or if the same happens again, that axis is locked until the owner clears it (`neck.json` survives a restart);
 - the head may travel only so far one way before it has to rest, and it does not stay turned far to one side;
 - how far it goes to the side he finds out himself (`reach`), when somebody asks him to. Until then 20 degrees hold.
 
@@ -43,6 +44,7 @@ CHANNEL = {"tilt": 1, "pan": 2}  # PWM outputs of the controller board
 CENTRE_US = {"tilt": 1500, "pan": 1466}
 US_PER_DEG = 2000 / 180
 STEP_DEG, STEP_MS, SETTLE_S = 4.0, 220, 0.18
+PLAY_DEG = 3.0  # a step smaller than this may get lost between the gears, so it says nothing about the servo
 RANGE = {"pan": (-20.0, 20.0), "tilt": (-40.0, 25.0)}  # as long as he has not found out more (`limits`)
 FURTHEST_DEG, TRY_DEG, SPARE_DEG = 40.0, 3.0, 4.0  # how far he tries, in such steps; he stays so far from the end
 WENT = 0.7  # of a step: less, and something was in the way
@@ -513,6 +515,8 @@ class Neck:
             blind = 0
             self.angle[axis] += got
             self.seen = True
+            if note == "stuck" and abs(step) < PLAY_DEG:
+                return True
             stuck = stuck + 1 if note == "stuck" else 0
             if stuck > 1:
                 self.lock(axis, f"stuck: asked for {step:+.0f} degrees twice, the camera saw {got:+.1f}")
