@@ -96,6 +96,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | Topic | From | Data |
 |---|---|---|
 | `felt.lifted`, `felt.tilted`, `felt.turned`, `felt.limb_moved`, `felt.set_down` | tonyd | `text` (a sentence), `deg`, `parts` |
+| `felt.slid` | tonyd | Somebody has pushed him over the carpet, 5 cm or more: `text` ("Someone moved me 12 cm back."), `cm` |
 | `moving` | tonyd | A part of a move begins: `job`, `move`, its `frames` ([ms, servo positions]), with `balance` if the ankles of that leg (or both) balance on top of them, or `gait` and `count`; `to_floor` (it takes him down to the floor or up from it, so leaning far is no fall) |
 | `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `went_cm` ([ahead, to his left] of where it began, as reckoned; none for a brain's own frames), `lying`, `recoveries` (falls on the way that he got up from), `got_up_first` (he was lying when it began; lean and turn count from his feet on), `guard` (what broke it off: tilt, hot, low_battery or no_imu), `label` |
 | `placed` | tonyd | After steps, a turn or a fall he has recognized the carpet: where he stands (`ahead_cm`, `left_cm`, `turned_deg` from where his cables were laid out), `off_cm` (so far off was what he had reckoned), `points` (places on the carpet that say so), `job` (the last one) |
@@ -140,6 +141,11 @@ On a carpet without any pattern he recognizes two of three places and is 2 cm of
 with somebody's feet in front of him, he recognizes nothing and the reckoning goes on alone. On the real carpet he
 recognized it after both turns that he looked at (2026-12-23), 1.7 and 1.9 cm from where he had reckoned; the event
 `placed` tells how it goes on.
+
+Hands that push him over the carpet are too soft for his sense of touch, and his cables would lie differently from what he
+thinks. So he looks again when something has shaken him and he has been still for 2 s since. When he has done nothing
+himself since the last look, the carpet decides however far away it says he is, as long as at least 80 places on it agree.
+Then his reckoning is right again and the event `felt.slid` says where to he was moved.
 
 ## Reflexes (tonyd)
 

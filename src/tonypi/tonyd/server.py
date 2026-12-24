@@ -30,6 +30,7 @@ import hashlib
 import itertools
 import json
 import logging
+import math
 import os
 import queue
 import signal
@@ -52,7 +53,7 @@ from tonypi.tonyd import sock_path
 from tonypi.tonyd.body import JOINT_NAMES, LOW_BATTERY_MV, LYING_DEG, PROPPED_S, RAW, UPRIGHT_DEG, Body
 from tonypi.tonyd.camera import Camera
 from tonypi.tonyd.head import GESTURES, SAYS, Head
-from tonypi.tonyd.leash import Leash, Step, older
+from tonypi.tonyd.leash import At, Leash, Step, older
 from tonypi.tonyd.look import Look
 from tonypi.tonyd.motor import IDS
 from tonypi.tonyd.movebook import ARMS, MAX_COUNT, READY
@@ -76,6 +77,8 @@ TRACE_HZ, KEEP_TRACES = 50, 300
 RESTING_S = 300  # nothing happened this long: "resting", the time to dream and tidy up
 LOOK_STILL_S = 0.3  # still for so long after a step he looks where he stands
 LOOK_EVERY_S = 600  # and now and then, because the light changes
+LOOK_SHAKEN_S = 2.0  # and still for so long after something shook him: somebody may have moved him
+SLID_CM = 5  # further than he sways: that was somebody
 NO_EYE_S = 1.0  # as long as there is no picture he tries again this often
 SELF_RIGHT = os.environ.get("TONYPI_SELF_RIGHT", "1") == "1"  # get up after a fall that happened outside a job
 REFLEX = "reflex"  # the label of that job
@@ -154,6 +157,7 @@ class Tonyd:
         self.head.overrule(blocked=self.stop_latched)
         self.leash = Leash(body.studio.user_dir / "tether.json", self.run_dir / "leash.json")
         self.places, self.eye, self.looked = Places(self.leash), Eye("head"), -1e9
+        self.looked_after: int | None = None  # the job before the last look
         self.torque_maybe_on = True
         self.limp_t = 0.0  # since then
         self.unsettled = False  # he did something, and stands as he ended it
@@ -764,10 +768,13 @@ class Tonyd:
                 log.info("not getting up: %s", e)
 
     def _where(self, now: float) -> None:
-        """Standing still after steps or a turn, he looks at the carpet and puts right where he thinks he is."""
-        s, late = self.body.senses, now - self.looked > LOOK_EVERY_S
+        """Standing still after steps or a turn, he looks at the carpet and puts right where he thinks he is. And when
+        something has shaken him, because hands that push him over the carpet are too soft to be felt."""
+        s, still = self.body.senses, self.body.senses.still_for()
+        shaken = s.still_since > self.looked
+        late = now - self.looked > LOOK_EVERY_S or shaken and still > LOOK_SHAKEN_S
         if (not (late or self.places.due) or self._busy() or self.touch.held or self.posture != "standing"
-                or s.still_for() < LOOK_STILL_S):
+                or still < LOOK_STILL_S):
             return
         if (frame := self.eye.latest()) is None:  # no camera, or not yet
             self.looked = now - LOOK_EVERY_S + NO_EYE_S
@@ -776,15 +783,19 @@ class Tonyd:
         stood = frame.age() < LOOK_STILL_S / 2 and not frame.meta.get("head_moving") and s.attitude_at(frame.mono)
         if not stood:
             return
-        self.looked, job = now, self.recent[-1]["id"] if self.recent else None
+        job, was = self.recent[-1]["id"] if self.recent else None, self.leash.at
+        pushed = shaken and job == self.looked_after  # if he is somewhere else, he has not gone there himself
+        self.looked, self.looked_after = now, job
         head = frame.meta.get("head_deg") or {}
         try:
             at = self.places.look(frame.bgr, stood[0], head.get("pan") or 0.0, head.get("tilt") or 0.0,
-                                  self.body.book.degrees(s.positions()))
+                                  self.body.book.degrees(s.positions()), pushed)
         except Exception:
             self.places.blind()  # not again before the next step
             raise
-        if at and not late:
+        if at and pushed and at["off_cm"] >= SLID_CM:
+            self.publish("felt.slid", text=f"Someone moved me {_way(self.leash.at.since(was))}.", cm=round(at["off_cm"]))
+        elif at and not late:
             self.publish("placed", job=job, **at)
 
     def _watch(self, now: float) -> None:
@@ -1106,6 +1117,12 @@ class Tonyd:
                 continue
             conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 1, 0))  # never wait for a stuck reader
             threading.Thread(target=self._client, args=(conn,), daemon=True).start()
+
+
+def _way(way: At) -> str:
+    ahead, left = 100 * way.x, 100 * way.y
+    where = ("forward" if ahead > 0 else "back") if abs(ahead) >= abs(left) else f"to my {'left' if left > 0 else 'right'}"
+    return f"{math.hypot(ahead, left):.0f} cm {where}"
 
 
 def reserved() -> bool:

@@ -139,6 +139,19 @@ def test_set_down_by_hand_he_begins_anew(carpet, leash):
     assert near(leash.at, At(0.13, 0.0, 0.0))
 
 
+def test_when_he_has_not_moved_himself_he_is_where_the_carpet_says(carpet, leash):
+    """Somebody has pushed him: that may be far, but another carpet, or somebody in front of him, is not enough for it."""
+    places, there = Places(leash), At(-0.45, 0.1, 5.0)
+    places.look(*carpet.seen(HERE))
+    known = places.known[:]
+    assert places.look(*Carpet(3).seen(there), pushed=True) is None and leash.at == HERE
+    leash.turned = 4.0  # that much his gyro has felt
+    places.known = known[:]
+    assert places.look(*carpet.seen(there)) is None and near(leash.at, At(0.0, 0.0, 4.0))  # after a step so much is a mistake
+    places.known = known
+    assert places.look(*carpet.seen(there), pushed=True)["off_cm"] == pytest.approx(46, abs=2) and near(leash.at, there)
+
+
 def test_what_lies_in_front_of_him_now_does_not_carry_him_off(carpet, leash):
     """Somebody has put another carpet there. He goes by his steps, and knows the old place no more after a while."""
     places, other = Places(leash), Carpet(3)
@@ -176,6 +189,31 @@ def test_he_looks_once_he_stands_still_after_a_step(tony, carpet):
     eye.close()
 
 
+def test_he_notices_that_somebody_has_pushed_him_over_the_carpet(tony, carpet, monkeypatch):
+    monkeypatch.setattr("tonypi.tonyd.server.LOOK_SHAKEN_S", 0.3)
+    felt, placed = bus.subscribe("felt"), bus.subscribe("placed")
+    eye, d, senses = EyeWriter("head", 640, 480), tony.d, tony.d.body.senses
+
+    def looks(there: At, hands: bool = True):
+        picture, last = carpet.seen(there)[0], d.looked
+        if hands:  # too soft for Touch
+            senses.still_since = time.monotonic()
+        until(lambda: eye.write(picture, meta={"head_deg": {"pan": 0.0, "tilt": 0.0}}) and d.looked != last, 5, 0.05)
+
+    looks(HERE)
+    looks(At(0.02, 0.01, 0.0))  # so far he sways
+    assert felt.get(timeout=0.1) is None
+    looks(At(-0.13, 0.03, 0.0))
+    told = felt.get(timeout=1)
+    assert told.topic == "felt.slid" and told.data["text"].startswith("Someone moved me 1") and told.data["text"].endswith(" cm back.")
+    assert near(d.leash.at, At(-0.13, 0.03, 0.0))
+    time.sleep(0.2)  # that picture is old now
+    tony.c.run("walk_forward", 1)
+    looks(At(-0.05, 0.03, 0.0), hands=False)  # his own step
+    assert felt.get(timeout=0.1) is None and placed.get(timeout=1)
+    eye.close()
+
+
 def test_hands_that_turn_him_wind_his_cables_too(tony):
     until(lambda: tony.d.leash.heading is not None)
     was = tony.d.leash.turned
@@ -186,7 +224,7 @@ def test_hands_that_turn_him_wind_his_cables_too(tony):
 
 
 def test_when_looking_fails_his_motors_still_go_off(tony, monkeypatch):
-    def broken(*a):
+    def broken(*a, **k):
         raise RuntimeError("no such picture")
 
     monkeypatch.setattr(tony.d.places, "look", broken)

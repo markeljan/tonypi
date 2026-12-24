@@ -75,16 +75,18 @@ class Places:
         if self.laid != self.leash.laid:
             self.known, self.last, self.laid = [], None, self.leash.laid
 
-    def look(self, bgr: np.ndarray, up, pan: float = 0.0, tilt: float = 0.0, joints: dict | None = None) -> dict | None:
+    def look(self, bgr: np.ndarray, up, pan: float = 0.0, tilt: float = 0.0, joints: dict | None = None,
+             pushed: bool = False) -> dict | None:
         """This is what he sees now, standing still: up as his balance sensor has it, the angles of his head and of his
-        joints in degrees. Puts the reckoning right and says where he is, or None when he recognizes nothing."""
+        joints in degrees. pushed: he has done nothing since the last look, but something has shaken him, so he may be
+        anywhere. Puts the reckoning right and says where he is, or None when he recognizes nothing."""
         self._anew()
         leash = self.leash
         was, walked, now, got = leash.at, leash.walked, floor(bgr, up, pan, tilt, joints), None
         far = lambda p: math.dist(was[:2], p.at[:2]) / REACH_M + abs(was.turned - p.at.turned) / REACH_DEG  # noqa: E731
         near = sorted((p for p in self.known if far(p) < 1.2), key=lambda p: p.doubt + 5 * p.missed + 3 * far(p))
         for p in near[:TRIES] if now else ():
-            if got := self._recognized(p, now, was, walked):
+            if got := self._recognized(p, now, was, walked, pushed):
                 break
             p.missed = min(MISSES, p.missed + (far(p) < 0.5))
         if self.laid != leash.laid:  # set down somewhere else meanwhile
@@ -102,12 +104,12 @@ class Places:
                         "off_cm": round(100 * math.dist(at[:2], was[:2]), 1), "points": points}
 
     @staticmethod
-    def _recognized(p: Place, now: Floor, was: At, doubt: float) -> tuple[At, int] | None:
+    def _recognized(p: Place, now: Floor, was: At, doubt: float, pushed: bool) -> tuple[At, int] | None:
         got = between(p.floor, now, was.turned - p.at.turned)
         if got is None:
             return None
         at, points = p.at.then(got[0]), got[1]
-        may = (OFF_M + 2 * DOUBT_M * doubt) * (2 if points >= SURE else 1)
+        may = math.inf if pushed and points >= SURE else (OFF_M + 2 * DOUBT_M * doubt) * (2 if points >= SURE else 1)
         return None if math.dist(at[:2], was[:2]) > may else (at, points)
 
 
