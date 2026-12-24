@@ -43,7 +43,7 @@ from tonypi.mind.memory import memory, remember_event, working_memory
 from tonypi.voice import eleven
 from tonypi.voice.audio import NEVER
 from tonypi.voice.codex import VOICE, Codex
-from tonypi.voice.talk import Talk, left_out, part_of
+from tonypi.voice.talk import Talk, part_of
 
 log = logging.getLogger("tonypi.voice.live")
 
@@ -617,7 +617,7 @@ class LiveBrain(Codex):
         if text := describe(ev.topic, ev.data):
             news = ev.topic in ("recovered", "dreamed", "practising", "learned") or bool(left) or (
                 ev.data.get("job") in self.talk.jobs and ev.data.get("result") == "failed")
-            asyncio.create_task(self.tell_voice(f"<senses>{left_out(text, wrong, left)}</senses>", answer=news))
+            asyncio.create_task(self.tell_voice(f"<senses>{self.talk.left_out(text, wrong, left)}</senses>", answer=news))
 
     # ---- thread L ------------------------------------------------------------------------------------------
 

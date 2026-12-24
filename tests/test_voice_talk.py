@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from dataclasses import replace
+from functools import partial
 from types import SimpleNamespace
 
 import cv2
@@ -798,12 +799,25 @@ def test_he_knows_what_he_has_not_come_to(house, monkeypatch):
             await news(cable + rest.format("wave").replace("</senses>", NOT_TWICE + "</senses>"), "turn_left", "wave",
                        joke="A robot goes to the doctor. The doctor finds a loose screw. The robot says thank you.")
             astray = ". So you have left out {}: from here it would lead somewhere else"
+            await news(cable + ".</senses>", "turn_left")
             await news(cable + astray.format("walk_forward 3") + ".</senses>", "turn_left", "walk_forward 3")
+
+            # and then he does not walk by himself, whatever he calls it
+            async def refused(e, **args):
+                got = (await e.calls("act", **args))["result"]
+                return not got["ok"] and "Do it only when your human asks for it again" in got["why"]
+            assert await refused(h.eleven, move="walk_forward", count=3)
+            assert await refused(h.eleven, move="turn_left", count=60)
+            assert await refused(h.eleven, move="wave", then=["bow", "step right 2"])
+            assert not await refused(h.eleven, move="wave")
+            await h.hub.live.talk.tell("<senses>It is getting dark.</senses>")
+            assert await refused(h.eleven, move="walk_forward", count=3)
+            assert not await ask(h, "Then walk three steps.", partial(refused, move="walk_forward", count=3))
             await news(cable + astray.format("walk_forward 3, turn_right 90") + rest.format("bow"),
                        "turn_left", "walk_forward 3", "bow", "turn_right 90")
             await news("bow: failed. my left knee is too hot" + rest.format("wave"), "bow", "wave")
             await news("bow: failed. my left knee is too hot" + rest.format("turn_left 90"), "bow", "turn_left 90")
-            await news("bow: failed. my left knee is too hot</senses>", "wave", "bow")
+            await news("bow: failed. my left knee is too hot.</senses>", "wave", "bow")
 
             h.eleven.got.clear()
             await ask(h, "Nod, and then wave.", lambda e: e.calls("act", move="nod", then=["wave"]))
