@@ -2,10 +2,12 @@
 
     uv run python tools/latency.py                      this checkout
     uv run python tools/latency.py --src ../old/src     another version of the code, for a before / after
+    uv run python tools/latency.py --him -n 5           on the Tony that runs here, the real one too: he shrugs 5 times
 
 Starts tonyd on a pseudo-terminal that behaves like the controller board (same protocol, same servo bus timing), then
 times from the caller's side: command to first servo moving, stop to every servo standing still, a fall to the moment
-the move is given up, and how old the body data is.
+the move is given up, and how old the body data is. On the real Tony the same is read from his joints, which he measures
+about 30 times a second while he moves.
 """
 
 from __future__ import annotations
@@ -23,7 +25,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+import numpy as np  # noqa: E402
+
 from tonypi.config import eeprom  # noqa: E402
+from tonypi.core.client import BodyClient  # noqa: E402
+from tonypi.core.feed import BodyFeed  # noqa: E402
 from tonypi.hal.emulator import Emulator, Puppet  # noqa: E402
 from tonypi.lab.calibration import Calibration  # noqa: E402
 from tonypi.lab.moves import move_digest, standing  # noqa: E402
@@ -93,12 +99,67 @@ def gave_up(e: Emulator, after: float) -> float:
     return last
 
 
+MOVED = 3  # counts: a joint that has gone this far moves
+QUIET_S = 0.25  # after a stop he reads every joint at least so often
+
+
+def went_on(rows, stop: float) -> float:
+    """Seconds the fastest joint went on after a stop. He reads his joints too rarely to see it stop, but where it ended
+    says how far it still went, and the tenth of a second before the stop how fast."""
+    joints, read = rows["joints"].astype(float), rows["mono"][:, None] - rows["joint_age"]
+    best = 0.0, 0.0
+    for i in range(16):
+        _, new = np.unique(read[:, i], return_index=True)
+        at, where = read[new, i], joints[new, i]
+        last = np.flatnonzero(at <= stop)[-1]
+        first = np.flatnonzero(at <= at[last] - 0.1)[-1]
+        speed = (where[last] - where[first]) / (at[last] - at[first])
+        if abs(speed) > best[0]:
+            best = abs(speed), (where[-1] - where[last]) / speed - (stop - at[last])
+    return max(0.0, best[1])
+
+
+def on_him(n: int, move: str = "shrug") -> dict[str, list[float]]:
+    """Asks the tonyd that runs here for a small gesture of the arms, stops every second one halfway, and times his own
+    joints: when he was told, when the first one had moved and when the last one had stopped."""
+    client, feed, out = BodyClient(), BodyFeed(), {}
+    say = lambda name, seconds: out.setdefault(name, []).append(seconds)  # noqa: E731
+    idle = lambda: (s := feed.latest(1.0)) and not s.busy and s.limp and not s.held and s or None  # noqa: E731
+    for i in range(n):
+        before = wait(idle, 30, 0.05)
+        start = np.array(before.joints)
+        t = time.monotonic()
+        client.act(move)
+        say("move: request to answer", time.monotonic() - t)
+        s = wait(lambda: (s := feed.latest()).goals != before.goals and s or None, 5)
+        say("move: request to the first servo told", s.mono - t)
+        s = wait(lambda: abs(np.array((s := feed.latest()).joints) - start).max() >= MOVED and s or None, 5)
+        first = int(abs(np.array(s.joints) - start).argmax())
+        say("move: request to the first joint seen moving", s.mono - s.joint_age[first] - t)
+        for _ in range(20):
+            say("newest body sample: how old", feed.latest().age())
+            time.sleep(0.013)
+        if i % 2:
+            t = time.monotonic()
+            client.stop()
+            say("stop: request to answer", time.monotonic() - t)
+            time.sleep(QUIET_S + 0.5)
+            say("stop: request to the fastest joint still", went_on(feed.window(1.5), t))
+        else:
+            wait(lambda: True if not feed.latest().busy else None, 30, 0.02)
+    client.act("stand")  # a stop was the last word, and this one ends it
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--src", default=str(ROOT / "src"), help="the src directory of the version to time")
     ap.add_argument("-n", type=int, default=10)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--him", action="store_true", help="time the Tony that runs here; both his feet stay on the floor")
     args = ap.parse_args()
+    if args.him:
+        return show(on_him(args.n), args.json)
     out: dict[str, list[float]] = {}
     puppet, cal = Puppet(), Calibration()
     puppet.pos.update({s: cal.to_pulse(s, deg) for s, deg in standing().items()})
@@ -137,7 +198,11 @@ def main() -> None:
         finally:
             proc.terminate()
             proc.wait(5)
-    if args.json:
+    show(out, args.json)
+
+
+def show(out: dict[str, list[float]], as_json: bool) -> None:
+    if as_json:
         print(json.dumps({k: [round(1000 * x, 2) for x in v] for k, v in out.items()}))
     else:
         for name, values in out.items():
