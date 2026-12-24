@@ -65,9 +65,6 @@ class Gait:
     dwell: float = 1.0  # above 1 the body waits over the standing foot
     lift: float = 12.0  # foot clearance
     land: float = 1.0  # 1: the foot comes up and down at speed, 2: it leaves the floor and lands softly
-    match: float = 0.0  # 1: it lands as fast as the floor goes by, 0: standing still beside the body
-    flat: float = 0.0  # how much of his rocking the foot in the air takes back, so that it lands flat
-    air: float = 1.0  # share of the balancing that the ankle of the foot in the air takes part in
     swing: float = 0.40  # share of the period a foot is in the air
     push: float = 0.0  # the standing leg is this much longer in the middle of the step
     hip_out: float = 0.0  # hip roll added on the standing side, against sagging
@@ -305,17 +302,14 @@ class Walk:
                 spin = min(0.0, q / both - 1) + max(0.0, 1 - (stand - q) / both)  # slides only while both feet stand
             else:
                 a = (q - stand) / g.swing
-                by = -g.match * g.swing / stand
-                s = a * (by + a * (3 - 3 * by + a * (2 * by - 2))) - 0.5
-                up_mm, press = g.lift * math.sin(math.pi * a) ** g.land, 0.0
+                s, up_mm, press = _smooth(a) - 0.5, g.lift * math.sin(math.pi * a) ** g.land, 0.0
                 spin = 1 - 2 * _smooth(a)
             joints = leg(side, ahead + s * ahead_mm + side * spin * slide, out_mm + side * (s * side_mm - body),
                          height + k * (g.push * press - up_mm))
             joints["hip_roll"] -= side * k * g.hip_out * press
             joints["ankle_roll"] += side * k * g.ankle_out * press
             joints["hip_pitch"] += fix - lean
-            share, level = (1.0, 0.0) if q < stand else (g.air, k * g.flat * (self.pitch - g.level_at))
-            joints["ankle_pitch"] += _clip(share * fix * g.ankle_share + k * self.off_level - level, ANKLE_MAX)
+            joints["ankle_pitch"] += _clip(fix * g.ankle_share + k * self.off_level, ANKLE_MAX)
             pose |= {f"{name}_{j}": v for j, v in joints.items()}
         pose["left_shoulder_pitch"] += arm
         pose["right_shoulder_pitch"] -= arm

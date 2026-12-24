@@ -17,8 +17,10 @@ lab/calibration.py; that was the largest error of all.
    touches the floor and nothing else.
 3. Feet. The servo that rolls the ankle is screwed to the foot plate and rolls with it. In the pinned model it hangs
    from the shank, where it pushed a tilted foot off the floor. `SOLE` is the plate as measured on photos of Tony. It
-   touches the floor with a pad at each corner and one in the middle. A plate alone touches with its corners only, and on
-   a soft floor MuJoCo loses the raised ones; a carpet carries the whole of it (`lab/physics.py`, `Variant.soft`).
+   touches the floor with a pad at each corner and two beside its middle. A plate alone touches with its corners only,
+   and on a soft floor MuJoCo loses the raised ones; a carpet carries the whole of it (`Variant.soft` in
+   lab/physics.py). With one pad in the middle a foot tipped 1.6 times too easily to the side. When he stands on one leg
+   the real foot tips 0.12 degrees forward and 0.11 sideways for every mm that the pressure under it moves.
 4. Hands. Tony has fixed hands, no servos 17 and 18, and they end 11 mm earlier.
 5. Weight. The battery sits in the middle; in the pinned model it is 15 mm to the left. And his whole weight is
    `FRONT_MM` further in front than in the CAD. That is not the weight of a part but what he does: on his carpet he
@@ -30,7 +32,9 @@ lab/calibration.py; that was the largest error of all.
    told the same angle he stands 2 to 3 degrees apart, depending on the side he comes from (`RUBS`), and what swings on
    his carpet after a stop is the whole stiff body, just the same when the motors let go. The ankles give way more than
    the rest (`ANKLES`), or it is the foot plates that bend. Before, he leaned 2 to 4 times as far in his steps as in
-   here. Found by playing his recordings of 2026-12-24 again: rocking, steps, poses, a dance (docs/MOVES.md).
+   here. Found by playing his recordings of 2026-12-24 again: rocking, steps, poses, a dance, and the walk in which he
+   fell. Given what the real servos were told there, these put the joints within 1 degree of where they were and make
+   him lean like the real one within 1.3 degrees, for 1.3 seconds (docs/MOVES.md).
 """
 
 from __future__ import annotations
@@ -57,10 +61,12 @@ HAND_SHORTER, FINGERTIP = 0.011, 0.005  # m: how much shorter than the CAD, and 
 FLOOR_ONLY = 2  # contact bit shared by the floor and what only touches the floor: the outlines and the pads
 NOT_THE_FLOOR = 4  # ... and by all parts of the body, so that a foot plate still bumps into the other leg
 PAD = 0.003  # m, radius of the pads
+SIDE = 0.6  # the two pads beside the middle of a sole sit so far out, as a share of half its width
 OUTLINE_FRICTION = (0.7, 0.005, 0.0001)  # painted aluminium and plastic, less grip than the rubber soles
 RUBS = 0.15  # N m inside a servo: at rest it is 0.3 to 0.4, on the move 0.1
-HOLDS, ANKLES = 12.0, 0.6  # N m/rad, before a world makes all of them firmer (lab/worlds.py), and the ankles' share of it
-DAMPED = 0.5  # MuJoCo's dampratio, on top of what the speed limit of the motors does
+HOLDS = 12.0  # N m/rad, before a world makes all of them firmer (lab/worlds.py)
+ANKLES = {"ankle_pitch": 0.65, "ankle_roll": 0.5}  # so much of it do the ankles
+DAMPED = 0.33  # MuJoCo's dampratio, on top of what the speed limit of the motors does
 
 
 def range_deg(joint: str) -> tuple[float, float] | None:
@@ -85,10 +91,11 @@ def _foot(spec, side: str, sign: int) -> None:
         plate.pos = [sign * (out - inner) / 2, (back - front) / 2, plate.pos[2]]
         plate.size = [(out + inner) / 2, (back + front) / 2, plate.size[2]]
     plate = spec.geom(f"{side}_ankle_roll_sole")
-    for n, (x, y) in enumerate(((0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1))):  # pad 0 is the one in the middle
+    for n, (x, y) in enumerate(((SIDE, 0), (-SIDE, 0), (1, 1), (1, -1), (-1, 1), (-1, -1))):
         pad = foot.add_geom()
         pad.name, pad.type, pad.size = f"{side}_sole_pad{n}", mj.mjtGeom.mjGEOM_SPHERE, [PAD, 0, 0]
-        pad.pos = [plate.pos[0] + x * plate.size[0], plate.pos[1] + y * plate.size[1], plate.pos[2] - plate.size[2] + PAD]
+        pad.pos = [at + share * half for at, share, half in zip(plate.pos, (x, y, -1), plate.size)]
+        pad.pos[2] += PAD
         pad.contype, pad.conaffinity, pad.condim = FLOOR_ONLY, 0, plate.condim
         pad.friction, pad.group, pad.density, pad.mass = plate.friction, 5, 0, 0
         pad.priority = spec.geom("floor").priority + 1  # the pads' numbers count, not a mean of theirs and the floor's
@@ -107,7 +114,7 @@ def _servos(spec) -> None:
         side, _, part = actuator.name.partition("_")
         if side not in ("l", "r") or part not in RANGE_DEG:
             continue
-        holds = HOLDS * (ANKLES if part.startswith("ankle") else 1.0)
+        holds = HOLDS * ANKLES.get(part, 1.0)
         actuator.gainprm[0], actuator.biasprm[1], actuator.biasprm[2] = holds, -holds, DAMPED
         joint = spec.joint(actuator.name)
         joint.frictionloss = RUBS

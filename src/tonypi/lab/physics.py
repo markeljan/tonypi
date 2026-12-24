@@ -35,7 +35,8 @@ AT_ONCE_S = 0.06  # a servo's force needs so long to build up
 LYING = {"face_down": (0, 1, 0), "on_back": (0, -1, 0), "on_side": (1, 0, 0)}  # which way is up, torso frame
 SPRINGY = 0.55  # MuJoCo's impedance of a soft floor: low, so that it is a spring, and constant, or it lets go when raised
 SPRING = 800.0  # mm/s^2: with this stiffness times 1 / Variant.soft he sinks in by Variant.soft (tests/test_physics.py)
-MIDDLE = 8  # so much stiffer is the pad in the middle: the five carry him like a whole sole on a bed of springs
+MIDDLE = 4  # so much stiffer are the first two pads of a sole, beside its middle, than the four at its corners
+BOARD_MM = 0.02  # a floor that gives way less than this is a board: springs that stiff blow up in steps of 4 ms
 LIMP_FRICTION = 0.5  # N m a servo resists with torque off. Estimate: enough to stand limp in `stand`, which Tony does
 
 
@@ -151,7 +152,7 @@ class Physics:
         self.torque_limit = m.actuator_forcerange[self.act, 1].copy()
         self.torso = name(mj.mjtObj.mjOBJ_BODY, "torso")
         self.floor = name(mj.mjtObj.mjOBJ_GEOM, "floor")
-        self.pads = np.array([[name(mj.mjtObj.mjOBJ_GEOM, f"{s}_sole_pad{n}") for n in range(5)] for s in "lr"])
+        self.pads = np.array([[name(mj.mjtObj.mjOBJ_GEOM, f"{s}_sole_pad{n}") for n in range(6)] for s in "lr"])
         foot = {name(mj.mjtObj.mjOBJ_BODY, f"{s}_ankle_{part}") for s in "lr" for part in ("pitch", "roll")}
         self.foot_geoms = {g for g in range(m.ngeom) if m.geom_bodyid[g] in foot}
         self.sole_half = m.site_size[name(mj.mjtObj.mjOBJ_SITE, "l_ankle_roll_site")].copy()
@@ -178,10 +179,10 @@ class Physics:
         if v.friction != 1:
             m.geom_friction[:, 0] *= v.friction
             m.pair_friction[:, :2] *= v.friction
-        if v.soft > 0:
+        if v.soft > BOARD_MM:
             m.geom_solimp[self.pads, :2] = SPRINGY
             m.geom_solref[self.pads] = math.sqrt(v.soft / SPRING) / v.damping, v.damping  # he sinks in by the product
-            m.geom_solref[self.pads[:, 0], 0] /= math.sqrt(MIDDLE)
+            m.geom_solref[self.pads[:, :2], 0] /= math.sqrt(MIDDLE)
         if v.stiffness != 1:
             m.actuator_gainprm[self.act, 0] *= v.stiffness
             m.actuator_biasprm[self.act, 1] *= v.stiffness
@@ -304,8 +305,9 @@ class Physics:
             self.place(d, q + np.radians(v.offsets), u, m)
             starts.append(self.state_of(d, m))
         end = np.array([max(1, round(seconds / self.dt))])
+        calm = {id(m): self.calm(m) for m in models}  # one for every different model: a copy takes its time
         rest = [Program(end, q[None]) for q in joints]
-        return self.run(np.array(starts), rest, worlds, [self.calm(m) for m in models], settle_s=0).end
+        return self.run(np.array(starts), rest, worlds, [calm[id(m)] for m in models], settle_s=0).end
 
     def falls(self, joints_rad: np.ndarray, worlds: list[Variant], models: list, rng, seconds: float = 2.0) -> np.ndarray:
         """States after Tony, limp, was knocked over from this pose in a random direction: how he lies on the floor."""
