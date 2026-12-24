@@ -122,15 +122,15 @@ def test_getting_up_is_news_after_a_fall_but_not_on_the_way_to_a_move(mk):
         async def tell(text, answer):
             told.append((text, answer))
         brain.tell_voice = tell
-        brain.talk = SimpleNamespace(asking=[], turning=False, whole_t=NEVER, jobs={7}, moved=lambda *_: ("", []),
-                                     left_out=lambda text, *_: text)
+        brain.talk = SimpleNamespace(asking=[], turning=False, whole_t=NEVER, jobs={7}, refused={6}, moved=lambda *_: ("", []))
         for topic, data in (("recovered", {"tries": 1}),  # asked to dance while he sat
+                            ("moved", {"job": 6, "move": "squat", "result": "failed"}),  # the answer has told him
                             ("moved", {"job": 7, "move": "dance", "result": "done", "got_up_first": True}),
                             ("fell", {"tilt": 80}), ("recovered", {"tries": 2})):
             brain.happened(bus.Event(topic, data, "tonyd", 0.0, 0.0))
         await asyncio.sleep(0)
-        assert told == [("<senses>dance: done (got up from the floor first)</senses>", False), ("<senses>Fell over</senses>", False),
-                        ("<senses>Got up again after 2 tries</senses>", True)]
+        assert told == [("<senses>dance: done (got up from the floor first).</senses>", False),
+                        ("<senses>Fell over.</senses>", False), ("<senses>Got up again after 2 tries.</senses>", True)]
     asyncio.run(run())
 
 

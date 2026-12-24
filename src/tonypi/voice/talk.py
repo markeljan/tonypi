@@ -56,8 +56,12 @@ MADE_HERE = {FACE, LOOK_AT, ARMS_DOWN, NECK, "get_up"}  # names that the body's 
 BACK = "turn_back"  # and what comes after a look aside
 TURNS = {"turn_left": "turning left", "turn_right": "turning right", BACK: "turning back"}  # by degrees, not by steps
 TURN_DEG, LOOK_DEG, STEP_DEG = 45, 40, 15  # if nobody says how far; to look aside; of one step
-ASTRAY = {FACING, *TURNS.values(), *WAYS}  # when one of these goes wrong, he is not where the next way was to begin
+ALL_OF_HIM = {FACE: FACING} | TURNS
+ASTRAY = {*ALL_OF_HIM.values(), *WAYS}  # when one of these goes wrong, he is not where the next way was to begin
 LEADS = {*WAYS, *TURNS} - {BACK}  # the next way: one of these
+# His real body has not done them yet, or falls with them: his feet slip and his carpet gives way (2026-12-24)
+LEARNING = {FACE, "turn_left", "turn_right", "walk_forward", "walk_backward", "kick_left", "kick_right", "one_leg_left",
+            "one_leg_right", "pose_crane", "pose_disco", "dance_disco", "model"}
 HEAD = {"left": "turning your head to the left", "right": "turning your head to the right", "up": "looking up",
         "down": "looking down", "ahead": "looking ahead", "human": "looking for your human, not found yet"}
 HEAD_MOVES = {f"look_{way}": way for way in HEAD} | {"look_center": "ahead"}  # the same as moves for `act`
@@ -77,6 +81,11 @@ LONG = 15  # words: a joke, and not "Looking."
 # When he has told a story or a joke meanwhile. "What you have said already, do not say again" did not keep him from telling
 # another one. Of two more ways to put it 12 of 32 answers were the news alone, of this one 16 of 16 (2026-12-24).
 NOT_TWICE = " Tell this and nothing else. Whatever else they wanted to hear, they have heard from you."
+FINISH = " Then finish what you had begun to say."  # "Let me look. The lighthouse was built by a man who..."
+# After a look, when he has said hardly anything yet: asked what he saw and for a story, 6 of 12 times he told no story
+AND_THEN = " If they asked you for something else besides, do that now, too."
+# Told so in his instructions he said it of waving and bowing, 4 of 9 times, and of walking never (2026-12-24)
+STILL_LEARNING = "You are still learning {}, and may fall: say so in a few words." + AND_THEN
 ENOUGH = "A word, or none. What you were telling is over, too, until your human asks you to go on."
 MOVED_SINCE = ("<senses>Hands have moved your joints since you kept how you stand. This is another pose, and it is not "
                "saved.</senses>")
@@ -154,6 +163,11 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
 SEE = "This is what your {eye} camera shows, {age:.0f} s ago.{side} {question} Answer in one or two plain sentences. Say " \
       "only what can really be seen, and say so when it cannot be told." + MODEST
 SIDE = " You have turned to your {side} for it: all of this is there, and its {other} edge is straight ahead of you."
+# The voice alone told them the wrong way round how to turn that camera, 3 of 3 times (2026-12-24)
+AIM = " This camera is on the desk and looks at you. When you are asked whether all of you is in its picture and an edge " \
+      "cuts you off, say at which edge, and which way the camera has to be turned a little: at the top, up; at the " \
+      "bottom, down; at the left, to its left; at the right, to its right. At two edges across from each other it has to " \
+      "stand further away."
 FILMED = "You have just taken a video of {seconds} s with the camera in your head. These are three pictures of it, from its " \
          "beginning, middle and end. {question} Answer in one or two plain sentences. Say only what can really be seen." + MODEST
 WIDE = "You have just turned your head left and right to take this one wide picture: {shows}. The scale on top says how far " \
@@ -244,7 +258,7 @@ def moves_text(body: BodyClient) -> str:
             "ok": any(m.get("ok") for m in rows if m["name"] == "stand")}
     rows = [up, to_you, at_you, neck, down, *(m for m in in_rows(rows) if not m["name"].startswith("get_up"))]
     told: dict[str, str] = {}
-    can, own = [], []
+    can, learns, own = [], [], []
     for m in (m for m in rows if m.get("ok")):
         name, text = m["name"], MAKERS_NOTE.sub("", m.get("description") or "")
         text = f"{name.replace('_', ' ')} on the spot by `count` degrees" if name in TURNS else (
@@ -252,10 +266,12 @@ def moves_text(body: BodyClient) -> str:
         told[name], twin = text, mirrored(name)
         if text and twin != name and told.get(twin) == mirrored(text):
             text = "the other side"
-        (own if m.get("source") == "self-made" else can).append(
+        (own if m.get("source") == "self-made" else learns if name in LEARNING else can).append(
             name + (f" ({text})" if text and text != name.replace("_", " ") else ""))
     cannot = [m["name"] for m in rows if not m.get("ok")]
     return ("# Your moves\n\nFor `act`: " + (", ".join(can) or "none") + "." +
+            (f"\nYour body is still learning these, so they are not among what you can do, and you never offer them. For "
+             f"`act` all the same when you are asked for one: {', '.join(learns)}." if learns else "") +
             (f"\nDreamed up by yourself, and most of them your real body has never done. For `act` only when you are asked for "
              f"one of them, and then the smallest number first: {', '.join(own)}." if own else "") +
             (f"\nNot possible right now: {', '.join(cannot)}." if cannot else "") +
@@ -277,8 +293,12 @@ class Talk:
         self.over = asyncio.Event()  # it ended, whoever ended it
         self.calls = 0  # tools at work: so long the conversation is not closed for quiet
         self.jobs: set[int] = set()  # moves this conversation started
+        self.refused: set[int] = set()  # ... and those that his body gave up at once
         self.row: tuple[int | None, str, list[str]] = (None, "", [])  # the move he is doing: job, name, what comes after it
         self.asking: list[str] = []  # moves his body is just being asked for: their numbers are not known yet
+        self.wrong: list[str] = []  # what went wrong just now, until he is told
+        self.rest: list[str] = []  # ... and what he has gone on with
+        self.by_itself: set[str] = set()  # moves that his body has gone on with since somebody last spoke
         self.wholes = 0  # moves made of many: their jobs count down from here
         self.whole_t = NEVER  # when the last one of them was over
         self.ahead = NEVER, 0.0  # when he last looked aside, and which way he faced before
@@ -290,11 +310,13 @@ class Talk:
         self.saying = ""  # his answer, on its way through the loudspeaker
         self.gone_on = 0  # how often he was told to go on with his story
         self.n_said = 0  # words of his, since somebody last said something to him
+        self.unfinished = False  # his last sentence has no end, and nobody has talked over him
         self.last_heard = ""  # the last words of the answer that somebody talked over
         self.was_cut = False  # somebody has talked over him in this conversation
         self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
         self.to_somebody = False  # what he says or does next answers what somebody said
         self.kept = False  # he has kept how he stands, and nobody has moved his joints since
+        self.owned_up: set[str] = set()  # what he has said he is still learning: turning, walking ...
         self.astray = False  # he has left out a walk or a turn, and nobody has said anything to him since
         self._tasks: set[asyncio.Task] = set()
 
@@ -369,18 +391,21 @@ class Talk:
         return soul.prompt("voice", self.MORE, moves_text(self.body), f"# What you know now\n\n{know}" if know else "",
                            f"# Now\n\n{now}" + (f" You are listening because: {why}." if why else ""))
 
-    async def tell(self, text: str, answer: bool = True) -> None:
-        """Words that did not come through the microphone. answer: he may react to them; else he just knows."""
+    async def tell(self, text: str, answer: bool = True, more: str = "") -> None:
+        """Words that did not come through the microphone. answer: he may react to them; else he just knows. more: how to go
+        on after that, if he has said hardly anything yet."""
         if answer:
             self.asked_t = time.monotonic()
             self.to_somebody = self.to_somebody and not text.startswith("<")
             self.at_it.clear()
-            self.n_said *= text.startswith("<senses>")
-            self.astray = self.astray and text.startswith("<senses>")
+            if not text.startswith("<senses>"):
+                self.n_said, self.unfinished, self.astray = 0, False, False
+                self.by_itself.clear()
             self.gone_on = self.gone_on + 1 if text is GO_ON else GO_ONS if text.startswith("<senses>") else 0
-            if self.n_said >= LONG and text is not GO_ON:
-                # asked for a look and a joke, he told the joke while he looked, and once more with what he had seen
-                text = text.removesuffix("</senses>") + NOT_TWICE + "</senses>"
+            # asked for a look and a joke, he told the joke while he looked, and once more with what he had seen
+            more = "" if text is GO_ON else FINISH if self.unfinished else NOT_TWICE if self.n_said >= LONG else more
+            if more:
+                text = f"{text.removesuffix('</senses>')}{more}</senses>"
         await self._tell(text, answer)
 
     # ---- what is said --------------------------------------------------------------------------------------------
@@ -398,8 +423,9 @@ class Talk:
 
     def heard(self, text: str) -> None:
         self._was_said()  # whoever answers has heard him
-        self.gone_on, self.n_said, self.astray = 0, 0, False
+        self.gone_on, self.n_said, self.astray, self.unfinished = 0, 0, False, False
         self.at_it.clear()
+        self.by_itself.clear()
         if text := text.strip():
             self.to_somebody = True
             self.brain.on_words(text, final=True)
@@ -418,6 +444,7 @@ class Talk:
             self._answers()
             self.saying = text
             self.n_said += len(text.split())
+            self.unfinished = text.endswith(("...", "…"))
             self.go(self._until_heard(text))
 
     def near(self) -> str:
@@ -448,7 +475,7 @@ class Talk:
         if now < end:
             words = words[:int(len(words) * (now - began) / (end - began))]
             self.last_heard = " ".join(words[-8:])
-            words.append("...")
+            words += ["..."] * bool(words)
         self.cut_off(" ".join(words))
         self.hush()
 
@@ -494,7 +521,7 @@ class Talk:
             else:
                 result = (await self.brain.think(str(args.get("task") or "")) if name == "think"
                           else await asyncio.to_thread(self._do, name, args))
-                if result.get("finished") is False:
+                if result.get("finished") is False or "and_then" in result:
                     self.at_it[same] = result
         except Exception as e:
             log.exception("tool %s", name)
@@ -512,9 +539,17 @@ class Talk:
             if self.astray and (lost := [s for s in (move, *then) if spelled(s, LEADS)]):
                 return {"ok": False, "why": f"you have left that out: {', '.join(lost)}. From where you are now it would lead "
                                             "somewhere else. Do it only when your human asks for it again", "now": SAID}
+            if self.by_itself and all(spelled(s, self.by_itself) for s in (move, *then)):
+                return begun(move, then=then)  # it is under way: told so he still asked for it 4 of 16 times, and bowed twice
             self.hub.wait_unlatched()
             film = bool(args.get("film"))
-            return self._act(move, int(args.get("count") or 0), then, bool(args.get("after")) or self.began and not film, film)
+            got = self._act(move, int(args.get("count") or 0), then, bool(args.get("after")) or self.began and not film, film)
+            learns = {n.split("_")[0]: n.replace("_", " ") for s in (move, *then)
+                      if (n := (spelled(s, LEARNING) or "").partition(" ")[0])}
+            if got["ok"] and (new := learns.keys() - self.owned_up):
+                self.owned_up |= new
+                got["now"] = STILL_LEARNING.format(" and ".join(n for kind, n in learns.items() if kind in new))
+            return got
         if name == "stop":
             self.row = (None, "", [])
             return {**self.body.call_tool(name, args), "now": ENOUGH}
@@ -536,7 +571,7 @@ class Talk:
                                the_picture=keep and NOT_YET)
         if name == "see" and args.get("eye") == "desk":
             self.later(self._look(args, question, keep))
-            return begun(CAMERA, the_picture=keep and NOT_YET)
+            return begun("looking", the_picture=keep and NOT_YET)  # told that the camera opens he said "Opening.", 5 of 5 times
         if name == "see" and self.turning:
             self.later(self._look(args, question, keep))
             return begun(self.row[1], then=["see"], the_picture=keep and NOT_YET)
@@ -619,10 +654,10 @@ class Talk:
                 self.calls -= 1
         self.loop.call_soon_threadsafe(self.go, whole())
 
-    async def news(self, text: str) -> None:
+    async def news(self, text: str, more: str = "") -> None:
         """What has become of it, but not in the middle of a sentence."""
         await self.hub.pause()
-        await self.tell(f"<senses>{text}</senses>")
+        await self.tell(f"<senses>{text}</senses>", more=more)
 
     def _act(self, move: str, count: int, then: list[str], after: bool = False, film: bool = False) -> dict:
         """The first move begins now, after the one that he is doing, or when the camera is open that is to film it; the
@@ -642,7 +677,17 @@ class Talk:
             self.later(self._open_camera())
             return begun(CAMERA, then=steps, the_film_will_be=PAGE)
         move, _, number = steps[0].partition(" ")
-        count, then = int(number or 0), steps[1:]
+        got = self._begin(move, int(number or 0), steps[1:])
+        if not got["ok"] and steps[1:]:
+            left, rest = self._what_is_left(ALL_OF_HIM.get(move, move), steps[1:])
+            if rest:
+                self.row = (None, rest[0], rest[1:])
+                self.later(self._next())
+                left += f" You have gone on with: {', '.join(rest)}."
+            got["and_then"] = left.strip()
+        return got
+
+    def _begin(self, move: str, count: int, then: list[str]) -> dict:
         if move != BACK and move in {FACE, *TURNS, *WAYS}:
             self.ahead = NEVER, 0.0
         if move == FACE or move in TURNS:
@@ -659,6 +704,8 @@ class Talk:
         self.asking.append(name)
         try:
             got = self.body.call_tool("act", {"move": name, **({"count": count} if count else {})})
+            if got["ok"] and (why := self._gives_up(got.get("job"), s and s.goals)):
+                got = {"ok": False, "why": why}
             if got["ok"]:
                 self.jobs.add(got.get("job"))
                 self.row = (got.get("job"), move, then)
@@ -673,6 +720,21 @@ class Talk:
                 doing = up if name in ("stand", "ready", "get_up") else f"{up}, and then {doing}"
             return got | begun(doing, then=then)
         return got
+
+    def _gives_up(self, job: int | None, goals: tuple | None) -> str:
+        """His body says yes before it has asked every joint how hot it is. If it gives up before his motors begin, this says
+        why, and that is the answer to the call: as news it came when he was just about to speak, and he forgot the story he
+        was asked for beside the move, 3 of 4 times (2026-12-24)."""
+        end = time.monotonic() + REFUSED_S
+        while job and time.monotonic() < end:
+            time.sleep(0.01)
+            got = self.body.tonyd.job(job)
+            if got["state"] == "failed":
+                self.refused.add(job)
+                return got["error"] or "it did not work"
+            if got["state"] not in ("queued", "running") or (s := self.body.now()) and s.goals != goals:
+                break
+        return ""
 
     def _whole(self, doing: str, then: list[str]) -> int:
         """He begins something that is made of many moves. Only its end is news."""
@@ -892,27 +954,56 @@ class Talk:
         found = not then and (doing == TESTING or doing in (FACING, HEAD["human"]) and not told)
         if not left and (doing == TURNS[BACK] or there and not found):
             await self.tell(f"<senses>{text}</senses>", answer=False)
+        elif wrong:
+            self.went_wrong(text, wrong, left)
         else:
-            await self.news(self.left_out(text, wrong, left))
+            await self.news(text)
 
-    def left_out(self, news: str, wrong: str = "", steps: Iterable[str] = ()) -> str:
-        """What went wrong, with the moves that were to come after it. Told only that his cable had cut a turn short, he took
-        the wave after it for done. Asked whether a walk after it still made sense, he walked, 4 of 4 times, and the wrong
-        way. Told that he has left it out, he began it by himself 3 of 8 times, so that is refused until somebody says
-        something (2026-12-24)."""
+    def went_wrong(self, news: str, wrong: str = "", steps: Iterable[str] = ()) -> None:
+        """A move has failed. He is told, and does what was to come after it."""
+        left, rest = self._what_is_left(wrong, steps)
+        self.wrong.append(news + "." * (news[-1] not in ".!?…") + left)
+        self.rest = rest
+        if rest:
+            self.row = (None, rest[0], rest[1:])
+        if len(self.wrong) == 1:
+            self.later(self._go_on(time.monotonic()))
+
+    def _what_is_left(self, wrong: str, steps: Iterable[str]) -> tuple[str, list[str]]:
+        """What of the moves after one that went wrong he leaves out, in words, and what he does all the same. Asked whether
+        they still made sense he dropped them 4 of 16 times, a wave because of a hot knee. But a walk or a turn would begin at
+        the wrong place: asked about that he walked, 4 of 4 times, and told that he has left it out he began it by himself 3
+        of 8 times, so it is refused until somebody says something (2026-12-24). And nothing after a stop, or while he lies
+        on the floor and cannot get up."""
         lost = [s for s in steps if wrong in ASTRAY and spelled(s, LEADS)]
-        rest = [s for s in steps if s not in lost]
-        news += "." * (news[-1] not in ".!?…")
+        rest, said = [s for s in steps if s not in lost], ""
         if lost:
             self.astray = True
-            news += f" So you have left out {', '.join(lost)}: from here it would lead somewhere else."
+            said = f" So you have left out {', '.join(lost)}: from here it would lead somewhere else."
+        if rest and (self.hub.last_stop_t > time.monotonic() - 1 or (s := self.body.now()) and s.lying):
+            said, rest = f"{said} What was to come after that you have not done: {', '.join(rest)}.", []
+        self.by_itself |= {s.partition(" ")[0] for s in rest}
+        return said, rest
+
+    async def _go_on(self, began: float) -> None:
+        """The next move may be refused as well: he hears of all that at once, and not in the middle of a sentence."""
+        known = 0
+        try:
+            while known < len(self.wrong):
+                known = len(self.wrong)
+                if self.rest:
+                    await self._next()
+                await self.hub.pause(unless=lambda: len(self.wrong) > known)
+        finally:
+            news, rest, self.wrong, self.rest = self.wrong, self.rest, [], []
         if rest:
-            news += f" What was to come after that you have not done: {', '.join(rest)}. Do it now if it still makes sense."
-        return news
+            news.append(f"You have gone on with: {', '.join(rest)}.")
+        if self.hub.last_stop_t < began:
+            await self.tell(f"<senses>{' '.join(news)}</senses>")
 
     def moved(self, job: int | None, move: str, result: str) -> tuple[str, list[str]]:
-        """A move is over. The next one of the row begins, unless this one was cut short. Returns what went wrong and what he
-        leaves out because of it."""
+        """A move is over. The next one of the row begins, unless this one was cut short. Returns what went wrong and what was
+        to come after it."""
         mine, name, then = self.row
         if not (job == mine if mine else move == name):  # the lab does not tell the number of the job
             return "", []
@@ -946,10 +1037,9 @@ class Talk:
             return  # he was stopped just now
         self.row = (None, "", [])  # else a look would take itself for one beside something, and never end
         name, _, count = move.partition(" ")
-        got = await asyncio.to_thread(self._act, name, int(count or 0), then)
+        got = await asyncio.to_thread(self._begin, name, int(count or 0), then)
         if not got["ok"]:
-            wrong = FACING if name == FACE else TURNS.get(name, name)
-            await self.news(self.left_out(f"{name.replace('_', ' ')}: did not begin. {got['why']}", wrong, then))
+            self.went_wrong(f"{name.replace('_', ' ')}: did not begin. {got['why']}", ALL_OF_HIM.get(name, name), then)
 
     async def _open_camera(self) -> None:
         """The desk camera takes some seconds to open. Whatever he does then, the home service cuts out as a clip."""
@@ -1004,7 +1094,7 @@ class Talk:
             try:
                 where = SIDE.format(side=side, other=mirrored(side)) if side else ""
                 seen = models.ask(SEE.format(eye=here["eye"], age=here["age_s"], side=where,
-                                             question=question or "What is there?"),
+                                             question=question or "What is there?") + AIM * (here["eye"] == "desk"),
                                   [here["jpeg"]], job="look", timeout=LOOK_S)
             except models.NoModel:
                 if not keep:
@@ -1022,7 +1112,7 @@ class Talk:
         except Exception as e:
             log.exception("a look")
             news = f"You could not look: {e}"
-        await self.news(news)
+        await self.news(news, AND_THEN)
 
     async def _look_around(self, job: int, question: str, keep: bool) -> None:
         """His head goes to both sides and back, and somebody with eyes tells him what is on the wide picture."""
@@ -1051,6 +1141,6 @@ class Talk:
             return
         if got:
             text = f"You have looked around. {await asyncio.to_thread(look, got)}"
-            await self.news(text + (f" What kept you from seeing more: {why}" if why else ""))
+            await self.news(text + (f" What kept you from seeing more: {why}" if why else ""), AND_THEN)
         else:
             await self.news(f"You could not look around, so you have not seen anything: {why}")

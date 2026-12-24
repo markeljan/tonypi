@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -72,7 +73,7 @@ class Body:
         self.head = {"pan": 0.0, "tilt": 0.0}
         self.tonyd = SimpleNamespace(state=lambda: {"tether": {"on": False}, "head": {
             "locked": [], "moving": False, "head_deg": self.head, "goal_deg": self.head,
-            "range_deg": {"pan": [-20, 20], "tilt": [-40, 25]}}})
+            "range_deg": {"pan": [-20, 20], "tilt": [-40, 25]}}}, job=lambda _: {"state": "done"})
 
     def look(self, pan: float | None = None, tilt: float | None = None, stays: bool = False) -> dict:
         self.head |= {axis: deg for axis, deg in (("pan", pan), ("tilt", tilt)) if deg is not None}
@@ -173,9 +174,10 @@ class Brain:
     def talks(self) -> bool:
         return time.monotonic() < self.audio.speaker.until
 
-    async def pause(self) -> None:
-        while self.talks():
+    async def pause(self, longest: float = 0.0, unless: Callable[[], bool] = lambda: False) -> bool:
+        while self.talks() and not unless():
             await asyncio.sleep(0.02)
+        return True
 
     def note(self, what: str, value: str) -> None:
         self.now.setdefault(what, value)

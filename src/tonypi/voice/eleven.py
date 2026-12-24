@@ -404,11 +404,11 @@ class ElevenTalk(Talk):
             self.held = [x for x in self.held if x[0] == "client_tool_call"]  # what he would have said, they have talked over
             self.whom.heard(text)
 
-    async def news(self, text: str) -> None:
+    async def news(self, text: str, more: str = "") -> None:
         """Of what he began for words that were for somebody else he just knows the end. It can come before he knows that: a
         look can fail at once."""
         if await self._meant(FOR.get()):
-            await super().news(text)
+            await super().news(text, more)
         else:
             await self.tell(f"<senses>{text}</senses>", answer=False)
 
