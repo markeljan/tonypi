@@ -14,6 +14,7 @@ from pathlib import Path
 from tonypi.core import paths
 
 ROBOT_LOCK = str(paths.robot_lock())
+STAY_S = 15.0  # to try a move in the simulator takes seconds on his own computer
 
 
 class RobotError(RuntimeError):
@@ -108,6 +109,10 @@ class RobotLink:
 
     def act(self, name: str, count: int = 1, label: str = "live page", hold_s: float = 0.0) -> dict:
         return self.client.act(name, count, label=label, hold_s=hold_s)
+
+    def stay(self, seconds: float = STAY_S) -> None:
+        """He waits as he is while his next move is tried in the simulator, ready for it (tonyd's op `stay`)."""
+        self.client.call("stay", seconds=seconds, label="lab", timeout=30)
 
     def run_skill(self, name: str, count: int = 1, wait: bool = True) -> dict:
         return self.client.call("execute", timeout=185 if wait else 10, skill=name, count=count, wait=wait,

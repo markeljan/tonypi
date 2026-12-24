@@ -63,6 +63,30 @@ def test_he_keeps_his_knees_bent_while_more_is_to_come(shown):
     until(lambda: shown.at(SHOWN) and shown.torque() == 0)
 
 
+def test_he_waits_as_he_is_for_a_move_that_somebody_tries_in_the_simulator(shown):
+    """Out of his stance and out of a gesture by the way he gets ready for it, and after a move he stays ready."""
+    stay = lambda s: shown.c.call("stay", seconds=s, timeout=30)["job"]  # noqa: E731
+    shown.puppet.pos.update(SHOWN)
+    until(lambda: shown.c.state()["in_stance"])
+    assert stay(0.8)["state"] == "done" and shown.at(READY)
+    with pytest.raises(BodyError, match="busy"):
+        BodyClient().aside("talk_beat_both")
+    until(lambda: shown.at(SHOWN) and shown.torque() == 0)
+    assert BodyClient().aside("talk_beat_both") and stay(0.8)["state"] == "done" and shown.at(READY)
+
+    assert shown.act("bow")["state"] == "done"
+    n = len(shown.moves())
+    assert stay(0.8) is None
+    time.sleep(0.6)
+    assert len(shown.moves()) == n and shown.torque() == 16
+    until(lambda: shown.at(SHOWN) and shown.torque() == 0)
+
+    shown.c.call("act", move="bow")
+    until(lambda: shown.c.state()["busy"])
+    assert stay(5) is None and shown.act("bow")["state"] == "done"  # what he is asked for goes on, and he does not stay after it
+    until(lambda: shown.at(SHOWN) and shown.torque() == 0, 4)
+
+
 def test_in_his_stance_a_gesture_moves_his_arms_alone_and_for_the_rest_he_bends_his_knees_first(shown):
     shown.puppet.pos.update(SHOWN)
     until(lambda: shown.c.state()["in_stance"])

@@ -57,7 +57,7 @@ camera up to half a minute), `act`, looking around. So he says "Let me look." wh
 The answer says `finished: false`, or some models describe the room before they have seen it.
 
 Asked to look around or to find something, he turns his head to both sides, or all of himself where his neck may not
-(`see` with the eye `around`, `motion/around.py`, 10 or 25 s). He goes on talking meanwhile, and says where things are once a model with eyes
+(`see` with the eye `around`, `motion/around.py`, 10 or 33 s). He goes on talking meanwhile, and says where things are once a model with eyes
 has seen the wide picture. "Look at me" is a move of the same kind, `face_human`: he looks, turns by the angle at which he
 sees somebody and looks again, up to half a circle. Turns go by degrees, as many steps as it takes ("turn left by 90
 degrees"). For what is on his left or right he turns there, takes a picture and turns back while the model looks at it (the

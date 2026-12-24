@@ -62,6 +62,9 @@ this" (`keep_stance()`) gives him a *stance*: the 16 servo counts he stands ther
 on `stand` means the stance. He goes into it by the way (no job, no event) when he is done and before his motors let go;
 gestures of the arms leave his legs in it, and whatever needs his feet gets him `ready` first. A program that needs bent
 knees asks for `act("ready")`, with `hold_s` to keep them bent until its next move; `state()["in_stance"]` says where he is.
+Who first works out what he does next, as the lab does with every self-made move, asks tonyd to `stay {seconds}`: he gets
+ready if he is not, and waits like that. Otherwise his motors let go after 1.5 s and he goes back into his stance, while on
+his own computer one try in the simulator takes longer.
 
 - Nothing moves when he is told, so it also works after a stop. "Like this" means the pose before his own gestures of the
   last minute, unless hands have moved him since: on 2026-12-23 he talked with his hands while he said yes, and his legs

@@ -206,7 +206,7 @@ class BodyClient:
 
     def look_around(self) -> dict:
         """The room in one wide picture with a scale in degrees. His head turns to the left, to the right and back, about
-        10 s; while his neck may not turn, all of him does, 25 s, and sees further (motion/around.py). {"jpeg", "shows":
+        10 s; while his neck may not turn, all of him does, 33 s, and sees further (motion/around.py). {"jpeg", "shows":
         how far it reaches, "why": what kept him from seeing more, or None}. BodyError when he saw nothing."""
         import cv2
 

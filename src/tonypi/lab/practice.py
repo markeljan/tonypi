@@ -25,7 +25,7 @@ from contextlib import closing
 from tonypi.core import bus
 
 from .dream import what_for
-from .gate import UPRIGHT_DEG
+from .gate import UPRIGHT_DEG, Moved
 from .library import Library
 
 log = logging.getLogger(__name__)
@@ -75,7 +75,6 @@ class Practice(threading.Thread):
         bus.publish("practising", {"state": "begins", "moves": len(self.todo)})
         why, went = "I have tried them all", {}
         try:
-            self._stand()
             for n, (name, kind) in enumerate(self.todo, 1):
                 if not went.get(kind, True):
                     continue  # the one in the middle did not work, so the farthest will not
@@ -129,14 +128,20 @@ class Practice(threading.Thread):
     def _try(self, name: str, n: int) -> bool | None:
         """One move, and whether he can do it. None: something else ended it, which says nothing about the move."""
         with closing(bus.subscribe("compared")) as twin:
-            got = self.lab.run_move(name)
-            if not got["executed"]:  # perhaps only because of the way he stands
-                self._stand()
+            try:
                 got = self.lab.run_move(name)
+                if not got["executed"]:  # perhaps only because of the way he stands
+                    self._stand()
+                    got = self.lab.run_move(name)
+            except Moved:  # somebody keeps moving him
+                self.breaks += 1
+                return None
             if got["executed"]:
                 if got["body"]["broken_off"]:
                     self.breaks += 1
                     return None
+                if got["body"]["ok"]:
+                    self.lab.robot.stay()  # the next one begins with bent knees too
                 job, end = got["body"]["job"]["id"], time.monotonic() + LEARNS_S
                 while (left := end - time.monotonic()) > 0 and (ev := twin.get(left)) and ev.data.get("job") != job:
                     pass

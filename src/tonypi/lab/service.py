@@ -34,7 +34,6 @@ log = logging.getLogger(__name__)
 
 OTHER_WORLDS, HOLDS_UP = 12, 0.75  # a move has to pass in this share of a dozen likely worlds too
 LONGEST_S = 120  # of somebody's frames
-READY_S = 5.0  # he stays ready for a move so long while it is tried in the simulator
 MEASURED = ("max_tilt_deg", "end_tilt_deg", "min_support_margin_mm", "ground_contacts", "self_collisions",
             "torque_saturation_s", "saturated_joint", "peak_joint_speed_dps", "end_tracking_error_deg", "displacement_m",
             "yaw_deg", "sim_seconds")
@@ -398,15 +397,14 @@ class Lab:
 
     def _from_here(self, run, move=None, name: str | None = None, render: bool = False) -> dict:
         """Simulate from the pose he has now, and `run` the report if it passes. He gets up for it first, as for any other
-        move. A second time when he did not stay as he was: 1.5 s after a move his motors let go, and his arms sink."""
+        move, and waits as he is meanwhile. A second time when he did not: his arms were sinking, or somebody moved him."""
         self._take_over()
         if self._is_down(self.resolve_move(move, name)):
             up = self.robot.act("get_up", label="lab")
             if up["state"] != "done":
                 raise RobotError(f"Tony did not get up ({up.get('error') or up['state']})")
         for again in (True, False):
-            if self._in_stance():
-                self.robot.act("ready", label="lab", hold_s=READY_S)
+            self.robot.stay()
             sim = self.simulate(move, name, start="current", render=render)
             if not sim["passed"]:
                 return self._answer(sim)

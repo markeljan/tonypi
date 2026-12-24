@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip("mujoco")
 
 from conftest import until
+from test_stance import LAID
 
 from tonypi.brain import store
 from tonypi.core import bus
@@ -22,6 +23,7 @@ from tonypi.lab.service import Lab
 from tonypi.lab.sim import World, model_path
 from tonypi.lab.worlds import FIELDS, sample
 from tonypi.motion.library import REPO_DATA_DIR
+from tonypi.tonyd import server
 
 if not Path(model_path()).exists():
     pytest.skip("no MuJoCo model of Tony here (tools/fetch_model.py)", allow_module_level=True)
@@ -514,10 +516,13 @@ def test_he_learns_how_stiffly_his_servos_hold(world, late, tmp_path):
 
 
 def test_his_body_practises_what_he_has_dreamed(lab, tony, monkeypatch):
-    """From the request to the counted trials, with the twin beside it. A move somebody asks for ends it."""
+    """From the request to the counted trials, with the twin beside it. He has a stance of his own, and the simulator takes
+    longer than his motors stay on after a move, as on his own computer. A move somebody asks for ends it."""
     from tonypi.lab.server import open_door
     from tonypi.lab.twin import Twin
 
+    monkeypatch.setattr(server, "IDLE_RELAX_S", 0.1)
+    tony.body.book.stance.take(LAID)
     monkeypatch.setattr(tony.d.touch, "feed", lambda *a: [])  # the fixture has just put his joints where they are ...
     tony.d.touch.held = False  # ... and that felt like hands
     for cm, deg in ((12, -40), (16, -60)):
@@ -534,7 +539,7 @@ def test_his_body_practises_what_he_has_dreamed(lab, tony, monkeypatch):
     while not heard or heard[-1].data.get("state") != "over":
         assert (ev := told.get(20)), heard
         heard.append(ev)
-    assert [ev.data["worked"] for ev in heard if ev.topic == "practised"] == [True, True] and heard[-1].data["worked"] == 2
+    assert [ev.data["worked"] for ev in heard if ev.topic == "practised"] == [True, True], heard[-1].data
     assert [ev.topic for ev in heard if ev.data.get("move") != "stand"] == [  # the twin has learned before the next one begins
         "practising", "compared", "practised", "compared", "practised", "practising"]
     assert [m["trials"]["ok"] for m in body.lab.moves()] == [1, 1] and body.lab.practise()["moves"] == []

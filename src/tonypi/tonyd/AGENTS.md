@@ -48,7 +48,8 @@ body samples, camera frames and events are in shared memory (docs/CORE.md). Acti
 ## Ops
 `act {move, count 1-5, wait}, moves, stop {latch}, unlatch, state, job {id}, head {pan_deg, tilt_deg}, snapshot, scan, burst,
 relax, tether, ping, subscribe, aside {move}` (a gesture of the arms while he talks: no job, no event, and only when
-nothing else is going on; `execute` and `catalog` are the older names of `act` and `moves`). Learning: `run {skill,
+nothing else is going on), `stay {seconds}` (he waits, ready, for a move that somebody still tries in the simulator).
+`execute` and `catalog` are the older names of `act` and `moves`. Learning: `run {skill,
 count, wait, guard_tilt_deg, trace}, play {frames, hold_s, guard_tilt_deg, balance, balance_from}, pose, torque, joints,
 skills, motions, motion_get/save/delete, skill_save/delete, calibration, servo_calibration, servo_calibrate {id, offset,
 limits, save, reason}`. `run` knows no library move: only `sleep`, `settle`, the head's gestures and the sequences saved with

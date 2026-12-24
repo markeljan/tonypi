@@ -57,7 +57,7 @@ Every path to the body is the same: **compile → simulate from the measured pos
    the ankle answers his simulated balance sensor 20 times a second, as on the robot. A move that
    passes is played again in 12 likely worlds (`worlds.py`) and has to pass in 9 of them. When he lies, sits or kneels and
    the move is to run on his feet, he gets up first, as for his everyday moves; one with `allow_ground_contact` begins
-   where he is.
+   where he is. He waits for the simulator as he is, motors on and ready to begin (tonyd's `stay`).
 3. **Gate** (`gate.py`): blocking checks: compiles, finite physics, peak tilt ≤ `limits.max_tilt_deg` (default
    20), ends upright (≤ 12°), only feet touch the floor (unless `allow_ground_contact`), no self-collision, torque
    saturation ≤ 0.25 s, final pose within 8°, no jumping, stays in place unless `limits.locomotion`. Warnings:

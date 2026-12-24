@@ -67,6 +67,7 @@ IDLE_RELAX_S = 1.5  # torque off this long after the last job (a brain's next st
 WATCH_S = 20
 IDLE_HOT_C = 80
 ASIDE_HOT_C = 60  # no gestures by the way with a servo this warm
+MOST_STAY_S = 30.0  # he waits no longer for a move that somebody is working out
 WARN_EVERY_S = 300
 KEEP_JOBS = 200  # finished job records answered by the `job` op
 JOBS_LOG = Path(os.environ.get("TONYPI_JOBS_LOG") or user_dir() / "jobs.jsonl")
@@ -348,6 +349,22 @@ class Tonyd:
         ms = self.body.book.takes_ms(name)
         self.submit(name, everyday=True, since=generation, aside=True)
         return ms
+
+    def stay(self, msg: dict, reply) -> None:
+        """Somebody tries in the simulator what he does next. For so many seconds he waits as he is: motors that are on stay
+        on, and he does nothing by the way. Moves begin with bent knees, so out of his stance, on the way into it and in the
+        middle of a gesture by the way he gets ready first; the answer comes when he is. It changes nothing while he does
+        what somebody else has asked for."""
+        seconds = max(0.0, min(MOST_STAY_S, float(msg.get("seconds", 0))))
+        with self.command_lock:
+            running = None if self.latest is None or self.latest.finished.is_set() else self.latest
+            if running is None:
+                self.generation += 1  # what he was about to do by himself is overtaken
+                self.hold_s = time.monotonic() - self.last_end + seconds
+        if self.body.posture() == "standing" and (running.aside if running else self.body.book.in_stance()):
+            self._job(self.submit(READY, label=msg.get("label"), hold_s=seconds, everyday=True), msg | {"wait": True}, reply)
+        else:
+            reply({"job": None})
 
     def _announce(self, job: Job) -> None:
         if not job.aside:
@@ -873,6 +890,8 @@ class Tonyd:
             reply(fn(msg))
         elif op in ("act", "execute"):
             self.act(msg, reply)
+        elif op == "stay":
+            self.stay(msg, reply)
         elif op in ("run", "play", "pose"):
             frames = None
             if op != "run":
