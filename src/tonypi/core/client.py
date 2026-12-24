@@ -172,9 +172,10 @@ class BodyClient:
         """Only when the human asks for a move again."""
         self.tonyd.unlatch()
 
-    def look(self, pan: float | None = None, tilt: float | None = None) -> dict:
-        """Turn the head there in careful small steps; None leaves an axis alone. Returns the angles it goes to."""
-        return self.tonyd.call("head", pan_deg=pan, tilt_deg=tilt)["head_deg"]
+    def look(self, pan: float | None = None, tilt: float | None = None, stays: bool = False) -> dict:
+        """Turn the head there in careful small steps; None leaves an axis alone. Returns the angles it goes to. A glance
+        to the side is over after 8 s; stays: somebody asked for it, so he looks there for a minute."""
+        return self.tonyd.call("head", pan_deg=pan, tilt_deg=tilt, stays=stays)["head_deg"]
 
     # ---- knowing ----------------------------------------------------------------------------------------------------
 
@@ -223,7 +224,7 @@ class BodyClient:
     # him from it, or None (motion/around.py, motion/going.py).
 
     def turn(self, deg: float) -> dict:
-        """On the spot, so many degrees by his gyro, + = left, right to about 9: some 7 s for 45. {"turned_deg", "why"}."""
+        """On the spot, so many degrees by his gyro, + = left, right to about 9: some 9 s for 45. {"turned_deg", "why"}."""
         from tonypi.motion.around import turn_by
 
         turned, why = turn_by(self, deg)
@@ -352,7 +353,8 @@ class BodyClient:
     def _act(self, move: str, count: int = 1) -> dict:
         job = self.act(move, int(count))
         ms = next((m.get("ms") for m in self.moves() if m["name"] == move), None)
-        return {"doing": move, "job": job.get("id"), **({"takes_about_s": round(ms / 1000, 1)} if ms else {})}
+        return {"doing": move, "job": job.get("id"), **({"takes_about_s": round(ms / 1000, 1)} if ms else {}),
+                **({"note": job["note"]} if job.get("note") else {})}
 
     def _daydream(self, about: str) -> dict:
         self.lab.dream(about)
@@ -367,7 +369,7 @@ class BodyClient:
         return {"stopped": True}
 
     def _look(self, to: str) -> dict:
-        return {"head_deg": self.look(*LOOKS[to])}
+        return {"head_deg": self.look(*LOOKS[to], stays=True)}
 
     def _see(self, eye: str = "head") -> dict:
         if eye == "around":

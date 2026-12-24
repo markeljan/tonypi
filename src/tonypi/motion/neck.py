@@ -45,6 +45,7 @@ PICTURE_S = 0.4  # wait this long for a fresh picture
 BODY_MOVED_DEG = 3.0  # the body turned more than this during a step: the step says nothing about the servo
 ONE_WAY_DEG, REST_S = 20.0, 1.5  # travel one way before a rest
 FAR_DEG, FAR_HOLD_S = 12.0, 8.0  # don't stay turned further than this for longer than this
+ASKED_HOLD_S, EASY_DEG = 60.0, 10.0  # longer where somebody asked him to look, and then back to here: his neck may stay there
 BLIND_STEPS = 2  # steps in a row the camera may fail to confirm
 STILL_S, STILL_DEG, CALM_S = 0.15, 1.0, 3.0  # a view that turns less meanwhile holds still; he waits so long for it
 PROBE_DEG, PROBES = 3.0, 3  # the small step that shows whether the head still follows, and how often to try it
@@ -260,7 +261,8 @@ class Neck:
         self.seen = self.moving = False
         self.holds = {"pan": False, "tilt": False}  # whether the servo had a pulse since this program started
         self.one_way = {"pan": 0.0, "tilt": 0.0}  # signed travel since the last turn back or rest
-        self.last_move = self.far_since = None
+        self.last_move = self.far_until = None
+        self.stays = False  # it is turned far because somebody asked him to look there
         self.reference: np.ndarray | None = None
         self.off = {} if pan else {"pan": "switched off"}
         self.locked: dict[str, str] = kept(state_file, {}).get("locked", {}) if state_file else {}
@@ -288,10 +290,11 @@ class Neck:
 
     # ---- looking ----------------------------------------------------------------------------------------------------
 
-    def aim(self, pan: float, tilt: float, ms: int = 400, cancelled: Callable[[], bool] = lambda: False) -> Look:
+    def aim(self, pan: float, tilt: float, ms: int = 400, cancelled: Callable[[], bool] = lambda: False,
+            stays: bool = False) -> Look:
         """Turn the head towards (pan, tilt) in checked steps, taking at least `ms`. Returns early when `cancelled()`.
-        Never raises for a servo that misbehaves."""
-        out, asked = Look(), {"pan": float(pan), "tilt": float(tilt)}
+        Never raises for a servo that misbehaves. stays: no glance, somebody asked him to look there (`rest`)."""
+        out, asked, was = Look(), {"pan": float(pan), "tilt": float(tilt)}, self.angle["pan"]
         want = {k: min(RANGE[k][1], max(RANGE[k][0], v)) for k, v in asked.items()}
         far = max(abs(want[k] - self.angle[k]) for k in want)
         step_ms = int(max(STEP_MS, ms * STEP_DEG / max(far, STEP_DEG)))
@@ -311,14 +314,18 @@ class Neck:
         out.ok = not out.why
         left = asked["pan"] - self.angle["pan"]
         out.turn_body_deg = left if abs(left) > 5 else 0.0
-        self.far_since = None if abs(self.angle["pan"]) < FAR_DEG else (self.far_since or self._clock())
+        if abs(self.angle["pan"]) < FAR_DEG:
+            self.far_until = None
+        elif stays or self.far_until is None or self.stays and abs(self.angle["pan"] - was) > 2:
+            self.far_until, self.stays = self._clock() + (ASKED_HOLD_S if stays else FAR_HOLD_S), stays
         return out
 
     def rest(self, cancelled: Callable[[], bool] = lambda: False) -> Look | None:
         """Call this now and then: brings the head back when it has been turned far for too long."""
-        if self.far_since is not None and self._clock() - self.far_since > FAR_HOLD_S:
-            return self.aim(0.0, self.angle["tilt"], cancelled=cancelled)
-        return None
+        if self.far_until is None or self._clock() < self.far_until:
+            return None
+        pan = math.copysign(EASY_DEG, self.angle["pan"]) if self.stays else 0.0
+        return self.aim(pan, self.angle["tilt"], cancelled=cancelled)
 
     def swing(self, axis: str = "tilt", times: int = 2, deg: float = 7.0, ms: int = 260,
               cancelled: Callable[[], bool] = lambda: False) -> Look:

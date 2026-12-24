@@ -857,8 +857,8 @@ class Tonyd:
             if msg.get("wait"):
                 self.head.gesture(name, done=answer)
             else:
-                self.head.gesture(name)
-                reply({"job": {"skill": name, "state": "running"}})
+                note = self.head.gesture(name)
+                reply({"job": {"skill": name, "state": "running"} | ({"note": note} if note else {})})
             return
         self._job(self.submit(name, msg.get("count", 1), label=msg.get("label"), trace=bool(msg.get("trace")),
                               hold_s=msg.get("hold_s", 0), everyday=True), msg, reply)
@@ -949,7 +949,8 @@ class Tonyd:
     def _op_head(self, msg):
         self._alive()
         return {"head_deg": self.head.aim(msg.get("pan_deg", 0), msg.get("tilt_deg", 0), msg.get("ms", 400),
-                                          lambda look: self.publish("looked", **{k: v for k, v in look.public().items() if k != "steps"}))}
+                                          lambda look: self.publish("looked", **{k: v for k, v in look.public().items() if k != "steps"}),
+                                          stays=bool(msg.get("stays")))}
 
     def _op_snapshot(self, msg):
         return self.look.snapshot()

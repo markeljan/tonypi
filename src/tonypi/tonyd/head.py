@@ -30,6 +30,9 @@ SAYS = {"look_left": "turn head left", "look_right": "turn head right", "look_up
         "look_down": "tilt head down", "look_center": "head straight", "nod": "nod yes", "shake_head": "shake head no"}
 
 
+AT_END_DEG = 3.0  # asked to look further when it is this close to the end of its range, the head does not move any more
+
+
 class HeadBusy(ValueError):
     """Overruled by a stop or a newer head command."""
 
@@ -142,29 +145,35 @@ class Head:
         self._cond.notify_all()
 
     def aim(self, pan: float | None = None, tilt: float | None = None, ms: int = 400,
-            done: Callable[[Look], None] | None = None) -> dict:
+            done: Callable[[Look], None] | None = None, stays: bool = False) -> dict:
         """Look there; None leaves an axis alone. Returns the angles it is going to (within the neck's range). `done`
-        gets the outcome: where the camera says it ended, and how far the body has to turn for the rest."""
+        gets the outcome: where the camera says it ended, and how far the body has to turn for the rest. stays: somebody
+        asked him to look to that side, so he does for a minute. A glance is over after 8 s."""
         if not all(math.isfinite(float(v)) for v in (pan or 0, tilt or 0, ms)):
             raise ValueError("head angles/duration must be finite")
         if pan and not self.pan_ok:
             raise ValueError("my neck cannot turn: the pan servo is off (TONYPI_PAN). Turn the body instead")
         asked = {"pan": self.goal["pan"] if pan is None else float(pan), "tilt": self.goal["tilt"] if tilt is None else float(tilt)}
         ms = max(100, min(3000, int(ms)))
-        self._start(lambda cancelled: self.neck.aim(asked["pan"], asked["tilt"], ms, cancelled), done=done)
+        stays = stays and pan is not None
+        self._start(lambda cancelled: self.neck.aim(asked["pan"], asked["tilt"], ms, cancelled, stays), done=done)
         self.goal = {k: min(RANGE[k][1], max(RANGE[k][0], v)) for k, v in asked.items()}
         return dict(self.goal)
 
-    def gesture(self, name: str, asked_at: int | None = None, done: Callable[[Look], None] | None = None) -> None:
-        """look_left, nod, ... Returns at once."""
-        what = GESTURES[name]
+    def gesture(self, name: str, asked_at: int | None = None, done: Callable[[Look], None] | None = None) -> str | None:
+        """look_left, nod, ... Returns at once: None, or what whoever asked should know."""
+        what, note = GESTURES[name], None
         if what == "pan" or (what != "tilt" and what[0]):
             if not self.pan_ok:
                 raise ValueError("my neck cannot turn: the pan servo is off (TONYPI_PAN)")
         if isinstance(what, str):
             self._start(lambda cancelled: self.neck.swing(what, cancelled=cancelled), asked_at, done)
         else:
-            self.aim(*what, done=done)
+            pan, was = what[0], self.neck.angle["pan"]
+            goal = self.aim(*what, done=done, stays=True)["pan"]
+            if pan and abs(goal) < abs(pan) and abs(goal - was) < AT_END_DEG:
+                note = "my neck goes no further that way; to see more there I have to turn"
+        return note
 
     def through(self, positions: list[tuple[float, float]], at_each: Callable[[int], None], asked_at: int | None = None) -> None:
         """Visit positions one by one (blocking), call at_each(k) at each, then go back. HeadBusy when overruled."""

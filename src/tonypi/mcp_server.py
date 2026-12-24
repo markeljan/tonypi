@@ -364,13 +364,14 @@ def get_state() -> dict:
 @_tool()
 def look(pan_deg: float = 0.0, tilt_deg: float = 0.0) -> dict:
     """Point the head (and camera). pan_deg: + left / - right, -35..35. tilt_deg: + up / - down, -40..25.
-    0, 0 is straight ahead. The neck goes there in small steps and checks each with the camera; this returns at once.
-    To look further to a side, turn the body. Stop latch still refuses movement."""
+    0, 0 is straight ahead. The neck goes there in small steps and checks each with the camera; this returns at once. It
+    ends at 20 degrees to a side and stays there for a minute. To look further, turn the body. Stop latch still refuses
+    movement."""
     if (not math.isfinite(pan_deg) or not math.isfinite(tilt_deg)
             or not -35 <= pan_deg <= 35 or not -40 <= tilt_deg <= 25):
         raise ToolError("head angles: pan -35..35, tilt -40..25, finite degrees")
     with _robot():
-        return tonyd.head(pan_deg, tilt_deg)
+        return tonyd.head(pan_deg, tilt_deg, stays=True)
 
 
 @_tool()

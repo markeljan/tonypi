@@ -212,6 +212,27 @@ def test_the_head_rests_after_travelling_one_way():
     assert abs(n.rest().pan) < 1.2
 
 
+def test_asked_to_look_there_he_looks_longer_than_at_a_glance():
+    """And then his neck goes back only as far as it may stay for as long as somebody likes."""
+    head = Head()
+    n = make(head)
+    assert n.aim(30, 0, stays=True).ok
+    head.t += neck.FAR_HOLD_S + 1
+    assert n.rest() is None
+    head.t += neck.ASKED_HOLD_S / 2
+    n.aim(30, 5, stays=True)  # "keep looking left"
+    head.t += neck.ASKED_HOLD_S - 5
+    assert n.rest() is None
+    head.t += 10
+    assert abs(n.rest().pan - neck.EASY_DEG) < 1.2
+    head.t += 1000
+    assert n.rest() is None
+    n.aim(-30, 0, stays=True)
+    assert n.aim(16, 0).ok  # a glance at somebody else
+    head.t += neck.FAR_HOLD_S + 1
+    assert abs(n.rest().pan) < 1.2
+
+
 def test_no_picture_means_few_steps():
     head = Head(world=np.full_like(ROOM, 100))
     got = make(head).aim(30, 0)

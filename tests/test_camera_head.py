@@ -9,6 +9,7 @@ import pytest
 from conftest import until
 from test_neck import view
 
+from tonypi.core.client import BodyClient
 from tonypi.hal.emulator import Emulator, Puppet
 from tonypi.motion.neck import CENTRE_US, US_PER_DEG
 from tonypi.tonyd import look as look_module
@@ -333,6 +334,16 @@ def test_only_the_asked_axis_moves_in_small_steps(watching):
     assert done[0].ok and done[0].seen and done[0].tilt == pytest.approx(-32, abs=1.5)
     sent = [CENTRE_US["tilt"], *(ch.pop(1) for ch in heads(watching))]
     assert max(abs(np.diff(sent))) <= 4.1 * US_PER_DEG and not any(heads(watching)[-1].keys() - {1})
+
+
+def test_asked_to_look_further_he_says_where_his_neck_ends(watching):
+    """"Turn your head left", "a little more left" (2026-12-23): the second time nothing moved, and he did not know why."""
+    ask = lambda: BodyClient().call_tool("act", {"move": "look_left"})  # noqa: E731
+    first, neck = ask(), watching.d.head.neck
+    assert first["ok"] and "note" not in first
+    until(lambda: neck.angle["pan"] > 18.5 and not neck.moving, 8)
+    assert "no further" in ask()["note"]
+    until(lambda: neck.stays, 2)  # and he goes on looking there
 
 
 def test_a_newer_command_overrules_an_older_one(watching):
