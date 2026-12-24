@@ -466,6 +466,8 @@ def test_the_last_look_is_remembered_until_he_goes_somewhere(home):
     assert known() is None
     assert desk.where()["taken"] > then["taken"] and len(asked) == 3  # who can wait gets a new one, and so does the next
     assert known() and len(asked) == 3
+    happens("felt.slid", text="Someone moved me 12 cm back.", cm=12)
+    assert known() is None and home.scorer.known(home._away) == []
     home._talked, home._where = 0.0, {}
     home.desk._today["seconds"] = 0.61 * 60 * home.desk.cfg.daily_minutes
     happens("heard", text="Hello?")
