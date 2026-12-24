@@ -430,7 +430,9 @@ def house(tony, monkeypatch):
     return House
 
 
-def test_somebody_talks_to_him_asleep_and_he_does_it(house):
+def test_somebody_talks_to_him_asleep_and_he_does_it(house, caplog):
+    caplog.set_level("INFO")
+
     async def run():
         async with house() as h:
             assert h.hub.voice == "off" and not h.eleven.prompt  # no conversation while nobody talks
@@ -447,6 +449,8 @@ def test_somebody_talks_to_him_asleep_and_he_does_it(house):
             assert h.hub.status()["voice"] == str(ROUTE) and not h.hub.live.up
             moved = await soon(lambda: [m for m in h.eleven.got if "wave: done" in m.get("text", "")], 8)
             assert moved[0]["type"] == "contextual_update"  # he feels that it is over
+            times, = [m for m in caplog.messages if m.endswith("after the last word")]
+            assert 0 < float(times.split()[2]) < 2
     asyncio.run(run())
 
 

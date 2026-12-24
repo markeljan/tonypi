@@ -299,4 +299,6 @@ Without the ElevenLabs key he talks with ChatGPT's voice or Google's. Nothing of
   ElevenLabs, a pretend Codex and a simulated body stand in.
 - `uv run python tools/voice_check.py`: talks to the real voice without a robot and prints the seconds to hear, act and
   speak. Run it after changing the prompt, the model or the tools.
+- `.venv/bin/python tools/voice_numbers.py` on the robot: how soon he answered in his real talks of the last day, whether he
+  heard himself, what stopped him and how loud people were. It prints no word of what was said.
 - `uv run python tools/memory_eval.py`: LongMemEval, search only or with answers.
