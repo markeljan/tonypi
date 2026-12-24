@@ -122,7 +122,8 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
 - The `tony` CLI (`.venv/bin`; elsewhere `uv run tony`): `memory`, `recall QUESTION`, `remember [--kind
   owner|home|body|lesson] [--replaces nID] [--at TIME --say WORDS] TEXT`, `forget WORDS` (only when the owner asks),
   `journal TEXT`, `history [--today]`, `diary`, `goal list|show|add|update|note|done|drop|block|activate|pause`,
-  `inbox [add TEXT|take]`, `say TEXT`, `autonomy status|wander [MIN]|dream|stop|now|pause|resume|body-pause`, `models`.
+  `inbox [add TEXT|take]`, `say TEXT`, `volume softer|louder|whisper|normal|PERCENT`, `autonomy
+  status|wander [MIN]|dream|stop|now|pause|resume|body-pause`, `models`.
 - Beside it: `goals.json` the goal ledger, `inbox.md` things to tell the owner, `curriculum.json` the skill ladder,
   `learning/` the ledger, body model and skill library.
 

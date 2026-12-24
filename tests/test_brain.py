@@ -196,5 +196,5 @@ def test_cli_memory(brain, capsys):
 
 
 def test_cli_say_without_voice(brain, capsys):
-    assert cli.main(["say", "hi"]) == 1
+    assert cli.main(["say", "hi"]) == cli.main(["volume", "softer"]) == 1
     assert "not reachable" in capsys.readouterr().err

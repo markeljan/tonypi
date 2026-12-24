@@ -30,7 +30,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 os.environ["TONYPI_BRAIN_DIR"] = tempfile.mkdtemp(prefix="voice-check-")  # never his real memory
+os.environ["TONYPI_RUN_DIR"] = tempfile.mkdtemp(prefix="voice-check-", dir="/tmp")  # nor his real body
 
+from tonypi.core import bus  # noqa: E402
 from tonypi.mind import models  # noqa: E402
 from tonypi.mind.memory import memory  # noqa: E402
 from tonypi.tonyd.movebook import SHIPPED  # noqa: E402
@@ -48,6 +50,7 @@ class StopWatch:
     """The loudspeaker: knows when he started and how long he talks."""
 
     starts = 0  # it never opens a sound card, so there is no room to learn
+    tune, tune_until = b"", -1e9
 
     def __init__(self) -> None:
         self.first = self.until = 0.0
@@ -64,7 +67,19 @@ class StopWatch:
 class Body:
     """Does nothing, and agrees to everything."""
 
-    tonyd = SimpleNamespace(state=lambda: {"tether": {"on": False}})
+    def __init__(self) -> None:
+        self.head = {"pan": 0.0, "tilt": 0.0}
+        self.tonyd = SimpleNamespace(state=lambda: {"tether": {"on": False}, "head": {
+            "locked": [], "moving": False, "head_deg": self.head, "goal_deg": self.head,
+            "range_deg": {"pan": [-20, 20], "tilt": [-40, 25]}}})
+
+    def look(self, pan: float | None = None, tilt: float | None = None, stays: bool = False) -> dict:
+        self.head |= {axis: deg for axis, deg in (("pan", pan), ("tilt", tilt)) if deg is not None}
+        bus.publish("looked", {"ok": True, "why": "", **self.head})
+        return self.head
+
+    def explore_neck(self, side: str) -> None:
+        bus.publish("looked", {"explored": side, "ok": True, "why": "", "pan": 24 if side == "left" else -22})
 
     def moves(self) -> list[dict]:
         rows = [(f.stem, json.loads(f.read_text())) for f in sorted(SHIPPED.glob("*.json"))]
@@ -77,8 +92,8 @@ class Body:
     def aside(self, move: str) -> float:
         return 2.0
 
-    def act(self, move: str) -> None:
-        pass
+    def act(self, move: str, wait: bool = False) -> dict:
+        return {"look": {"why": ""}}
 
     def tools(self) -> dict:
         return {}
@@ -91,7 +106,7 @@ class Body:
 
     def call_tool(self, name: str, args: dict) -> dict:
         return {"ok": True, **{"act": {"doing": args.get("move"), "job": 1, "takes_about_s": 3}, "stop": {"stopped": True},
-                               "feel": {"feeling": self.context()},
+                               "feel": {"body": self.context()},
                                "see": {"jpeg": b"", "eye": "head", "age_s": 0.1}}.get(name, {})}
 
     def face(self) -> dict:
@@ -141,6 +156,9 @@ class Brain:
     def fall_asleep(self) -> bool:
         return True
 
+    def volume(self, to: str = "", percent: float | None = None) -> dict:
+        return {"percent": percent or {"softer": 30, "louder": 83, "whisper": 10}.get(to, 50), "was": 50}
+
     def lately(self) -> str:
         return ""
 
@@ -187,6 +205,7 @@ def make(brain: Brain, route: models.Route, address: str, log):
         await call(call_id, name, args)
     talk.call = timed
     talk.body = talk.hands.body = Body()
+    talk._at_human, talk._from_the_side = lambda: (True, "You look at your human now."), lambda side: b""
     models.ask = lambda *_, **__: "A shelf with about ten books, a small cactus and a photo frame."
     return talk
 

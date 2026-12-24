@@ -13,6 +13,7 @@
             | drop ID [WHY] | block ID REASON | activate ID | pause ID
   tony inbox [add TEXT | take]
   tony say TEXT                                 speak through tonypi-voice
+  tony volume [softer | louder | whisper | normal | PERCENT]   how loud, 50 is normal
   tony autonomy status | wander [MIN] | dream | stop | now | pause [MIN] | resume | body-pause [MIN]
   tony models                                   which model does which job, and what is missing
 Add --json (after the subcommand) for machine output where it applies.
@@ -155,6 +156,22 @@ def cmd_say(args) -> int:
     return 0
 
 
+def cmd_volume(args) -> int:
+    from tonypi.voice.client import VoiceClient
+
+    to = args.to.rstrip("%")
+    if not (to.isdigit() or to in ("", "softer", "louder", "whisper", "normal")):
+        print(f"error: {args.to}: softer, louder, whisper, normal or a number", file=sys.stderr)
+        return 1
+    try:
+        now = VoiceClient(timeout=6).call("volume", **({"percent": int(to)} if to.isdigit() else {"to": to}))
+    except (OSError, RuntimeError) as e:
+        print(f"no answer: {e}", file=sys.stderr)
+        return 1
+    print(f"{now['percent']} percent" + (f", before {now['was']}" if now["was"] != now["percent"] else ""))
+    return 0
+
+
 def cmd_remember(args) -> int:
     text = " ".join(args.text)
     if args.at:
@@ -244,6 +261,9 @@ def main(argv: list[str] | None = None) -> int:
     sy = sub.add_parser("say", help="speak through the voice service")
     sy.add_argument("text", nargs="+")
 
+    vo = sub.add_parser("volume", help="how loud he talks and plays")
+    vo.add_argument("to", nargs="?", default="", help="softer, louder, whisper, normal, or percent (50 is normal)")
+
     au = sub.add_parser("autonomy", parents=[js], help="the autonomy scheduler's switches")
     au.add_argument("action", nargs="?", default="status",
                     choices=["status", "wander", "dream", "stop", "now", "pause", "resume", "body-pause"])
@@ -285,6 +305,8 @@ def main(argv: list[str] | None = None) -> int:
                 _out(args, items, "\n".join(f"- {x}" for x in items) or "inbox empty")
         elif args.cmd == "say":
             return cmd_say(args)
+        elif args.cmd == "volume":
+            return cmd_volume(args)
         elif args.cmd == "autonomy":
             return cmd_autonomy(args)
         elif args.cmd == "diary":

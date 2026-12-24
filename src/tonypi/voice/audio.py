@@ -6,9 +6,9 @@ words are then replayed into it faster than they were said, so "Teddy, wave" arr
 
 Out: 48 kHz mono, from a thread of its own at the pace of the sound card, so a busy event loop never chops up his words.
 `say` queues speech that is made faster than it is spoken, `stream` follows a live source and stays close behind it,
-`cut` makes him stop talking.
+`cut` makes him stop talking. `play` is for a tune beside all that.
 
-While he talks, and until the room is quiet again, the microphone gives silence: he would answer himself. Only
+While he talks or plays, and until the room is quiet again, the microphone gives silence: he would answer himself. Only
 `open_listeners` hear on, with his own voice taken out as far as that goes (`Echo`). Whoever is still talking when he has
 finished (`others_s`), or said a word meanwhile, is let in then (`let_in`). While it is `shut` the session goes on getting
 silence although he is quiet: somebody talked over him, and it will be told in words what they said.
@@ -52,6 +52,13 @@ HISS, HISS_S = 250, 3.0  # how loud (his voice is about 2500) and how long: see 
 HISS_AFTER_S = 60  # since his last word: nobody is talking with him
 STALL_S = 1.5  # aplay has read nothing for this long: the USB device hangs
 STREAM_BEHIND_S = 2.0  # a live source never plays later than this
+# How loud a tune is, and while he talks. As loud as it is written, 32 of 76 calls to stop came through it, and so 54, more
+# than through his voice (six test voices beside whirring motors in a simulated room; without a tune all of them).
+TUNE, TUNE_BESIDE = 0.3, 0.15
+# How loud he talks, in percent of as loud as he can. At NORMAL his voice is as it comes. Louder, its highest tops would not
+# fit any more: above BEND they are bent, because cutting them off crackles. At LOUDEST that is one sample in a hundred.
+NORMAL, SOFTEST, LOUDEST = 50, 5, 100
+BEND = 20_000
 # Half duplex: the microphone stays muted this long after his last word has left the speaker. Too short and he hears the
 # end of his own "Yes" and answers it, on and on (2026-10-30, with buffers three times as long).
 ECHO_TAIL_S = float(os.environ.get("TONYPI_ECHO_TAIL_S", "0.45"))
@@ -76,6 +83,14 @@ def mix(a: bytes, b: bytes) -> bytes:
 
 def louder(chunk: bytes, times: float) -> bytes:
     return (np.frombuffer(chunk, np.int16) * times).clip(-32768, 32767).astype(np.int16).tobytes()
+
+
+def at(percent: float, x: np.ndarray) -> np.ndarray:
+    """His voice, as loud as that."""
+    if percent == NORMAL:
+        return x
+    y, room = np.abs(x * (percent / NORMAL)), 32767 - BEND
+    return (np.sign(x) * np.where(y > BEND, BEND + room * np.tanh((y - BEND) / room), y)).astype(np.int16)
 
 
 def mic_gain(db: int) -> bool:
@@ -113,10 +128,13 @@ class Speaker(threading.Thread):
     def __init__(self) -> None:
         super().__init__(name="speaker", daemon=True)
         self.lock = threading.Lock()
+        self.percent = NORMAL  # how loud
         self.queue = bytearray()
         self.live = bytearray()
         self.given: collections.deque[bytes] = collections.deque(maxlen=50)  # for the echo canceller
         self.until = NEVER  # when his last word leaves the speaker
+        self.tune, self.tune_until = np.zeros(0, np.int16), NEVER  # what is left of it, and when it is over
+        self._tune_loud = TUNE
         self.spoken_s = 0.0
         self.cuts = 0  # times he was made to stop
         self.starts = 0
@@ -125,11 +143,12 @@ class Speaker(threading.Thread):
 
     # ---- what to play --------------------------------------------------------------------------------------------
 
-    def say(self, pcm: bytes | np.ndarray, rate: int = OUT_RATE) -> None:
+    def say(self, pcm: bytes | np.ndarray, rate: int = OUT_RATE, percent: float | None = None) -> None:
         """More of his speech, after what is still waiting."""
         x = np.frombuffer(pcm, np.int16) if isinstance(pcm, (bytes, bytearray)) else pcm
         if not len(x):
             return
+        x = at(percent or self.percent, x)
         if rate * 2 == OUT_RATE:  # the usual case: twice the samples, joined smoothly to the piece before
             out = np.empty(2 * len(x), np.int16)
             out[1::2] = x
@@ -143,11 +162,22 @@ class Speaker(threading.Thread):
 
     def stream(self, pcm: np.ndarray) -> None:
         """A live source at 48 kHz that never stops, silence included (WebRTC)."""
+        pcm = at(self.percent, pcm)
         with self.lock:
             self.live += pcm.tobytes()
             del self.live[:max(0, len(self.live) - int(STREAM_BEHIND_S * OUT_RATE) * 2)]
             if np.abs(pcm).max(initial=0) > 300:
                 self._heard_until(len(self.live), len(pcm))
+
+    def play(self, tune: np.ndarray) -> None:
+        """A tune at 48 kHz, from now on and beside what he says: softer as long as he talks."""
+        with self.lock:
+            self.tune, self.tune_until = tune, time.monotonic() + len(tune) / OUT_RATE + SPEAKER_S
+
+    def end_tune(self) -> None:
+        with self.lock:
+            self.tune = (self.tune[:OUT_RATE // 50] * np.linspace(1, 0, min(len(self.tune), OUT_RATE // 50))).astype(np.int16)
+            self.tune_until = min(self.tune_until, time.monotonic() + SPEAKER_S)
 
     def cut(self, after: float = NEVER) -> None:
         """Stop talking, or say only what is to be heard until `after`."""
@@ -171,9 +201,17 @@ class Speaker(threading.Thread):
         with self.lock:
             a, b = bytes(self.queue[:OUT_BYTES]), bytes(self.live[:OUT_BYTES])
             del self.queue[:OUT_BYTES], self.live[:OUT_BYTES]
-        if not a or not b:
-            return (a or b).ljust(OUT_BYTES, b"\0") if a or b else SILENCE
-        return mix(a.ljust(OUT_BYTES, b"\0"), b.ljust(OUT_BYTES, b"\0"))
+            tune, self.tune = self.tune[:OUT_RATE // 50], self.tune[OUT_RATE // 50:]
+        out = SILENCE
+        for piece in filter(None, (a, b)):
+            piece = piece.ljust(OUT_BYTES, b"\0")
+            out = piece if out is SILENCE else mix(out, piece)
+        if len(tune):  # between two of his words it does not swell at once
+            was, self._tune_loud = self._tune_loud, TUNE_BESIDE if a or b else min(TUNE, self._tune_loud + 0.01)
+            loud = min(1.0, self.percent / NORMAL)  # and never so loud that it covers a "stop"
+            tune = (tune * np.linspace(was, self._tune_loud, len(tune)) * loud).astype(np.int16)
+            out = mix(out, tune.tobytes().ljust(OUT_BYTES, b"\0"))
+        return out
 
     # ---- the sound card ------------------------------------------------------------------------------------------
 
@@ -196,6 +234,7 @@ class Speaker(threading.Thread):
             proc.kill()
             proc.wait()
             self.cut()
+            self.end_tune()
             time.sleep(1.0)
 
     def _feed(self, proc: subprocess.Popen) -> str:
@@ -239,12 +278,13 @@ class Audio:
         self.hold: collections.deque[bytes] | None = None  # the microphone since shortly before he was woken
         self.hold_released = False  # ... and the session is ready for it
         self.hold_open = False  # ... and it goes on while he talks (let_in)
-        self.began_t = self.let_in_t = NEVER  # he began to talk; somebody who talks over him was let in
+        self.voice_t = NEVER  # he began to talk
+        self.began_t = self.let_in_t = NEVER  # ... or to play; somebody who talks over him was let in
         self.shut = False
         self.began_n = 0  # the piece from the microphone at which he began
         self.replay_done_t = NEVER  # when a replay last caught up with the live microphone
         self.replay = {"held": 0, "sent": 0, "skipped": 0, "t0": 0.0}  # the last one, for the log and status
-        self._talked = False  # during the last chunk
+        self._talked = self._played = self._sounded = False  # during the last chunk
         self._quiet_run, self._quiet_rms = 0, QUIET_RMS
         self._lead, self._speed = 0, 1.5
 
@@ -261,8 +301,18 @@ class Audio:
 
     @property
     def talking(self) -> bool:
-        """He talks, or the room still rings with it: what the microphone picks up now is himself."""
+        """He talks, or the room still rings with it."""
         return time.monotonic() < self.speaker.until + ECHO_TAIL_S
+
+    @property
+    def sounds_until(self) -> float:
+        """When the last of his words and of his tune leaves the speaker."""
+        return max(self.speaker.until, self.speaker.tune_until)
+
+    @property
+    def sounds(self) -> bool:
+        """He talks or plays, or the room still rings with it: what the microphone picks up now is himself."""
+        return time.monotonic() < self.sounds_until + ECHO_TAIL_S
 
     # ---- the microphone ------------------------------------------------------------------------------------------
 
@@ -288,10 +338,10 @@ class Audio:
         voice has few tones at a time. Until then he hears himself and not whoever talks over him."""
         starts = self.mic_starts, self.speaker.starts
         if starts != self.learned and all(starts) and not (self.speaker.failures or self.replaying) \
-                and time.monotonic() - self.speaker.until > HISS_AFTER_S:
+                and time.monotonic() - self.sounds_until > HISS_AFTER_S:
             self.learned = starts
             self.echo.filter.forget()
-            self.speaker.say(hiss())
+            self.speaker.say(hiss(), percent=NORMAL)
 
     async def _read_mic(self) -> None:
         """Never ends: when arecord does (device busy, USB hiccup) it is started again."""
@@ -315,20 +365,22 @@ class Audio:
         if self.inject:
             said, self.inject[:] = bytes(self.inject[:len(buf)]).ljust(len(buf), b"\0"), self.inject[len(buf):]
             said = louder(said, 1 / self.louder)
-            buf = mix(buf, said) if self.talking else said
-        if self.talking and np.abs(np.frombuffer(buf, np.int16).astype(np.int32)).max() >= CLIPPED:
+            buf = mix(buf, said) if self.sounds else said
+        if self.sounds and np.abs(np.frombuffer(buf, np.int16).astype(np.int32)).max() >= CLIPPED:
             self.clipped += 1
             if self.clipped == 10 and self.mic_db > MIC_DB_STEP:
                 asyncio.create_task(self._turn_down())
-        buf = clear = louder(self.echo.clean(buf, time.monotonic() < self.speaker.until + ECHO_GONE_S), self.louder)
+        buf = clear = louder(self.echo.clean(buf, time.monotonic() < self.sounds_until + ECHO_GONE_S), self.louder)
         self._learn_room()
-        if talking := self.talking:
-            now = time.monotonic()
-            if not self._talked:
+        now, talks, plays, sounds = time.monotonic(), self.talking, bool(len(self.speaker.tune)), self.sounds
+        if talks and not self._talked:
+            self.voice_t = now
+        if sounds:
+            if not self._sounded or plays and not self._played:
                 self.began_t, self.began_n = now, self.mic_chunks
-            if not (DUPLEX or self.let_in_t > self.began_t and now > self.speaker.until):
+            if not (DUPLEX or self.let_in_t > self.began_t and now > self.sounds_until):
                 buf = bytes(len(buf))
-        self._talked = talking
+        self._talked, self._played, self._sounded = talks, plays, sounds
         for f, heard in [*((f, buf) for f in self.mic_listeners), *((f, clear) for f in self.open_listeners)]:
             try:
                 f(heard)
@@ -368,7 +420,7 @@ class Audio:
         """Since he began to talk: for how long has somebody else been talking, who still does or did a moment ago? 0:
         nobody has."""
         words = itertools.islice(reversed(self.words_ring), self.mic_chunks - self.began_n)
-        return others_since(words, round(max(0, time.monotonic() - self.speaker.until) / CHUNK_S)) * CHUNK_S
+        return others_since(words, round(max(0, time.monotonic() - self.sounds_until) / CHUNK_S)) * CHUNK_S
 
     @property
     def replaying(self) -> bool:
