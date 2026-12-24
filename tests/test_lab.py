@@ -589,6 +589,38 @@ def test_he_bends_his_knees_before_a_move_he_made_up(tmp_path, world):
 
 
 @needs_model
+def test_he_takes_up_his_stand_when_a_move_does_not_work_from_where_he_is(tmp_path, world):
+    """Somebody has set him down with straight knees. A move that names his legs gives them no time to bend from there."""
+    from tonypi.lab.service import Lab
+
+    ready, straight = ({s: Calibration().to_pulse(s, deg) for s, deg in pose.items()}
+                       for pose in (standing(), dict.fromkeys(JOINTS, 0.0)))
+    robot, act = FakeRobot(straight), FakeRobot.act
+
+    def gets_ready(name, count=1, label=""):
+        robot.raw.update(ready)
+        return act(robot, name, count, label)
+
+    robot.act = gets_ready
+    lab = Lab(world, robot, Calibration(), root=tmp_path, live=False)
+    legs = {JOINTS[s].name: deg for s, deg in standing().items() if "knee" in JOINTS[s].name}
+    lab.library.save({"name": "nod_low", "keyframes": [{"ms": 200, "pose": legs}, *ARM_UP["keyframes"]]})
+    looked_at = lab.simulate(name="nod_low")
+    assert looked_at["passed"] and looked_at["start"] == "pose stand" and not robot.played
+    got = lab.run_move("nod_low")
+    assert got["executed"] and got["simulation"]["start"] == "measured body pose" and robot.played[0] == "ready"
+    robot.raw.update(straight)  # and what somebody has looked at in the simulator begins in the stand on him too
+    assert lab.run_report(looked_at["report_id"])["ok"] and robot.played[2] == "ready" and len(robot.played) == 4
+    robot.raw.update(straight)
+    robot.act = lambda *a, **k: {"state": "cancelled"}  # somebody stopped him: then the answer is why it does not work
+    assert "too close to" in lab.run_move("nod_low")["simulation"]["verdict"] and len(robot.played) == 4
+    robot.raw.update(ready)
+    robot.act = None  # he stands ready already, so nothing else would help
+    lab.library.save(ARM_UP | {"name": "too_fast", "keyframes": [{"ms": 60, "pose": {"left_knee": 120}}]})
+    assert not lab.run_move("too_fast")["executed"]
+
+
+@needs_model
 def test_refiner_improves_objective(tmp_path, world):
     from tonypi.lab.learn import Refiner
     from tonypi.lab.service import Lab

@@ -33,6 +33,8 @@ from .worlds import Belief
 log = logging.getLogger(__name__)
 
 OTHER_WORLDS, HOLDS_UP = 12, 0.75  # a move has to pass in this share of a dozen likely worlds too
+IN_THE_STAND = "pose stand"  # where a simulation began
+OTHERWISE_DEG = 6  # a joint further than that from the stand: the preflight calls it moved (gate.POSE_DRIFT_COUNTS)
 LONGEST_S = 120  # of somebody's frames
 MEASURED = ("max_tilt_deg", "end_tilt_deg", "min_support_margin_mm", "ground_contacts", "self_collisions",
             "torque_saturation_s", "saturated_joint", "peak_joint_speed_dps", "end_tracking_error_deg", "displacement_m",
@@ -194,6 +196,9 @@ class Lab:
             if gate.verdict(rows)["passed"]:
                 rows.append(self._elsewhere(compiled, up))
         report.update(physics=physics or _empty_physics(), checks=rows, verdict=gate.verdict(rows))
+        if (start in (None, "auto") and source != IN_THE_STAND and not report["verdict"]["passed"]
+                and self._stands_otherwise()):
+            return self.simulate(move, name, "stand", show, render)  # as he would do it: he gets ready first
         images = list((physics or {}).get("images") or [])
         self.library.save_report(report)
         self.library.note_sim(m["name"], report)
@@ -327,7 +332,7 @@ class Lab:
             self.practice.give_way()
 
     def run_report(self, report_id: str) -> dict:
-        """Run a passed simulation on the body (re-checked right before submission)."""
+        """Run a passed simulation on the body (re-checked right before submission). If it began in the stand, so does he."""
         self._take_over()
         report = self.library.report(report_id)
         if not self.robot.available:
@@ -337,6 +342,8 @@ class Lab:
         try:
             name = report["compiled"]["move"]["name"]
             self.emit("body", move=name, phase="start", report=report_id)
+            if report["start_source"] == IN_THE_STAND:
+                self._gets_ready()
             trial = gate.run_on_body(self.robot, report["compiled"], report, self.cal)
         except Exception as e:
             self.emit("body", phase="refused", error=str(e), report=report_id)
@@ -399,9 +406,23 @@ class Lab:
         """He stands in a pose of his own (tonyd/stance.py). Moves are made for bent knees, so he gets ready first."""
         return self.robot.available and self.robot.state(fresh=True).get("in_stance", False)
 
+    def _stands_otherwise(self) -> bool:
+        """On his feet, but not in the pose in which moves begin: somebody set him down like that, or his arms are up."""
+        if not self.robot.available or self.robot.state(fresh=True)["posture"] != "standing" or not (body := self.body()):
+            return False
+        return max(abs(body["held"][i] - deg) for i, deg in standing().items()) > OTHERWISE_DEG
+
+    def _gets_ready(self) -> bool:
+        """He takes up the stand in which moves begin. False when there was nothing to do, or he may not move."""
+        try:
+            return self._stands_otherwise() and self.robot.act("ready", label="lab")["state"] == "done"
+        except (RuntimeError, OSError):
+            return False
+
     def _from_here(self, run, move=None, name: str | None = None, render: bool = False) -> dict:
         """Simulate from the pose he has now, and `run` the report if it passes. He gets up for it first, as for any other
-        move, and waits as he is meanwhile. A second time when he did not: his arms were sinking, or somebody moved him."""
+        move, and waits as he is meanwhile. A second time when he did not (his arms were sinking, or somebody moved him),
+        and when it does not work from there because he stood otherwise than moves begin."""
         self._take_over()
         if self._is_down(self.resolve_move(move, name)):
             up = self.robot.act("get_up", label="lab")
@@ -411,6 +432,8 @@ class Lab:
             self.robot.stay()
             sim = self.simulate(move, name, start="current", render=render)
             if not sim["passed"]:
+                if again and self._gets_ready():
+                    continue
                 return self._answer(sim)
             try:
                 return self._answer(sim, **run(sim["report_id"]))

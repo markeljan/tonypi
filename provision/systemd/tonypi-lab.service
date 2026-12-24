@@ -8,7 +8,7 @@ StartLimitBurst=5
 [Service]
 User=pi
 Environment=PYTHONUNBUFFERED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-# the courses of many worlds are big and soon over: this gives their memory back at once (160 MB instead of 270)
+# the courses of many worlds are big and soon over: this gives their memory back at once, and lab/twin.py the rest
 Environment=MALLOC_MMAP_THRESHOLD_=262144
 # API keys (ANTHROPIC_API_KEY for the chat; gitignored, chmod 600; see .env.example)
 EnvironmentFile=-/home/pi/tonypi/.env

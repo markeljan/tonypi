@@ -24,6 +24,7 @@ is compared at the delay that suits it best (`late_ms`), and says by how far his
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import threading
 import time
@@ -49,6 +50,12 @@ LATE_S = np.arange(0, 0.0651, 0.005)  # how long the servos may take on top of t
 KEEP_S = 9.0  # tonyd keeps real samples a little longer than this
 KEEP = 4  # jobs
 HELD = flags(held=True)
+
+
+def give_back() -> None:
+    """The memory of all those worlds, to the system. glibc keeps it otherwise: 200 MB after some walks."""
+    if trim := getattr(ctypes.CDLL(None), "malloc_trim", None):
+        trim(0)
 
 
 def _between(x: np.ndarray, at: np.ndarray) -> np.ndarray:
@@ -82,7 +89,9 @@ class Twin:
                     self.falls(ev.mono)
                     continue
                 self.learn()
-                if ev is not None:
+                if ev is None:
+                    give_back()
+                else:
                     self.after(ev.data, ev.mono)
             except Exception:
                 log.exception("the twin lost track of %s", ev and ev.data.get("move"))

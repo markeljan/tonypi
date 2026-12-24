@@ -177,16 +177,18 @@ class MoveBook:
 
     def _from_here(self, move: dict, now: dict[int, float]) -> bool:
         """Whether a move may begin where the joints are: one that names them all, when the legs are in the stand or in
-        its first pose already. Out of the low squat of `rest` a punch would throw him over. A get-up begins on the floor,
-        and `stand` is the way into the stand. Balancing begins in the stand."""
-        from tonypi.lab.moves import from_anywhere, full_pose, standing
+        its first pose already and the arms get there in time. Out of the low squat of `rest` a punch would throw him over.
+        A get-up begins on the floor, and `stand` is the way into the stand. Balancing begins in the stand."""
+        from tonypi.lab.moves import compile_move, from_anywhere, full_pose, standing
 
         if (move.get("limits") or {}).get("objective") == "recover":
             return True
         if not from_anywhere(move) or move.get("balance") or self._kneels():
             return False
         stand, first = standing(), full_pose(move)
-        return near(now, stand) or near(now, first) or len(move["keyframes"]) == 1 and near(first, stand)
+        if not (near(now, stand) or near(now, first) or len(move["keyframes"]) == 1 and near(first, stand)):
+            return False
+        return not compile_move(move | {"keyframes": move["keyframes"][:1]}, self._calibration(), now)["errors"]
 
     def _counts(self, pose: dict) -> dict[int, int]:
         """Joint angles (by name or servo) as servo counts, within the limits."""

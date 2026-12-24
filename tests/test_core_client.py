@@ -241,6 +241,18 @@ def test_out_of_the_low_squat_he_stands_up_first(client, tony):
     assert sum(f.ms for f in played[:up + 1]) == longer["punch_left"] and len(played) > up + 1
 
 
+def test_arms_that_are_far_away_come_home_first(tony):
+    """A gesture that was cut short leaves them anywhere. A punch gives them 0.35 s for its first pose."""
+    book, cal = tony.body.book, Calibration()
+    far = standing() | {8: cal.to_deg(8, 500) - 90, 14: -90.0}
+    tony.puppet.pos.update({sid: cal.to_pulse(sid, deg) for sid, deg in far.items()})
+    until(lambda: tony.body.senses.positions() == tony.puppet.pos)
+    for name in ("punch_right", "kung_fu", "stand"):
+        played = book.resolve(name)[0].make().frames
+        home = next(i for i, f in enumerate(played) if f.pos == STANDING)
+        assert 500 < sum(f.ms for f in played[:home + 1]) < 3000 and (name == "stand" or len(played) > home + 1)
+
+
 def test_a_model_can_use_the_body(client, tony):
     for style, key in (("openai", "parameters"), ("gemini", "parameters_json_schema"), ("anthropic", "input_schema")):
         tools = {t["name"]: t for t in client.tool_schemas(style)}
