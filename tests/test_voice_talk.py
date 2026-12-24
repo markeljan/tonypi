@@ -112,7 +112,8 @@ def test_what_his_body_has_done_he_offers():
     can, own, not_yet, dreams, _ = moves_text(SimpleNamespace(moves=lambda: rows, tools=dict)).splitlines()[2:]
     assert "bow, wave, turn_left" in can and "kick_left" in can and "crouch" not in can and "squat" not in can
     assert own.endswith("done them: crouch_2cm/3cm.") and dreams.endswith("first: crouch_4cm, salute.")
-    assert not_yet.endswith("face_human (turn to whoever is there), squat, turn_right (the other side), kick_right.")
+    assert not_yet.endswith("face_human (turn to whoever is there), squat, turn_right (turn right on the spot by `count` "
+                            "degrees), kick_right.")
 
 
 # ---- the agent in the owner's workspace -------------------------------------------------------------------------------
