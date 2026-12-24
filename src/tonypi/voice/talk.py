@@ -272,17 +272,17 @@ def moves_text(body: BodyClient) -> str:
     down = {"name": ARMS_DOWN, "description": "let both arms hang",
             "ok": any(m.get("ok") for m in rows if m["name"] == "stand")}
     rows = [up, to_you, at_you, neck, down, *(m for m in in_rows(rows) if not m["name"].startswith("get_up"))]
-    told: dict[str, str] = {}
-    can, not_yet, own, dreams = [], [], [], []
+    lists = can, not_yet, own, dreams = [], [], [], []
+    told: dict[tuple[int, str], str] = {}
     for m in (m for m in rows if m.get("ok")):
         name, text = m["name"], MAKERS_NOTE.sub("", m.get("description") or "")
         text = f"{name.replace('_', ' ')} on the spot by `count` degrees" if name in TURNS else (
             text + ", to a tune that you play" * (name in TUNES))
-        told[name], twin = text, mirrored(name)
-        if text and twin != name and told.get(twin) == mirrored(text):
+        which = 2 * (m.get("source") == "self-made") + bool(m.get("learns"))
+        told[which, name], twin = text, mirrored(name)
+        if text and twin != name and told.get((which, twin)) == mirrored(text):  # said just before, in the same list
             text = "the other side"
-        some = (dreams, own) if m.get("source") == "self-made" else (not_yet, can)
-        some[not m.get("learns")].append(name + (f" ({text})" if text and text != name.replace("_", " ") else ""))
+        lists[which].append(name + (f" ({text})" if text and text != name.replace("_", " ") else ""))
     cannot = [m["name"] for m in rows if not m.get("ok")]
     return ("# Your moves\n\nFor `act`, and what you can do, show and offer: " + (", ".join(can) or "none") + "." +
             (f"\nThe same goes for these. You have dreamed them up yourself, and then your real body has done them: "
