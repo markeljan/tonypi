@@ -8,8 +8,8 @@ import pytest
 from test_lab import needs_model
 
 from tonypi.lab.calibration import Calibration
-from tonypi.lab.check import ITS_WAY, _its_way, check, from_recording, get_ups, on_his_body, parts
-from tonypi.lab.moves import ends, file_digest, standing
+from tonypi.lab.check import ITS_WAY, _its_way, check, from_recording, get_ups, on_his_body, parts, simulator
+from tonypi.lab.moves import ends, file_digest, read_file, standing
 from tonypi.lab.physics import SIDS
 from tonypi.lab.worlds import FIELDS, Belief, sample
 from tonypi.motion.library import REPO_DATA_DIR
@@ -39,12 +39,30 @@ def test_a_good_move_is_marked_with_what_it_is_and_a_bad_one_is_not(world, tmp_p
     twice.write_text(json.dumps({"sequence": ["arm", "*arm"], "description": "the arm, twice and more"}))
     got = check(world, [good, bad, twice], n=8, write=True)
     assert got["arm"]["ok"] and got["twice"]["ok"] and not got["tip"]["ok"] and got["tip"]["why_not"]
-    assert json.loads(good.read_text())["verified"]["digest"] == file_digest(good)
+    proof = json.loads(good.read_text())["verified"]
+    assert proof["digest"] == file_digest(good) and proof["simulator"] == simulator(world.physics)
     assert "verified" not in json.loads(bad.read_text())
     assert len(parts(twice)) == 4
     before = file_digest(twice)
     write(good, {"left_shoulder_pitch": -65})  # a sequence is what its parts are
     assert file_digest(twice) != before
+
+
+@needs_model
+def test_all_his_moves_were_checked_in_the_simulator_of_today(world):
+    """Fails after a correction of the simulator until `tonypi-lab check --write data/moves/*.json` has been run again."""
+    checked_in = {read_file(p)["verified"].get("simulator") for p in (REPO_DATA_DIR / "moves").glob("*.json")}
+    assert checked_in in ({None}, {simulator(world.physics)})  # None: before December 24 the proofs did not say
+
+
+@needs_model
+def test_a_corrected_simulator_has_another_name(world, monkeypatch):
+    name = simulator(world.physics)
+    for what, value in (("physics.SPRINGY", 0.5), ("physics.LIMP_FRICTION", 0.4), ("worlds.SLOPE_DEG", 1.0)):
+        with monkeypatch.context() as m:
+            m.setattr(f"tonypi.lab.{what}", value)
+            assert simulator(world.physics) != name, what
+    assert simulator(world.physics) == name
 
 
 @needs_model

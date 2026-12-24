@@ -11,10 +11,14 @@ An everyday move has to pass the gate in 9 of 10 worlds; a gait or a move with `
 get-ups have to bring him back on his feet in 19 of 20 falls within the tries tonyd gives them (motion/recovery.py
 chooses the get-up, as it does on the robot), and one that begins on his knees or his seat ("after" in the move) in 19
 of 20 of the worlds in which he got down there.
+
+The digest says nothing about the simulator. `verified.simulator` does (`simulator` below): when it has been corrected, all
+moves have to be checked again, or he goes on playing them on the word of the old one. tests/test_check.py watches that.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -37,8 +41,22 @@ WORLDS = 64
 EVERYDAY, STANDS_UP = 0.9, 0.95  # shares that have to work out
 START_NOISE_DEG = 0.7  # he never stands exactly the same way (0.65 in the legs after his first round on the carpet)
 GAIT_TILT_DEG = 25
+TOUCHES = ("body_", "jnt_", "dof_", "geom_", "actuator_")  # the numbers of a model that say how it moves
 ITS_WAY = 0.25  # a walk that goes less than this share of its usual way got nowhere, or the wrong way
 STEPS = 3  # how often the "*" part of a sequence is repeated
+
+
+def simulator(physics) -> str:
+    """His simulated body, the floor and the worlds that moves are tried in as one short word: how a jerk of all joints goes
+    in four of them, and the numbers behind it. Another word as soon as somebody corrects anything: then what held up before
+    has proved nothing yet."""
+    worlds, stand = sample(4), np.radians([standing()[s] for s in SIDS])
+    models = [physics.variant(w) for w in worlds]
+    jerk = Program(np.array([25, 50]), np.stack([stand + 0.1, stand]))
+    trace = physics.run(physics.settle(np.tile(stand, (4, 1)), worlds, models), [jerk] * 4, worlds, models, settle_s=0.3)
+    numbers = [v for m in (*models, physics.limp(models[0])) for k in dir(m)
+               if k.startswith(TOUCHES) and (v := getattr(m, k)).dtype == np.float64]
+    return hashlib.sha1(b"".join((np.round(v, 5) + 0.0).tobytes() for v in (trace.joints, trace.up, *numbers))).hexdigest()[:10]
 
 
 def from_recording(name: str, studio, travels: bool = False) -> Path:
@@ -229,10 +247,11 @@ def check(world: World, paths: list[Path], cal: Calibration | None = None, n: in
             way = steered if "gait" in row else risen if row.get("move", {}).get("after") else everyday
             out[p.stem] = way(world, p, cal, n, seed, draw)
     if write:
+        proof = {"t": time.strftime("%Y-%m-%d"), "simulator": simulator(world.physics)}
         for p in paths:
             if (got := out[p.stem])["ok"]:
                 row = json.loads(p.read_text())
-                row["verified"] = {k: v for k, v in got.items() if k not in ("ok", "why_not")} | {"t": time.strftime("%Y-%m-%d")}
+                row["verified"] = {k: v for k, v in got.items() if k not in ("ok", "why_not")} | proof
                 keep(p, row)
     return out
 

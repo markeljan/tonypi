@@ -23,7 +23,6 @@ data/dreams.json, and every Tony takes that over once. Events:
 
 from __future__ import annotations
 
-import hashlib
 import itertools
 import json
 import logging
@@ -48,12 +47,13 @@ from tonypi.voice.client import VoiceClient
 
 from . import dance, gate
 from .calibration import Calibration
+from .check import simulator
 from .joints import JOINTS
 from .library import Library
 from .moves import MoveError, compile_move, read_file, standing, validate
 from .physics import SIDS, Trace
 from .reach import ARM, LEG, ROW, Reach, mirrored
-from .worlds import FIELDS, Belief, sample, variant
+from .worlds import Belief, sample
 
 log = logging.getLogger(__name__)
 GIVEN = REPO_DATA_DIR / "dreams.json"  # what he dreamed on a faster computer
@@ -555,16 +555,6 @@ def voice_busy() -> str | None:
     return None
 
 
-def _simulator(physics) -> str:
-    """The body, the servos, the floor and the worlds that dreams are tried in, as one short word: another one when
-    somebody has corrected any of them."""
-    import mujoco as mj
-
-    model = physics.variant(variant([typical for typical, _ in FIELDS.values()]))
-    mj.mj_saveModel(model, None, numbers := np.zeros(mj.mj_sizeModel(model), np.uint8))
-    return hashlib.sha1(repr(FIELDS).encode() + numbers.tobytes()).hexdigest()[:10]
-
-
 class Dreamer:
     """When he thinks, about what, and what becomes of it."""
 
@@ -583,7 +573,7 @@ class Dreamer:
             self.taken, self.counts_on = own.get("taken"), own.get("counts_on")
         except (OSError, ValueError, KeyError, TypeError):
             pass  # nothing dreamed yet
-        self.simulator = _simulator(world.physics)
+        self.simulator = simulator(world.physics)
         self._doubt()
         self._take(json.loads(GIVEN.read_text()))
         for move in moves_he_knows(self.library, root.parent / "moves"):
@@ -641,7 +631,7 @@ class Dreamer:
                 continue
             try:
                 self.mind.elites[key] = Elite(self.mind.idea_of(move), r["value"], r["quality"], r["share"], saved=True,
-                                              doubted=self.belief.seen > 0)
+                                              doubted=self.belief.seen > 0 or given.get("simulator") != self.simulator)
             except MoveError as e:  # his joints as measured do not go that far
                 log.info("%s is nothing for him: %s", move["name"], e)
                 continue
@@ -846,7 +836,8 @@ def pass_on(root: Path, out: Path = GIVEN, threads: int = 4) -> int:
                          "move": mind.move_of(e.idea, called(*key), effect, says[0].upper() + says[1:])})
     rows.sort(key=lambda r: ([*EFFECTS].index(r["effect"]), r["step"]))
     made = time.strftime("%Y-%m-%d %H:%M")
-    out.write_text(f'{{"made": "{made}", "tried": {tried}, "stand": {dreamer.counts_on["stand"]}, "dreams": [\n'
+    out.write_text(f'{{"made": "{made}", "tried": {tried}, "stand": {dreamer.counts_on["stand"]}, '
+                   f'"simulator": "{dreamer.simulator}", "dreams": [\n'
                    + ",\n".join(map(json.dumps, rows)) + "\n]}\n")
     return len(rows)
 
