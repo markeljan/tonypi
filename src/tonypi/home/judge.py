@@ -15,6 +15,9 @@ from . import media
 
 WHOLE = {"type": "boolean",
          "description": "all of him, both feet included, is inside the picture and nothing hides him"}
+FEET = {"type": "boolean",
+        "description": "both his feet and the floor they stand on are inside the picture, not cut off at its edge or hidden "
+                       "behind a thing"}
 PLACE = {"type": "string", "enum": ["on", "edge", "off", "unclear"],
          "description": "his feet (or his body, if he lies) and his place: well on it, within a foot's length of its "
                         "edge or of anything he could hit there, off it, or not to be seen"}
@@ -24,11 +27,11 @@ BOX = {"type": "array", "items": {"type": "integer"},
 SIDES = ("near", "near_left", "left", "far_left", "far", "far_right", "right", "near_right")
 WHERE = {
     "type": "object", "additionalProperties": False,
-    "required": ["visible", "whole", "box", "pose", "faces", "place", "floor_cm", "cables", "cable_at", "somebody",
-                 "seen"],
+    "required": ["visible", "whole", "feet", "box", "pose", "faces", "place", "floor_cm", "cables", "cable_at",
+                 "somebody", "seen"],
     "properties": {
         "visible": {"type": "boolean", "description": "Tony is in the picture"},
-        "whole": WHOLE, "box": BOX,
+        "whole": WHOLE, "feet": FEET, "box": BOX,
         "pose": {"type": "string", "enum": ["standing", "kneeling", "sitting", "lying", "held", "unclear"],
                  "description": "standing: upright on his feet, with straight or with bent knees"},
         "faces": {"type": "string", "enum": [*SIDES, "unclear"],
@@ -59,7 +62,8 @@ STEP_CM, WALK_CM = 5, 35  # one step; the five he takes at most before the next 
 STEP_DOUBT, TURN_DOUBT_CM = 0.25, 0.08  # how much less is known where he is after each cm walked and each degree turned ...
 ASIDE_CM = 5  # ... and so far beside a lane that the look measured it still counts
 ALONE = 0.12  # of the 45 degrees between two sides: turned further from one than this, the other one counts too
-CUT = 15  # thousandths: a box this near to the picture's edge is cut off there
+CUT = 15  # thousandths: a box this near to the picture's edge is cut off there ...
+AIM = ("further to its left", "higher", "further to its right", "lower")  # ... and so the camera would have to look then
 UP = 1.2  # times his size above his feet: more of the room is not shown, and the floor behind him is below that
 
 
@@ -98,8 +102,8 @@ def where(picture: bytes, place: str, ask: Callable[[str, list[bytes], dict], di
           view: Sequence[int] = media.WHOLE) -> dict:
     """WHERE, and for his next step: `may_walk` with `why_not`, and in his own directions `free_cm` (how far the free floor
     goes on, None = unclear), `room` (the same in a word, or a cable), `may_go` (the ways he may take a step, and "turn" if
-    he may turn on the spot) and `into_view` (the free ways that bring him back into the picture when its edge cuts him
-    off). view: which part of the camera's picture this one is."""
+    he may turn on the spot). When the picture's edge cuts him off, `into_view` are the free ways that bring him back into
+    it, and `aim` is how the camera would have to look. view: which part of the camera's picture this one is."""
     found = ask(LOOK.format(place=place), [picture], WHERE)
     return carried({**found, "box": media.back(found["box"], view)})
 
@@ -128,14 +132,16 @@ def carried(found: dict, path: Sequence[tuple[float, float, float]] = ()) -> dic
         ways = [None if path and his == "back" else floor(side) for side in sides]
         free[his] = None if None in ways else min(ways)
         room[his] = "cable" if any(SIDES[side] in found["cable_at"] for side in sides) else _word(free[his])
-    left, top, right, bottom = found["box"] if len(found["box"]) == 4 else (500, 500, 500, 500)
-    into_view = [his for way, cut in (("far", bottom > 1000 - CUT or top < CUT), ("right", left < CUT),
-                                      ("left", right > 1000 - CUT)) if cut and not path
+    left, top, right, bottom = found["box"] if len(found["box"]) == 4 and not path else (500, 500, 500, 500)
+    cut = left < CUT, top < CUT, right > 1000 - CUT, bottom > 1000 - CUT
+    into_view = [his for way, off in (("far", cut[1] or cut[3]), ("right", cut[0]), ("left", cut[2])) if off
                  for n, his in enumerate(HIS) if room.get(his) in ("little", "plenty", "unclear")
                  and (chest + 2 * n - SIDES.index(way) + 1) % 8 <= 2]
+    aim = "from further away" if cut[0] and cut[2] or cut[1] and cut[3] else " and ".join(
+        look for look, off in zip(AIM, cut, strict=True) if off)
     why = [text for wrong, text in (
         (not found["visible"], "he is not in the picture"),
-        (found["visible"] and not found["whole"], "not all of him is in the picture"),
+        (found["visible"] and not found["feet"], "his feet are not in the picture"),
         (found["pose"] != "standing", f"he is {found['pose']}" if found["pose"] != "unclear" else "his pose is unclear"),
         (found["place"] != "on", {"edge": "he is at the edge of his place", "off": "he is off his place"}.get(
             found["place"], "it is unclear where his feet are")),
@@ -143,7 +149,7 @@ def carried(found: dict, path: Sequence[tuple[float, float, float]] = ()) -> dic
         (found["somebody"] == "within his reach", "somebody is within his reach")) if wrong]
     ways = [his for his, word in room.items() if word in ("little", "plenty")] + ["turn"] * (not found["cable_at"])
     return {**found, "faces": "unclear" if chest is None else SIDES[round(heading / 45) % 8], "free_cm": free, "room": room,
-            "may_go": [] if why else ways, "may_walk": not why, "into_view": list(dict.fromkeys(into_view)),
+            "may_go": [] if why else ways, "may_walk": not why, "into_view": list(dict.fromkeys(into_view)), "aim": aim,
             "why_not": "; ".join(why), "reckoned": bool(path)}
 
 

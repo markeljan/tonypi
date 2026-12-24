@@ -25,7 +25,8 @@ lights, plugs, sensors ... <--> Homebridge (their plugins) <-----------> -> home
 3. Optional: `ssh -t pi@tonypi.local tonypi-home page` gives the owner a login for Homebridge's page,
    http://tonypi.local:8581, where the home can also be added to Apple's Home app.
 
-The camera should be one on USB power (Blink Mini), stand still, and show the whole of Tony with some floor around him.
+The camera should be one on USB power (Blink Mini), stand still, and show the whole of Tony with some floor around him:
+without his feet and the floor nobody can say where he may walk, and of a move only what the picture shows is judged.
 For sound, Audio Streaming must be on in the Blink app (the camera's settings, Privacy).
 
 ## What Blink allows
@@ -99,22 +100,25 @@ He may walk only where the camera sees him: on his place, `place` in the setting
 `tonypi-home where`) takes one picture and lets a model say where he is, for his next step:
 
 ```json
-{"may_walk": true, "why_not": "", "may_go": ["left"], "into_view": [], "place": "on", "whole": true,
- "free_cm": {"forward": 1, "right": 22, "back": 46, "left": 55}, "pose": "standing", "faces": "near",
+{"may_walk": true, "why_not": "", "may_go": ["left"], "into_view": [], "aim": "", "place": "on", "feet": true,
+ "whole": true, "free_cm": {"forward": 1, "right": 22, "back": 46, "left": 55}, "pose": "standing", "faces": "near",
  "room": {"forward": "none", "right": "cable", "back": "cable", "left": "plenty"}, "cables": "free",
  "somebody": "nobody", "box": [354, 468, 536, 988], "seen": "...", "reckoned": false, "age_s": 9.4}
 ```
 
-`may_walk` is about him (on his place, whole in the picture, standing, his cables loose, nobody within reach), `may_go`
-about the ways: a step only where it says so, and a turn on the spot only when it says "turn" (no cable near his feet).
-`free_cm` is how far the free floor goes on in his own directions, whichever way he is turned, and `room` the same in a
-word: none, little (less than the five steps he takes at once need), plenty (35 cm and more), unclear, or `cable` where one
-lies beside his feet. `into_view` are the free ways that bring him back into the picture when its edge cuts him off: then
-one or two steps that way, and another look. It never steers him while he walks.
+`may_walk` is about him (on his place, his feet and the floor under them in the picture, standing, his cables loose,
+nobody within reach; a head that is cut off is no reason against it), `may_go` about the ways: a step only where it says
+so, and a turn on the spot only when it says "turn" (no cable near his feet). `free_cm` is how far the free floor goes
+on in his own directions, whichever way he is turned, and `room` the same in a word: none, little (less than the five
+steps he takes at once need), plenty (35 cm and more), unclear, or `cable` where one lies beside his feet. `into_view`
+are the free ways that bring him back into the picture when its edge cuts him off: then one or two steps that way, and
+another look. It never steers him while he walks. `aim` is how the camera would have to look to show all of him
+("lower", "further to its left", "from further away"), reckoned from where the edge cuts him off, because a model that
+is asked for it can say it the wrong way round.
 
-When a look does not show him, or he stands with a part of him outside, the camera was knocked round or he was put down
-elsewhere. Then he says so and asks for it to be turned (`warn`, kind `desk camera`; at most once an hour, but again when it
-goes wrong anew ten minutes after a look that showed all of him).
+When a look shows his feet no more, though the one before did, the camera was knocked round or he was put down elsewhere.
+Then he says so, once (`warn`, kind `desk camera`). He does not ask for it again: how the camera stands is up to the people
+who live there, and he makes do with what it shows.
 
 A look, too, shows no more of the room than it has to: the floor around him and nothing above his head (1.2 times his size
 above his feet), so hardly ever a face. That is two thirds of the picture when he is 50 to 80 cm from the camera and less

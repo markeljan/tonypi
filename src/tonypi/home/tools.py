@@ -40,8 +40,9 @@ def register(mcp) -> tuple[str, ...]:
     def see_myself(seconds: Annotated[float, Field(ge=0, le=30)] = 0, job: int = 0, where: bool = False) -> list:
         """See yourself from outside, through the camera on the desk. seconds=0: one live picture. seconds=1..30: what
         you did in that time, as one sheet of pictures in reading order. job=N: how that finished move looked, with its
-        score. where=true: whether you are on your place, whole in the picture and may walk (may_walk, why_not), which
-        ways you may take a step (may_go) and how much free floor you have each way (free_cm); ask it before and after
+        score. where=true: whether you are on your place, with your feet in the picture, and may walk (may_walk,
+        why_not), which ways you may take a step (may_go), how much free floor you have each way (free_cm), and how the
+        camera would have to look when it cuts you off (aim; how it stands is up to your human); ask it before and after
         you walk. It takes up to half a minute to open, and the picture stops for a second or two at times. Use it to
         check a pose, to see where you are in the room, or to judge a move; never to steer a running one."""
         if where:

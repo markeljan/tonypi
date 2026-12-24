@@ -54,7 +54,8 @@ and what is around him after it; "whole", "place" and "him" are about that one. 
 He was asked to do: {move}{about}
 It took {seconds:.1f} s. His own sensors say: {felt}.{holes}
 
-Judge only what the pictures show. If he is hidden, too small or outside the picture, answer visible = false and \
+Judge only what the pictures show. A part of him that their edge cuts off is the camera's doing, not his: judge the rest. \
+If he is hidden, too small or outside the picture, or what matters in this move is cut off, answer visible = false and \
 did_it = "unclear" instead of guessing. Write only about Tony, never about people: "people" says enough of them."""
 HOLES = """
 The camera sent nothing {spans}. If what matters happened then, answer did_it = "unclear"."""

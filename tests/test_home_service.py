@@ -300,8 +300,8 @@ def test_the_score_comes_from_the_minds_models(monkeypatch):
 
 
 FLOOR = {"near": 12, "near_left": 20, "left": 3, "far_left": 8, "far": 90, "far_right": 75, "right": 45, "near_right": -1}
-SEEN = {"visible": True, "whole": True, "box": [400, 500, 600, 800], "pose": "standing", "faces": "near", "place": "on",
-        "floor_cm": FLOOR, "cables": "free", "cable_at": [], "somebody": "in the picture",
+SEEN = {"visible": True, "whole": True, "feet": True, "box": [400, 500, 600, 800], "pose": "standing", "faces": "near",
+        "place": "on", "floor_cm": FLOOR, "cables": "free", "cable_at": [], "somebody": "in the picture",
         "seen": "He stands on the carpet."}
 
 
@@ -325,19 +325,25 @@ def test_where_he_is_and_whether_he_may_walk(home):
                                     {"forward": forward, "right": right, "back": back, "left": left})
     slanted = judge.where(b"", "", lambda *_: {**SEEN, "faces": "near_left"})
     assert slanted["room"]["left"] == "unclear" and slanted["may_go"] == ["forward", "right", "back", "turn"]
-    assert here["into_view"] == []
-    for box, faces, ways in (([120, 770, 340, 1000], "near", ["back"]),
-                             ([0, 700, 200, 995], "far", ["forward", "right"]),
-                             ([800, 300, 1000, 900], "near", []), ([800, 300, 1000, 900], "far", []),
-                             ([120, 770, 340, 1000], "near_left", ["right", "back"]),  # both lead away from the camera
-                             ([0, 0, 200, 200], "unclear", []), ([], "near", [])):
-        assert judge.where(b"", "", lambda *_, c={"box": box, "faces": faces}: {**SEEN, **c})["into_view"] == ways
+    assert here["into_view"] == [] and here["aim"] == ""
+    for box, faces, ways, aim in (
+            ([120, 770, 340, 1000], "near", ["back"], "lower"),
+            ([0, 700, 200, 995], "far", ["forward", "right"], "further to its left and lower"),
+            ([800, 300, 1000, 900], "near", [], "further to its right"),
+            ([800, 300, 1000, 900], "far", [], "further to its right"),
+            ([120, 770, 340, 1000], "near_left", ["right", "back"], "lower"),  # both lead away from the camera
+            ([0, 0, 200, 200], "unclear", [], "further to its left and higher"),
+            ([300, 0, 600, 1000], "unclear", [], "from further away"), ([], "near", [], "")):
+        found = judge.where(b"", "", lambda *_, c={"box": box, "faces": faces}: {**SEEN, **c})
+        assert (found["into_view"], found["aim"]) == (ways, aim)
+    headless = judge.where(b"", "", lambda *_: {**SEEN, "whole": False, "box": [400, 0, 600, 800]})
+    assert headless["may_walk"] and headless["room"] == here["room"] and headless["aim"] == "higher"
     blocked = judge.where(b"", "", lambda *_: {**SEEN, "box": [0, 700, 200, 995], "cable_at": ["far"]})
     assert blocked["into_view"] == ["left"] and "back" not in blocked["may_go"]  # out of sight, but not over a cable
-    for wrong, why in (({"whole": False}, "not all of him"), ({"place": "edge"}, "at the edge"),
+    for wrong, why in (({"whole": False, "feet": False}, "his feet are not"), ({"place": "edge"}, "at the edge"),
                        ({"pose": "lying"}, "he is lying"), ({"cables": "tight"}, "cables are tight"),
                        ({"somebody": "within his reach"}, "somebody"),
-                       ({"visible": False, "whole": False, "faces": "unclear"}, "not in the picture")):
+                       ({"visible": False, "feet": False, "faces": "unclear"}, "he is not in the picture")):
         there = judge.where(b"", "", lambda *_, w=wrong: {**SEEN, **w})
         assert not there["may_walk"] and there["may_go"] == [] and why in there["why_not"]
 
@@ -371,34 +377,34 @@ def test_a_look_shows_no_more_of_the_room_than_it_has_to(home):
     assert went(1.0) == [near, near]
     home.scorer.him = SEEN["box"]
     assert went(12.0)[1] == whole  # nobody saw him go there
-    look.update(visible=False, whole=False, box=[])  # somebody turned the camera
+    look.update(visible=False, feet=False, box=[])  # somebody turned the camera
     assert desk.where()["may_walk"] and sizes[-2:] == [near, whole] and home.scorer.him == SEEN["box"]
 
 
-def test_he_says_that_his_camera_does_not_show_him_any_more(home):
-    look = dict(SEEN)
+def test_he_says_once_that_his_camera_does_not_show_him_any_more(home):
+    look, low = {}, {"whole": False, "feet": False, "box": [413, 762, 543, 1000], "pose": "unclear"}
     home.ask = lambda prompt, images, schema: look
 
     def says(**change):
-        look.update(change)
+        look.update(SEEN | change)
         before = len(home.events)
         desk.where()
         return [d["text"] for t, d in home.events[before:] if t == "warn" and d["kind"] == "desk camera"]
 
-    assert says() == [] and says(whole=False, pose="held") == []
-    assert "doesn't show all of me any more" in says(pose="standing")[0]
-    home._missed -= 3000
-    assert says() == []  # not again so soon
-    assert says(**SEEN) == [] and says(visible=False, whole=False, box=[]) == []
-    home._missed -= home_service.AGAIN_S  # ten minutes after it was right again
-    assert "doesn't show me any more" in says()[0] and says() == []
+    assert says(**low) == []  # it stood like that before he looked for the first time
+    assert says() == says(feet=False, pose="held") == []
+    assert says(**low) == ["My camera on the desk doesn't show my feet any more, so I'd rather not walk around. "
+                           "It would have to look lower."]
     home._missed -= home_service.MISSED_S
+    assert says(**low) == []  # somebody wants it like that
     keep(user_dir() / "tether.json", {"on": False})  # without his cables he may walk where nobody sees him
-    assert says() == []
+    assert says() == says(**low) == []
     home._on_event(SimpleNamespace(topic="heard", src="voice", data={"text": "Teddy?"}))
     assert not home._look_now.is_set()
     keep(user_dir() / "tether.json", {"on": True})
-    assert "doesn't show me any more" in says()[0]
+    assert says() == [] and says(visible=False, feet=False, box=[]) == [
+        "My camera on the desk doesn't show me any more, so I'd rather not walk around."]
+    assert says() == says(**low) == []  # not again so soon
 
 
 def test_the_last_look_is_remembered_until_he_goes_somewhere(home):
