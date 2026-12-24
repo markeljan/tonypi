@@ -274,6 +274,7 @@ class Talk:
         self.calls = 0  # tools at work: so long the conversation is not closed for quiet
         self.jobs: set[int] = set()  # moves this conversation started
         self.row: tuple[int | None, str, list[str]] = (None, "", [])  # the move he is doing: job, name, what comes after it
+        self.asking: list[str] = []  # moves his body is just being asked for: their numbers are not known yet
         self.wholes = 0  # moves made of many: their jobs count down from here
         self.whole_t = NEVER  # when the last one of them was over
         self.ahead = NEVER, 0.0  # when he last looked aside, and which way he faced before
@@ -641,10 +642,15 @@ class Talk:
         self.row = (None, "", [])
         s = self.body.now()
         name = move if move != ARMS_DOWN else "kneel" if s and s.kneeling else "sit_down" if s and s.sitting else "stand"
-        got = self.body.call_tool("act", {"move": name, **({"count": count} if count else {})})
+        self.asking.append(name)
+        try:
+            got = self.body.call_tool("act", {"move": name, **({"count": count} if count else {})})
+            if got["ok"]:
+                self.jobs.add(got.get("job"))
+                self.row = (got.get("job"), move, then)
+        finally:
+            self.asking.remove(name)
         if got["ok"]:
-            self.jobs.add(got.get("job"))
-            self.row = (got.get("job"), move, then)
             doing = got["doing"] if name == move else "letting both arms hang"
             if s and (s.lying and not name.startswith("lie_down") or s.sitting and name != "sit_down"):
                 # that takes him 5 to 16 s, and he said "Up." when he had only begun (2026-12-23)

@@ -603,6 +603,11 @@ class LiveBrain(Codex):
             after_a_fall, self.fallen = self.fallen, ev.topic == "fell"
         if not self.talk or ev.topic == "recovered" and not after_a_fall:
             return  # asked to dance while he sits, he gets up first: only the dance is news
+        if ev.topic == "moved" and self.talk.asking:
+            # It may be this very move: a joint is too hot, and that comes before the answer with the number of the move. He
+            # took it for somebody else's then, said nothing, and thought that he was still at it.
+            asyncio.get_running_loop().call_later(0.02, self.happened, ev)
+            return
         if ev.topic == "dreamed":  # he dreams all night; only what he was asked for is news
             if not (self.talk.dreaming and str(ev.data.get("name")).startswith(self.talk.dreaming)):
                 return
@@ -615,7 +620,7 @@ class LiveBrain(Codex):
         if ev.topic == "practising" and ev.data.get("state") in ("over", "waits"):
             self.talk.practises_until = NEVER
         if text := describe(ev.topic, ev.data):
-            news = ev.topic in ("recovered", "dreamed", "practising", "learned") or bool(left) or (
+            news = ev.topic in ("recovered", "dreamed", "practising", "learned") or bool(wrong) or (
                 ev.data.get("job") in self.talk.jobs and ev.data.get("result") == "failed")
             asyncio.create_task(self.tell_voice(f"<senses>{self.talk.left_out(text, wrong, left)}</senses>", answer=news))
 

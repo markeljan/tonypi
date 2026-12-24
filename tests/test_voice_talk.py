@@ -822,6 +822,12 @@ def test_he_knows_what_he_has_not_come_to(house, monkeypatch):
             await news("bow: failed. my left knee is too hot" + rest.format("wave"), "bow", "wave")
             await news("bow: failed. my left knee is too hot" + rest.format("turn_left 90"), "bow", "turn_left 90")
             await news("bow: failed. my left knee is too hot.</senses>", "wave", "bow")
+            act = BodyClient.act  # his body has given up before it answers
+            monkeypatch.setattr(BodyClient, "act", lambda *a, **k: (act(*a, **k), time.sleep(0.3))[0])
+            await news("bow: failed. my left knee is too hot" + rest.format("wave"), "bow", "wave")
+            h.hub.live.talk.row = (None, "dance_6", [])  # one he has made up: nobody tells him its number
+            bus.publish("moved", {"job": 99, "move": "dance_6", "result": "failed", "error": "my right hip is too hot"})
+            await soon(lambda: any("hip" in m.get("text", "") and m["type"] == "user_message" for m in h.eleven.got))
 
             h.eleven.got.clear()
             await ask(h, "Nod, and then wave.", lambda e: e.calls("act", move="nod", then=["wave"]))
