@@ -18,6 +18,8 @@ import pytest
 from conftest import until
 from fake_eleven import FakeEleven, pcm
 from google.genai import types
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosedError
 
 from tonypi.brain import cli, store
 from tonypi.companion.hearing import Hearing
@@ -510,6 +512,21 @@ def test_somebody_talks_to_him_while_he_moves_and_he_finishes_the_move(house, mo
             await asyncio.sleep(0.2)
             tilt[0] = 40  # he bows, and has been up since
             assert not h.hub.body()["gets_up"]
+    asyncio.run(run())
+
+
+def test_he_moves_by_himself_and_only_words_open_a_conversation(house):
+    """Not the noise of his motors."""
+    async def run():
+        async with house() as h:
+            await asyncio.to_thread(h.tony.c.act, "squat", wait=False)
+            h.level = 6000
+            await soon(lambda: h.hub.body_now().busy and h.hub.reads_along())
+            await asyncio.sleep(1.5)
+            assert h.hub.body_now().busy and h.hub.engine.hearing.speaking and not h.hub.talks()
+            assert h.hub.voice == "off" and not h.eleven.prompt
+            await h.somebody_says("Teddy, what are you doing?", lambda e: e.speaks("A squat."), seconds=1.0)
+            await soon(lambda: said() == ["A squat."])
     asyncio.run(run())
 
 
@@ -1992,6 +2009,32 @@ def test_the_second_pair_of_ears_is_there_when_he_moves_without_a_conversation(h
             await soon(lambda: h.eleven.ears)
             await h.eleven.ears[0].close(1011)  # they break off ...
             await soon(lambda: len(h.eleven.ears) == 2)  # ... and come back
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("needed_s", [0.2, 9])
+def test_his_second_pair_of_ears_hangs_up_and_gets_no_goodbye(monkeypatch, needed_s):
+    """ElevenLabs does not always answer it. That is no failure, unless he still needs them."""
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+
+    async def run():
+        async def ears(ws):
+            await ws.send(json.dumps({"message_type": "session_started"}))
+            ws.transport.pause_reading()  # whatever comes, there is no answer
+            await asyncio.sleep(0.4 if needed_s > 1 else 5)
+            ws.transport.abort()
+
+        async with serve(ears, "127.0.0.1", 0) as server:
+            monkeypatch.setattr(eleven, "API", f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}")
+            audio, hears, t0 = SimpleNamespace(open_ring=[], open_listeners=[]), [], time.monotonic()
+            reading = asyncio.create_task(eleven.read_along(
+                audio, print, lambda: time.monotonic() < t0 + needed_s, lambda yes: hears.append((yes, time.monotonic() - t0))))
+            while not reading.done():
+                for listener in audio.open_listeners:
+                    listener(bytes(2 * MIC_CHUNK))
+                await asyncio.sleep(0.02)
+            assert hears[0][0] and not hears[1][0] and hears[1][1] < 0.7 and time.monotonic() - t0 < 2
+            assert isinstance(reading.exception(), ConnectionClosedError) == (needed_s > 1)
     asyncio.run(run())
 
 

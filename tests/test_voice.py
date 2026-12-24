@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 from tonypi.companion.attention import STOP_WORDS, Social
+from tonypi.companion.hearing import Segment
 from tonypi.core import bus
 from tonypi.mind import models
 from tonypi.mind.memory import memory
@@ -712,6 +713,28 @@ def test_voice_disconnects_when_idle_and_someone_talking_brings_it_back(monkeypa
         await asyncio.sleep(1.2)
         assert hub.voice == "off" and fake.starts == 3
         keeper.cancel()
+    asyncio.run(run())
+
+
+def test_he_finishes_his_story_before_the_news_and_does_not_wait_for_his_own_motors(monkeypatch):
+    async def run():
+        hub = _voice_hub(monkeypatch)
+        t0 = time.monotonic()
+        hub.audio.speaker.until = t0 + 0.6
+        assert await hub.pause(0.2) and time.monotonic() - t0 > 0.6
+        t0 = time.monotonic()
+        hub.audio.speaker.until = t0 + 5
+        assert not await hub.pause(unless=lambda: time.monotonic() > t0 + 0.1) and time.monotonic() - t0 < 0.5
+        hub.audio.speaker.until = 0.0
+        hub.engine.hearing.segment = Segment(t0)
+        assert hub.talks() and not await hub.pause(0.2)  # somebody talks on and on
+        hub.still.busy = True
+        assert not hub.talks() and await hub.pause(0.2)  # or is it his motors?
+        hub.live.own_words = lambda *_: False
+        hub.reads("And what is", paused=False)
+        assert hub.talks()  # it is somebody
+        hub.reads("And what is that?", paused=True)
+        assert not hub.talks()
     asyncio.run(run())
 
 

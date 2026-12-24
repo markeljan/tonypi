@@ -153,6 +153,7 @@ class Hub:
         self.unanswered = False  # ... and he has not said anything since then
         self.word_over, self.word_over_t = [], NEVER  # somebody said a word while he talked
         self.read_t = 0.0  # when the second pair of ears had the first word of what is being said, 0: nothing is
+        self.words_t = NEVER  # ... and its newest one
         self.opened_t = NEVER  # when his own were opened later than usual
         self.over: list[str] = []  # somebody talks over him: what they have said so far, pause by pause
         self._next: asyncio.TimerHandle | None = None  # what comes unless somebody says more
@@ -293,6 +294,7 @@ class Hub:
         first_t, self.read_t = self.read_t or now, 0.0 if paused else self.read_t or now
         if self.live.own_words(text, paused):
             return
+        self.words_t = NEVER if paused else now
         whole = FINISHED.search(text)
         short = whole and len(text.split()) < 3
         if self.over:
@@ -358,7 +360,7 @@ class Hub:
 
     def _whirrs(self) -> bool:
         """His servos are at work, which sounds like somebody talking."""
-        return self.live.talk.hands.moving or bool((s := self.body_now()) and s.busy)
+        return bool(self.live.talk and self.live.talk.hands.moving or (s := self.body_now()) and s.busy)
 
     def _over_him(self, text: str, paused: bool) -> None:
         """Somebody talks while he does. At a stop, a "wait", or more than a word, he is quiet and listens. Any other
@@ -452,14 +454,18 @@ class Hub:
         self.live.speak(text)
 
     def talks(self) -> bool:
-        """Is anybody in the middle of a sentence, he or somebody else?"""
-        return self.audio.talking or self.audio.replaying or self.engine.hearing.speaking
+        """Is anybody in the middle of a sentence, he or somebody else? While his servos are at work only words tell that."""
+        speaks = time.monotonic() - self.words_t < SILENT_S if self._whirrs() else self.engine.hearing.speaking
+        return self.audio.talking or self.audio.replaying or speaks
 
-    async def pause(self, longest: float = 8.0) -> bool:
-        """Wait until nobody is in the middle of a sentence. False: they talk on and on."""
+    async def pause(self, longest: float = 8.0, unless: Callable[[], bool] = lambda: False) -> bool:
+        """Wait until nobody is in the middle of a sentence. He himself comes to an end, however long his story is: news that
+        waited for 8 s cut off 10 of 28 (2026-12-24). False: somebody else talks on and on."""
         end = time.monotonic() + longest
-        while time.monotonic() < end and self.talks():
+        while self.talks() and time.monotonic() < end and not unless():
             await asyncio.sleep(0.05)
+            if self.audio.talking:
+                end = time.monotonic() + longest
         return not self.talks()
 
     async def say_when_up(self, text: str) -> bool:
@@ -620,7 +626,7 @@ class Hub:
     def voice_idle_s(self) -> float:
         """Seconds without a real exchange; speech that leads nowhere counts for at most HEARD_AWAKE_S."""
         core = self.live.last_activity()
-        heard = max(self.live.heard_t(), self.engine.hearing.speech_t)
+        heard = max(self.live.heard_t(), self.engine.sound_t)
         return time.monotonic() - max(core, min(heard, core + HEARD_AWAKE_S))
 
     async def keep_voice(self) -> None:
@@ -747,11 +753,14 @@ class Hub:
                 await asyncio.wait_for(self.new_dance.wait(), TUNES_EVERY_S)
 
     async def watch_body(self) -> None:
+        head = ""
         while True:
             await asyncio.sleep(BODY_POLL_S)
             if s := self.body_now():
                 self.fell &= s.tilt > UPRIGHT_DEG
-                self.engine.on_body(s.busy, s.held)
+                # asleep he listens for his name whenever there is a sound, and that opens nothing
+                self.engine.on_body(s.busy, s.held, whirrs=not self.asleep and (not s.limp or str(s.head) != head))
+                head = str(s.head)
             if self.untold and self.voice != "starting" and self.voice_idle_s() > 2:  # not into somebody's sentence
                 self.notice()
 
@@ -765,7 +774,7 @@ class Hub:
         def needed() -> bool:
             nonlocal needed_t
             talk = self.live.talk
-            if self.engine.body_active() or (talk and talk.route.via == "eleven"):
+            if self.engine.body_active() or self.engine.unsure_t > NEVER or (talk and talk.route.via == "eleven"):
                 needed_t = time.monotonic()
             return time.monotonic() - needed_t < EARS_STAY_S
 

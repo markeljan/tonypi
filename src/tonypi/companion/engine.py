@@ -32,6 +32,9 @@ ORIENT = os.environ.get("TONYPI_ORIENT", "0") == "1"
 STARTLE = os.environ.get("TONYPI_STARTLE", "1") == "1"  # a shout pauses a moving body
 HELD_S = 0.5  # tonyd forgets that he is held the moment a move of his own starts
 HANDLED_S = 120.0  # somebody who puts him into a pose has not finished before nobody has touched him for so long
+WHIRRS_S = 0.5  # his motors can be heard until so long after they were last on
+CONNECT_S = 1.2  # until then somebody reads along who was not needed before, or nobody will
+LATE_S = 2.0  # words that are read so soon after a conversation were part of it
 DOUBT_WORDS = 3  # an utterance is judged from this many words on, while it is still being said
 EARLY_S = 6.0  # what the first words led to belongs to the utterance that ends within this time
 SOUND_S = 5.0  # the words come at most so long after the sound
@@ -65,6 +68,10 @@ class CompanionEngine:
         self.hearing = Hearing(clock=clock)
         self.social = Social()
         self.held_t = NEVER  # somebody had him in their hands
+        self.whirrs_t = NEVER  # his motors were on
+        self.unsure_t = NEVER  # something began to sound then: they, or somebody who talks
+        self.sound_t = NEVER  # something sounded, and it was not they
+        self.awake_t = NEVER  # the voice was on
         self.others_t = self.background_t = NEVER  # people talked, and not to him; the same, and it was a television
         self.others_before = NEVER, NEVER  # both, before the last utterance
         self.motion = MotionDetector()
@@ -159,18 +166,33 @@ class CompanionEngine:
         return self.social.handled_t > self.clock() - HANDLED_S
 
     def on_mic(self, chunk: bytes, deaf: bool = False) -> list[str]:
-        events = self.hearing.feed(chunk, deaf=deaf)
+        events, now = self.hearing.feed(chunk, deaf=deaf), self.clock()
+        whirrs = now - self.whirrs_t < WHIRRS_S
+        if self.fx.voice_awake():
+            self.awake_t = now
+        if self.hearing.speaking and not whirrs:
+            self.sound_t = now
         for ev in events:
-            if ev == "onset":
-                # speech that stands out from habituated background, or anyone while someone is engaged with Tony
-                if self.hearing.salient() or self.recently_engaged():
-                    self._wake("someone started talking")
-                else:
-                    self.others_t = self.background_t = self.clock()
-                    self._event("onset ignored", why="like the background talk")
+            if ev == "onset" and whirrs:
+                self.unsure_t = now
+            elif ev == "onset":
+                self._somebody_talks()
             elif ev in ("startle", "shout") and self.startle:
                 self._startled(shout=ev == "shout")
+        if self.unsure_t > NEVER and self.fx.reads_along():
+            self.unsure_t = NEVER  # if it is somebody, their words will tell (on_partial)
+        elif self.unsure_t > NEVER and now - self.unsure_t > CONNECT_S:
+            self.unsure_t = NEVER
+            self._somebody_talks()
         return events
+
+    def _somebody_talks(self) -> None:
+        """Speech that stands out from habituated background, or anyone while someone is engaged with Tony, opens the voice."""
+        if self.hearing.salient() or self.recently_engaged():
+            self._wake("someone started talking")
+        else:
+            self.others_t = self.background_t = self.clock()
+            self._event("onset ignored", why="like the background talk")
 
     def _startled(self, shout: bool) -> None:
         """A shout pauses a moving body at once. Any other sudden sound does so only while nobody reads along: it may be a
@@ -191,16 +213,23 @@ class CompanionEngine:
             if v.addressed != "yes" and v.against:
                 self.early_doubt_t = self.clock()
                 self.fx.attention(v, early=True)
+        if self.clock() - self.awake_t > LATE_S and self._seems_for_him(text_so_far or ""):
+            self._event("words", text=text_so_far[:80])  # his motors run, or did a moment ago
+            self._wake("someone started talking")
 
     def talked_over(self, text: str) -> bool:
-        """Somebody talks while Tony does: to him, as far as the first words tell? With a television on, that takes his
-        name, a stop or a command. A single word does not interrupt him, so it may well be for somebody else."""
+        """Somebody talks while Tony does: to him, as far as the first words tell? A single word does not interrupt him, so it
+        may well be for somebody else."""
+        self.social.tony_spoke_t = self.clock()  # he is at it
+        return self._seems_for_him(text, "a single word")
+
+    def _seems_for_him(self, text: str, *never_mind: str) -> bool:
+        """As far as the first words tell. With a television on, that takes his name, a stop or a command."""
         now = self.clock()
-        self.social.tony_spoke_t = now  # he is at it
         if now - self.background_t < OTHERS_S or now - self.others_t < TALK_S:
             return called(text) or commands(text)
         v = judge(text, self.social, now, ambient_db=self.hearing.ambient_db, so_far=True)
-        return v.addressed == "yes" or set(v.against) <= {"a single word"}
+        return v.addressed == "yes" or set(v.against) <= {*never_mind}
 
     def on_utterance(self, text: str, source: str = "mic", replayed_stop: bool = False) -> Verdict:
         """One finished utterance. source: mic (the voice session), local_asr, phone_mic, typed.
@@ -281,8 +310,10 @@ class CompanionEngine:
             self._wake(f"touched: {kind}")
         return self._notice(f"touch:{kind}", text, urgent=kind == "lifted")
 
-    def on_body(self, busy: bool, held: bool) -> None:
-        """What tonyd says, many times a second. No move starts while he is in somebody's hands."""
+    def on_body(self, busy: bool, held: bool, whirrs: bool = False) -> None:
+        """What tonyd says, many times a second. No move starts while he is in somebody's hands. whirrs: his motors are on."""
+        if whirrs:
+            self.whirrs_t = self.clock()
         if held and not busy:
             self.held_t = self.clock()
         elif busy and self.clock() - self.held_t < HELD_S:
