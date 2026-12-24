@@ -499,7 +499,7 @@ def voice_busy() -> str | None:
 class Dreamer:
     """When he thinks, about what, and what becomes of it."""
 
-    HARVEST = 8  # rounds between looks at what is worth keeping
+    HARVEST, CHECKS = 8, 4  # rounds between looks at what is worth keeping, and how many of them get the full check at once
     RIPE = 4  # rounds a discovery has to stand before it is saved: early ones are replaced quickly
 
     def __init__(self, root: Path, threads: int = 2, world=None, seed: int | None = None) -> None:
@@ -672,7 +672,7 @@ class Dreamer:
                 self.mind.checkpoint = None
             self._sleep(pause if asked else max(pause, cooling(time.monotonic() - began)))
         if seconds is not None:
-            self.harvest(ripe=0)
+            self.harvest(most=len(self.mind.elites), ripe=0)
         else:
             self._write()
 
@@ -681,20 +681,22 @@ class Dreamer:
             self._wake.wait(seconds)
             self._wake.clear()
 
-    def harvest(self, most: int = 4, ripe: int = RIPE) -> list[str]:
-        """Discoveries that have stood for a while get the full check and a place in the library. What he doubts gets it
-        again, and loses its place if it does not hold up any more."""
+    def harvest(self, most: int | None = None, ripe: int = RIPE) -> list[str]:
+        """Discoveries that have stood for a while get the full check and a place in the library: at most so many, without
+        a number a quarter of those that wait. What he doubts gets it again, and loses its place if it does not hold up any
+        more. What was checked before an interruption counts."""
         self.belief.refresh()
         self._doubt()
         for key in [k for k, e in self.mind.elites.items() if e.saved and not self.library.has(called(*k))]:
             del self.mind.elites[key]  # his body could not do it (practice.py), so he looks for another way
         found = [(k, e) for k, e in self.mind.elites.items()
                  if e.doubted or not e.saved and k[1] >= EFFECTS[k[0]].least and self.mind.rounds - e.round >= ripe]
-        found = sorted(found, key=lambda ke: (ke[0][0] == self.about, ke[1].doubted, ke[0][1]), reverse=True)[:most]
+        found = sorted(found, key=lambda ke: (ke[0][0] == self.about, ke[1].doubted, ke[0][1]), reverse=True)
+        found = found[:max(self.CHECKS, len(found) // 4) if most is None else most]
         out = []
-        if found:
-            shares, values = self.mind.shares([(EFFECTS[k[0]], e.idea) for k, e in found], FINAL_WORLDS)
-            for (key, e), share, value in zip(found, shares, values):
+        for some in (found[i:i + self.CHECKS] for i in range(0, len(found), self.CHECKS)):
+            shares, values = self.mind.shares([(EFFECTS[k[0]], e.idea) for k, e in some], FINAL_WORLDS)
+            for (key, e), share, value in zip(some, shares, values):
                 if self.mind.checkpoint:
                     self.mind.checkpoint()
                 if not _good(key, share, value):

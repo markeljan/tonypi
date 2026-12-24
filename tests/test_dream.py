@@ -168,6 +168,28 @@ def test_repeat_only_saves_moves_passing_at_least_58_of_64_worlds(idle, monkeypa
     assert ("crouch", 3) not in d.mind.elites
 
 
+def test_the_more_he_found_the_more_he_checks_and_an_interruption_costs_little(idle, monkeypatch):
+    d, _ = idle
+    d.mind.checkpoint = d._checkpoint
+    d.mind.elites = {(kind, step): dream.Elite(d.mind.ideas[0], 99, 10, 1) for kind in ("crouch", "bob") for step in range(2, 18)}
+    checked, before = [], len(d.library.own())
+
+    def shares(ideas, n):
+        if len(checked) == 1:
+            store.set_autonomy(dream_mode="off")
+            raise dream.InterruptedDream("someone needs him")
+        checked.append(len(ideas))
+        return [1.0] * len(ideas), [99] * len(ideas)
+
+    monkeypatch.setattr(d.mind, "shares", shares)
+    with pytest.raises(dream.InterruptedDream):
+        d.harvest(ripe=0)
+    assert checked == [4] and len(d.library.own()) - before == 4 == sum(e.saved for e in d.mind.elites.values())
+    store.set_autonomy(dream_mode="until-stop")
+    checked += [0]
+    assert len(d.harvest(ripe=0)) == 7 and checked[2:] == [4, 3]  # a quarter of the 28 that wait
+
+
 def test_stop_during_final_worlds_prevents_save(idle, monkeypatch):
     d, _ = idle
     key = ("go_forward", 100)
