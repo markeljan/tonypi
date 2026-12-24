@@ -434,10 +434,11 @@ ankle is off, how the floor slopes. Tried on simulated falls whose cause it was 
 18; 16 behind, found 17. One short fall alone gives a rough answer, several of them a good one.
 
 **How much does his carpet grip?** Only a turn on the spot tells, because there his soles slide: the more it grips, the
-more steps he needs for the same angle. A simulated Tony does `turn_left:2` in 5 s on a floor with friction 1, in 7 s at
-1.8 and in 11 s at 2.6. `tools/why_he_fell.py turn_left` compares how far he turned as well; what it says is too low by a
-third (2.6: found 1.9), but it tells the floors apart. Above about 2 he should turn still more gently (`SPIN.max_turn`
-10: 5 falls in 192 turns, but slow).
+more steps he needs for the same angle. Simulated Tonys do `turn_left:2` in 6 s on a floor with friction 1, in 7.6 s at
+1.5, in 9 s at 2 and in 10 to 11 s at 2.6. That is the mean of many: a single turn is off by up to 40 % because of all
+else that nobody knows about him, so take the mean of five turns, better ten. `tools/why_he_fell.py turn_left` compares
+how far he turned as well; what it says is too low by a third (2.6: found 1.9), but it tells the floors apart. Above
+about 2 he should turn still more gently (`SPIN.max_turn` 10: 5 falls in 192 turns, but slow).
 
 Everything else on this page still has to be tried on him. **A simulated Tony goes first**: `tools/rehearse.sh
 "try_moves.py --careful turn_left:2" measure_body.py` starts the whole body program and the Motion Lab in a folder of
