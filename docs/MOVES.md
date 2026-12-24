@@ -30,6 +30,9 @@ tonyd plays a file from `data/moves` only while it carries `verified` with the d
 change: `tonypi-lab check --write data/moves/<name>.json` (64 random worlds). `tools/try_moves.py` then plays moves on
 the body, gentlest first, and writes down what happened.
 
+After a correction of the simulator all of them have to be checked again: `tonypi-lab check --write data/moves/*.json`.
+`verified.simulator` names the simulator a move was checked in, and `tests/test_check.py` fails while any is from another one.
+
 ## The body in the simulator
 
 Every simulator loads Tony through `motion/body_model.py`: the pinned PAB47 model, which is the CAD of a TonyPi Pro,
