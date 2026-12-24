@@ -219,9 +219,10 @@ No brain is needed for these and none can switch them off:
   there the guess stays a guess, as wide as before. **Where his weight sits** (`ahead`) shows when he walks: a few steps
   and he knows it to 3 to 5 mm, without a scale (2026-12-23, hidden bodies from 9 mm further back to 22 mm further in
   front). `worlds.json` keeps where the model had its weight then (`centre`), so this stays true when somebody corrects
-  the model. `compared` also says how late his servos were (`late_ms`).
+  that. It also keeps the first guess (`FIELDS`): when somebody has corrected the simulator and fitted that anew to his
+  recordings, he begins to learn from there again. `compared` also says how late his servos were (`late_ms`).
 - **Recorder** (`lab/recorder.py`): the body feed of every move, from half a second before it until he has stood still for
-  three seconds, with the frames he was given: `~/.local/share/tonypi/recordings/<time>-<move>.npz`, and `-fell` when he
+  eight seconds, with the frames he was given: `~/.local/share/tonypi/recordings/<time>-<move>.npz`, and `-fell` when he
   fell. The last 60 stay and 400 falls, about 100 KB each. `rows, about = recorder.read(path)`: which way he tipped first,
   and which joint gave way.
 - **Dreamer** (`lab/dream.py`, `tonypi-dream.service`): varies the moves he knows, keeps the best one for every step of

@@ -146,7 +146,7 @@ def test_a_turn_the_wrong_way_does_not_count():
     assert list(_its_way([went(0.01, 0.0, 1.0), went(-0.01, 0.0, -2.0)])) == [1, 1]  # he steps on the spot
 
 
-def test_belief_moves_towards_the_world_he_is_in(tmp_path):
+def test_belief_moves_towards_the_world_he_is_in(tmp_path, monkeypatch):
     belief, true = Belief(tmp_path / "worlds.json"), 0.55  # a slippery floor
     guess = belief.summary()["friction"]
     for _ in range(12):
@@ -157,21 +157,14 @@ def test_belief_moves_towards_the_world_he_is_in(tmp_path):
     now = Belief(tmp_path / "worlds.json").summary()  # and he remembers it
     assert now["moves_seen"] == 12 and abs(now["friction"]["believes"] - true) < 0.1
     assert now["friction"]["give_or_take"] < guess["give_or_take"] and set(FIELDS) < set(now)
-    old = json.loads((tmp_path / "worlds.json").read_text())  # a file that does not know yet that a floor can be soft
-    at = old["fields"].index("soft")
-    old["fields"], old["rows"] = [f for f in old["fields"] if f != "soft"], [row[:at] + row[at + 1:] for row in old["rows"]]
-    (tmp_path / "old.json").write_text(json.dumps(old))
-    then = Belief(tmp_path / "old.json").summary()
-    assert then["friction"] == now["friction"] and then["soft"]["believes"] == pytest.approx(FIELDS["soft"][0], abs=0.03)
     ahead = lambda **kw: Belief(tmp_path / "worlds.json", **kw).summary()["ahead"]["believes"]  # noqa: E731
     assert ahead(centre=4.0) == pytest.approx(ahead() - 4, abs=0.2)  # the model has been put right: he is as he was
-    unsaid = {k: v for k, v in json.loads((tmp_path / "worlds.json").read_text()).items() if k != "centre"}
-    unsaid["rows"] = [row[:-1] + [20.0] for row in unsaid["rows"]]
-    (tmp_path / "worlds.json").write_text(json.dumps(unsaid))
-    assert abs(ahead()) < 3  # 20 mm in front of what? Nobody knows any more
     likely = [w.friction for w in belief.worlds(40, seed=1)]
     assert np.mean(likely) < 0.8 and max(likely) > 0.75  # some worlds still come from the first guess
     assert belief.worlds(40, seed=1) == belief.worlds(40, seed=1) and sample(4, 2) == sample(4, 2)
+    monkeypatch.setitem(FIELDS, "soft", (0.5, 0.2))  # somebody has corrected the simulator, and with it the first guess
+    anew = Belief(tmp_path / "worlds.json")
+    assert anew.summary()["moves_seen"] == 0 and anew.summary()["friction"] == guess and anew.told["friction"] == FIELDS["friction"][0]
 
 
 @needs_model
