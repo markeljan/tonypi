@@ -171,7 +171,8 @@ def test_repeat_only_saves_moves_passing_at_least_58_of_64_worlds(idle, monkeypa
 def test_the_more_he_found_the_more_he_checks_and_an_interruption_costs_little(idle, monkeypatch):
     d, _ = idle
     d.mind.checkpoint = d._checkpoint
-    d.mind.elites = {(kind, step): dream.Elite(d.mind.ideas[0], 99, 10, 1) for kind in ("crouch", "bob") for step in range(2, 18)}
+    d.mind.elites = {(kind, step): dream.Elite(d.mind.ideas[0], 99, 10, 1) for kind in ("lean_back", "bob") for step in range(2, 18)}
+    d.library.save(d.mind.move_of(d.mind.ideas[0], "bob_17x", dream.EFFECTS["bob"]))
     checked, before = [], len(d.library.own())
 
     def shares(ideas, n):
@@ -184,7 +185,9 @@ def test_the_more_he_found_the_more_he_checks_and_an_interruption_costs_little(i
     monkeypatch.setattr(d.mind, "shares", shares)
     with pytest.raises(dream.InterruptedDream):
         d.harvest(ripe=0)
-    assert checked == [4] and len(d.library.own()) - before == 4 == sum(e.saved for e in d.mind.elites.values())
+    assert checked == [4] and len(d.library.own()) - before == 4
+    assert {dream.called(*k) for k, e in d.mind.elites.items() if e.saved} == {
+        "lean_back_85deg", "lean_back_80deg", "bob_16x", "lean_back_75deg"}  # bob_17x he only does better now: it waits
     store.set_autonomy(dream_mode="until-stop")
     checked += [0]
     assert len(d.harvest(ripe=0)) == 7 and checked[2:] == [4, 3]  # a quarter of the 28 that wait

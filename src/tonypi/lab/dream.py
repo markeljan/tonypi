@@ -684,14 +684,16 @@ class Dreamer:
     def harvest(self, most: int | None = None, ripe: int = RIPE) -> list[str]:
         """Discoveries that have stood for a while get the full check and a place in the library: at most so many, without
         a number a quarter of those that wait. What he doubts gets it again, and loses its place if it does not hold up any
-        more. What was checked before an interruption counts."""
+        more; then comes what he could not do before, and last what he only does better now. What was checked before an
+        interruption counts."""
         self.belief.refresh()
         self._doubt()
         for key in [k for k, e in self.mind.elites.items() if e.saved and not self.library.has(called(*k))]:
             del self.mind.elites[key]  # his body could not do it (practice.py), so he looks for another way
         found = [(k, e) for k, e in self.mind.elites.items()
                  if e.doubted or not e.saved and k[1] >= EFFECTS[k[0]].least and self.mind.rounds - e.round >= ripe]
-        found = sorted(found, key=lambda ke: (ke[0][0] == self.about, ke[1].doubted, ke[0][1]), reverse=True)
+        new = {k for k, _ in found if not self.library.has(called(*k))}
+        found = sorted(found, key=lambda ke: (ke[0][0] == self.about, ke[1].doubted, ke[0] in new, ke[0][1]), reverse=True)
         found = found[:max(self.CHECKS, len(found) // 4) if most is None else most]
         out = []
         for some in (found[i:i + self.CHECKS] for i in range(0, len(found), self.CHECKS)):
