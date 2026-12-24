@@ -183,8 +183,9 @@ class Head:
         else:
             pan, was = what[0], self.neck.angle["pan"]
             goal = self.aim(*what, done=done, stays=True)["pan"]
-            if pan and abs(goal) < abs(pan) and abs(goal - was) < AT_END_DEG:
-                note = "my neck goes no further that way; to see more there I have to turn"
+            if pan and abs(goal - was) < AT_END_DEG:
+                note = "my neck goes no further that way; to see more there I have to turn" if abs(goal) < abs(pan) else (
+                    f"my head is there already, {abs(goal):.0f} degrees aside")
         return note
 
     def through(self, positions: list[tuple[float, float]], at_each: Callable[[int], None], asked_at: int | None = None) -> None:

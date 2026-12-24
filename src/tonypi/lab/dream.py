@@ -2,7 +2,7 @@
 
 A round takes moves he knows, changes them a little (the torso a bit lower, a hand further, another rhythm, the arms of
 one with the legs of another, one ankle that keeps his balance), plays all of them in MuJoCo at once and looks at what
-they do. EFFECTS says what counts: how far he turned, how low he crouched, how high a hand or a foot came, in small steps.
+they do. EFFECTS says what counts: how low he crouched, how high a hand came, how long he stood on one leg, in small steps.
 For every step he remembers the cleanest move that gets there, and builds the next ones on it (MAP-Elites: many small
 discoveries feed each other).
 
@@ -12,9 +12,9 @@ only through the lab's gate, like every self-made move. Better ones replace it u
 he stands differently than he did, or finds out something about himself (Belief.news), all of it has to hold up again.
 
 `Dreamer` is a process of its own (tonypi-dream.service, `tonypi-lab dream`) that gets only the computing time nobody
-else wants. Normally it backs off as discoveries slow down. In until-stop mode it alternates travel and show-off moves
-whenever his voice and body are idle. A faster computer can
-dream for him too: `pass_on` writes what it found into data/dreams.json, and every Tony takes that over once. Events:
+else wants. Normally it backs off as discoveries slow down. In until-stop mode it thinks about one kind after the other
+whenever his voice and body are idle. A faster computer can dream for him too: `pass_on` writes what it found into
+data/dreams.json, and every Tony takes that over once. Events:
 
     dream.ask   {"about": "crouch" or null, "seconds": 60, "idea": a move or null}   think about this now
     dreaming    {"state": "thinking" or why not, "about", "tried", "knows"}
@@ -63,6 +63,7 @@ COOL_C, HOT_C = 58.0, 75.0  # in between he thinks less and less of the time, ab
 SAY_S, SCENE_S = 10.0, 4.0  # how often he says how far he is, and shows something of what he dreams
 TRY_WORLDS, FINAL_WORLDS, HOLDS_UP = 10, 64, 0.9
 MOVES_DEG = 1.5  # joints that never move further than this are left out of a saved move
+STOOD_EVERY, STOOD = 14, 6  # simulator steps between two looks, and looks in a row, to call it standing
 OTHER = {"left": "right", "right": "left", "both": "both", "": ""}  # legs, seen in a mirror
 
 
@@ -72,8 +73,9 @@ class Effect:
     step: float
     unit: str
     says: str
-    travels: bool = False  # his feet may move for it
+    travels: bool = False  # it takes him somewhere
     least: int = 1  # fewer steps than this are not worth a place in the library
+    lifts: bool = False  # a foot leaves the floor for it
 
     def amount(self, steps: int) -> str:
         return self.says.format(f"{self.step * steps:g}")
@@ -91,8 +93,8 @@ EFFECTS = {e.name: e for e in (
     Effect("lean_back", 5, "deg", "lean {} degrees back and straighten up", least=2),
     Effect("lean_left", 5, "deg", "lean {} degrees to the left and straighten up", least=2),
     Effect("lean_right", 5, "deg", "lean {} degrees to the right and straighten up", least=2),
-    Effect("left_foot_up", 1, "cm", "stand on the right foot and lift the left one {} cm"),
-    Effect("right_foot_up", 1, "cm", "stand on the left foot and lift the right one {} cm"),
+    Effect("left_foot_up", 1, "cm", "stand on the right foot and lift the left one {} cm", lifts=True),
+    Effect("right_foot_up", 1, "cm", "stand on the left foot and lift the right one {} cm", lifts=True),
     Effect("left_hand_up", 4, "cm", "raise the left hand {} cm", least=3),
     Effect("right_hand_up", 4, "cm", "raise the right hand {} cm", least=3),
     Effect("both_hands_up", 4, "cm", "raise both hands {} cm", least=3),
@@ -101,13 +103,23 @@ EFFECTS = {e.name: e for e in (
     Effect("both_hands_forward", 4, "cm", "reach {} cm forward with both hands", least=2),
     Effect("left_hand_out", 4, "cm", "reach {} cm out to the left with the left hand", least=2),
     Effect("right_hand_out", 4, "cm", "reach {} cm out to the right with the right hand", least=2),
+    Effect("both_hands_out", 4, "cm", "spread both arms {} cm", least=2),
+    Effect("left_foot_ahead", 1, "cm", "stand with the left foot {} cm ahead and take it back", least=2, lifts=True),
+    Effect("right_foot_ahead", 1, "cm", "stand with the right foot {} cm ahead and take it back", least=2, lifts=True),
+    Effect("feet_apart", 1, "cm", "stand with the feet {} cm further apart and come back", least=2, lifts=True),
+    Effect("on_left_leg", 1, "s", "balance on the left leg for {} s", least=2, lifts=True),
+    Effect("on_right_leg", 1, "s", "balance on the right leg for {} s", least=2, lifts=True),
+    Effect("left_kick", 2, "cm", "kick {} cm forward with the left foot", least=2, lifts=True),
+    Effect("right_kick", 2, "cm", "kick {} cm forward with the right foot", least=2, lifts=True),
 )}
 
 
 def next_effect(rounds: int) -> str:
-    """Alternate travel and tricks, cycling through every effect using the saved round count."""
-    names = [e.name for e in EFFECTS.values() if e.travels == (rounds % 2 == 0)]
-    return names[(rounds // 2) % len(names)]
+    """One kind after the other, by the saved round count. What takes him somewhere only when somebody asks: after 680
+    rounds such dreams got him 2 cm and 20 degrees far, his body may not play them at the cable, and his steered walks do
+    it better."""
+    names = [e.name for e in EFFECTS.values() if not e.travels]
+    return names[rounds % len(names)]
 
 
 def called(effect: str, steps: int) -> str:
@@ -134,17 +146,36 @@ def effects(t: Trace) -> dict[str, np.ndarray]:
            "go_right": -go[:, 0], "crouch": peak((z[:, :1] - z) * steady * np.where(feet.all(-1), 1, np.nan)),
            "lean_forward": peak(lean[..., 2]), "lean_back": peak(-lean[..., 2]),
            "lean_left": peak(lean[..., 1]), "lean_right": peak(-lean[..., 1])}
+    gap = (t["l_pos"] - t["r_pos"]) * 100
+    gap = gap - gap[:, :1]
+    out["feet_apart"] = _stood(gap[..., 0], feet, tilt)
     for k, side in enumerate(("left", "right")):
-        lifted = (t[f"{side[0]}_pos"][..., 2] - t[f"{side[0]}_pos"][:, :1, 2]) * 100
-        out[f"{side}_foot_up"] = peak(lifted * steady * np.where(feet[..., 1 - k] & ~feet[..., k], 1, np.nan))
+        foot = (t[f"{side[0]}_pos"] - t[f"{side[0]}_pos"][:, :1]) * 100
+        lifted = feet[..., 1 - k] & ~feet[..., k]
+        out[f"{side}_foot_up"] = peak(foot[..., 2] * steady * np.where(lifted, 1, np.nan))
+        out[f"{side}_kick"] = peak(-foot[..., 1] * steady * np.where(lifted, 1, np.nan))
+        out[f"on_{OTHER[side]}_leg"] = _longest(lifted & (tilt < 30)) * t.p.dt
+        out[f"{side}_foot_ahead"] = _stood(-gap[..., 1] * (1 - 2 * k), feet, tilt)
         hand = (t[f"{side[0]}_hand"] - t[f"{side[0]}_hand"][:, :1]) * 100
         out[f"{side}_hand_up"], out[f"{side}_hand_forward"] = hand[..., 2], -hand[..., 1]
-        out[f"{side}_hand_out"] = peak(hand[..., 0] * (1 - 2 * k))
-    for way in ("up", "forward"):
+        out[f"{side}_hand_out"] = hand[..., 0] * (1 - 2 * k)
+    for way in ("up", "forward", "out"):
         a, b = out[f"left_hand_{way}"], out[f"right_hand_{way}"]
         out[f"both_hands_{way}"] = peak(np.minimum(a, b))
         out[f"left_hand_{way}"], out[f"right_hand_{way}"] = peak(a), peak(b)
     return {k: np.where(t.finite, v, 0.0) for k, v in out.items()}
+
+
+def _stood(x: np.ndarray, feet: np.ndarray, tilt: np.ndarray) -> np.ndarray:
+    """The most every run had of it for a third of a second, upright and with both feet on the floor."""
+    x = np.where(feet.all(-1) & (tilt < 30) & np.isfinite(x), x, -1.0)[:, ::STOOD_EVERY]
+    return np.lib.stride_tricks.sliding_window_view(x, STOOD, axis=1).min(-1).max(1)
+
+
+def _longest(on: np.ndarray) -> np.ndarray:
+    """The longest time without a break in every run, in simulator steps."""
+    n = np.cumsum(on, 1)
+    return (n - np.maximum.accumulate(np.where(on, 0, n), 1)).max(1)
 
 
 @dataclass
@@ -188,6 +219,7 @@ class Mind:
         self.speed = np.array([cal.joint(s).get("speed_dps") or 300.0 for s in SIDS]) * 0.5
         self.elites: dict[tuple[str, int], Elite] = {}
         self.ideas: list[Idea] = [Idea(np.zeros((1, 16)), np.array([600]), np.array([0]), "standing")]
+        self.wish: Idea | None = None  # what somebody asked him to think about
         self.tried = self.rounds = 0
         self.checkpoint: Callable[[], None] | None = None
         self.scene: tuple[Idea, str] = (self.ideas[0], "standing")  # something of the last round, to look at
@@ -238,12 +270,19 @@ class Mind:
     # ---- having ideas -----------------------------------------------------------------------------------------------
 
     def _parents(self, n: int, about: str | None) -> list[tuple[Idea, Elite | None]]:
-        pool = [(e.idea, e) for (name, _), e in self.elites.items() if about in (None, name)]
+        """What the moves of a round are made from: three of five times one of his best finds (about that), else any move
+        he knows. He knows so many that without this share he hardly ever built on what he had found."""
+        best = [(e.idea, e) for (name, _), e in self.elites.items() if about in (None, name)]
         if about:  # the strongest ones lead further
-            pool = sorted(pool, key=lambda p: -p[1].value)[:6]
-        pool += [(i, None) for i in self.ideas]
-        w = np.array([(e.drive if e else 0.6) for _, e in pool])
-        return [pool[i] for i in self.rng.choice(len(pool), n, p=w / w.sum())]
+            best = sorted(best, key=lambda p: -p[1].value)[:6]
+        pool = best + [(i, None) for i in self.ideas]
+        w = np.array([e.drive for _, e in best] + [1.0] * len(self.ideas))
+        if best:
+            w[:len(best)] *= 1.5 * len(self.ideas) / w[:len(best)].sum()
+        chosen = [pool[i] for i in self.rng.choice(len(pool), n, p=w / w.sum())]
+        if self.wish is not None:
+            chosen[::3] = [(self.wish, None)] * len(chosen[::3])
+        return chosen
 
     def vary(self, a: Idea, b: Idea) -> Idea:
         """One change. b: another move to borrow from."""
@@ -288,7 +327,7 @@ class Mind:
             kid.leg = str(rng.choice(list(OTHER)))
         elif kind == "time":
             kid.ms = kid.ms * (rng.lognormal(0, 0.35) if rng.random() < 0.5 else rng.lognormal(0, 0.35, n))
-            kid.hold = kid.hold + rng.choice([0, 0, 240]) - rng.choice([0, 0, 240])
+            kid.hold = kid.hold + rng.choice([0, 0, 240, 960]) - rng.choice([0, 0, 240])
         elif n < KEYFRAMES and (n == 1 or rng.random() < 0.6):  # another keyframe: a copy that the next rounds change
             new = kid.angles[k] * rng.uniform(0, 1.1) + np.where(rng.random(16) < 0.2, rng.normal(0, 6, 16), 0)
             kid.angles, kid.ms, kid.hold = (np.insert(x, k, v, axis=0) for x, v in (
@@ -528,11 +567,11 @@ class Dreamer:
         while not self._asked.empty():
             want = self._asked.get()
             about = want.get("about")
-            self.about = about if about in EFFECTS else None
+            self.about, self.mind.wish = about if about in EFFECTS else None, None
             self.until = time.monotonic() + min(600.0, float(want.get("seconds") or 60))
             if want.get("idea"):
                 try:
-                    self.mind.ideas += [self.mind.idea_of(want["idea"])] * 5  # five votes: he is asked about this one
+                    self.mind.wish = self.mind.idea_of(want["idea"])
                 except (MoveError, ValueError, TypeError) as e:
                     log.warning("cannot dream about that: %s", e)
 
@@ -586,7 +625,7 @@ class Dreamer:
                 else:
                     if finish_request:  # explicit one-off requests work even with idle dreaming switched off
                         self.harvest(ripe=0)
-                        self.about, finish_request = None, False
+                        self.about, self.mind.wish, finish_request = None, None, False
                     repeat = self._idle_mode() == "until-stop"
                     self.mind.checkpoint = self._checkpoint
                     if repeat:

@@ -24,7 +24,7 @@ from contextlib import closing
 
 from tonypi.core import bus
 
-from .dream import what_for
+from .dream import EFFECTS, what_for
 from .gate import UPRIGHT_DEG, Moved
 from .library import Library
 
@@ -52,7 +52,8 @@ def plan(library: Library) -> list[tuple[str, str]]:
         left = moves[done + 1:]
         tips = any(trials["failed"] for _, trials, _ in left)
         for farthest, (_, _, move) in enumerate([left[(len(left) - 1) // 2], left[-1]][:len(left)] if left else []):
-            order.append((tips, farthest, bool(move.get("balance")), move["limits"]["max_tilt_deg"], kind, move["name"]))
+            lifts = EFFECTS[kind].lifts or bool(move.get("balance"))
+            order.append((tips, farthest, lifts, move["limits"]["max_tilt_deg"], kind, move["name"]))
     return [(name, kind) for *_, kind, name in sorted(order)]
 
 

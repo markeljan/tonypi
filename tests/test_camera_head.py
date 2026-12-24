@@ -366,6 +366,10 @@ def test_asked_to_look_further_he_says_where_his_neck_ends(watching):
     until(lambda: neck.angle["pan"] > 18.5 and not neck.moving, 8)
     assert "no further" in ask()["note"]
     until(lambda: neck.stays, 2)  # and he goes on looking there
+    watching.d.head.neck.range["pan"] = (-36, 36)  # as he found out: then the look ends before his neck does
+    assert "note" not in ask()
+    until(lambda: watching.d.head.neck.angle["pan"] > 28, 8)
+    assert ask()["note"] == "my head is there already, 30 degrees aside"
 
 
 def test_his_head_came_back_by_itself_and_looking_up_is_straight_up(watching, monkeypatch):

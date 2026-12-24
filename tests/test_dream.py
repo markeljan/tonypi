@@ -97,9 +97,9 @@ def test_repeat_without_backoff_yields_to_speech_and_stays_stopped(idle, monkeyp
     monkeypatch.setattr(d, "_sleep", wait)
     monkeypatch.setattr(d, "harvest", lambda **kw: pytest.fail("harvested after interruption"))
     d.run()
-    assert seen == ["turn_left", "crouch", "turn_right", "lean_forward"]
+    assert seen == ["crouch", "lean_forward", "lean_back", "lean_left"]
     assert waits == [0, 2, 0, 2, 2] and d.state == "idle dreams stopped"
-    assert {dream.next_effect(i) for i in range(2 * len(dream.EFFECTS))} == set(dream.EFFECTS)
+    assert {dream.next_effect(i) for i in range(len(dream.EFFECTS))} == {e.name for e in dream.EFFECTS.values() if not e.travels}
 
 
 def test_speech_interrupts_a_real_simulation_between_batches(idle, monkeypatch):
@@ -122,11 +122,11 @@ def test_speech_interrupts_a_real_simulation_between_batches(idle, monkeypatch):
 def test_one_request_does_not_reenable_idle_dreams(idle, monkeypatch):
     d, _ = idle
     store.set_autonomy(dream_mode="off")
-    d._asked.put({"about": "crouch", "seconds": 60})
+    d._asked.put({"about": "crouch", "seconds": 60, "idea": {"name": "nod", "keyframes": [{"ms": 600, "pose": {"left_knee": 60}}]}})
     seen = []
 
     def simulate(about):
-        seen.append(about)
+        seen.extend([about, d.mind.wish.origin])
         d.until = 0
         return []
 
@@ -134,7 +134,7 @@ def test_one_request_does_not_reenable_idle_dreams(idle, monkeypatch):
     monkeypatch.setattr(d, "harvest", lambda ripe: seen.append(ripe))
     monkeypatch.setattr(d, "_sleep", lambda seconds: setattr(d, "running", not seconds))
     d.run()
-    assert seen == ["crouch", 0] and d.state == "idle dreams stopped"
+    assert seen == ["crouch", "nod", 0] and d.mind.wish is None and d.state == "idle dreams stopped"
 
 
 def test_a_stop_for_his_body_does_not_end_the_dreams(idle):
@@ -289,6 +289,49 @@ def test_when_he_stands_differently_every_dream_has_to_hold_up_again(world, tmp_
     learned.save()
     now.harvest()
     assert checked == [3, 1] and not now.mind.elites[fine].doubted
+
+
+def test_what_counts_is_how_long_how_far_and_that_he_stands(world):
+    """One leg, a kick, arms spread, a foot put ahead: each of the kinds sees what it is about, and its mirror image does not."""
+    from tonypi.lab.calibration import Calibration
+    from tonypi.lab.dream import Idea, Mind
+
+    mind = Mind(world, Calibration(), standing(), seed=1)
+
+    def known(name):
+        return mind.idea_of(read_file(REPO_DATA_DIR / "moves" / f"{name}.json")["move"])
+
+    def feet(**where):
+        pose = mind.reach.move(mind.stand, feet={side: [left, ahead, 0] for side, (left, ahead) in where.items()})
+        return Idea((pose - mind.stand)[None], np.array([900]), np.array([600]))
+
+    _, _, got = mind.play([known("one_leg_left"), known("kick_right"), known("arms_out"), feet(left=(0, 2), right=(0, -2)),
+                           feet(left=(2, 0), right=(-2, 0))])
+    assert 5 < got["on_left_leg"][0] < 7 and got["on_right_leg"][0] < 0.3
+    assert 4 < got["right_kick"][1] < 7 and got["left_kick"][1] < 1 and 2 < got["on_left_leg"][1] < 4
+    assert got["both_hands_out"][2] > 8 and got["both_hands_out"][1] < 4
+    assert 2 < got["left_foot_ahead"][3] < 4.5 and got["right_foot_ahead"][3] < 0.5 and got["feet_apart"][3] < 0.5
+    assert 3 < got["feet_apart"][4] < 4.5 and abs(got["left_foot_ahead"][4]) < 0.5
+    apart, feet, tilt = np.zeros((4, 300)), np.ones((4, 300, 2), bool), np.zeros((4, 300))  # simulator steps of 4 ms
+    apart[0, 100:150], apart[1:, 100:200] = 5, 5  # the first only passes through it, the others stay
+    feet[2, 140:160], tilt[3, 100:200] = False, 40  # but one lifts a foot meanwhile, and one is falling
+    assert dream._stood(apart, feet, tilt).round(1).tolist() == [0, 5, 0, 0]
+    assert dream._longest(np.array([[1, 1, 0, 1, 1, 1], [0, 0, 0, 0, 0, 0], [1, 1, 1, 1, 1, 1]], bool)).tolist() == [3, 0, 6]
+
+
+def test_he_builds_on_what_he_found_however_many_moves_he_knows(world):
+    from tonypi.lab.calibration import Calibration
+    from tonypi.lab.dream import Elite, Mind
+
+    mind = Mind(world, Calibration(), standing(), seed=1)
+    mind.ideas *= 150
+    mind.elites = {("crouch", cm): Elite(mind.ideas[0].copy(origin=str(cm)), cm, 0, 1.0, drive=0.1) for cm in range(1, 9)}
+    of = lambda about: [i.origin for i, _ in mind._parents(3000, about)]  # noqa: E731
+    crouch, other = of("crouch"), of("lean_back")
+    assert 0.55 < sum(o != "standing" for o in crouch) / 3000 < 0.65 and {*crouch} == {"standing", *"345678"}  # his best six
+    assert {*other} == {"standing"}
+    mind.wish = mind.ideas[0].copy(origin="asked")
+    assert of("crouch").count("asked") == 1000
 
 
 def test_a_move_he_could_not_do_is_a_start_for_dreams(world, tmp_path):
