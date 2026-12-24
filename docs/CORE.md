@@ -187,6 +187,9 @@ No brain is needed for these and none can switch them off:
 - **Worlds** (`lab/worlds.py`): nobody knows Tony's exact weight, his servos' stiffness or how soft and slippery his carpet
   is, so a move has to hold up in many likely worlds. `Belief` weighs 64 of them by how well they predicted his real moves.
   `ahead` is how many millimetres all of his weight sits further in front than the model has it.
+- **A move he made up** (`Lab.run_move`) is tried from where he is before his body gets it: in the likeliest world and in a
+  dozen others, a second for 14 seconds of dancing. In his stance he has to bend his knees first, and it is tried from the
+  stand meanwhile, so he begins 1.3 to 1.8 s after he was asked (simulated Tony, 2026-12-24).
 - **Feeler** (`lab/feel.py`): tonyd's own senses, fed with what his balance sensor would say in such a world: in coarse
   steps, a little off and a little late. Whatever steers by it is tried with that.
 - **Twin** (`lab/twin.py`): at every `moving` it plays the same frames ahead of him in the 32 likeliest worlds. It knows
@@ -209,10 +212,11 @@ No brain is needed for these and none can switch them off:
   and which joint gave way.
 - **Dreamer** (`lab/dream.py`, `tonypi-dream.service`): varies the moves he knows, keeps the best one for every step of
   32 effects (crouch 1 cm, 2 cm ..., reach, balance on one leg, kick, bob up and down 2 times, 3 times ...), and builds
-  the next ones on those. Where a foot leaves the floor he also tries out which ankle should keep his balance meanwhile
-  (`motion/balance.py`). What passes the gate in 90 % of 64 likely worlds becomes a move of the library (`crouch_5cm`,
-  `lean_forward_30deg`). It waits while he moves, below 11.1 V, while his charger does not charge him, and above 75 C,
-  rests more and more from 58 C on, and thinks less and less when nothing new turns up. With `tony autonomy dream` it
+  the next ones on those. From all of them together he makes up dances (`lab/dance.py`). Where a foot leaves the floor he
+  also tries out which ankle should keep his balance meanwhile (`motion/balance.py`). What passes the gate in 90 % of 64
+  likely worlds becomes a move of the library (`crouch_5cm`, `lean_forward_30deg`). It waits while he moves, below 11.1 V,
+  while his charger does not charge him, and above 75 C, rests more and more from 58 C on, and thinks less and less when
+  nothing new turns up. With `tony autonomy dream` it
   skips that last delay and thinks about one effect after the other, except the six that take him somewhere: those only
   on request, because after 680 rounds they got him 2 cm and 20 degrees far, and his steered walks do it better. All
   battery and thermal checks still apply. It only saves simulated moves. On a separate request for physical practice,

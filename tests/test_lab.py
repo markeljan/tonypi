@@ -589,6 +589,32 @@ def test_he_bends_his_knees_before_a_move_he_made_up(tmp_path, world):
 
 
 @needs_model
+def test_while_he_gets_ready_his_next_move_is_tried_already(tmp_path, world):
+    from tonypi.lab.service import Lab
+
+    ready = {s: Calibration().to_pulse(s, deg) for s, deg in standing().items()}
+    robot, lifted, begun = FakeRobot(dict(ready)), [], []
+
+    def stay():
+        time.sleep(0.3)
+        robot.raw.update(ready | (lifted.pop() if lifted else {}))
+
+    robot.stay = stay
+    lab = Lab(world, robot, Calibration(), root=tmp_path, live=False)
+    simulate = lab.simulate
+    lab.simulate = lambda *a, start, **k: begun.append((start, time.monotonic())) or simulate(*a, start=start, **k)
+    lab.library.save(ARM_UP)
+    t = time.monotonic()
+    assert lab.run_move("salute_low")["executed"] and begun[0][0] == "stand" and begun[0][1] - t < 0.2
+    lifted.append({7: ready[7] - 60})  # somebody lifts his arm meanwhile, so it began otherwise than he stands
+    assert lab.run_move("salute_low")["executed"] and [start for start, _ in begun[1:]] == ["stand", "stand"]
+    robot.stay = lambda: (_ for _ in ()).throw(RobotError("not now"))
+    with pytest.raises(RobotError, match="not now"):
+        lab.run_move("salute_low")
+    assert len(begun) == 3
+
+
+@needs_model
 def test_he_takes_up_his_stand_when_a_move_does_not_work_from_where_he_is(tmp_path, world):
     """Somebody has set him down with straight knees. A move that names his legs gives them no time to bend from there."""
     from tonypi.lab.service import Lab

@@ -59,6 +59,11 @@ class Reach:
             q[cols] = np.clip(q[cols] + np.clip(step, -0.3, 0.3), self.lo[cols], self.hi[cols])
         return q
 
+    def ends(self, joints_deg: np.ndarray) -> np.ndarray:
+        """Where his left and right hand and his left and right foot are, seen from the torso, in metres [4, 3]."""
+        self._place(np.radians(np.asarray(joints_deg, float)))
+        return np.array([self.d.xpos[self.hand[s]] for s in ARM] + [self.d.site_xpos[self.site[s]] for s in LEG])
+
     def move(self, joints_deg: np.ndarray, torso=None, feet: dict | None = None, hands: dict | None = None) -> np.ndarray:
         """New joint angles (degrees, SIDS order). torso: (left, forward, up in cm, lean left, lean forward in degrees)
         while the feet stay where they are; feet, hands: {"left": (left, forward, up in cm)} seen from the torso."""

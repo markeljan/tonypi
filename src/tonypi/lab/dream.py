@@ -44,7 +44,7 @@ from tonypi.motion.library import REPO_DATA_DIR
 from tonypi.voice.autonomy import IDLE_S
 from tonypi.voice.client import VoiceClient
 
-from . import gate
+from . import dance, gate
 from .calibration import Calibration
 from .joints import JOINTS
 from .library import Library
@@ -79,6 +79,7 @@ class Effect:
     travels: bool = False  # it takes him somewhere
     least: int = 1  # fewer steps than this are not worth a place in the library
     lifts: bool = False  # a foot leaves the floor for it
+    composed: bool = False  # put together from the others (dance.py), and `step` is its seconds: no other move is one by chance
 
     def amount(self, steps: int) -> str:
         return self.says.format(f"{self.step * steps:g}")
@@ -117,6 +118,7 @@ EFFECTS = {e.name: e for e in (
     Effect("on_right_leg", 1, "s", "balance on the right leg for {} s", least=2, lifts=True),
     Effect("left_kick", 2, "cm", "kick {} cm forward with the left foot", least=2, lifts=True),
     Effect("right_kick", 2, "cm", "kick {} cm forward with the right foot", least=2, lifts=True),
+    Effect("dance", 1, "s", "dance for {} seconds to a tune of its own", composed=True),
 )}
 
 
@@ -209,6 +211,11 @@ class Idea:
     origin: str = ""  # what it came from
     leg: str = ""  # "left", "right" or "both": whose ankle keeps his balance (motion/balance.py)
 
+    @property
+    def seconds(self) -> float:
+        """Without the way back."""
+        return float(self.ms.sum() + self.hold.sum()) / 1000
+
     def copy(self, **changes) -> Idea:
         return Idea(**{"angles": self.angles.copy(), "ms": self.ms.copy(), "hold": self.hold.copy(),
                        "origin": self.origin, "leg": self.leg} | changes)
@@ -295,7 +302,7 @@ class Mind:
     def _parents(self, n: int, about: str | None) -> list[tuple[Idea, Elite | None]]:
         """What the moves of a round are made from: three of five times one of his best finds (about that), else any move
         he knows. He knows so many that without this share he hardly ever built on what he had found."""
-        best = [(e.idea, e) for (name, _), e in self.elites.items() if about in (None, name)]
+        best = [(e.idea, e) for (name, _), e in self.elites.items() if about in (None, name) and not EFFECTS[name].composed]
         if about:  # the strongest ones lead further
             best = sorted(best, key=lambda p: -p[1].value)[:6]
         pool = best + [(i, None) for i in self.ideas]
@@ -387,7 +394,7 @@ class Mind:
     def _side_by_side(self, ideas: list[Idea]) -> Iterator[list[int]]:
         """Which of them are simulated together: all wait for the longest, so those that take about as long. What he
         balances in goes apart. Somebody who calls him waits for one of these pieces at most."""
-        takes = [(i.ms.sum() + i.hold.sum()) / 1000 + SETTLES_S for i in ideas]
+        takes = [i.seconds + SETTLES_S for i in ideas]
         most_s = SHORT_S if self.checkpoint else TOGETHER_S
         for balances in (False, True):
             some: list[int] = []
@@ -408,7 +415,7 @@ class Mind:
         """Clean: quick, calm, nothing else going on, and an ankle that balances only where it takes one."""
         travel = 0 if effect.travels else 1.0 * row["displacement_m"] * 100 + 0.4 * abs(row["yaw_deg"])
         drift = 0.4 * abs(got["turn_left"]) if effect.travels and "turn" not in effect.name else 0
-        return -(3 * (idea.ms.sum() + idea.hold.sum()) / 1000 + 0.02 * np.abs(np.diff(idea.angles, axis=0, prepend=0)).sum()
+        return -(3 * idea.seconds + 0.02 * np.abs(np.diff(idea.angles, axis=0, prepend=0)).sum()
                  + travel + drift + 20 * row["torque_saturation_s"] + (2 if idea.leg else 0)
                  + (0 if effect.name.startswith("lean") else 0.3 * row["max_tilt_deg"]))
 
@@ -416,6 +423,8 @@ class Mind:
         """One round of thinking. Returns the steps he can do now and could not (or not as well) before."""
         if self.cal.refresh():  # somebody measured his joints meanwhile
             self._ranges()
+        if about and EFFECTS[about].composed:
+            return self._dance()
         parents = self._parents(kids, about)
         ideas = [self.vary(a, parents[(i + 1) % kids][0]) for i, (a, _) in enumerate(parents)]
         compiled, rows, got = self.play(ideas)
@@ -438,6 +447,18 @@ class Mind:
                 e.drive = min(3.0, e.drive + 0.5) if i in brought else max(0.1, e.drive * 0.97)
         return better
 
+    def _dance(self) -> list[tuple[str, int]]:
+        """A round in which he makes up a dance."""
+        better, made = [], dance.compose(self, EFFECTS)
+        if made:
+            idea, lively = made
+            key = ("dance", int(idea.seconds))
+            self.scene = idea, EFFECTS["dance"].amount(key[1])
+            if key not in self.elites or lively > self.elites[key].quality + 1:
+                better = self._keep([(key, idea, lively)])
+        self.rounds += 1
+        return better
+
     def _keep(self, candidates: list[tuple[tuple[str, int], Idea, float]]) -> list[tuple[str, int]]:
         """Those that also work in the worlds he may be in."""
         if not candidates:
@@ -452,13 +473,18 @@ class Mind:
                 out.append(key)
         return out
 
+    def likely(self, n: int) -> list:
+        """So many worlds he may be in."""
+        return self.belief.worlds(n) if self.belief is not None else sample(n, int(self.rng.integers(1 << 30)))
+
     def shares(self, ideas: list[tuple[Effect, Idea]], n: int) -> tuple[list[float], list[float]]:
         """Per move: the share of n likely worlds it passes in, and how much of its effect it has there (median)."""
-        worlds = self.belief.worlds(n) if self.belief is not None else sample(n, int(self.rng.integers(1 << 30)))
+        worlds = self.likely(n)
         many = [i for _, i in ideas for _ in worlds]
         compiled, rows, got = self.play(many, worlds * len(ideas))
         ok = np.array([self._passes(c, r, ideas[k // n][0]) for k, (c, r) in enumerate(zip(compiled, rows))]).reshape(-1, n)
-        return ok.mean(1).tolist(), [float(np.median(got[e.name][k * n:(k + 1) * n])) for k, (e, _) in enumerate(ideas)]
+        return ok.mean(1).tolist(), [i.seconds if e.composed else float(np.median(got[e.name][k * n:(k + 1) * n]))
+                                     for k, (e, i) in enumerate(ideas)]
 
     # ---- remembering ------------------------------------------------------------------------------------------------
 

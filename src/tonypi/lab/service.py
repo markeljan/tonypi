@@ -9,6 +9,7 @@ import math
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from tonypi.core import bus
 from tonypi.core.client import BodyClient
@@ -34,6 +35,7 @@ log = logging.getLogger(__name__)
 
 OTHER_WORLDS, HOLDS_UP = 12, 0.75  # a move has to pass in this share of a dozen likely worlds too
 IN_THE_STAND = "pose stand"  # where a simulation began
+AT_ONCE_S = 0.05  # he answers so soon when he need not get ready first
 OTHERWISE_DEG = 6  # a joint further than that from the stand: the preflight calls it moved (gate.POSE_DRIFT_COUNTS)
 LONGEST_S = 120  # of somebody's frames
 MEASURED = ("max_tilt_deg", "end_tilt_deg", "min_support_margin_mm", "ground_contacts", "self_collisions",
@@ -421,16 +423,24 @@ class Lab:
 
     def _from_here(self, run, move=None, name: str | None = None, render: bool = False) -> dict:
         """Simulate from the pose he has now, and `run` the report if it passes. He gets up for it first, as for any other
-        move, and waits as he is meanwhile. A second time when he did not (his arms were sinking, or somebody moved him),
-        and when it does not work from there because he stood otherwise than moves begin."""
+        move, and waits as he is meanwhile, or gets ready when he stands in his stance. A second time when he is not where it
+        began (his arms were sinking, or somebody moved him), and when it does not work from there because he stood otherwise
+        than moves begin."""
         self._take_over()
         if self._is_down(self.resolve_move(move, name)):
             up = self.robot.act("get_up", label="lab")
             if up["state"] != "done":
                 raise RobotError(f"Tony did not get up ({up.get('error') or up['state']})")
         for again in (True, False):
-            self.robot.stay()
-            sim = self.simulate(move, name, start="current", render=render)
+            with ThreadPoolExecutor(1) as helper:
+                ready = helper.submit(self.robot.stay)
+                try:
+                    ready.result(AT_ONCE_S)
+                    start = "current"
+                except TimeoutError:  # he bends his knees, which takes a second: time to try it from the stand
+                    start = "stand"
+                sim = self.simulate(move, name, start=start, render=render)
+                ready.result()
             if not sim["passed"]:
                 if again and self._gets_ready():
                     continue

@@ -1,12 +1,12 @@
 """Practising: Tony does on his body what he has only dreamed so far.
 
 A dream holds up in the simulator. Whether his servos and his carpet agree, only his body can say. When he is asked to
-practise, every kind of thing he dreamed about gets its turn, first what keeps both his feet on the floor, last what has
-tipped him over before: beyond what his body has done already the move in the middle and, if that worked, the farthest.
-Each goes the way of every self-made move: tried in the simulator from where he stands, the gate, the preflight. The twin
-beside it learns from it what his body is like, and the library counts how it went. He gives a move up when it has tipped
-him over twice, or when it does not hold up any more in the worlds he has come to know; the next dreams start from what
-he has learned.
+practise, every kind of thing he dreamed about gets its turn, first what keeps both his feet on the floor, later what lifts
+one and the dances, last what has tipped him over before: beyond what his body has done already the move in the middle and,
+if that worked, the farthest. Each goes the way of every self-made move: tried in the simulator from where he stands, the
+gate, the preflight. The twin beside it learns from it what his body is like, and the library counts how it went. He gives a
+move up when it has tipped him over twice, or when it does not hold up any more in the worlds he has come to know; the next
+dreams start from what he has learned.
 
 A round ends when the time is up, at a stop, when somebody picks him up or asks him for something else, when his battery
 is low and after three falls. When he gets warm he rests in between.
@@ -63,8 +63,8 @@ def plan(library: Library) -> list[tuple[str, str]]:
         left = moves[done + 1:]
         tips = any(trials["failed"] for _, trials, _ in left)
         for farthest, (_, _, move) in enumerate([left[(len(left) - 1) // 2], left[-1]][:len(left)] if left else []):
-            lifts = EFFECTS[kind].lifts or bool(move.get("balance"))
-            order.append((tips, farthest, lifts, move["limits"]["max_tilt_deg"], kind, move["name"]))
+            later = EFFECTS[kind].lifts or EFFECTS[kind].composed or bool(move.get("balance"))
+            order.append((tips, farthest, later, move["limits"]["max_tilt_deg"], kind, move["name"]))
     return [(name, kind) for *_, kind, name in sorted(order)]
 
 

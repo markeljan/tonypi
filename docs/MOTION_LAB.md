@@ -144,10 +144,20 @@ STOP (header button or Esc) latches tonyd's stop; only the owner clears it (Unla
   his library once, for his body to practise. Two hours of a computer with four cores on 2026-12-23: 63,546 variations,
   57 moves. With his weight 15 mm further in front and on the new stand 41 of them still held (without the new stand 17);
   half an hour more on the new legs, 38,282 variations, made it 47, and half an hour with eleven more kinds of moves on
-  2026-12-24, 32,156 variations, 87: he balances on one leg for up to 14 s, kicks, bobs, sways and flaps his arms.
+  2026-12-24, 32,156 variations, 87: he balances on one leg for up to 14 s, kicks, bobs, sways and flaps his arms. Five
+  dances came on top.
   So when `gait.stand()` changes, or he has found out something about himself (`learned`), every dream gets its full check
   again, a few after each round. What does not hold any more leaves the library (`deleted/`), unless his body has done it.
   `LabClient().dreams(since)` says what he has tried since a time and what is new.
+- **Dances of his own** (`dance.py`) are dreams put together from others. Every beat is a pose: his legs take theirs from
+  bobbing, crouching and leaning, his arms from raising, reaching and flapping, both in rhythms like there and back, left
+  and right, twice the same. Eight beats, from the stand back to the stand, are a figure. He tries 48 of them, and of those
+  that hold up in all of 16 likely worlds the liveliest become a dance: one figure, another, the first to the other side,
+  and a big pose to end with. Then it is checked like every dream, and he keeps the liveliest of each length, `dance_10s`
+  to `dance_17s`. In a quarter of an hour on 2026-12-24 (120 rounds, four cores) he made 29. The best of each length went
+  through 64 fresh worlds twice more, and five of the eight held up both times: those every Tony gets.
+  The dance is also the score of its tune (`motion/tunes.py`): his left hand plays a music box, his right hand a flute, and
+  the higher the hand, the higher the note.
 - **Practising** (`practice.py`): when somebody asks, his body does what he has only dreamed, the gentle things first and
   last what tipped him over before. A move has worked when he still stands a second after it; what tips him over twice, or
   does not hold up any more in the worlds he has come to know, he gives up. Every try teaches the twin, so the next dreams

@@ -222,7 +222,7 @@ ghost, chat by text/image/voice, moves, dreams, pose sliders, learning, calibrat
 - **Twin** (`twin.py`): simulates every real move while it runs, says how it will end (`foreseen`), compares joints and balance
   moment by moment (`compared`) and learns how stiffly the servos hold, the floor and his lean from it (`worlds.json`).
 - **Dreamer** (`dream.py`, `tonypi-dream.service`, idle CPU only): varies moves in many worlds, saves what holds up in 90 %
-  of 64 of them. It never moves the body.
+  of 64 of them, and makes up dances from them (`dance.py`, the tune to each: `motion/tunes.py`). It never moves the body.
 - **Practice** (`practice.py`): when asked, his body does what he has only dreamed, the gentle things first; a move worked
   when he still stands a second later, and what tips him over twice is given up.
 - **In any browser, without him** (`tools/browser_sim/build.py OUT --check`): a page with the same body, servo rule, gait,
