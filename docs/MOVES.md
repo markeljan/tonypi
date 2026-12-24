@@ -14,7 +14,7 @@ shown and what it still has to confirm.
 | `get_up_front`, `get_up_back` | `data/moves/`, chosen by `motion/recovery.py` | Hiwonder's moves; the second one tuned in thousands of simulated falls |
 | `walk_forward`, `walk_backward`, `step_left`, `step_right`, `step_in_place`, `turn_left`, `turn_right` | `data/moves/`, steered by `motion/gait.py` `Walk` | A formula that watches the IMU 20 times a second and balances with the ankles |
 | 52 gestures | `data/moves/` | Designed for this body: arms, waving (`wave` is `wave_right`), pointing, bowing, squatting, punches, kicks, two dances, and seven with people (`high_five`, `shake_hands`, `fist_bump`, `peekaboo` ...). The kicks balance (`motion/balance.py`) |
-| `dance_disco` and its tune | `data/moves/`, `motion/tunes.py` | Twenty seconds at 120 beats a minute: hips from side to side, pointing, the robot, wings. In every pose he arrives on a beat. The tune is written in notes and made when it is needed; it falls to the voice, which has the loudspeaker, to play it |
+| `dance_disco` and its tune | `data/moves/`, `motion/tunes.py` | Twenty seconds at 120 beats a minute: hips from side to side, pointing, the robot, wings. In every pose he arrives on a beat. The tune is written in notes and made when it is needed, and the voice, which has the loudspeaker, plays it (docs/MIND.md) |
 | `push_ups` | `data/moves/` | Over his hands into a plank, three times down and up, and then he stays on his front |
 | 10 gestures for talking | `data/moves/talk_*.json`, picked by `voice/hands.py` | Small, 1.5 to 2.2 s: a hand opens, offers, beats time, weighs. No brain knows them; tonyd plays them by the way (`aside`), as it does the gestures of the arms alone that he puts into his words as a sign (`SIGNS` in `voice/hands.py`). The tag `talk` is all a new one needs |
 | `one_leg_left`, `one_leg_right` | `data/moves/` | "Can you balance on one leg?": five seconds on that leg, the other knee up, arms out like on a tightrope. The ankle balances |
@@ -457,9 +457,10 @@ need a real camera. Then he himself, in this order, the gentlest first:
    fall, and his accelerometer measures its zero point. After that `kneel`, `wave`, `stand`, and `sit_down`, `stand`.
 4. `tools/measure_body.py`, one minute: does he stay up with the motors off, standing and resting? How stiff do the
    servos hold? (`knee_bends`: joint error against load at three depths.)
-5. The other gestures and the poses. Then `turn_left:3 turn_right:3` a few times. How far does it carry him off? In the
-   simulator nothing on average, but 5 cm one way or the other in a single turn. Then `tools/look_around.py --watch` and
-   walking. The kicks, the crane, `one_leg_left` and `one_leg_right` last.
+5. The other gestures and the poses; `dance_disco` plays its tune aloud, so not at night. Then `turn_left:3 turn_right:3`
+   a few times. How far does it carry him off? In the simulator nothing on average, but 5 cm one way or the other in a
+   single turn. Then `tools/look_around.py --watch`, `tools/neck_range.py` and walking. The kicks, the crane,
+   `one_leg_left` and `one_leg_right` last.
 6. The original moves that end on his feet in simulation.
 
 All three tools keep the whole course of every move (`tools/tape.py`: joints told and measured, balance, what the
