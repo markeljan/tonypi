@@ -7,6 +7,7 @@ It has no sound, and no move in it that failed or that shows a person's face.
 
 from __future__ import annotations
 
+import itertools
 import textwrap
 import time
 from collections.abc import Iterator
@@ -21,6 +22,7 @@ from . import media, settings
 W, H, FPS = 1280, 720, 24
 TEXT_W = 380  # for the caption, left of him
 TITLE_S = 2.0
+HOLE_S = 0.5  # where the camera sent nothing the last picture stands, but no longer than this
 DID = {"yes": "Did it", "partly": "Partly"}
 FONT = cv2.FontFace("sans")
 
@@ -54,15 +56,16 @@ def _clip(move: dict) -> Iterator[np.ndarray]:
     name = [(line, 40) for line in textwrap.wrap(str(move["move"]).replace("_", " ").capitalize(), 16)]
     page = _text(np.full((H, W, 3), 24, np.uint8), 40, H // 2, name, [(f"{DID[move['did_it']]}, {move['score']} of 100", 26)])
     with av.open(move["clip"]) as clip:
-        n = 0
-        for f in clip.decode(video=0):
+        n, end = 0, 0.0
+        for f, following in itertools.pairwise(itertools.chain(clip.decode(video=0), [None])):
             him = media.cut(f.to_ndarray(format="bgr24"), move.get("box") or media.WHOLE)
             scale = min((W - TEXT_W) / him.shape[1], H / him.shape[0])
             him = cv2.resize(him, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
             h, w = him.shape[:2]
             x, y = TEXT_W + (W - TEXT_W - w) // 2, (H - h) // 2
             page[y:y + h, x:x + w] = him
-            while n / FPS <= f.time:  # where nothing arrived, the last picture stands
+            end += min(HOLE_S, following.time - f.time) if following else 1 / FPS
+            while n / FPS < end:
                 yield page
                 n += 1
 

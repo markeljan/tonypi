@@ -108,6 +108,27 @@ def test_a_clip_keeps_pictures_and_sound_together():
     assert media.wav(beep, 16_000)[:4] == b"RIFF"
 
 
+def test_the_film_does_not_stand_still_where_the_camera_sent_nothing(tmp_path):
+    import itertools
+    from fractions import Fraction
+
+    import av
+
+    from tonypi.home.film import _clip
+
+    with av.open(str(tmp_path / "clip.mp4"), "w") as out:
+        video = out.add_stream("libx264", rate=10, width=320, height=180, pix_fmt="yuv420p")
+        video.codec_context.time_base = Fraction(1, 90_000)
+        for t, grey in (0.0, 50), (0.1, 50), (0.2, 100), (6.0, 150), (6.1, 200):
+            f = av.VideoFrame.from_ndarray(np.full((180, 320, 3), grey, np.uint8), "bgr24")
+            f.pts, f.time_base = round(t * 90_000), Fraction(1, 90_000)
+            out.mux(video.encode(f))
+        out.mux(video.encode())
+    pages = _clip({"move": "wave_left", "did_it": "yes", "score": 90, "clip": str(tmp_path / "clip.mp4")})
+    shown = [round(page[360, 830].mean() / 50) for page in pages]
+    assert [(grey, len(list(same))) for grey, same in itertools.groupby(shown)] == [(1, 5), (2, 12), (3, 3), (4, 1)]
+
+
 def test_sound_that_never_arrived_is_silence_and_the_rest_keeps_its_time():
     from fractions import Fraction
 
