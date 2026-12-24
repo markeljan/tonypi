@@ -58,7 +58,7 @@ GIVEN = REPO_DATA_DIR / "dreams.json"  # what he dreamed on a faster computer
 GRID_MS = 60  # all timings are multiples of this: moves that change frames together simulate fastest
 KIDS, KEYFRAMES = 48, 8  # moves tried per round, keyframes a move may grow to
 AT_ONCE = 64  # moves simulated side by side: more would need a lot of memory
-LONGEST_MS = 20_000  # moves longer than this are no start for a dream
+LONGEST_MS = 20_000  # longer moves are no start for a dream, and none becomes longer: a round lasts as long as its longest
 COOL_C, HOT_C = 58.0, 75.0  # in between he thinks less and less of the time, above not at all
 SAY_S, SCENE_S = 10.0, 4.0  # how often he says how far he is, and shows something of what he dreams
 TRY_WORLDS, FINAL_WORLDS, HOLDS_UP = 10, 64, 0.9
@@ -278,11 +278,13 @@ class Mind:
                          "limits": limits_for(effect), "author": "dream", "tags": ["dreamed", effect.name] if effect else ["dreamed"]})
 
     def _possible(self, idea: Idea) -> Idea:
-        """Within the joints' ranges and speeds, on the time grid."""
+        """Within the joints' ranges and speeds, on the time grid. What comes after LONGEST_MS is cut off."""
         idea.angles = np.clip(idea.angles, self.lo, self.hi)
         need = np.abs(np.diff(idea.angles, axis=0, prepend=0)) / self.speed * 1000
         idea.ms = np.ceil(np.clip(np.maximum(idea.ms, need.max(1)), 2 * GRID_MS, 4000) / GRID_MS).astype(int) * GRID_MS
         idea.hold = np.round(np.clip(idea.hold, 0, 2000) / GRID_MS).astype(int) * GRID_MS
+        n = max(1, int(np.searchsorted(np.cumsum(idea.ms + idea.hold), LONGEST_MS - 2000, side="right")))  # and the way back
+        idea.angles, idea.ms, idea.hold = idea.angles[:n], idea.ms[:n], idea.hold[:n]
         return idea
 
     # ---- having ideas -----------------------------------------------------------------------------------------------

@@ -352,6 +352,8 @@ def test_some_of_his_ideas_are_the_same_once_more(world):
     twice = kids[0].copy(angles=kids[0].angles[:2], ms=kids[0].ms[:2], hold=kids[0].hold[:2])
     again = [k for k in (mind.vary(twice, twice) for _ in range(300)) if len(k.ms) == 4]
     assert again and all(np.allclose(k.angles[:2], k.angles[2:]) for k in again)
+    long = mind._possible(crouch.copy(angles=np.ones((8, 16)), ms=np.full(8, 4000), hold=np.full(8, 2000)))
+    assert len(long.ms) == 3 and compile_move(mind.move_of(long), Calibration(), standing())["duration_ms"] <= 20_000
 
 
 def test_a_move_he_could_not_do_is_a_start_for_dreams(world, tmp_path):
