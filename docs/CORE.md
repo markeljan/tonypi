@@ -111,7 +111,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `fell`, `recovered` | tonyd | He lies there and did not lie down himself, told once: `tilt`, `up`; he stands again: `tries`, `moves` |
 | `caught` | tonyd | A joint hung on something and was let go for a moment: `servo`, `joint`, `at`, `goal`, `times` (in this job) |
 | `stopped` | tonyd | `latched` |
-| `looked` | tonyd | A look has arrived: `ok`, `pan`, `tilt`, `seen` (the camera agrees), `why`, `turn_body_deg`. After a test of how far his head goes (`BodyClient.explore_neck`) also `explored` (left or right), `range_deg` and the `steps` |
+| `looked` | tonyd | A look has arrived: `ok`, `pan`, `tilt`, `seen` (the camera agrees), `why`, `turn_body_deg`. After a test of how far his head goes (`BodyClient.explore_neck`) also `explored` (left or right), `range_deg` and the `steps`; after his human has freed his neck (`free_neck`) also `freed` (the axes that move again) |
 | `mode` | tonyd | `mode` (active, awake, resting), `idle_s` |
 | `warn` | tonyd, shell | `text` (a sentence he can say: battery, charger, heat, camera, neck, falls, his computer went off, his network was stuck), sometimes `kind` and `why`. From a shell script: `python -m tonypi.core.bus warn "a sentence" kind` |
 | `foreseen` | the twin | He will probably fall in a moment: `job`, `move`, `p_fall`, `in_s`, `turn_deg`, `tilt_deg` |
