@@ -456,8 +456,8 @@ class Talk:
         at = round(len(words) * (time.monotonic() - began) / max(1.0, end - began))
         return " ".join(words[max(0, at - 10):at + 4])
 
-    def no_more(self, since: float, word: str) -> None:
-        """Somebody has said no more than a word or two, and nothing else since then. A voice that still waits need not."""
+    def no_more(self, since: float, words: str) -> None:
+        """Somebody has said a word or a whole sentence, and nothing else since then. A voice that still waits need not."""
 
     def hush(self) -> None:
         """Somebody talks over him, and the voice does not know it yet: what it still sends is not to be heard."""

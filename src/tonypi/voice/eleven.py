@@ -48,6 +48,7 @@ OUT_RATE = 24_000
 ADDRESS_S = 600  # the address of a conversation can be used for 15 minutes
 HUSH_S = 3  # so long after he was interrupted the rest of what he wanted to say may still be coming in
 QUIET_S = 7  # so long the agent waits at most for more after a single word
+HELD_S = 1.5  # ... and mostly after a whole sentence
 CANNOT = "I can't reach my mind right now."  # he carries the sound of it with him, for when nothing can be reached
 SILENT = "Stay silent. Use it whenever nothing needs saying: the words were not meant for you (a television, people talking " \
          "to each other), or silence is the better answer."
@@ -309,15 +310,18 @@ class ElevenTalk(Talk):
     def hush(self) -> None:
         self.hush_t, self.fresh = time.monotonic(), math.inf
 
-    def no_more(self, since: float, word: str) -> None:
+    def no_more(self, since: float, words: str) -> None:
         """After "Stop." and some other single words the agent can wait up to 7 s for the rest of the sentence, by the clock
         of the sound that it gets. So it gets all of the quiet at once, and answers 1.1 s after the word (2026-12-23).
-        After "Wait." it takes 5 s even so."""
+        After "Wait." it takes 5 s even so. After a whole sentence it has the answer ready and holds it back, up to 2.2 s: a
+        little quiet ends that. While people talk to each other it may take its time (2026-12-24)."""
+        alone = len(words.split()) < 3
+
         async def quiet() -> None:
-            for _ in range(QUIET_S):
-                await self._send_audio(bytes(2 * MIC_RATE))
-        if self.turn_t < since - 1:
-            log.info("a word alone, %r: %d s of quiet for the agent", word, QUIET_S)
+            for _ in range(round((QUIET_S if alone else HELD_S) * 2)):
+                await self._send_audio(bytes(MIC_RATE))  # half a second
+        if self.turn_t < since - 1 and (alone or not self.whom.others):
+            log.info("nothing more after %r: quiet for the agent", words)
             self.go(quiet())
 
     async def _read(self) -> None:

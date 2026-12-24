@@ -1532,6 +1532,27 @@ def test_a_single_word_does_not_make_him_wait(house):
     asyncio.run(run())
 
 
+def test_a_whole_sentence_does_not_make_him_wait(house):
+    async def run():
+        async with house() as h:
+            await h.somebody_says("Teddy, hello.", lambda e: e.speaks("Evening."))
+            await soon(said)
+            h.eleven.patience_s = 1.9
+
+            async def waits(text: str) -> float:
+                t0, n = time.monotonic(), len(said())
+                await soon(lambda: len(said()) > n, 5)
+                return time.monotonic() - t0
+            await h.somebody_says("That looks better.", lambda e: e.speaks("Good."), seconds=1.2)
+            assert 0.7 < await waits("Good.") < 1.7  # there might have been more
+            await h.somebody_says("Can you see the", lambda e: e.speaks("See what?"), seconds=1.4)
+            assert await waits("See what?") > 1.9  # something is to come
+            h.hub.live.talk.whom.others = True
+            await h.somebody_says("That looks better.", lambda e: e.speaks("Does it?"), seconds=1.2)
+            assert await waits("Does it?") > 1.9  # they talk to each other
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("then", ["it is over", "it is his arms"])
 def test_a_noise_does_not_keep_a_single_word_from_him(house, monkeypatch, then):
     async def run():

@@ -196,6 +196,11 @@ someone talks. What comes in while Tony talks himself is ignored here.
   finished word or two, and 0.6 s later nothing more, the agent gets 7 s of quiet at once and has the word 1.1 s after
   its end (`Talk.no_more`). A single word said into his own sentence it gets once that is over, and the quiet after it.
   Only "Wait." still takes it 5 s, whatever it gets. A stop never waits for the agent.
+  A whole sentence that is a question he answers after 0.6 to 0.9 s. After a statement or a request the answer is there as
+  early, and the agent holds it back, with some voices for up to 2.2 s. So when nobody has gone on 0.9 s after the last word,
+  it gets a second and a half of quiet. With two voices that sound like people (2026-12-24, 28 lines each) 4 of 26 answers
+  then came later than after 1.2 s instead of 9, the last one after 1.5 s instead of 2.5, and he cut into 6 of 20 pauses, as
+  before. Quiet after 0.7 s gained little more, and he cut into 9 of 20. While people talk to each other he leaves it.
 - **Half a sentence** has no full stop: the ears at ElevenLabs write one only when it is over. What was said over his own
   voice, and he is told in words, waits a second for its other half. He used to get both halves, one by one, and answered
   each of them.

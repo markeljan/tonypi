@@ -93,6 +93,7 @@ BODY_POLL_S = 0.05
 EARS_STAY_S = 10  # the second pair of ears goes this long after it was last needed
 READ_LATE_S = 0.6  # ... and has read every word this long after it was said
 WORD_ALONE_S = 0.6  # after "Wait." and nothing new from the second pair of ears for so long, nobody says more
+SAID_ALL_S = 0.4  # ... and so long after the pause behind a whole sentence, 0.9 s after its last word
 PAUSED_S = 0.15  # ... and so long after a pause whoever talks over him has finished, if the engine does not hear them go on
 HALFWAY_S = 1.0  # ... or in the middle of a sentence
 SILENT_S = 1.5  # ... or after their last word, when nobody notices a pause
@@ -317,8 +318,8 @@ class Hub:
             if paused:
                 self.over.append("")
             self._then(SILENT_S if not paused else PAUSED_S if whole else HALFWAY_S, self._pass_on, now)
-        elif self.live.talk and short:
-            self._then(WORD_ALONE_S, self._no_more, now, text)
+        elif self.live.talk and (short or whole and paused):
+            self._then(WORD_ALONE_S if short else SAID_ALL_S, self._no_more, now, text)
 
     def _then(self, seconds: float, what: Callable | None, *args) -> None:
         """What comes next unless somebody says more. Only one thing at a time: with two of these, he was told the first half
@@ -327,14 +328,14 @@ class Hub:
             self._next.cancel()
         self._next = asyncio.get_running_loop().call_later(seconds, what, *args) if what else None
 
-    def _no_more(self, since: float, word: str) -> None:
+    def _no_more(self, since: float, words: str) -> None:
         if not self.live.talk:
             return
         # the word is still on its way to him, or waits until he has finished; or somebody goes on
         if self.audio.sounds or self.audio.replaying or self.engine.hearing.speaking and not self._whirrs():
-            self._then(0.1, self._no_more, since, word)
+            self._then(0.1, self._no_more, since, words)
         else:
-            self.live.talk.no_more(since, word)
+            self.live.talk.no_more(since, words)
 
     def _pass_on(self, since: float) -> None:
         """Whoever talked over him has finished. He is told in words what they said: he would have to hear it cut out of his
