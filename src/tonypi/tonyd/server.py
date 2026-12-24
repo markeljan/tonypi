@@ -948,8 +948,12 @@ class Tonyd:
 
     def _op_head(self, msg):
         self._alive()
-        return {"head_deg": self.head.aim(msg.get("pan_deg", 0), msg.get("tilt_deg", 0), msg.get("ms", 400),
-                                          lambda look: self.publish("looked", **{k: v for k, v in look.public().items() if k != "steps"}),
+        looked = lambda look, **more: self.publish("looked", **{k: v for k, v in look.public().items() if k != "steps"}, **more)  # noqa: E731
+        if side := msg.get("explore"):
+            self.head.explore(side, lambda look: looked(look, explored=side, steps=look.public()["steps"],
+                                                        range_deg=self.head.neck.state()["range_deg"]))
+            return {"exploring": side}
+        return {"head_deg": self.head.aim(msg.get("pan_deg", 0), msg.get("tilt_deg", 0), msg.get("ms", 400), looked,
                                           stays=bool(msg.get("stays")))}
 
     def _op_snapshot(self, msg):

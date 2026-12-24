@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from tonypi.hal.proto import PwmCmd
-from tonypi.motion.neck import CENTRE_US, CHANNEL, RANGE, US_PER_DEG, Look, Neck
+from tonypi.motion.neck import CENTRE_US, CHANNEL, US_PER_DEG, Look, Neck
 
 log = logging.getLogger(__name__)
 AXIS = {ch: axis for axis, ch in CHANNEL.items()}
@@ -158,8 +158,19 @@ class Head:
         ms = max(100, min(3000, int(ms)))
         stays = stays and pan is not None
         self._start(lambda cancelled: self.neck.aim(asked["pan"], asked["tilt"], ms, cancelled, stays), done=done)
-        self.goal = {k: min(RANGE[k][1], max(RANGE[k][0], v)) for k, v in asked.items()}
+        self.goal = {k: min(self.neck.range[k][1], max(self.neck.range[k][0], v)) for k, v in asked.items()}
         return dict(self.goal)
+
+    def explore(self, side: str, done: Callable[[Look], None] | None = None) -> None:
+        """Find out how far the neck goes to that side, "left" or "right" (`Neck.reach`): about 15 s, then he looks ahead
+        again and `state()["range_deg"]` says it. Only when somebody asks for it. A stop or a newer look ends it, and
+        then he knows no more than before."""
+        if side not in ("left", "right"):
+            raise ValueError("explore: left or right")
+        if not self.pan_ok:
+            raise ValueError("my neck cannot turn: the pan servo is off (TONYPI_PAN)")
+        self._start(lambda cancelled: self.neck.reach(1 if side == "left" else -1, cancelled), done=done)
+        self.goal = self.goal | {"pan": 0.0}
 
     def gesture(self, name: str, asked_at: int | None = None, done: Callable[[Look], None] | None = None) -> str | None:
         """look_left, nod, ... Returns at once: None, or what whoever asked should know."""

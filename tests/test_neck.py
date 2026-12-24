@@ -39,9 +39,9 @@ def view(pan, tilt, world=ROOM):
 class Head:
     """PWM servos: go where they are told, unless `fault` says otherwise. The body under them may turn too."""
 
-    def __init__(self, fault=None, gain=1.0, world=ROOM):
+    def __init__(self, fault=None, gain=1.0, world=ROOM, end=90.0):
         self.pan = self.tilt = self.body = 0.0
-        self.fault, self.gain, self.world = fault, gain, world
+        self.fault, self.gain, self.world, self.end = fault, gain, world, end
         self.told, self.sent, self.t = {"pan": 0.0, "tilt": 0.0}, [], 0.0
 
     def send(self, ms, pulses):
@@ -52,7 +52,7 @@ class Head:
         if self.fault == "runaway" and abs(self.told["pan"]) > 6 or self.fault == "gone" and self.pan == 70:
             self.pan = 70.0
         elif not (self.fault == "stuck" and abs(self.told["pan"]) > 6):
-            self.pan = self.told["pan"] * self.gain
+            self.pan = max(-self.end, min(self.end, self.told["pan"] * self.gain))
         self.tilt = self.told["tilt"]
 
     def eye(self):
@@ -263,6 +263,44 @@ def test_range_is_kept():
     got = make(head).aim(80, 60)
     assert got.pan <= neck.RANGE["pan"][1] + 1.2 and got.tilt <= neck.RANGE["tilt"][1] + 1.2
     assert got.turn_body_deg == pytest.approx(80 - got.pan)
+
+
+def test_he_finds_out_how_far_his_head_goes(tmp_path):
+    """Mark, 2026-12-23: it goes further than 20 degrees, he may try, but not too far."""
+    head = Head(end=31.0)
+    n = make(head, tmp_path)
+    got = n.reach(1)
+    assert got.ok and got.pan == pytest.approx(27, abs=1.2) and n.state()["range_deg"]["pan"] == [-20, round(got.pan)]
+    told = [s[0] for s in head.sent]
+    assert max(told) < 31 + neck.TRY_DEG + 0.5 and sum(t > 31 for t in told) == 1  # leans on the end once, and not hard
+    assert head.pan == pytest.approx(0, abs=1.2)
+    again = make(head, tmp_path)  # after a restart, and in any other program
+    assert again.range["pan"] == neck.limits(tmp_path / "neck.json")["pan"] == n.range["pan"]
+    look = again.aim(35, 0)
+    assert look.ok and head.pan == pytest.approx(27, abs=1.2) and look.turn_body_deg == pytest.approx(8, abs=1.5)
+    assert again.aim(-35, 0).ok and head.pan == pytest.approx(-20, abs=1.2)
+
+
+def test_he_does_not_try_further_than_he_should(tmp_path):
+    head = Head()
+    n = make(head, tmp_path)
+    assert n.reach(-1).ok and n.range["pan"][0] == pytest.approx(-38, abs=2.5) and n.range["pan"][1] == 20
+    assert min(s[0] for s in head.sent) > -neck.FURTHEST_DEG - 1
+
+
+@pytest.mark.parametrize("trouble", ["stop", "dark", "dark before", "pushed"])
+def test_what_he_did_not_see_he_does_not_know(tmp_path, trouble):
+    head = Head()
+    n = make(head, tmp_path)
+    eye = head.eye
+    if trouble.startswith("dark"):
+        still_light = 19 if "before" in trouble else 25
+        n._eye = lambda: eye() if head.pan < still_light else SimpleNamespace(bgr=np.zeros((H, W), np.uint8), mono=head.t)
+    elif trouble == "pushed":
+        n._eye = lambda: SimpleNamespace(bgr=view(head.pan + 200 * head.t, 0), mono=head.t) if head.pan > 25 else eye()
+    got = n.reach(1, cancelled=lambda: trouble == "stop" and head.pan > 25)
+    assert not got.ok and n.range == neck.RANGE and neck.limits(tmp_path / "neck.json") == neck.RANGE
+    assert max(s[0] for s in head.sent) < (20.1 if "before" in trouble else 31)
 
 
 def test_a_dead_pan_servo_never_gets_a_pulse():

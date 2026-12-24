@@ -9,7 +9,8 @@ import pytest
 from conftest import until
 from test_neck import view
 
-from tonypi.core.client import BodyClient
+from tonypi.core import bus
+from tonypi.core.client import BodyClient, BodyError
 from tonypi.hal.emulator import Emulator, Puppet
 from tonypi.motion.neck import CENTRE_US, US_PER_DEG
 from tonypi.tonyd import look as look_module
@@ -59,6 +60,27 @@ def watching(tony, monkeypatch):
     until(lambda: cam.newest() is not None)
     yield tony
     cam.stop()
+
+
+def test_somebody_may_ask_him_how_far_his_head_goes(watching):
+    """The room's end stop is a stop of the simulated servo at 30 degrees. In between somebody says stop."""
+    d, body, seen = watching.d, BodyClient(), []
+    move = d.body.board.head
+    end = CENTRE_US["pan"] + round(30 * US_PER_DEG)
+    d.head.board = type("Board", (), {"head": lambda self, ms, pulses: move(ms, {c: min(end, p) for c, p in pulses.items()})})()
+    sub = bus.subscribe("looked", on_event=lambda ev: seen.append(ev.data))
+    body.explore_neck("left")
+    until(lambda: d.head.neck.angle["pan"] > 21, 10)
+    d.stop()
+    until(lambda: seen, 3)
+    assert not seen[0]["ok"] and d.head.state()["range_deg"]["pan"] == [-20, 20]
+    body.explore_neck("left")
+    until(lambda: len(seen) > 1, 30)
+    sub.close()
+    assert seen[1]["ok"] and seen[1]["explored"] == "left" and seen[1]["range_deg"]["pan"] == [-20, 26]
+    assert body.look(pan=35)["pan"] == pytest.approx(26, abs=0.6)
+    with pytest.raises(BodyError, match="left or right"):
+        body.explore_neck("up")
 
 
 def heads(tony):

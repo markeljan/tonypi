@@ -11,11 +11,13 @@ above all after a lot of travel in one direction (owner, 2026-12-22; one servo d
 - a step that goes nowhere is tried once more. After one that looks like it went the wrong way, much too far or to
   another place, the head goes back to the last good position and shows whether it still follows (`_judge`). If not, or
   if the same happens again, that axis is locked until the owner clears it (`neck.json` survives a restart);
-- the head may travel only so far one way before it has to rest, and it does not stay turned far to one side.
+- the head may travel only so far one way before it has to rest, and it does not stay turned far to one side;
+- how far it goes to the side he finds out himself (`reach`), when somebody asks him to. Until then 20 degrees hold.
 
     neck = Neck(send, eye, pan=False)        # pan=False: the pan servo is out of order and never gets a pulse
     look = neck.aim(pan_deg, tilt_deg)       # blocks; look.ok, look.why, look.turn_body_deg
-    neck.state()                             # commanded and seen angles, moving, stuck
+    neck.reach(1)                            # blocks: how far does it go to the left? Then neck.range is that
+    neck.state()                             # commanded and seen angles, range, moving, stuck
 
 `where` finds the head again without any memory of commands: it compares the picture with a reference picture taken
 while the head was straight. `from_hand` does it with Tony's own hand as the landmark.
@@ -35,17 +37,20 @@ from typing import Callable
 import numpy as np
 
 from tonypi.core.files import keep, kept
+from tonypi.core.paths import user_dir
 
 CHANNEL = {"tilt": 1, "pan": 2}  # PWM outputs of the controller board
 CENTRE_US = {"tilt": 1500, "pan": 1466}
 US_PER_DEG = 2000 / 180
 STEP_DEG, STEP_MS, SETTLE_S = 4.0, 220, 0.18
-RANGE = {"pan": (-20.0, 20.0), "tilt": (-40.0, 25.0)}  # beyond this the body turns, not the head
+RANGE = {"pan": (-20.0, 20.0), "tilt": (-40.0, 25.0)}  # as long as he has not found out more (`limits`)
+FURTHEST_DEG, TRY_DEG, SPARE_DEG = 40.0, 3.0, 4.0  # how far he tries, in such steps; he stays so far from the end
+WENT = 0.7  # of a step: less, and something was in the way
 PICTURE_S = 0.4  # wait this long for a fresh picture
 BODY_MOVED_DEG = 3.0  # the body turned more than this during a step: the step says nothing about the servo
 ONE_WAY_DEG, REST_S = 20.0, 1.5  # travel one way before a rest
 FAR_DEG, FAR_HOLD_S = 12.0, 8.0  # don't stay turned further than this for longer than this
-ASKED_HOLD_S, EASY_DEG = 60.0, 10.0  # longer where somebody asked him to look, and then back to here: his neck may stay there
+ASKED_HOLD_S, EASY_DEG = 60.0, 10.0  # longer where somebody asked him to look, then back to where his neck may stay
 BLIND_STEPS = 2  # steps in a row the camera may fail to confirm
 STILL_S, STILL_DEG, CALM_S = 0.15, 1.0, 3.0  # a view that turns less meanwhile holds still; he waits so long for it
 PROBE_DEG, PROBES = 3.0, 3  # the small step that shows whether the head still follows, and how often to try it
@@ -219,6 +224,13 @@ def from_hand(spot: np.ndarray, hand: np.ndarray, eye: Callable[[float, float], 
 # ---- moving ---------------------------------------------------------------------------------------------------------
 
 
+def limits(state_file: Path | None = None) -> dict[str, tuple[float, float]]:
+    """How far the head goes (degrees, low and high): `RANGE`, or what he found out. Beyond this the body turns."""
+    found = (kept(state_file or user_dir() / "neck.json") or {}).get("range") or {}
+    clip = lambda v: max(-FURTHEST_DEG, min(FURTHEST_DEG, float(v)))  # noqa: E731
+    return RANGE | {axis: (clip(low), clip(high)) for axis, (low, high) in found.items() if axis == "pan"}
+
+
 @dataclass(frozen=True)
 class Glance:
     image: np.ndarray
@@ -266,10 +278,12 @@ class Neck:
         self.reference: np.ndarray | None = None
         self.off = {} if pan else {"pan": "switched off"}
         self.locked: dict[str, str] = kept(state_file, {}).get("locked", {}) if state_file else {}
+        self.range = limits(state_file) if state_file else dict(RANGE)
 
     def state(self) -> dict:
         angles = lambda d: {k: round(v, 1) for k, v in d.items()}  # noqa: E731
         return {"head_deg": angles(self.command), "seen_deg": angles(self.angle) if self.seen else None,
+                "range_deg": {k: [round(low), round(high)] for k, (low, high) in self.range.items()},
                 "moving": self.moving, "stuck": next(iter(self.locked), None), "locked": self.off | self.locked}
 
     # ---- locks ------------------------------------------------------------------------------------------------------
@@ -286,7 +300,8 @@ class Neck:
 
     def _save(self) -> None:
         if self.state_file:
-            keep(self.state_file, {"locked": self.locked, "t": time.strftime("%Y-%m-%dT%H:%M:%S")})
+            found = {k: v for k, v in self.range.items() if v != RANGE[k]}
+            keep(self.state_file, {"locked": self.locked, "range": found, "t": time.strftime("%Y-%m-%dT%H:%M:%S")})
 
     # ---- looking ----------------------------------------------------------------------------------------------------
 
@@ -295,7 +310,7 @@ class Neck:
         """Turn the head towards (pan, tilt) in checked steps, taking at least `ms`. Returns early when `cancelled()`.
         Never raises for a servo that misbehaves. stays: no glance, somebody asked him to look there (`rest`)."""
         out, asked, was = Look(), {"pan": float(pan), "tilt": float(tilt)}, self.angle["pan"]
-        want = {k: min(RANGE[k][1], max(RANGE[k][0], v)) for k, v in asked.items()}
+        want = {k: min(self.range[k][1], max(self.range[k][0], v)) for k, v in asked.items()}
         far = max(abs(want[k] - self.angle[k]) for k in want)
         step_ms = int(max(STEP_MS, ms * STEP_DEG / max(far, STEP_DEG)))
         blocked = []
@@ -318,6 +333,49 @@ class Neck:
             self.far_until = None
         elif stays or self.far_until is None or self.angle["pan"] * was < 0 or self.stays and abs(self.angle["pan"] - was) > 2:
             self.far_until, self.stays = self._clock() + (ASKED_HOLD_S if stays else FAR_HOLD_S), stays
+        return out
+
+    def reach(self, side: int, cancelled: Callable[[], bool] = lambda: False) -> Look:
+        """How far does the head go to that side (1 left, -1 right)? On from the end he knows in small steps, to
+        `FURTHEST_DEG` at most. Where the camera sees less of a step than it should, something was in the way: back at
+        once, and from now on he stays `SPARE_DEG` short of it. Anything else that looks wrong ends it, and he knows no
+        more than before. Then he looks ahead again. In what it returns `pan` is how far he may go from now on."""
+        known, tilt = self.range["pan"], self.angle["tilt"]
+        out = self.aim(known[side > 0], tilt, cancelled=cancelled)
+        if not out.ok:
+            return out
+        step, far = side * TRY_DEG, None
+        self.range["pan"], self.moving = (-FURTHEST_DEG, FURTHEST_DEG), True
+        try:
+            while far is None and not out.why:
+                good = self.command["pan"]
+                if abs(self.angle["pan"] + step) > FURTHEST_DEG:
+                    far = self.angle["pan"]  # nothing in the way yet, but this is enough
+                elif (now := self._calm(cancelled)) is None or plain(now.image) or cancelled():
+                    out.why = "stopped" if cancelled() else "I see too little to try how far my neck goes"
+                else:
+                    self._breathe("pan", step)
+                    got, note = self._step("pan", step, STEP_MS)
+                    out.steps.append({"axis": "pan", "asked": step, "got": None if got is None else round(got, 1)}
+                                     | ({"note": note} if note else {}))
+                    if note not in ("", "stuck"):
+                        out.why = f"the camera could not follow the head ({note})"
+                        if note == "runaway":
+                            self.lock("pan", f"ran away at {self.angle['pan']:+.0f} degrees, trying how far it goes")
+                        break
+                    self.angle["pan"] += got
+                    if got * side < WENT * TRY_DEG:
+                        far, self.command["pan"] = self.angle["pan"] - side * SPARE_DEG, good
+                        back, _ = self._step("pan", -step, STEP_MS)
+                        self.angle["pan"] += -step if back is None else back
+        finally:
+            low, high = known if far is None else (known[0], max(0.0, far)) if side > 0 else (min(0.0, far), known[1])
+            self.range["pan"], self.moving = (low, high), False
+        if far is not None:
+            self._save()
+        ahead = self.aim(0.0, tilt, cancelled=cancelled)
+        out.pan, out.why, out.turn_body_deg = self.range["pan"][side > 0], out.why or ahead.why, 0.0
+        out.ok = not out.why
         return out
 
     def easier(self) -> float | None:
@@ -364,7 +422,7 @@ class Neck:
         return why and f"{axis} is locked: {why}"
 
     def _pulse(self, axis: str, deg: float, ms: int) -> None:
-        self.command[axis] = min(RANGE[axis][1] + 5, max(RANGE[axis][0] - 5, deg))
+        self.command[axis] = min(self.range[axis][1] + 5, max(self.range[axis][0] - 5, deg))
         self._send(int(ms), {CHANNEL[axis]: round(CENTRE_US[axis] + self.command[axis] * US_PER_DEG)})
 
     def _picture(self, after: float) -> np.ndarray | None:
