@@ -30,6 +30,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -265,6 +266,17 @@ PHONE_SELF_TAIL_S, PHONE_SELF_RECENT_S = 3.0, 20.0
 
 
 OWN_WORDS_S = 3.0  # his own words may still be made out by his ears this long after he has said them
+LOGIN_S, RENEW_S = 600, 3600  # so often he looks whether ChatGPT still lets him in, and at most so often he renews it
+RENEW = Path(__file__).parents[3] / "tools/share_chatgpt_login.py"
+SHUT_OUT = "ChatGPT does not accept your sign-in any more, and you could not renew it: only your human can sign you in again"
+
+
+def sign_in() -> str:
+    """The token on the disk with which he is signed in to ChatGPT."""
+    try:
+        return json.loads((models.codex_home() / "auth.json").read_text())["tokens"]["access_token"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
 
 
 def _words(text: str) -> list[str]:
@@ -297,9 +309,11 @@ class LiveBrain(Codex):
         self.last_typed_t = NEVER  # last typed / phone / local-ASR request, or a thought of the voice's
         self.last_user_speech_t = NEVER  # his own mic: last user transcript piece
         self.last_input_t = time.monotonic()  # last request from anyone (a fresh start counts: no instant autonomy)
+        self.login = ""  # what the app-server has read
         self._account: eleven.Account | None = None
         self._mouth = asyncio.Lock()  # one exact sentence at a time
         self.last_lines: collections.deque[str] = collections.deque(maxlen=3)  # what he said last
+        self.renewed_t, self.asked_to_sign_in = NEVER, False  # his sign-in with ChatGPT (`watch_login`)
         self._new_life()
 
     def _new_life(self) -> None:
@@ -335,8 +349,58 @@ class LiveBrain(Codex):
 
     async def start_brain(self) -> None:
         self._new_life()
+        self.login = sign_in()
         await super().start_brain()
         self.brain_up.set()
+
+    async def watch_login(self) -> None:
+        """ChatGPT may end his sign-in long before its time, on 2026-12-24 after two days of ten. Every turn of L fails then,
+        and nobody knew. He renews it himself (the owner's yes of that day). If that does not help he says so once, L rests,
+        and Claude gets the tasks without a detour."""
+        while not self.closed.is_set():
+            refused = await self._refused()
+            if refused and time.monotonic() - self.renewed_t > RENEW_S:
+                self.renewed_t = time.monotonic()
+                await self._renew_login()
+                refused = await self._refused()
+            if refused:
+                models.health.failed(DEEP, SHUT_OUT, rest_s=2 * LOGIN_S)
+                if not self.asked_to_sign_in:
+                    bus.publish("warn", {"kind": "sign-in", "text": "ChatGPT has ended my sign-in, and I could not renew it "
+                                         "myself. Can you sign me in again? Until then Claude does my deep thinking."})
+                self.asked_to_sign_in = True
+            elif refused is False:
+                self.asked_to_sign_in = False
+                if self.shut_out:
+                    models.health.bad.pop(DEEP, None)
+            await asyncio.sleep(LOGIN_S)
+
+    async def _refused(self) -> bool | None:
+        """Does ChatGPT turn down his sign-in? None: nobody can tell just now."""
+        if (login := sign_in()) != self.login:  # the app-server goes on with what it read before
+            self.login = login
+            with contextlib.suppress(Exception):  # it has read it, whatever it says then
+                await self._rpc("account/read", {"refreshToken": True}, timeout=30)
+        try:
+            await self.rate_limits()  # costs nothing
+            return False
+        except Exception as e:
+            log.warning("ChatGPT does not say how much of the plan is left: %s", str(e)[:200])
+            return True if "401 Unauthorized" in str(e) else None
+
+    async def _renew_login(self) -> None:
+        p = await asyncio.create_subprocess_exec(sys.executable, str(RENEW), "--refused", stdout=asyncio.subprocess.PIPE,
+                                                 stderr=asyncio.subprocess.STDOUT)
+        try:
+            said = (await asyncio.wait_for(p.communicate(), 150))[0].decode().strip()
+            log.warning("ChatGPT refuses his sign-in. Renewing it: %s", said[-400:])
+        except TimeoutError:
+            log.warning("ChatGPT refuses his sign-in, and renewing it takes too long")
+            p.kill()
+
+    @property
+    def shut_out(self) -> bool:
+        return models.health.resting(DEEP) == SHUT_OUT
 
     # ---- his voice -------------------------------------------------------------------------------------------------
 

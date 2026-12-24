@@ -3,15 +3,19 @@
 Hermes (profile `tonypi`) is installed only for this: it is the only owner and the only refresher. The Codex homes get
 the current access token (valid ~10 days) but NOT the refresh token, so they can't rotate it and log Hermes out. Re-run (the
 tonypi-chatgpt-share timer does it hourly) to pick up a token Hermes has refreshed. Hermes only refreshes while it
-runs, so with under REFRESH_BEFORE_H left this asks it to (`tonypi auth refresh openai-codex`). If every token has
-expired anyway, log in again in Hermes:  tonypi auth add openai-codex --type oauth --no-browser
+runs, so with under REFRESH_BEFORE_H left this asks it to (`tonypi auth refresh openai-codex`), and also with `--refused`:
+ChatGPT may end a login long before its time (2026-12-24: after two days of ten), and his voice service notices it
+(`LiveBrain.watch_login`). If every token has expired anyway, log in again in Hermes:
+tonypi auth add openai-codex --type oauth --no-browser
 """
 
 from __future__ import annotations
 
 import base64
+import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -40,12 +44,20 @@ def hermes_token() -> dict | None:
     return pool[0] if pool else None
 
 
-def main() -> int:
+def shared() -> list[str]:
+    """The tokens that the Codex homes have now."""
+    return [json.loads(f.read_text())["tokens"]["access_token"] for home in CODEX_HOMES if (f := home / "auth.json").exists()]
+
+
+def main(refused: bool = False) -> int:
+    """refused: ChatGPT does not accept what the Codex homes have. If Hermes has a newer one, that will do."""
     cred = hermes_token()
-    if cred and (claims(cred["access_token"])["exp"] - time.time()) / 3600 < REFRESH_BEFORE_H:
+    if cred and (refused and cred["access_token"] in shared()
+                 or (claims(cred["access_token"])["exp"] - time.time()) / 3600 < REFRESH_BEFORE_H):
         r = subprocess.run(["/home/pi/.local/bin/tonypi", "auth", "refresh", "openai-codex"],
                            capture_output=True, text=True, timeout=120)
-        print(f"asked Hermes to refresh (exit {r.returncode}): {(r.stdout + r.stderr).strip()[-300:]}")
+        said = re.sub(r"eyJ[\w.-]+", "<token>", r.stdout + r.stderr).strip()
+        print(f"asked Hermes to refresh (exit {r.returncode}): {said[-300:]}")
     pool = [cred] if (cred := hermes_token()) else []
     if not pool:
         print(f"no openai-codex login in {HERMES}", file=sys.stderr)
@@ -70,4 +82,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with open(__file__) as one_at_a_time:  # the timer and the voice at once would use up one renewal twice
+        fcntl.flock(one_at_a_time, fcntl.LOCK_EX)
+        sys.exit(main("--refused" in sys.argv[1:]))

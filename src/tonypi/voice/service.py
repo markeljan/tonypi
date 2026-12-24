@@ -71,7 +71,7 @@ from tonypi.voice.audio import (
     Audio,
     resample,
 )
-from tonypi.voice.live import LiveBrain
+from tonypi.voice.live import SHUT_OUT, LiveBrain
 from tonypi.voice.talk import part_of
 
 log = logging.getLogger("tonypi.voice")
@@ -605,7 +605,9 @@ class Hub:
 
     def lately(self) -> str:
         """What he did and found out while nobody talked to him, for the beginning of a conversation."""
-        return " ".join(filter(None, [self.dreamed, *self.news[-5:]]))
+        away = self.live.shut_out and (f"{SHUT_OUT}. Claude does your deep thinking meanwhile. Wandering about and long tasks "
+                                       "in the background have to wait.")
+        return " ".join(filter(None, [self.dreamed, *self.news[-5:], away]))
 
     async def sleep_voice(self, why: str) -> None:
         async with self._voice_lock:
@@ -669,7 +671,8 @@ class Hub:
             try:
                 await live.start_brain()
                 self.brain_failures = 0
-                helpers = [asyncio.create_task(live.watchdog()), *([a] if (a := live.start_autonomy()) else [])]
+                helpers = [asyncio.create_task(live.watchdog()), asyncio.create_task(live.watch_login()),
+                           *([a] if (a := live.start_autonomy()) else [])]
                 await live.closed.wait()
                 log.warning("Codex went away: starting it again in %d s", RETRY_S)
             except Exception as e:

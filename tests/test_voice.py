@@ -1,10 +1,14 @@
 """The voice service and the deep brain behind GPT-Live, without audio, Codex, tonyd or the brain store (fakes only).
 Voices with a head of their own: test_voice_talk.py. Microphone and speaker: test_voice_audio.py."""
 import asyncio
+import base64
+import importlib.util
 import json
 import logging
 import re
 import time
+from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -883,6 +887,93 @@ def test_speaking_counts_as_activity_so_a_result_is_not_cut_off(mk):
     brain.speak("Background task done.")
     assert "Background task done." in sent[0]
     assert time.monotonic() - brain.last_activity() < 1
+
+
+def test_when_chatgpt_shuts_him_out_he_renews_it_or_says_so_and_claude_thinks_at_once(mk, monkeypatch, tmp_path):
+    login, helper, refused, says, asked = tmp_path / "auth.json", tmp_path / "renew.py", {"first"}, [], []
+
+    def signed_in(token):
+        login.write_text(json.dumps({"tokens": {"access_token": token}}))
+    held = ["first"]  # what the app-server goes on with
+    signed_in("first")
+
+    def limits(_):
+        if held[0] in refused:
+            raise RuntimeError("failed to fetch codex rate limits: GET https://chatgpt.com/backend-api/wham/usage failed: "
+                               "401 Unauthorized; body=token_expired")
+        if held[0] == "away":
+            raise RuntimeError("GET https://chatgpt.com/backend-api/wham/usage failed: 503 Service Unavailable")
+        return {}
+
+    def read(params):
+        held[0] = live.sign_in()
+        raise RuntimeError("selected workspace missing from routing discovery")
+    monkeypatch.setattr(models, "codex_home", lambda: tmp_path)
+    monkeypatch.setattr(live, "LOGIN_S", 0.02)
+    monkeypatch.setattr(live, "RENEW", helper)
+    monkeypatch.setattr(live.bus, "publish", lambda topic, data, **_: says.append((topic, data["text"])))
+    helper.write_text(f"import sys\nassert sys.argv[1:] == ['--refused']\n"
+                      f"open({str(login)!r}, 'w').write('{{\"tokens\": {{\"access_token\": \"second\"}}}}')\n")
+
+    async def run():
+        async def soon(what):
+            async with asyncio.timeout(5):
+                while not what():
+                    await asyncio.sleep(0.005)
+        brain = mk({"account/rateLimits/read": lambda p: asked.append(held[0]) or limits(p), "account/read": read})
+        brain.login = live.sign_in()
+        watching = asyncio.create_task(brain.watch_login())
+        await soon(lambda: "second" in asked)  # he has renewed it, and nobody has noticed
+        assert not brain.shut_out and not says and str(models.pick("deep")) == "codex:gpt-6.2-sol:low"
+
+        refused.add("second")  # so soon he does not renew it again
+        await soon(lambda: brain.shut_out)
+        await brain.think("How far is the moon?")
+        await soon(lambda: brain.spoken == ["Without Codex, away: How far is the moon? (deep)"])
+        assert "turn/start" not in methods(brain)
+        knows = partial(service.Hub.lately, SimpleNamespace(live=brain, dreamed="", news=["It rained."]))
+        assert knows().startswith("It rained. ChatGPT does not accept your sign-in any more")
+        n = len(asked)
+        await soon(lambda: len(asked) > n + 3)
+        signed_in("away")  # that says nothing
+        await soon(lambda: asked[-1] == "away")
+        assert brain.shut_out and [topic for topic, _ in says] == ["warn"] and "sign me in again" in says[0][1]  # once
+        signed_in("third")  # his human has done it
+        await soon(lambda: not brain.shut_out)
+        assert knows() == "It rained." and str(models.pick("deep")) == "codex:gpt-6.2-sol:low"
+        watching.cancel()
+    asyncio.run(run())
+
+
+def test_a_sign_in_that_chatgpt_refuses_is_renewed_once(monkeypatch, tmp_path):
+    spec = importlib.util.spec_from_file_location("share", Path(__file__).parents[1] / "tools/share_chatgpt_login.py")
+    share = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(share)
+
+    def token(n, days=8):
+        claims = {"exp": time.time() + days * 86400, "n": n, "https://api.openai.com/auth": {"chatgpt_account_id": "me"}}
+        return f"a.{base64.urlsafe_b64encode(json.dumps(claims).encode()).decode()}.c"
+    hermes, homes, asked = tmp_path / "hermes.json", [tmp_path / "voice", tmp_path / "live"], []
+
+    def has(tok):
+        hermes.write_text(json.dumps({"credential_pool": {"openai-codex": [{"access_token": tok}]}}))
+
+    def refresh(cmd, **_):
+        asked.append(cmd[1:])
+        has(token(len(asked)))
+        return SimpleNamespace(returncode=0, stdout="refreshed", stderr="")
+    monkeypatch.setattr(share, "HERMES", hermes)
+    monkeypatch.setattr(share, "CODEX_HOMES", homes)
+    monkeypatch.setattr(share.subprocess, "run", refresh)
+    has(token(0))
+    assert share.main() == 0 and not asked  # it is good for days
+    first = share.shared()
+    assert share.main(refused=True) == 0 and asked == [["auth", "refresh", "openai-codex"]]
+    assert len(set(share.shared())) == 1 and share.shared() != first
+    has(token("newer"))  # Hermes has renewed it by itself: that will do
+    assert share.main(refused=True) == 0 and len(asked) == 1 and share.claims(share.shared()[0])["n"] == "newer"
+    has(token("old", days=1))
+    assert share.main() == 0 and len(asked) == 2
 
 
 def test_a_hold_started_while_the_session_stops_survives(mk):

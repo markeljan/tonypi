@@ -94,7 +94,9 @@ tune gets softer with it but never louder than usual, so that "stop" gets throug
 the answer is spoken when it comes. It is a Codex thread with a shell, the web, the robot's and the phone's tools,
 background workers and his own goals (docs/BRAIN.md). If ChatGPT is out of reach, or the plan's limit is used up, Claude
 answers. It has the web and the robot's own tools, but no shell, no workers and no memory of the thread, and he does not
-wander until ChatGPT is back.
+wander until ChatGPT is back. Whether ChatGPT still accepts his sign-in he asks every ten minutes, which costs nothing: when
+it does not, he has it renewed (the owner's yes, 2026-12-24; at most once an hour). When ChatGPT refuses that, too, he asks
+once to be signed in again, and until then Claude thinks from the first word on (`LiveBrain.watch_login`).
 
 **Stop never depends on either.** The companion engine reads along and stops the body on the first words, with a latch.
 
