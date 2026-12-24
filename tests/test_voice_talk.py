@@ -11,13 +11,16 @@ import time
 from dataclasses import replace
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 from conftest import until
 from fake_eleven import FakeEleven, pcm
 from google.genai import types
 
+from tonypi.brain import store
 from tonypi.companion.hearing import Hearing
+from tonypi.companion.sight import Percept
 from tonypi.core import bus
 from tonypi.core.client import BodyClient, BodyError
 from tonypi.core.feed import EyeWriter
@@ -27,12 +30,13 @@ from tonypi.lab.moves import standing
 from tonypi.mind import models, pictures
 from tonypi.mind.memory import memory
 from tonypi.mind.models import Route
+from tonypi.motion.neck import RANGE, Look
 from tonypi.voice import eleven
 from tonypi.voice.audio import MIC_CHUNK, NEVER, Audio
 from tonypi.voice.eleven import Account, ElevenTalk
 from tonypi.voice.gemini_live import GeminiTalk
-from tonypi.voice.live import LiveBrain
-from tonypi.voice.talk import SAID, TOOLS, in_rows, moves_text
+from tonypi.voice.live import LiveBrain, aloud
+from tonypi.voice.talk import SAID, TOOLS, Talk, in_rows, moves_text
 
 ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
 PCM = base64.b64encode(pcm(0.2)).decode()
@@ -156,7 +160,7 @@ class Brain:
         self.audio, self.log = Audio(), []
         engine = SimpleNamespace(handled=lambda: False)
         self.hub = SimpleNamespace(wait_unlatched=lambda: self.log.append(("unlatched",)), pause=self.pause, last_stop_t=NEVER,
-                                   talks=lambda: False, engine=engine)
+                                   talks=lambda: False, engine=engine, lately=lambda: "")
 
     async def pause(self, longest=8.0):
         self.log.append(("pause",))
@@ -812,6 +816,173 @@ def test_he_looks_aside_and_turns_back(house, monkeypatch):
     asyncio.run(run())
 
 
+async def ask(h, text, then):
+    """Says it, and waits until `then` has got all its answers, or raises what was wrong with them."""
+    over = asyncio.get_running_loop().create_future()
+
+    async def answer(e):
+        try:
+            over.set_result(await then(e))
+        except BaseException as why:
+            over.set_exception(why)
+    await h.somebody_says(text, answer)
+    return await asyncio.wait_for(over, 20)
+
+
+@pytest.fixture
+def neck(tony, monkeypatch):
+    """His neck turns to the side as well, and gets wherever it is sent. Where it went."""
+    head, went = tony.d.head, []
+
+    def aim(pan, tilt, ms=400, cancelled=lambda: False):
+        head.neck.moving = True
+        try:
+            for _ in range(10):
+                if cancelled():
+                    return Look(pan=head.neck.angle["pan"], tilt=head.neck.angle["tilt"], why="stopped")
+                time.sleep(0.03)
+            pan, tilt = (max(RANGE[k][0], min(RANGE[k][1], v)) for k, v in (("pan", pan), ("tilt", tilt)))
+            head.neck.angle, head.neck.command = {"pan": pan, "tilt": tilt}, {"pan": pan, "tilt": tilt}
+            time.sleep(0.15)  # it comes to rest
+            went.append((round(pan), round(tilt)))
+            return Look(ok=True, pan=pan, tilt=tilt, seen=True)
+        finally:
+            head.neck.moving = False
+    head.pan_ok, head.neck.off, head.goal, head.neck.command = True, {}, {"pan": 0.0, "tilt": 0.0}, {"pan": 0.0, "tilt": 0.0}
+    monkeypatch.setattr(head.neck, "aim", aim)
+    return went
+
+
+def test_he_knows_how_far_his_head_goes(house, neck):
+    async def run():
+        async with house() as h:
+            def told(text):
+                return [m for m in h.eleven.got if text in m.get("text", "")]
+
+            async def look(e, there=None, **args):
+                got = (await e.calls("look", **args))["result"]
+                if there:
+                    assert got["ok"] and not got["finished"], got
+                    await soon(lambda: neck[-1:] == [there] and not h.hub.live.talk.turning)
+                return got.get("how_far") or got.get("why") or got["doing"]
+
+            async def a_little_more(e):
+                end = "20 degrees to the left, which is as far as your neck goes"
+                assert await look(e, (10, 20), to="left", further=10) == "10 degrees to the left"  # up at whoever talks
+                assert await look(e, (20, 20), to="left", further=15) == end
+                went = list(neck)
+                for more in ({"further": 5}, {}):
+                    assert await look(e, to="left", **more) == f"your head is there already: {end}"
+                assert (await e.calls("act", move="look_left"))["result"]["ok"] is False and neck == went
+                assert await look(e, (15, 20), to="right", further=5) == "15 degrees to the left"
+                assert await look(e, (15, 25), to="up") == "25 degrees up, which is as far as your neck goes"
+                assert await look(e, (0, 0), to="ahead") == "looking ahead"
+            await ask(h, "Teddy, look to your left. A little more.", a_little_more)
+            assert not told("Your head")  # he knows it by the answers
+
+            async def row(e):  # each one when the one before it is over
+                await e.calls("act", move="look_left", then=["look_right 10", "nod", "wave"])
+            await ask(h, "Look left, a bit to the right, nod and wave.", row)
+            await soon(lambda: h.hub.body_now().move == "wave_right", 8)
+            assert neck[-2:] == [(20, 0), (10, 0)]
+
+            async def beside(e):
+                await e.calls("act", move="bow", then=["salute_left"])
+                await soon(lambda: h.hub.body_now().move == "bow")
+                assert (await e.calls("look", to="down"))["result"]["how_far"] == "30 degrees down"
+                assert h.hub.live.talk.row[1:] == ("bow", ["salute_left"])
+            await ask(h, "Bow, then salute, and look down.", beside)
+            await soon(lambda: h.hub.body_now().move == "salute_left", 12)
+            assert neck[-1] == (10, -30)
+
+            h.tony.d.head.neck.aim = lambda *_, **__: Look(why="I can't watch my neck now")
+            async def refused(e):
+                assert (await e.calls("look", to="ahead"))["result"] == {
+                    "ok": False, "why": "Your head did not get there: I can't watch my neck now"}
+                assert h.hub.live.talk.row[1] == "salute_left"
+            await ask(h, "Look ahead.", refused)
+    asyncio.run(run())
+
+
+def test_to_look_aside_he_turns_his_head_alone(house, neck, monkeypatch):
+    looked = []
+
+    def look(prompt, images, **_):
+        looked.append((prompt, cv2.imdecode(np.frombuffer(images[0], np.uint8), 1).shape[1]))
+        return "A lamp."
+    monkeypatch.setattr("tonypi.voice.talk.models.ask", look)
+    monkeypatch.setattr(BodyClient, "turn", lambda *_: pytest.fail("all of him turned"))
+
+    async def run():
+        async with house() as h:
+            sees, h.hub.looks_up = asyncio.create_task(camera()), True
+            for side, other, wide in (("left", "right", 420), ("right", "left", 455)):
+                async def aside(e, side=side):
+                    got = (await e.calls("see", eye=side, question="What is there?"))["result"]
+                    assert got["doing"] == f"looking to your {side}" and got["then"] == ["turn_back"]
+                await ask(h, f"What is on your {side}?", aside)
+                await soon(lambda: any(f"You have looked to your {side}. A lamp." in m.get("text", "") for m in h.eleven.got), 8)
+                await soon(lambda: neck[-1][0] == 0)
+                assert neck[-2][0] == (16 if side == "left" else -16)
+                prompt, width = looked[-1]
+                assert f"its {other} edge is straight ahead of you" in prompt and abs(width - wide) < 3
+            sees.cancel()
+    asyncio.run(run())
+
+
+def test_asked_to_look_at_somebody_his_head_finds_them(house, neck, monkeypatch):
+    there = []  # who is in the next pictures
+
+    def look(jpeg):
+        return Percept([{"facing": facing, "x": x, "distance_m": 2.0, "gesture": "none"} for x, facing in there.pop(0)], "")
+    monkeypatch.setattr("tonypi.voice.talk.sight.look", look)
+    monkeypatch.setattr(BodyClient, "turn", lambda *_: pytest.fail("all of him turned"))
+
+    async def run():
+        async with house() as h:
+            sees, h.hub.looks_up = asyncio.create_task(camera()), True
+
+            async def look_at_me(e):
+                assert (await e.calls("look", to="human"))["result"]["doing"] == "looking for your human"
+
+            async def at_me(*pictures) -> str:
+                """What he notices, asked to look at them."""
+                there[:] = pictures
+                before = len(h.eleven.got)
+                await ask(h, "Teddy, look at me.", look_at_me)
+                got = await soon(lambda: [m["text"] for m in h.eleven.got[before:] if "<senses>You" in m.get("text", "")], 8)
+                return got[0].removeprefix("<senses>").removesuffix("</senses>")
+            assert await at_me([(0.9, False), (0.47, True)]) == "You look at your human now."  # the one who looks at him
+            assert abs(neck[-1][0]) < 3
+            assert await at_me([], [], [(0.35, True)]) == "You look at your human now."  # on his right
+            assert [round(pan) for pan, _ in neck[-3:-1]] == [16, -16] and -12 < neck[-1][0] < 0
+            assert "further than your neck goes" in await at_me([], [(0.02, True)]) and neck[-1][0] == 20
+            assert await at_me([], [], []) == ("You have looked ahead, left and right for your human, and nobody is there.")
+            assert neck[-1][0] == 0
+
+            async def and_wave(e):
+                await e.calls("act", move="look_human", then=["wave"])
+            there[:] = [[(0.5, True)]]
+            await ask(h, "Look at me and wave.", and_wave)
+            await soon(lambda: h.hub.body_now().move == "wave_right", 8)
+            sees.cancel()
+    asyncio.run(run())
+
+
+def test_he_knows_what_he_hangs_on(house, monkeypatch):
+    up = {"wlan0": "5"}
+    monkeypatch.setattr("tonypi.voice.talk.ports", lambda: up)
+
+    async def run():
+        async with house() as h:
+            async def feel(e):
+                assert (await e.calls("feel"))["result"]["connected_by"] == "Wi-Fi"
+                up["eth0"] = "7"
+                assert (await e.calls("feel"))["result"]["connected_by"] == "Wi-Fi and a network cable"
+            await ask(h, "Teddy, are you on the cable?", feel)
+    asyncio.run(run())
+
+
 def test_what_he_is_at_he_does_not_begin_again(house):
     async def run():
         async with house() as h:
@@ -1023,6 +1194,62 @@ def test_a_noise_does_not_keep_a_single_word_from_him(house, monkeypatch, then):
     asyncio.run(run())
 
 
+def test_told_to_sleep_he_wakes_for_nothing_but_his_name(house, monkeypatch):
+    from tonypi.voice import service
+
+    monkeypatch.setattr(service, "GOODNIGHT_S", 0.6)
+    monkeypatch.setattr(service, "NAME_S", 0.8)
+
+    async def run():
+        async with house() as h:
+            store.set_autonomy(wander_until=time.time() + 600)
+
+            async def goodnight(e):
+                assert "asleep" in (await e.calls("sleep"))["result"]["now"]
+                await e.speaks("Goodnight.", 0.5)
+            await h.somebody_says("Teddy, go to sleep until I call you.", goodnight)
+            await soon(lambda: said() == ["Goodnight."] and h.hub.voice == "off", 5)
+            assert store.autonomy_state()["wander_until"] == 0  # nor does he work on something of his own
+
+            bus.publish("warn", {"text": "My battery is low. Please charge me."})
+            for words in ("Sarah, did you take the keys?", "Tony is asleep now.", "Goodnight, Teddy."):
+                heard = len(h.eleven.ears)
+                await h.somebody_says(words, seconds=len(words.split()) * 0.3 + 0.3)
+                await soon(lambda: len(h.eleven.ears) > heard)
+                await soon(h.hub._listens.done)
+            h.hub.engine.fx.notice("Somebody came in.")
+            await asyncio.sleep(0.3)
+            assert h.hub.voice == "off" and h.hub.untold and said() == ["Goodnight."]
+
+        async with house() as h:  # he was switched off and on again
+            assert h.hub.status()["asleep_since"] and not h.eleven.prompt
+            await h.somebody_says("Hey, Teddy.", lambda e: e.speaks("Yes?"), 0.8)
+            await soon(lambda: said() == ["Goodnight.", "Yes?"])
+            assert "called you by your name. You slept since" in h.eleven.prompt
+            assert not h.hub.asleep
+        async with house() as h:
+            assert not h.hub.asleep
+    asyncio.run(run())
+
+
+def test_what_he_dreamed_and_found_out_he_knows_at_the_next_talk(house, monkeypatch):
+    from tonypi.voice import service
+
+    monkeypatch.setattr(service.LabClient, "dreams", lambda self, since=None: {"lately": {"tried": 1200, "new": [
+        {"name": "one_leg", "says": "stand on one leg", "holds_up": 0.97}]}})
+
+    async def run():
+        async with house() as h:
+            bus.publish("learned", {"text": "My left knee is softer than my right one."})
+            await soon(lambda: h.hub.news and h.hub.dreamed)
+            await h.somebody_says("Teddy, is there any news from your knees?")
+            await soon(lambda: h.hub.voice == "on" and h.eleven.prompt)
+            for words in ("tried out 1,200 movements", "one_leg (stand on one leg)", "My left knee is softer"):
+                assert words in h.eleven.prompt
+            assert not h.hub.news
+    asyncio.run(run())
+
+
 def test_he_looks_up_at_whoever_talks_to_him(house):
     async def run():
         async with house() as h:
@@ -1060,7 +1287,8 @@ def test_what_is_wrong_with_him_waits_until_somebody_is_there(house):
             await soon(lambda: h.hub.live.talk and h.hub.live.talk.saying)
             assert h.hub.untold  # not into the greeting
             told = await soon(lambda: [m["text"] for m in h.eleven.got if m["type"] == "user_message"], 5)
-            assert len(told) == 1 and "10.8 volts" in told[0] and "10.9" not in told[0] and "plugged in" in told[0]
+            low, plugged = told[0].splitlines()  # each by itself, and who is to hear it
+            assert "10.8 volts" in low and "10.9" not in told[0] and 'tell your human: "I am plugged in' in plugged
             assert not h.hub.untold
 
             bus.publish("warn", {"text": "Camera disconnected.", "kind": "camera"})  # somebody is there now
@@ -1215,6 +1443,19 @@ def test_a_quick_answer_reaches_him_whole(house, words, seconds, before_s, late_
     asyncio.run(run())
 
 
+def test_half_a_sentence_waits_for_its_other_half(house):
+    async def run():
+        async with house() as h:
+            await h.somebody_says("Teddy, hello.", lambda e: e.speaks("Shall I wave?", 1.5))
+            await soon(lambda: h.hub.reading and h.hub.audio.talking and time.monotonic() > h.hub.audio.voice_until)
+            await h.somebody_says("Yes, and after that", seconds=1.4)
+            await asyncio.sleep(0.6)
+            await h.somebody_says("bow.", seconds=0.6)
+            await soon(lambda: [m["text"] for m in h.eleven.got if m["type"] == "user_message"])
+            assert h.eleven.got[-1]["text"] == "Yes, and after that bow."
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("words, after_s, in_words", [("Go on.", 0.05, True), ("Why?", 0.3, True),
                                                       ("Can you wave at me?", 1.2, False)])
 def test_while_his_motors_run_no_scrap_of_a_quick_answer_reaches_him(house, monkeypatch, words, after_s, in_words):
@@ -1245,9 +1486,11 @@ def test_without_the_second_pair_of_ears_he_hears_a_quick_answer_from_its_first_
             if stopped:  # what was said before a stop must not come after it, and lift its latch
                 h.hub.engine.stop_t = time.monotonic()
             before = h.eleven.heard_s
-            await h.somebody_says("Yes.", lambda e: e.speaks("Good."), 0.4)  # over before the room has been quiet for long
+            # over before the room has been quiet for long, also on a busy computer
+            await h.somebody_says("Yes.", lambda e: e.speaks("Good."), 0.25 if stopped else 0.4)
             await asyncio.sleep(0.3)
-            assert 0.35 < h.eleven.heard_s - before < 0.6 if not stopped else h.eleven.heard_s - before < 0.1
+            heard = h.eleven.heard_s - before
+            assert heard < 0.1 if stopped else 0.35 < heard < 0.6
             if not stopped:
                 await soon(lambda: said() == ["Shall I wave?", "Good."])
     asyncio.run(run())
@@ -1291,6 +1534,33 @@ def test_which_words_are_his_own():
     assert talk.own_words("And then")
     talk.audio.voice_until = time.monotonic() - 0.5  # now somebody else can say that, but not what he said last
     assert not talk.own_words("And then") and talk.own_words("the wall") and talk.own_words("for forty years")
+    talk.last_lines.append("I do not know where they were.")
+    assert not talk.own_words("There?") and talk.own_words("They were.")
+
+
+def test_what_he_is_saying_just_now_is_recognised_when_his_ears_make_something_else_of_it():
+    now = time.monotonic()
+    audio = SimpleNamespace(began_t=now - 10, voice_until=now + 10)
+    brain = LiveBrain(SimpleNamespace(audio=audio))
+    brain.talk = Talk(brain, Route("eleven", "m"))
+    story = " ".join(f"word{i}" for i in range(20)) + " and the captain reduced the wind by one half " + " ".join(["more"] * 20)
+    brain.talk.saying = story
+    assert brain.talk.near().startswith("word15") and brain.talk.near().endswith("by one half")
+    assert brain.own_words("the kept in produce the win", True) and not brain.own_words("can you sit down please", True)
+    audio.began_t, audio.voice_until = now - 1, now + 19  # he comes to that only later
+    assert not brain.own_words("the kept in produce the win", True)
+
+
+@pytest.mark.parametrize("written, said", [
+    ("It is a pan and tilt camera. [Maker's page](https://example.com/a_(b)/faq)", "It is a pan and tilt camera."),
+    ("It costs 30 euros. ([Shop](https://example.com/1), [Test](https://example.com/2)).", "It costs 30 euros."),
+    ("The [guide](https://example.com) says **no**.", "The guide says no."),
+    ("Look at https://www.example.com/page then. It is new (https://a.com/new).", "Look at example.com then. It is new."),
+    ("It is at https://example.com/a/b.", "It is at example.com."),
+    ("# Two things\n- The `turn_left` move.\n- 3 * 4 is _twelve_.", "Two things\nThe turn left move.\n3 * 4 is twelve."),
+    ("Nothing [sic] to see (yet).", "Nothing [sic] to see (yet).")])
+def test_a_printed_page_is_not_read_aloud(written, said):
+    assert aloud(written) == said
 
 
 @pytest.mark.parametrize("words", ["Sarah, did you take the keys?",  # to somebody else

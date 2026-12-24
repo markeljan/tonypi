@@ -290,7 +290,7 @@ class ElevenTalk(Talk):
     def hush(self) -> None:
         self.hush_t, self.fresh = time.monotonic(), math.inf
 
-    def no_more(self, since: float) -> None:
+    def no_more(self, since: float, word: str) -> None:
         """After "Stop." and some other single words the agent can wait up to 7 s for the rest of the sentence, by the clock
         of the sound that it gets. So it gets all of the quiet at once, and answers 1.1 s after the word (2026-12-23).
         After "Wait." it takes 5 s even so."""
@@ -298,7 +298,7 @@ class ElevenTalk(Talk):
             for _ in range(QUIET_S):
                 await self._send_audio(bytes(2 * MIC_RATE))
         if self.turn_t < since - 1:
-            log.info("a word alone: %d s of quiet for the agent", QUIET_S)
+            log.info("a word alone, %r: %d s of quiet for the agent", word, QUIET_S)
             self.go(quiet())
 
     async def _read(self) -> None:

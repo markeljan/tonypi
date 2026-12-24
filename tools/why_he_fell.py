@@ -5,6 +5,7 @@ many simulated Tonys: which of them lean and tip over the way he did.
     .venv/bin/python tools/why_he_fell.py              # his last fall
     .venv/bin/python tools/why_he_fell.py turn_left    # the last recording of a move, whether he fell or not
     .venv/bin/python tools/why_he_fell.py FILE ...     # these recordings
+    .venv/bin/python tools/why_he_fell.py --short      # without the course of it
 
 It moves nothing and changes nothing. A fall is over soon and has more than one explanation; a move in which he nearly
 fell says more, and only a turn on the spot says how much the floor grips his soles: they slide in it. What it says
@@ -156,7 +157,7 @@ def explain(p: Physics, program: Program, real: dict, n: int, rounds: int = ROUN
     return world(mean), more
 
 
-def look(path: Path, p: Physics, angles, n: int) -> None:
+def look(path: Path, p: Physics, angles, n: int, short: bool = False) -> None:
     rows, about = read(path)
     print(f"\n{path.name}: job {about['job']}, {about['move']}, {'he fell' if about['fell'] else 'he did not fall'}; "
           f"battery {rows['battery_mv'][0] / 1000:.2f} V, warmest servo {rows['temps'].max()} C")
@@ -170,8 +171,9 @@ def look(path: Path, p: Physics, angles, n: int) -> None:
     fell_at = float(t[last]) if len(lost) else None
     known = (rows["joints"] != UNKNOWN) & (rows["goals"] != UNKNOWN)
     lag = np.where(known, [angles(r) for r in rows["goals"]], np.nan) - np.array([angles(r) for r in rows["joints"]])
-    print("   seconds  forward  to right  turned  farthest joint from its goal")
-    for s in np.arange(-0.2, t[last] + 0.1, 0.1):
+    if not short:
+        print("   seconds  forward  to right  turned  farthest joint from its goal")
+    for s in np.arange(-0.2, t[last] + 0.1, 0.1) if not short else ():
         i = min(np.searchsorted(t, s), last)
         j = int(np.nanargmax(np.abs(lag[i]))) if np.isfinite(lag[i]).any() else 0
         print(f"   {t[i]:6.2f}  {lean[i, 0]:7.1f}  {lean[i, 1]:8.1f}  {rows['heading'][i] - rows['heading'][0]:+6.1f}  "
@@ -194,6 +196,7 @@ def main() -> int:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("what", nargs="*", help="recordings, or the name of a move")
     a.add_argument("--worlds", type=int, default=96, help="so many at once")
+    a.add_argument("--short", action="store_true", help="without the course of it")
     a.add_argument("--folder", type=Path, default=user_dir() / "recordings")
     args = a.parse_args()
     paths = []
@@ -209,7 +212,7 @@ def main() -> int:
     angles = lambda counts: np.radians([cal.to_deg(s, c) for s, c in zip(SIDS, counts + off)])  # noqa: E731
     p = Physics(model_path())
     for path in paths:
-        look(path, p, angles, args.worlds)
+        look(path, p, angles, args.worlds, args.short)
     return 0
 
 

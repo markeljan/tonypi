@@ -94,9 +94,11 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
   stop counts as ever, and for a "wait", or two words and more that are meant for him, he stops talking too. When whoever
   it is has finished, the conversation is told in words what they said. From the sound, cut out of his own, it did not
   understand one of eight lone "Stop."s: it heard "Small." or nothing, and he told the next story (2026-12-23). Any other
-  single word ("yes") waits until he has finished. His own words, should his ears make them out,
-  are recognised by comparing them with what he is saying. If a television was heard in the last ten minutes, or people
+  single word ("yes") waits until he has finished. If a television was heard in the last ten minutes, or people
   talked to each other in the last half minute, only his name, a stop or a command interrupts him.
+- **His own words**, should his ears make them out, are recognised by comparing them with what he is saying
+  (`LiveBrain.own_words`). One or two words are his when exactly these are among the last six that he said. Three and more
+  may be misheard, and those at the place where he is in his sentence more than others (`Talk.near`).
 - **A quick answer.** The microphone stays closed until 0.45 s after his last word, because the room still rings with it.
   Whoever begins to talk in that time, or just before it, the second pair of ears hears all the same, and the conversation
   is told in words what they said. As sound it brought back the end of his own last sentence, twice in his first long
@@ -154,6 +156,9 @@ someone talks. What comes in while Tony talks himself is ignored here.
   finished word or two, and 0.6 s later nothing more, the agent gets 7 s of quiet at once and has the word 1.1 s after
   its end (`Talk.no_more`). A single word said into his own sentence it gets once that is over, and the quiet after it.
   Only "Wait." still takes it 5 s, whatever it gets. A stop never waits for the agent.
+- **Half a sentence** has no full stop: the ears at ElevenLabs write one only when it is over. What was said over his own
+  voice, and he is told in words, waits a second for its other half. He used to get both halves, one by one, and answered
+  each of them.
 
 ## Touch (no model)
 
@@ -165,7 +170,9 @@ that from now on he keeps it (the voice's tool `keep_stance`).
 
 What is wrong with his body (`warn`: battery, charger, heat, camera, neck, a fall, his computer went off) he says when
 somebody is there who can help: seen, heard talking to him or felt in the last 150 s, and nobody in the middle of a
-sentence. Until then it waits, the newest of each kind with its time. He does not talk into an empty room at night.
+sentence. Until then it waits, the newest of each kind with its time. He does not talk into an empty room at night. Each
+is a line of its own that says what he has noticed and whom to tell: run together with something else, he took "I'd rather
+not walk around" for what his human wanted.
 
 ## Sight
 
@@ -194,6 +201,16 @@ with the last frame.
   not for him he only knows about it and says nothing: people are talking to each other. A wave he always answers.
 
 With no model to look, sight is motion only, and he can still `see` when asked.
+
+## Asleep until he is called
+
+Told to go to sleep until somebody calls him, to hibernate or to leave everybody alone for a while (the voice's tool
+`sleep`, `Hub.fall_asleep`), he says goodnight, and after 4 s without another word the conversation ends. From then on
+only his name wakes him. Whenever somebody talks, a second pair of ears listens for it until nobody has talked for 1.5 s,
+and nothing else is asked, looked at or said: no conversation, no model that looks at what moves, no remarks, no warnings,
+no wandering. "Tony is asleep" and "goodnight, Teddy" do not wake him, "Teddy, are you there?" and something typed to him
+do. What came to an end meanwhile he tells then. Only what he was asked to remind somebody of he still says. It lasts
+over a restart (`asleep.json`), and needs the key for ElevenLabs: without it he would not hear his name, and refuses.
 
 ## Local models: off | on | fallback
 

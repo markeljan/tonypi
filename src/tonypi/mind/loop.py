@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 # What is remembered from the event bus: topic -> (kind, weight). Weight 2 is worth a look by the observer on its own.
 KEEP = {"felt": ("felt", 1), "moved": ("moved", 1), "fell": ("fell", 3), "recovered": ("felt", 2), "warn": ("felt", 2),
         "seen": ("seen", 1), "home": ("home", 1), "eval": ("learn", 2), "dreamed": ("learn", 3), "practised": ("learn", 2),
-        "practising": ("learn", 2)}
+        "practising": ("learn", 2), "learned": ("learn", 3)}
 TICK_S = 2
 QUIET_S = 45  # after the last word: the conversation is over, read it
 FULL = 6000  # unread characters: read them even in the middle of a conversation

@@ -6,6 +6,7 @@
     uv run python tools/try_moves.py wave_left bow      # just these; the name of a move, a skill or a recording
     uv run python tools/try_moves.py turn_left:2 bow    # two counts of the first one
     uv run python tools/try_moves.py --watch            # the desk camera looks on (docs/HOME.md)
+    uv run python tools/try_moves.py --careful turn_left:2 turn_right:2    # moves that he may fall in
 
 Everything goes through tonyd and its guards, gentlest move first. Before each one Tony has to be on his feet, cool and
 charged: after a fall he gets up, above 65 C he rests with his motors off, and the round ends below 11 V, when he
@@ -16,6 +17,9 @@ somewhere it has to say that he may go that way and so far, before one that take
 of it on every side, and the round ends when he is no longer well inside his place. When the edge of its picture cuts
 him off, the one thing he may do is a step or two that bring him back into it.
 
+--careful: the round ends with his first fall, and tools/why_he_fell.py says at once what explains it. It looks at every
+turn too, because only a turn shows how much the floor grips his soles.
+
 Results in ~/.local/share/tonypi/trials/<time>/: moves.jsonl, one line per move, with what the simulator beside him had
 expected (`compared`, while tonypi-lab runs) and how far it took him, as he reckons it (`went_cm`), as he sees it on the
 carpet (`placed`) and as the desk camera sees it (`before`, `after`); and the whole course of each move (tools/tape.py).
@@ -25,9 +29,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 import time
 from contextlib import nullcontext
+from pathlib import Path
 
 from tape import Tape
 
@@ -35,6 +41,7 @@ from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.check import EVERYDAY
 from tonypi.lab.moves import ends, read_file
+from tonypi.lab.recorder import read
 from tonypi.lab.robot import robot_lock
 from tonypi.motion.around import measured
 from tonypi.motion.library import REPO_DATA_DIR, load
@@ -52,6 +59,7 @@ KEEP = ("id", "state", "error", "seconds", "max_tilt_deg", "end_tilt_deg", "lyin
         "battery_mv", "t_start", "t_end", "went_cm")
 STANDS = ("place", "may_go", "free_cm", "room", "box", "seen")  # what is kept of a look from the desk
 SIMULATED = json.loads((REPO_DATA_DIR / "original_moves.json").read_text())
+RECORDED_S = 8  # after a move its recording is there (lab/recorder.py)
 
 
 class Over(Exception):
@@ -173,6 +181,20 @@ def out_of_place(name: str, view: dict | None) -> tuple[str | None, dict | None]
     return None, at
 
 
+def explained(job: dict) -> bool:
+    """tools/why_he_fell.py about this move. False without a recording of it, because the lab does not run."""
+    tool, until = Path(__file__).with_name("why_he_fell.py"), time.monotonic() + RECORDED_S
+    while True:
+        for path in sorted((USER_DIR / "recordings").glob("*.npz"), reverse=True)[:4]:
+            if read(path)[1]["job"] == job["id"]:
+                subprocess.run([sys.executable, tool, "--short", path], check=False)
+                return True
+        if time.monotonic() > until:
+            print("  nobody recorded it", flush=True)
+            return False
+        time.sleep(0.5)
+
+
 def on_the_carpet(at: dict | None) -> str:
     """Where he stands, seen from where his cables were laid out. at: the event `placed`, None if none came."""
     if at is None:
@@ -190,6 +212,7 @@ def main() -> int:
     p.add_argument("names", nargs="*")
     p.add_argument("--original", action="store_true")
     p.add_argument("--watch", action="store_true")
+    p.add_argument("--careful", action="store_true")
     args = p.parse_args()
     tonyd = TonydClient()
     own = {m["name"]: m.get("ms", 0) for m in tonyd.call("moves")["moves"] if m["ok"] and m["source"] == "basic moves"}
@@ -208,6 +231,7 @@ def main() -> int:
         for n, name in enumerate(names):
             name, _, count = name.partition(":")
             seen = gone = before = placed = None
+            fell = False
             try:
                 ready(tonyd)
                 if args.watch and (before := may_go(name, int(count or 1))):
@@ -217,6 +241,7 @@ def main() -> int:
                     seen = tape.wait("compared", 4, job=job["id"])
                     if name.startswith(GOES):  # then he looks at it (tonyd/place.py)
                         placed = tape.wait("placed", 2, job=job["id"])
+                fell = any(e["event"] == "fell" for e in tape.events)  # tonyd gets him up and finishes the move
                 tape.save(folder / f"{n + 1:03}-{name}.npz")
             except Over as e:
                 why = str(e)
@@ -224,11 +249,11 @@ def main() -> int:
             except (TonydError, ValueError, desk.HomeError) as e:
                 job = {"state": "refused", "error": str(e)}
             row = {"move": name, "simulated": SIMULATED.get(name) if args.original else None}
-            row |= {k: job.get(k) for k in KEEP} | {"compared": seen, "placed": placed, "desk": None}
-            row["ok"] = row["state"] == "done" and bool(row["lying_after"]) == ends_lying(name)
+            row |= {k: job.get(k) for k in KEEP} | {"fell": fell, "compared": seen, "placed": placed, "desk": None}
+            row["ok"] = row["state"] == "done" and not fell and bool(row["lying_after"]) == ends_lying(name)
             print(f"{n + 1}/{len(names)} {name:28} {row['state']:9} tilt {row['max_tilt_deg']} turn {row['yaw_deg']}"
                   f"{'' if seen is None else expected(seen)}"
-                  f"{'' if row['ok'] else '  FELL' if row['lying_after'] else '  NO'}"
+                  f"{'' if row['ok'] else '  FELL' if fell or row['lying_after'] else '  NO'}"
                   f"{'  ' + row['error'] if row['error'] else ''}", flush=True)
             if name.startswith(GOES) and "id" in job:
                 print(on_the_carpet(placed), flush=True)
@@ -239,6 +264,9 @@ def main() -> int:
             rows.append(row)
             f.write(json.dumps(row) + "\n")
             f.flush()
+            if args.careful and "id" in job and (fell or name.startswith("turn_")):
+                explained(job)
+                gone = gone or ("he fell" if fell else None)
             if gone:
                 why = gone
                 break
