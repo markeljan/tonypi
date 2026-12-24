@@ -25,7 +25,7 @@ from .joints import JOINTS, resolve, table
 from .library import BASIC, Library
 from .moves import MoveError, compile_move, full_pose, mirror_move, read_file, standing, validate
 from .physics import LYING, Variant
-from .practice import MINUTES, Practice
+from .practice import Practice
 from .robot import NoRobot, RobotError
 from .sim import LiveSim, radians, torso_up
 from .worlds import Belief
@@ -304,18 +304,23 @@ class Lab:
 
     # ---- body -------------------------------------------------------------------------------------------------------
 
-    def practise(self, minutes: float = MINUTES) -> dict:
-        """He does on his body what he has only dreamed so far (practice.py), in the background. Returns what he will try."""
+    def practise(self, minutes: float | None = None, keep_on: bool = False) -> dict:
+        """He does on his body what he has only dreamed so far (practice.py), in the background. keep_on: and then what he
+        dreams meanwhile, until somebody stops him. Returns what he will try now."""
         with self._practice_lock:
-            if self.practice and self.practice.is_alive():
+            waiting = self.practice if self.practice and self.practice.is_alive() else None
+            if waiting and not waiting.waits.is_set():
                 raise LabError("he is practising already")
-            new = Practice(self, minutes)
+            new = Practice(self, minutes, keep_on)
             if why := new.against():
                 raise RobotError(why)
-            if new.todo:
+            if waiting:
+                waiting.again(new)
+            elif new.todo or keep_on:
                 new.start()
                 self.practice = new
-        return {"moves": [name for name, _ in new.todo], "minutes": new.minutes}
+        goes = waiting or new
+        return {"moves": [name for name, _ in new.todo], "minutes": goes.minutes, "keeps_on": goes.keep_on}
 
     def _take_over(self) -> None:
         """Somebody asks for his body, so he stops practising."""

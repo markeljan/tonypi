@@ -143,7 +143,8 @@ STOP (header button or Esc) latches tonyd's stop; only the owner clears it (Unla
   That writes into `data/dreams.json` what holds up in 64 more worlds, and every Tony who stands the same way puts it into
   his library once, for his body to practise. Two hours of a computer with four cores on 2026-12-23: 63,546 variations,
   57 moves. With his weight 15 mm further in front and on the new stand 41 of them still held (without the new stand 17);
-  half an hour more on the new legs, 38,282 variations, made it 47.
+  half an hour more on the new legs, 38,282 variations, made it 47, and half an hour with eleven more kinds of moves on
+  2026-12-24, 32,156 variations, 87: he balances on one leg for up to 14 s, kicks, bobs, sways and flaps his arms.
   So when `gait.stand()` changes, or he has found out something about himself (`learned`), every dream gets its full check
   again, a few after each round. What does not hold any more leaves the library (`deleted/`), unless his body has done it.
   `LabClient().dreams(since)` says what he has tried since a time and what is new.
@@ -153,6 +154,10 @@ STOP (header button or Esc) latches tonyd's stop; only the owner clears it (Unla
   fit his body and his floor better. Ask with `lab_practise`, "Practise" on Tony live or `tonypi-lab practise`. The round
   ends after 5 minutes, at a stop, when somebody picks him up or asks for something else, on a low battery and after three
   falls; from 62 °C on he rests in between.
+  "Keep trying new things until I stop you" is `keep_on` ("Keep practising" on Tony live, `--keep-on`): every ten minutes
+  he goes on with what he has dreamed since, when nobody has needed him for a minute and his ears work, so that a stop
+  reaches him. That ends at a stop, when he is sent to sleep, after six falls or when getting up again has taken him 30 cm
+  from where he began, after 8 hours and at ten in the evening. A restart of the lab ends it too.
 - **Numeric refinement** (`learn.py`, Learn tab or `refine_move` tool): cross-entropy search over a draft's keyframe
   angles (optionally timing), ~100–200 simulations, objectives `stability`, `reach` (body part to a point),
   `height`, `travel` (direction), `turn` (yaw). The winner is simulated again; it is never run automatically.

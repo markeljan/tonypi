@@ -11,7 +11,7 @@
     tonypi-lab convert RECORDING [--travels]                         one in servo counts as a move file, for `check`
     tonypi-lab dream [--seconds 60] [--about crouch]                 daydream (dream.py); without --seconds as a service
     tonypi-lab dream --pass-on                                       what was dreamed here, for every Tony (data/dreams.json)
-    tonypi-lab practise [--minutes 5]                                his body does what he has only dreamed (practice.py)
+    tonypi-lab practise [--minutes 5] [--keep-on]                    his body does what he has only dreamed (practice.py)
     tonypi-lab refine FILE.json|NAME --objective '{"type": "stability"}'
 """
 
@@ -47,19 +47,19 @@ def build(no_robot: bool = False, sock: str | None = None, live: bool = False):
     return Lab(World(), robot, live=live)
 
 
-def practise(minutes: float) -> None:
-    """Begin a round and tell how it goes. It belongs to the lab, so it goes on without this program."""
+def practise(minutes: float | None, keep_on: bool) -> None:
+    """Begin and tell how it goes. It belongs to the lab, so it goes on without this program."""
     from tonypi.core import bus
     from tonypi.core.client import BodyError, LabClient
 
     told = bus.subscribe("practising", "practised")
     try:
-        todo = LabClient().practise(minutes)["moves"]
+        todo = LabClient().practise(minutes, keep_on)["moves"]
     except BodyError as e:
         sys.exit(str(e))
     if not todo:
         print("His body has done all he dreamed up.")
-    while todo and (ev := told.get()):
+    while (todo or keep_on) and (ev := told.get()):
         d = ev.data
         if ev.topic == "practised":
             how = "worked" if d["worked"] else d["why"] + (", so he gives it up" if d["gone"] else "")
@@ -67,6 +67,8 @@ def practise(minutes: float) -> None:
         elif d["state"] == "over":
             print(f"{d['worked']} of {d['tried']} worked. {d['why']}.")
             break
+        elif d["state"] == "waits":
+            print(f"{d['worked']} of {d['tried']} worked. {d['why']}. He waits for new dreams.", flush=True)
         elif d["state"] == "rests":
             print(f"He rests: {d['why']}.", flush=True)
 
@@ -108,7 +110,8 @@ def main(argv=None) -> None:
     p.add_argument("--threads", type=int, default=2)
     p.add_argument("--pass-on", action="store_true", help="no new dreams: put the best of the old ones into data/dreams.json")
     p = sub.add_parser("practise", help="the running lab does it: `serve`, or tonypi-lab.service")
-    p.add_argument("--minutes", type=float, default=5, help="at most")
+    p.add_argument("--minutes", type=float, help="at most. 5, or with --keep-on 8 hours, but not after ten in the evening")
+    p.add_argument("--keep-on", action="store_true", help="and every ten minutes what he has dreamed since, until a stop")
     p = sub.add_parser("refine")
     p.add_argument("move")
     p.add_argument("--objective", default='{"type": "stability"}')
@@ -155,7 +158,7 @@ def main(argv=None) -> None:
         dreamer.run(args.seconds)
         return
     if args.cmd == "practise":
-        practise(args.minutes)
+        practise(args.minutes, args.keep_on)
         return
     if args.cmd == "link":
         import segno

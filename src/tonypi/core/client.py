@@ -109,10 +109,11 @@ class LabClient:
         what is new."""
         return self.call("dreams", timeout=5, since=since)
 
-    def practise(self, minutes: float = 5) -> dict:
-        """Do on the body what he has only dreamed so far, the gentle things first (lab/practice.py). Goes on in the
-        background until the time is up or somebody asks for something else; `practised` events say how it went."""
-        return self.call("practise", timeout=30, minutes=minutes)
+    def practise(self, minutes: float | None = None, keep_on: bool = False) -> dict:
+        """Do on the body what he has only dreamed so far, the gentle things first (lab/practice.py), in the background and
+        for 5 minutes, or until somebody asks for something else. keep_on: every ten minutes what he has dreamed since,
+        until he is told to stop or the time is up. `practised` events say how it went."""
+        return self.call("practise", timeout=30, minutes=minutes, keep_on=keep_on)
 
 
 class BodyClient:
@@ -312,7 +313,10 @@ class BodyClient:
         practise = Tool("practise", "Do with your real body what you have only dreamed so far, the gentle things first. What "
                         "works is yours, what tips you over twice you give up. Anything else you do ends it. Nothing on the "
                         "list means: dream first.", {
-                            "minutes": {"type": "integer", "minimum": 1, "maximum": 30, "description": "At most. 5 is usual."}},
+                            "minutes": {"type": "integer", "minimum": 1, "maximum": 480, "description": "Only when they say "
+                                        "how long. Otherwise it is 5, or until you are told to stop."},
+                            "keep_on": {"type": "boolean", "description": "For \"keep trying new things until I stop you\": "
+                                        "then you also try what you dream meanwhile, about every ten minutes."}},
                         (), self._practise)
         return {t.name: t for t in (
             *([dream, practise] if self._about else []),
@@ -366,9 +370,11 @@ class BodyClient:
         self.lab.dream(about)
         return {"thinking_about": about, "for_about_s": 60}
 
-    def _practise(self, minutes: int = 5) -> dict:
-        got = self.lab.practise(int(minutes))
-        return {"will_try": got["moves"], "for_minutes_at_most": got["minutes"]}
+    def _practise(self, minutes: int | None = None, keep_on: bool = False) -> dict:
+        got = self.lab.practise(minutes, bool(keep_on))
+        then = {"after_that": "every ten minutes what you have dreamed meanwhile, until you are told to stop"}
+        return {"will_try": got["moves"], "for_minutes_at_most": got["minutes"] and round(got["minutes"])} | (
+            then if got.get("keeps_on") else {})
 
     def _stop(self) -> dict:
         self.stop(latch=True)

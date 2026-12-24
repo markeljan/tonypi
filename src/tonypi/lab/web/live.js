@@ -59,7 +59,8 @@ const NEWS = {
   moved: (e) => { doing = null; return e.result === "done" ? null : e.result === "failed" ? `${words(e.move)} did not work out. ${e.error || ""}` : null; },
   dreaming: (e) => e.state === "thinking" ? `He is daydreaming${e.about ? ` about ${words(e.about)}` : ""}.` : null,
   dreamed: (e) => `He made up a new move: ${e.says}.`,
-  practising: (e) => e.state === "rests" ? `He rests. "${e.why}."` : e.state === "begins" ? "He practises what he has dreamed." : null,
+  practising: (e) => e.state === "rests" ? `He rests. "${e.why}."` : e.state === "begins" ? "He practises what he has dreamed."
+    : e.state === "waits" ? "He dreams up something new to practise." : null,
   practised: (e) => `${e.says}: ${e.worked ? "it works" : e.gone ? "it does not work, he gives it up" : "it did not work yet"}. That was ${e.n} of ${e.of}.`,
   falling: () => "He is falling.", fell: () => "He fell, and gets up.", recovered: () => "He is on his feet again.",
   warn: (e) => e.text, foreseen: (e) => `He expects to fall in ${e.in_s} s.` };
@@ -83,8 +84,8 @@ function onEvent(e) {
   if (e.event === "robot") state = e.state || null;
   else if (NEWS[e.event]) { news = NEWS[e.event](e); clearTimeout(forget); forget = setTimeout(() => { news = null; describe(); }, 8000); }
   else return;
-  if (e.event === "practising" && e.state === "over") {
-    tell(`He tried ${e.tried} moves and ${e.worked} worked. "${e.why}."`);
+  if (e.event === "practising" && (e.state === "over" || e.state === "waits")) {
+    tell(`He tried ${e.tried} moves and ${e.worked} worked. "${e.why}."${e.state === "waits" ? " Every ten minutes he goes on with what is new, until you stop him." : ""}`);
     api("/api/can").then((can) => shelf(can.moves));
   }
   describe();
@@ -124,7 +125,7 @@ $("real").onclick = async () => {
   const move = picked, mine = ++turn;
   $("real").disabled = true; $("outcome").textContent = `For real: ${words(move.name)}`;
   if (move === AROUND) return lookAround(mine);
-  if (move === PRACTISE) return api("/api/practise", {}).then(() => tell("")).catch((e) => tell(e.message));
+  if (move === PRACTISE || move === ALWAYS) return api("/api/practise", { keep_on: move === ALWAYS }).then(() => tell("")).catch((e) => tell(e.message));
   try {
     const { job, why } = await api("/api/do", { move: move.name, count: move.count });
     if (mine !== turn) return;
@@ -151,15 +152,16 @@ async function lookAround(mine) {
   } catch (e) { if (mine === turn) tell(e.message); }
 }
 
-// What he has only dreamed so far, done by his body.
-const PRACTISE = { name: "practise" };
-async function practise() {
-  const mine = pick(PRACTISE), { moves, minutes } = await api("/api/practise");
+// What he has only dreamed so far, done by his body: one round of it, or one after the other.
+const PRACTISE = { name: "practise" }, ALWAYS = { name: "keep practising" };
+async function practise(how) {
+  const mine = pick(how), { moves, minutes } = await api("/api/practise");
   if (mine !== turn) return;
-  tell(!moves.length ? "His body has done all he dreamed up. He needs new dreams first."
-    : !body ? "His body is not answering."
+  tell(!body ? "His body is not answering."
+    : how === ALWAYS ? "He does for real what he has only dreamed so far, and every ten minutes what he has dreamed since. He keeps on until you stop him, until ten in the evening, or until he has fallen six times."
+    : !moves.length ? "His body has done all he dreamed up. He needs new dreams first."
     : `He does for real what he has only dreamed so far, the gentle things first: ${moves.length} moves, ${minutes} minutes at most. What tips him over twice he gives up.`,
-  body && moves.length > 0);
+  body && (moves.length > 0 || how === ALWAYS));
 }
 
 function shelf(rows) {
@@ -186,7 +188,8 @@ function shelf(rows) {
       list.append(item);
     }
     if (!list.children.length) continue;
-    if (tag === "own") h.append(make("button", "Practise", { className: "quiet", onclick: () => practise().catch((e) => tell(e.message)) }));
+    if (tag === "own") for (const [how, text] of [[PRACTISE, "Practise"], [ALWAYS, "Keep practising"]])
+      h.append(make("button", text, { className: "quiet", onclick: () => practise(how).catch((e) => tell(e.message)) }));
     box.append(h, list);
     if (tag === "own" && rows.some((m) => m.own && m.done)) h.after(make("p", "✓ His body has done it."));
   }

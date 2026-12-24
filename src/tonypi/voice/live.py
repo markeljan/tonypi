@@ -606,7 +606,7 @@ class LiveBrain(Codex):
             if self.talk.turning or ev.mono < self.talk.whole_t + 0.3:
                 return  # one turn of many: he is told when he is through with all of them
             wrong, left = self.talk.moved(ev.data.get("job"), str(ev.data.get("move")), str(ev.data.get("result")))
-        if ev.topic == "practising" and ev.data.get("state") == "over":
+        if ev.topic == "practising" and ev.data.get("state") in ("over", "waits"):
             self.talk.practises_until = NEVER
         if text := describe(ev.topic, ev.data):
             news = ev.topic in ("recovered", "dreamed", "practising", "learned") or bool(left) or (

@@ -50,4 +50,5 @@ autonomy resume`; `tony autonomy status`.
 
 For "keep dreaming when idle", use `tony autonomy dream` once. The local Dreamer repeats without goal sessions.
 "Stop daydreaming" -> `tony autonomy stop`, then verify `dreams: off` in `tony autonomy status`. Leave it off until
-asked again, even if a goal still mentions dreams. Physical practice requires a separate owner request.
+asked again, even if a goal still mentions dreams. Physical practice requires a separate owner request. When that is to
+"keep trying new things until I stop you": `lab_practise({keep_on: true})` once, no schedule of your own.

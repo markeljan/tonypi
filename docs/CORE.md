@@ -113,7 +113,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `dreamed`, `skill_saved` | the dreamer, the lab (`skill_saved`) | A new move: `name`, `says`, `effect`, `value`, `unit`, `holds_up`; `name`, `description`, `source` |
 | `dream.ask`, `dream.scene` | lab, dreamer | A wish for the dreamer; something of a dream to look at |
 | `dream.control` | tony autonomy | Wake the dreamer to reread the saved schedule |
-| `practising` | the lab | His body practises what he dreamed: `state` begins (`moves`: how many), rests (`why`) or over (`worked`, `tried`, `why`) |
+| `practising` | the lab | His body practises what he dreamed: `state` begins (`moves`: how many), rests (`why`) or over (`worked`, `tried`, `why`). When he keeps on until somebody stops him, a round ends with waits (the same three, of that round) |
 | `practised` | the lab | One of them is through: `name`, `says`, `worked`, `why` not, `gone` (he gives it up), `n`, `of` |
 | `heard`, `said`, `seen` | voice, mind | What he heard, said and saw |
 | `home.*`, `seen.*`, `eval.desk` | home | Devices, the desk camera, and its score of a finished job (by `job` id) |
@@ -220,7 +220,8 @@ No brain is needed for these and none can switch them off:
   excludes travel moves and simulates each move again from the measured pose. The library records hardware results
   separately.
 - **Practice** (`lab/practice.py`, `LabClient().practise()`): when somebody asks for it, his body does what he has only
-  dreamed, one move after the other (docs/MOTION_LAB.md, "Learning").
+  dreamed, one move after the other, and with `keep_on` also what he dreams meanwhile, until somebody stops him
+  (docs/MOTION_LAB.md, "Learning").
 - **Check** (`tonypi-lab check FILE`): the same worlds for the moves in `data/moves`; tonyd plays only what has passed.
 
 ## A simulated Tony

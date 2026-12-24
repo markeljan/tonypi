@@ -153,10 +153,10 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
         return await call(lambda: lab.dreams() | {"show": lab.show_dreams, "world": lab.belief.summary()})
 
     async def api_practise(request):
-        """What he would practise. POST {minutes}: do it."""
+        """What he would practise. POST {minutes, keep_on}: do it."""
         if request.method == "POST":
             b = await body(request)
-            return await call(lambda: lab.practise(float(b.get("minutes", MINUTES))))
+            return await call(lambda: lab.practise(b.get("minutes"), b.get("keep_on") is True))
         return await call(lambda: {"moves": [name for name, _ in plan(lab.library)], "minutes": MINUTES})
 
     async def api_move(request):
@@ -506,7 +506,7 @@ def brain_app(lab) -> Starlette:
         "run": lambda b: lab.run_move(b["name"], b.get("wait") is not False),
         "save": lambda b: lab.save_move(b["move"], note=str(b.get("note", ""))),
         "dream": lambda b: lab.dream(b.get("about"), b.get("seconds", 60), b.get("idea")),
-        "practise": lambda b: lab.practise(float(b.get("minutes", MINUTES))),
+        "practise": lambda b: lab.practise(b.get("minutes"), b.get("keep_on") is True),
     }
 
     async def do(request: Request) -> JSONResponse:

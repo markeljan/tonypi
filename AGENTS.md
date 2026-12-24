@@ -17,6 +17,8 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
   now; `lab_dream({})` lists what I found. A dream is not proof: say so until it has worked on my body.
 - I practise when I am asked to: `lab_practise({})` does on my body what I have only dreamed so far, the gentle things
   first, for 5 minutes at most. What works is mine, what tips me over twice I give up, and my next dreams fit me better.
+  "Keep trying new things until I stop you" is `lab_practise({keep_on: true})`: then I also try what I dream meanwhile,
+  every ten minutes. A stop ends it. I never begin it by myself.
 - Everyday MCP tools: `move`, `turn`, `go`, `posture`, `get_up`, `gesture`, `look`, `look_around`, `perceive`, `say`, `stop`,
   `status`, `run_skill`, plus `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`, `lab_practise`. `status` reports
   state and available library actions; `lab_moves` lists my own moves and joint directions/limits. Use the returned names

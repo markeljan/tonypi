@@ -130,7 +130,10 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          {"about": {**_S, "description": "What kind of move, exactly as listed in your instructions."}}, ("about",), None),
     Tool("practise", "Do with your real body what you have only dreamed so far, the gentle things first. It goes on by itself "
          "for some minutes, and anything else that you do ends it. You will notice when it is over.",
-         {"minutes": {"type": "integer", "description": "At most so many. 5 if nobody says."}}, (), None),
+         {"minutes": {"type": "integer", "description": "Only when they say how long."},
+          "keep_on": {"type": "boolean", "description": "true: for \"keep trying new things\" and \"until I stop you\". Then you "
+                      "also try what you dream meanwhile, about every ten minutes, until ten in the evening or a stop."}},
+         (), None),
     Tool("sleep", "Sleep until somebody calls you by your name. You do not look, answer or speak up meanwhile, except for "
          "what you were asked to remind somebody of. For \"go to sleep until I call you\", \"hibernate\", \"leave me alone for "
          "a while\". Not for a goodnight, and not for \"be quiet\": then you only say nothing.",
@@ -548,9 +551,10 @@ class Talk:
             self.dreaming = str(args.get("about"))
             return got | begun("trying it out in your head")
         if name == "practise" and got["ok"]:
-            if not got["will_try"]:
+            if got["will_try"]:  # the last one may take longer
+                self.practises_until = time.monotonic() + 60 * min(30, got["for_minutes_at_most"]) + 60
+            elif not args.get("keep_on"):
                 return {"ok": False, "why": "there is nothing you have only dreamed so far: `daydream` first"}
-            self.practises_until = time.monotonic() + 60 * got["for_minutes_at_most"] + 60  # the last one may take longer
             return got | begun("practising")
         if name == "see" and got["ok"]:
             self.later(self._look(args, question, keep, got))

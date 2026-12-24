@@ -57,8 +57,10 @@ def describe(topic: str, d: dict) -> str:
     if topic == "practised" and d.get("name"):
         went = "it worked" if d.get("worked") else f"{d.get('why')}{', so I gave it up' if d.get('gone') else ''}"
         return f"Practised a dreamed move with my body: {d['name'].replace('_', ' ')}: {went}"
-    if topic == "practising" and d.get("state") == "over":
-        return f"Practised with my body: {d['worked']} of {d['tried']} dreamed moves worked. It is over because: {d['why']}"
+    if topic == "practising" and (d.get("state") == "over" or d.get("state") == "waits" and d["tried"]):
+        return f"Practised with my body: {d['worked']} of {d['tried']} dreamed moves worked. " + (
+            f"It is over because: {d['why']}" if d["state"] == "over" else
+            f"{d['why']}. In about ten minutes I go on with what I dream up until then")
     return ""
 
 
