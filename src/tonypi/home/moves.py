@@ -1,9 +1,10 @@
 """How Tony's moves look from the desk. Every move he finishes while the desk camera is live is scored by a vision model
 and published as `eval.desk`, so what he learns rests on what really happened and not only on what his own sensors felt.
 
-People live in that room, and nobody asks them. So of a scored move only Tony's part of the picture is kept, without
-sound, and of a move without a score, or with somebody undressed in the picture, only the words. A video of him that
-somebody asked for keeps the whole view and its sound."""
+People live in that room, and nobody asks them. So the model sees only Tony and what is right around him, once it is known
+where he is. Of a scored move only his part of the picture is kept, without sound, and of a move without a score, or with
+somebody undressed in the picture, only the words. A video of him that somebody asked for keeps the whole view and its
+sound."""
 
 from __future__ import annotations
 
@@ -47,8 +48,8 @@ VERDICT = {
                    "description": "who else is in either picture, also at its edge or far away. a face: one that could be "
                                   "recognized. undressed: somebody not fully dressed, or a moment nobody wants kept"}}}
 PROMPT = """The first picture shows {n} moments in reading order, taken by a camera on the desk, of Tony, a 37 cm tall \
-humanoid robot. Each is labelled with the seconds since his move began (minus = before it). The second picture is the \
-whole view after it; "whole", "place" and "him" are about that one. His place is {place}.
+humanoid robot. Each is labelled with the seconds since his move began (minus = before it). The second picture shows him \
+and what is around him after it; "whole", "place" and "him" are about that one. His place is {place}.
 
 He was asked to do: {move}{about}
 It took {seconds:.1f} s. His own sensors say: {felt}.{holes}
@@ -81,15 +82,16 @@ class Scorer:
         self.eye, self.publish, self.folder, self.ask, self.about = eye, publish, folder, ask, about
         self.him: list[int] = []  # where he was seen last, in thousandths of the picture ...
         self._seen_at = 0.0  # ... and when
-        self._queue: queue.Queue[tuple[dict, bool]] = queue.Queue(20)
+        self._queue: queue.Queue[tuple[dict, bool, float]] = queue.Queue(20)
         threading.Thread(target=self._run, name="home-moves", daemon=True).start()
 
-    def add(self, move: dict) -> bool:
-        """Whether this move will be looked at: only while the camera is live, and not when he only turned his head."""
+    def add(self, move: dict, gone: float = 0.0) -> bool:
+        """Whether this move will be looked at: only while the camera is live, and not when he only turned his head.
+        gone: when he went or was taken somewhere else for the last time before it."""
         if self.eye.session is None or not move.get("t_end") or str(move.get("move", "")).startswith("look"):
             return False
         try:
-            self._queue.put_nowait((move, any(w["why"] == ASKED for w in self.eye.status()["watching"])))
+            self._queue.put_nowait((move, any(w["why"] == ASKED for w in self.eye.status()["watching"]), gone))
             return True
         except queue.Full:
             log.warning("move %s of job %s is not scored: too many are waiting", move.get("move"), move.get("job"))
@@ -98,20 +100,24 @@ class Scorer:
     def _run(self) -> None:
         os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)  # his body and his voice go first
         while True:
-            move, asked = self._queue.get()
+            move, *how = self._queue.get()
             try:
-                self.score(move, asked)
+                self.score(move, *how)
             except NoPicture as e:
                 log.info("job %s (%s) was not seen: %s", move.get("job"), move.get("move"), e)
             except Exception:
                 log.exception("scoring job %s", move.get("job"))
 
     def saw(self, box: list[int], at: float) -> None:
-        """Where he was at that time; the next move is cut out around it. Anything but a box: nobody knows."""
+        """Where he was at that time. Anything but a box: nobody knows."""
         if at >= self._seen_at:
             self.him, self._seen_at = _box(box), at
 
-    def score(self, move: dict, asked: bool = False) -> dict:
+    def known(self, gone: float) -> list[int]:
+        """Where he is in the picture, if he was seen since then."""
+        return self.him if self._seen_at >= gone else []
+
+    def score(self, move: dict, asked: bool = False, gone: float = 0.0) -> dict:
         t0, t1 = float(move["t_start"]), float(move["t_end"])
         self.eye.seen_until(t1 + AFTER_S, t1 + AFTER_S + LATE_S - time.time())
         shots = [(f"{t - t0:+.1f} s", image) for t, image in
@@ -120,19 +126,23 @@ class Scorer:
         missed = sum(min(b, t1) - a for a, b in holes if a < t1)
         found = {"job": move.get("job"), "move": move.get("move"), "t_start": t0, "t_end": t1,
                  "result": move.get("result"), "missed_s": round(missed, 1)}
-        before = self.him
+        before = self.known(gone)
+        part, view = _around(shots, before)
+        if asked:  # that is kept as it is, so all of it has to be judged
+            view = media.WHOLE
         try:
             if missed > (t1 - t0) / 2:
                 raise NoVerdict(f"the camera sent no picture for {missed:.1f} of the {t1 - t0:.1f} s")
             found |= self.ask(self._prompt(move, len(shots), holes),
-                              [_sheet(shots, _around(shots, before)), media.jpeg(shots[-1][1])], VERDICT)
+                              [_sheet(shots, part), media.jpeg(media.cut(shots[-1][1], view))], VERDICT)
+            found["him"] = media.back(found["him"], view)
             self.saw(found["him"], t1 + AFTER_S)
             if not found["visible"] or found["did_it"] == "unclear":
                 raise NoVerdict(f"the pictures do not show enough of him: {found['seen']}")
         except NoVerdict as e:
             found |= {"visible": found.get("visible"), "did_it": "unclear", "score": None, "no_verdict": str(e)}
         his = [b for b in (before, _box(found.get("him") or [])) if b]
-        self._keep(found, shots, _his_part(shots, his) if his else None, asked)
+        self._keep(found, shots, media.within(_his_part(shots, his), view) if his else None, asked)
         self.publish("eval.desk", found | {"text": _sentence(found)})
         return found
 
@@ -187,43 +197,44 @@ def _box(said: list[int]) -> list[int]:
     return said if len(said) == 4 and said[0] < said[2] and said[1] < said[3] else []
 
 
-def _pixels(part: Sequence[int], image: np.ndarray) -> media.Box | None:
-    return tuple(v * side // 1000 for v, side in zip(part, image.shape[1::-1] * 2, strict=False)) or None
-
-
 def _part(box: media.Box, image: np.ndarray) -> list[int]:
     return [round(1000 * v / side) for v, side in zip(box, image.shape[1::-1] * 2, strict=True)]
 
 
-def _around(shots: list[Shot], him: list[int]) -> list[int]:
-    """What the judge has to see: him with all the movement that hangs together with him, or whatever moves when nobody
-    knows where he is (maybe just his arm, so with much around it)."""
+def _around(shots: list[Shot], him: list[int]) -> tuple[list[int], Sequence[int]]:
+    """What the judge has to see. On the sheet him with all the movement that hangs together with him, as far as he can
+    reach; after the move also a foot's length of the floor around that. When nobody knows where he is, whatever moves
+    (maybe just his arm, so with much around it) and the whole view."""
     images = [image for _, image in shots]
-    moving = media.where_it_moves(images, _pixels(him, images[0]))
-    return _part(media.framed(moving, images[0], 0.12 if him else 0.35, least=0.3), images[0])
+    if not him:
+        return _part(media.framed(media.where_it_moves(images), images[0], 0.35, least=0.3), images[0]), media.WHOLE
+    reach = media.reach(him, images[0])
+    moving = media.within(_part(media.where_it_moves(images, media.pixels(him, images[0])), images[0]), reach)
+    near = media.framed(media.pixels(moving, images[0]), images[0], 0.12, least=0.3)
+    (h, w), (x0, y0, x1, y1) = images[0].shape[:2], him
+    foot = max((x1 - x0) * w, (y1 - y0) * h) / 3
+    view = media.within([round(v + d) for v, d in zip(moving, (-foot / w, -foot / h, foot / w, foot / h), strict=True)],
+                        reach)
+    return media.within(_part(near, images[0]), view), view
 
 
 def _his_part(shots: list[Shot], places: list[list[int]]) -> list[int]:
     """What is kept: where he was before and after the move, and what moved within his reach (half his width)."""
     images = [image for _, image in shots]
-    x0, y0, x1, y1 = him = _pixels([f(p[i] for p in places) for i, f in enumerate((min, min, max, max))], images[0])
+    x0, y0, x1, y1 = him = media.pixels(
+        [f(p[i] for p in places) for i, f in enumerate((min, min, max, max))], images[0])
     a, b, c, d = media.where_it_moves(images, him)
     reach = (x1 - x0) // 2
     near = (max(a, x0 - reach), max(b, y0 - reach), min(c, x1 + reach), min(d, y1 + reach))
     return _part(media.framed(near, images[0], 0.04, least=0.1), images[0])
 
 
-def cut(image: np.ndarray, part: Sequence[int]) -> np.ndarray:
-    x0, y0, x1, y1 = _pixels(part, image)
-    return image[y0:y1, x0:x1]
-
-
 def _sheet(shots: list[Shot], part: list[int]) -> bytes:
-    near = [(label, cut(image, part)) for label, image in shots]
+    near = [(label, media.cut(image, part)) for label, image in shots]
     h, w = near[0][1].shape[:2]
     return media.jpeg(media.sheet(near, round((TILE * w / h) ** 0.5), 4))
 
 
 def _photo(shots: list[Shot], part: list[int]) -> bytes:
-    near = [cut(image, part) for _, image in shots]
+    near = [media.cut(image, part) for _, image in shots]
     return media.jpeg(near[media.height_of(near)], 90)

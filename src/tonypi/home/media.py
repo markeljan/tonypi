@@ -16,6 +16,7 @@ CLOCK = Fraction(1, 90_000)
 # and the samples keep the stream's real rate (78 dB from Fraunhofer's own decoder, 2026-12-22).
 AAC_ELD_MONO = bytes.fromhex("f8ec2000")
 Box = tuple[int, int, int, int]  # left, top, right, bottom
+WHOLE = (0, 0, 1000, 1000)
 SOUND_HOLE_S = 0.1  # sound that comes this much later than expected is no jitter: some of it never arrived
 
 
@@ -109,6 +110,38 @@ def framed(box: Box, image: np.ndarray, margin: float, least: float) -> Box:
     wide, high = (w * min(1.0, max(least, wide)), h * min(1.0, max(least, high)))
     left, top = min(max(0.0, (x0 + x1 - wide) / 2), w - wide), min(max(0.0, (y0 + y1 - high) / 2), h - high)
     return round(left), round(top), round(left + wide), round(top + high)
+
+
+# a part of a picture is given in thousandths of it, so that it holds for any size: left, top, right, bottom
+
+def cut(image: np.ndarray, part: Sequence[int]) -> np.ndarray:
+    x0, y0, x1, y1 = pixels(part, image)
+    return image[y0:y1, x0:x1]
+
+
+def pixels(part: Sequence[int], image: np.ndarray) -> Box:
+    return tuple(v * side // 1000 for v, side in zip(part, image.shape[1::-1] * 2, strict=True))
+
+
+def within(part: Sequence[int], other: Sequence[int]) -> list[int]:
+    """What both have in common."""
+    return [f(a, b) for f, a, b in zip((max, max, min, min), part, other, strict=True)]
+
+
+def back(part: Sequence[int], view: Sequence[int]) -> list[int]:
+    """A part of what was cut out of a picture (view), as a part of the whole picture. [] when it is none."""
+    if len(part) != 4:
+        return []
+    left, top, right, bottom = view
+    return [round(a + v * (b - a) / 1000) for v, (a, b) in zip(part, ((left, right), (top, bottom)) * 2, strict=True)]
+
+
+def reach(him: Sequence[int], image: np.ndarray, up: float = 1.5) -> list[int]:
+    """The part of the picture where he can be after one move: his size and a half to both sides, `up` times his size above
+    his feet, and the floor up to the camera. The faces of people are above that."""
+    (h, w), (x0, y0, x1, y1) = image.shape[:2], him
+    size = max((x1 - x0) * w, (y1 - y0) * h)
+    return within((round(x0 - 1.5 * size / w), round(y1 - up * size / h), round(x1 + 1.5 * size / w), 1000), WHOLE)
 
 
 def height_of(images: list[np.ndarray]) -> int:

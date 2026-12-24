@@ -6,6 +6,7 @@ import time
 from http.server import ThreadingHTTPServer
 from types import ModuleType, SimpleNamespace
 
+import numpy as np
 import pytest
 
 av = pytest.importorskip("av")
@@ -201,10 +202,12 @@ def test_a_finished_move_is_scored_with_its_pictures(home):
     with av.open(str(settings.DATA / "film.mp4")) as f:
         assert [s.type for s in f.streams] == ["video"] and 5 < seconds < 8  # title, move, a little around
         assert abs(float(f.streams[0].duration * f.streams[0].time_base) - seconds) < 0.1
-    assert home.scorer.him == found["him"]  # the next move is cut out around him
+    assert home.scorer.known(home._away) == found["him"]  # the next move is cut out around him
+    home._on_event(SimpleNamespace(topic="fell", src="tonyd", data={}))
+    assert home.scorer.known(home._away) == found["him"]  # he lies near there
     home._on_event(SimpleNamespace(topic="felt.lifted", src="tonyd", data={}))
     home.scorer.saw([1, 2, 3, 4], 5.0)  # an answer that comes late, about a picture from before that
-    assert home.scorer.him == []  # after somebody carried him nobody knows where he is
+    assert home.scorer.known(home._away) == []  # after somebody carried him nobody knows where he is
     score, = (d for t, d in home.events if t == "eval.desk")
     assert score["job"] == 7
     assert describe("eval.desk", score).startswith("wave, seen from the desk: it worked, 90 of 100. ")  # his memory
@@ -234,8 +237,9 @@ def test_what_the_pictures_do_not_show_is_kept_but_has_no_score(home):
 def test_people_are_not_kept_unless_somebody_asks_for_a_film(home):
     says = {"visible": True, "did_it": "yes", "score": 80, "fell": False, "seen": "He waves.", "fix": "",
             "him": [250, 300, 400, 900]}
-    who = {"wave": "undressed", "bow": "a face", "kick": "undressed", "sway": "nobody"}
-    home.scorer.ask = lambda prompt, images, schema: says | {
+    who, wide = {"wave": "undressed", "bow": "a face", "kick": "undressed", "sway": "nobody"}, []
+    home.scorer.ask = lambda prompt, images, schema: wide.append(cv2.imdecode(
+        np.frombuffer(images[1], np.uint8), cv2.IMREAD_COLOR).shape[1]) or says | {
         "people": next(p for name, p in who.items() if f"to do: {name}" in prompt)}
     clip, with_sound = home.scorer.eye.clip, []
     home.scorer.eye.clip = lambda t0, t1, sound: with_sound.append(sound) or clip(t0, t1, sound)
@@ -254,6 +258,8 @@ def test_people_are_not_kept_unless_somebody_asks_for_a_film(home):
     with av.open(bow["clip"]) as his, av.open(sway["clip"]) as whole:
         assert his.streams[0].width < 300 and whole.streams[0].width == 640
     assert with_sound == [False, True] and "box" not in bow and 100 < sway["box"][0] < 250 < 400 < sway["box"][2] < 600
+    assert wide[0] == 640 > 400 > wide[1] and wide[2:] == [640, 640]  # known where he is, the judge sees only that ...
+    assert 250 < bow["him"][0] < bow["him"][2] < 400  # ... and says where in it he is; of a film he sees all that is kept
     assert [m["job"] for m in best(settings.DATA / "moves")] == [4]  # a film is for others too: nobody's face
     assert 5 < make_film(best(settings.DATA / "moves"), str(settings.DATA / "film.mp4")) < 7
     assert len(list((settings.DATA / "moves").glob("*-job1.*"))) == 1
@@ -343,6 +349,32 @@ def test_where_he_is_and_whether_he_may_walk(home):
     assert e.value.code == "no_model"
 
 
+def test_a_look_shows_no_more_of_the_room_than_it_has_to(home):
+    look, sizes = dict(SEEN), []
+
+    def ask(prompt, images, schema):
+        sizes.append(cv2.imdecode(np.frombuffer(images[0], np.uint8), cv2.IMREAD_COLOR).shape[1::-1])
+        return look if sizes[-1] != (640, 360) else SEEN
+
+    def went(cm):
+        home._on_event(SimpleNamespace(topic="moved", src="tonyd", data={
+            "move": "sway", "job": 1, "t_start": time.time(), "t_end": time.time(), "went_cm": [cm, 0.0]}))
+        desk.where()
+        return sizes[-2:]
+
+    home.ask, home.scorer.add = ask, lambda *_: None
+    whole, near = (640, 360), (512, 226)
+    desk.where()  # nobody knows where he is
+    assert desk.where()["may_walk"] and sizes == [whole, near]
+    assert home.scorer.him == [420, 686, 580, 875]  # in the whole picture again
+    home.scorer.him = SEEN["box"]
+    assert went(1.0) == [near, near]
+    home.scorer.him = SEEN["box"]
+    assert went(12.0)[1] == whole  # nobody saw him go there
+    look.update(visible=False, whole=False, box=[])  # somebody turned the camera
+    assert desk.where()["may_walk"] and sizes[-2:] == [near, whole] and home.scorer.him == SEEN["box"]
+
+
 def test_he_says_that_his_camera_does_not_show_him_any_more(home):
     look = dict(SEEN)
     home.ask = lambda prompt, images, schema: look
@@ -389,7 +421,7 @@ def test_the_last_look_is_remembered_until_he_goes_somewhere(home):
 
     asked = []
     home.ask = lambda prompt, images, schema: (asked.append(1), SEEN)[1]
-    home.scorer.add = lambda move: None
+    home.scorer.add = lambda *_: None
     assert known() is None and home.desk.session is None  # it does not even open the camera for that
     happens("heard", text="The weather is nice.", to_me=False)
     assert not home._look_now.is_set() and home._talked == 0

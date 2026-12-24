@@ -72,11 +72,14 @@ among the pictures and videos that he took when somebody asked him to (`~/.local
  "people": "nobody", "missed_s": 0.0, "sheet": "...jpg", "photo": "...jpg", "clip": "...mp4"}
 ```
 
-People live in that room, and nobody asks them before he moves. So only his part of the picture is kept (where he was
-before and after the move, and what moved within his reach), without sound. Of a move without a score, and of one with
-somebody undressed anywhere in the view, only the words are kept, and the judge writes about him alone: `people` says
-nobody, somebody, a face or undressed. A video of him that somebody asked for (`watch` with why = "a film") keeps the whole
-view with its sound, and `box` says where he is in it. `tonypi-home film` puts the best moves into one silent film, none
+People live in that room, and nobody asks them before he moves. So the judge sees only him, with what moves together with
+him and a foot's length of the floor around that: never more than his size and a half to each side and above his feet
+(`media.reach`). It gets the whole view only while nobody knows where he is in it (at first, after somebody carried him,
+after steps that the camera did not see) and for a film. And only his part of the picture is kept (where he was before and
+after the move, and what moved within his reach), without sound. Of a move without a score, and of one with somebody
+undressed in what the judge saw, only the words are kept, and the judge writes about him alone: `people` says nobody,
+somebody, a face or undressed. A video of him that somebody asked for (`watch` with why = "a film") keeps the whole view
+with its sound, and `box` says where he is in it. `tonypi-home film` puts the best moves into one silent film, none
 that shows a face. Moves from before 2026-12-23 have no `people`; their pictures show the whole room, so only their words
 are handed out.
 
@@ -87,8 +90,8 @@ that never arrived is silence in clips, so everything after it stays in time.
 A picture is 0.1 to 0.3 s old when it arrives (22 moves in 5 views, compared with the clock of his body; once 1.1 s, in a
 view full of holes), so 0.2 s are taken off everywhere (`EyeConfig.lag_s`). Another camera may need another number.
 
-The judge also gets the whole view after the move and says whether all of him is in it (`whole`) and where his feet are
-(`place`: on his place, at its edge, off it).
+From the picture after the move the judge also says whether all of him is in it (`whole`) and where his feet are (`place`:
+on his place, at its edge, off it).
 
 ## Where he may walk
 
@@ -112,6 +115,11 @@ one or two steps that way, and another look. It never steers him while he walks.
 When a look does not show him, or he stands with a part of him outside, the camera was knocked round or he was put down
 elsewhere. Then he says so and asks for it to be turned (`warn`, kind `desk camera`, at most once an hour).
 
+A look, too, shows no more of the room than it has to: the floor around him and nothing above his head (1.2 times his size
+above his feet), so hardly ever a face. That is two thirds of the picture when he is 50 to 80 cm from the camera and less
+than a third at a metre; right in front of it he fills the picture himself, and nothing can be left out. No floor that
+counts gets lost. Only when he is not there does the model get the whole view.
+
 A look takes about 20 seconds, nearly all of it thinking (`claude-opus-5-6`, low effort; medium was no better at this), and
 up to 20 more while the camera opens: far too long to wait for before every few steps.
 So the service looks by itself when somebody begins to talk to him, and again when he has gone somewhere while he is talked
@@ -131,7 +139,7 @@ A "yes" from an earlier look is enough to walk; before believing a "no", look an
 
 How good a model is at this shows `tools/where_eval.py`: it draws rooms in the simulator, of which every distance is
 known, asks about them and counts what matters, above all how often "plenty" is said where there is not. One run costs 24
-questions of the owner's plan.
+questions of the owner's plan. These were with the whole view (`--whole`).
 
 | 24 rooms, 2026-12-23 | which way he faces | "plenty", of these wrong | enough floor (40 cm) called plenty | one look |
 |---|---|---|---|---|

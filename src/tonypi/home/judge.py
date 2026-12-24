@@ -9,6 +9,10 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 
+import numpy as np
+
+from . import media
+
 WHOLE = {"type": "boolean",
          "description": "all of him, both feet included, is inside the picture and nothing hides him"}
 PLACE = {"type": "string", "enum": ["on", "edge", "off", "unclear"],
@@ -56,6 +60,7 @@ STEP_DOUBT, TURN_DOUBT_CM = 0.25, 0.08  # how much less is known where he is aft
 ASIDE_CM = 5  # ... and so far beside a lane that the look measured it still counts
 ALONE = 0.12  # of the 45 degrees between two sides: turned further from one than this, the other one counts too
 CUT = 15  # thousandths: a box this near to the picture's edge is cut off there
+UP = 1.2  # times his size above his feet: more of the room is not shown, and the floor behind him is below that
 
 
 class NoVerdict(RuntimeError):
@@ -78,12 +83,25 @@ def ask_soon(prompt: str, images: list[bytes], schema: dict) -> dict:
     return ask_model(prompt, images, schema, job="ask")
 
 
-def where(picture: bytes, place: str, ask: Callable[[str, list[bytes], dict], dict] = ask_soon) -> dict:
+def look(image: np.ndarray, him: Sequence[int], place: str,
+         ask: Callable[[str, list[bytes], dict], dict] = ask_soon) -> dict:
+    """where() on the camera's picture. him: where in it he was seen last, in thousandths. The model sees what is above him
+    and far from him only when he is not there any more: people live in that room."""
+    for view in ([media.reach(him, image, UP)] if him else []) + [media.WHOLE]:
+        found = where(media.jpeg(media.cut(image, view)), place, ask, view)
+        if found["visible"]:
+            break
+    return found
+
+
+def where(picture: bytes, place: str, ask: Callable[[str, list[bytes], dict], dict] = ask_soon,
+          view: Sequence[int] = media.WHOLE) -> dict:
     """WHERE, and for his next step: `may_walk` with `why_not`, and in his own directions `free_cm` (how far the free floor
     goes on, None = unclear), `room` (the same in a word, or a cable), `may_go` (the ways he may take a step, and "turn" if
     he may turn on the spot) and `into_view` (the free ways that bring him back into the picture when its edge cuts him
-    off)."""
-    return carried(ask(LOOK.format(place=place), [picture], WHERE))
+    off). view: which part of the camera's picture this one is."""
+    found = ask(LOOK.format(place=place), [picture], WHERE)
+    return carried({**found, "box": media.back(found["box"], view)})
 
 
 def carried(found: dict, path: Sequence[tuple[float, float, float]] = ()) -> dict:

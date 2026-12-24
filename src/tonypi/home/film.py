@@ -16,8 +16,7 @@ import av
 import cv2
 import numpy as np
 
-from . import settings
-from .moves import cut
+from . import media, settings
 
 W, H, FPS = 1280, 720, 24
 TEXT_W = 380  # for the caption, left of him
@@ -57,7 +56,7 @@ def _clip(move: dict) -> Iterator[np.ndarray]:
     with av.open(move["clip"]) as clip:
         n = 0
         for f in clip.decode(video=0):
-            him = cut(f.to_ndarray(format="bgr24"), move.get("box") or (0, 0, 1000, 1000))
+            him = media.cut(f.to_ndarray(format="bgr24"), move.get("box") or media.WHOLE)
             scale = min((W - TEXT_W) / him.shape[1], H / him.shape[0])
             him = cv2.resize(him, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
             h, w = him.shape[:2]

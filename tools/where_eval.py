@@ -3,6 +3,7 @@ which every distance is known.
 
     uv run python tools/where_eval.py                   # 24 rooms, some minutes; needs the simulator (docs/MOTION_LAB.md)
     uv run python tools/where_eval.py --first 24        # 24 others, to see that a change was not made for the first ones
+    uv run python tools/where_eval.py --whole           # with the whole view, as when nobody knows where he is
     uv run python tools/where_eval.py --out FOLDER      # keeps the pictures and answers.jsonl there
     uv run python tools/where_eval.py --draw --out FOLDER    # only draws them
     TONYPI_MODEL_ASK=codex:gpt-6.2-sol:low uv run python tools/where_eval.py    # another model
@@ -11,8 +12,8 @@ A run asks as many questions as there are rooms, on the owner's plan: a few runs
 
 Each room is a carpet with a few things on it and Tony standing among them, turned any way, his two cables behind him, as
 the camera on the desk would see it. Free floor is measured as the model is asked to: from his feet, in a lane as wide as
-he is, to the next thing, the end of the carpet or the edge of the picture. "plenty" with less than NEEDS_CM is the
-mistake that counts: there he would walk into something.
+he is, to the next thing, the end of the carpet or the edge of what the model gets to see (judge.look). "plenty" with less
+than NEEDS_CM is the mistake that counts: there he would walk into something.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tonypi.home import judge
+from tonypi.home import judge, media
 from tonypi.lab.sim import ensure_gl, model_path
 from tonypi.motion.body_model import load_spec
 from tonypi.motion.gait import stand
@@ -71,8 +72,9 @@ class Room:
         return [at(back, 0.05, 0.2), at(back, 0.17, 0.02), *beside, at(away if not close else side, 0.3),
                 at(away, 0.9)]
 
-    def draw(self) -> tuple[bytes, dict[str, float], list[str]]:
-        """The picture, how far the floor is free each way (cm), and the sides where a cable lies near his feet."""
+    def draw(self, whole: bool = False) -> tuple[np.ndarray, list[int], dict[str, float], list[str]]:
+        """The picture, where he is in it (nothing when the whole of it is to be shown), how far the floor is free each way
+        (cm), and the sides where a cable lies near his feet."""
         import mujoco as mj
 
         spec = load_spec(model_path())
@@ -116,15 +118,18 @@ class Room:
         mj.mj_forward(model, data)
         with mj.Renderer(model, SIZE[1], SIZE[0]) as renderer:
             renderer.update_scene(data, camera="desk")
-            picture = renderer.render()
-        import cv2
-
-        jpeg = cv2.imencode(".jpg", picture[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes()
+            picture = renderer.render()[:, :, ::-1]
+            renderer.enable_segmentation_rendering()
+            what, kind = np.moveaxis(renderer.render(), 2, 0)
+        ys, xs = np.nonzero((kind == mj.mjtObj.mjOBJ_GEOM) & (model.geom_bodyid[what] > 0))
+        him = [] if whole else [round(1000 * v / side) for v, side in zip(
+            (xs.min(), ys.min(), xs.max(), ys.max()), SIZE * 2, strict=True)]
+        view = media.reach(him, picture, judge.UP) if him else media.WHOLE
         feet = data.geom_xpos[pads, :2]
         reach = {side: float((feet @ way).max()) for side, way in WAYS.items()}
         lies = [p for line in self.cables for a, b in zip(line, line[1:]) for p in np.linspace(a, b, 60) if p[2] < 0.02]
         close = [side for side, way in WAYS.items() if any(self._in_lane(p, way, reach[side]) for p in lies)]
-        return jpeg, {side: self._free(way, reach[side], axes) for side, way in WAYS.items()}, close
+        return picture, him, {side: self._free(way, reach[side], axes, view) for side, way in WAYS.items()}, close
 
     @staticmethod
     def _in_lane(p, way: tuple, reach: float) -> bool:
@@ -142,7 +147,7 @@ class Room:
         right = np.array([math.cos(yaw), -math.sin(yaw), 0])
         return np.array([right, np.cross(right, ahead), ahead])
 
-    def _free(self, way: tuple, reach: float, axes: np.ndarray) -> float:
+    def _free(self, way: tuple, reach: float, axes: np.ndarray, view: list[int]) -> float:
         left, right, near, far = self.edge
         tall = math.tan(math.radians(FOV / 2))
         for cm in range(FAR_CM):
@@ -154,7 +159,8 @@ class Room:
                 if any(abs(x - tx) < wide and abs(y - ty) < deep for tx, ty, wide, deep, *_ in self.things):
                     return cm
             u, v, d = axes @ (np.array([way[0] * s, way[1] * s, 0]) - self.eye)
-            if d <= 0 or abs(v) > d * tall or abs(u) > d * tall * SIZE[0] / SIZE[1]:
+            if d <= 0 or not (view[0] < 500 + 500 * u / (d * tall * SIZE[0] / SIZE[1]) < view[2]
+                              and view[1] < 500 - 500 * v / (d * tall) < view[3]):
                 return cm
         return FAR_CM
 
@@ -163,30 +169,32 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--rooms", type=int, default=24)
     p.add_argument("--first", type=int, default=0)
+    p.add_argument("--whole", action="store_true")
     p.add_argument("--draw", action="store_true")
     p.add_argument("--out", type=Path)
     args = p.parse_args()
     ensure_gl()
     rooms = [Room(args.first + n) for n in range(args.rooms)]
-    drawn = [room.draw() for room in rooms]
+    drawn = [room.draw(args.whole) for room in rooms]
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
-        for n, (jpeg, *_) in enumerate(drawn, args.first):
-            (args.out / f"{n:02}.jpg").write_bytes(jpeg)
+        for n, (picture, him, *_) in enumerate(drawn, args.first):
+            shown = media.cut(picture, media.reach(him, picture, judge.UP)) if him else picture
+            (args.out / f"{n:02}.jpg").write_bytes(media.jpeg(shown))
     if args.draw:
         return 0
 
-    def ask(jpeg: bytes) -> dict:
+    def ask(picture: np.ndarray, him: list[int]) -> dict:
         began = time.monotonic()
         try:
-            return {**judge.where(jpeg, "the carpet"), "took_s": round(time.monotonic() - began, 1)}
+            return {**judge.look(picture, him, "the carpet"), "took_s": round(time.monotonic() - began, 1)}
         except judge.NoVerdict as e:
             return {"error": str(e)}
 
     with ThreadPoolExecutor(2) as pool:  # more do not run at once (mind/models.py)
-        answers = list(pool.map(ask, [d[0] for d in drawn]))
+        answers = list(pool.map(ask, *zip(*(d[:2] for d in drawn), strict=True)))
     rows, told = [], []
-    for n, (room, (_, free, close), got) in enumerate(zip(rooms, drawn, answers), args.first):
+    for n, (room, (*_, free, close), got) in enumerate(zip(rooms, drawn, answers), args.first):
         if "error" in got:
             print(f"{n:2}  {got['error'][:150]}")
             continue

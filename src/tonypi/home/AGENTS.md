@@ -20,8 +20,9 @@
 - One session per camera, opened only while somebody holds a watch. Never poll a camera, never add a retry without a
   growing pause, never sign in again from code: Blink limits and suspends accounts for that.
 - Never pass on a picture that may be old as live. `still`, `age_s` and `no_verdict` exist for this.
-- People live in that room. Of a move that nobody asked to film only his part of the picture is kept, without sound, and
-  nothing without a score or with somebody undressed (`moves.py`); what is written is about him alone. No picture of the
-  home goes into Git.
+- People live in that room. Once it is known where he is, a model sees only him and what is right around him
+  (`media.reach`). Of a move that nobody asked to film only his part of the picture is kept, without sound, and nothing
+  without a score or with somebody undressed (`moves.py`); what is written is about him alone. No picture of the home goes
+  into Git.
 - Never print, log, store or ask for passwords, account names or codes; they pass only through `owner.py`.
 - Tests use `tests/home_fakes.py` (a HomeKit camera with real SRTP); they never touch the network.

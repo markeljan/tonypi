@@ -11,7 +11,7 @@ pytest.importorskip("cv2")
 
 from home_fakes import film, fragments  # noqa: E402
 
-from tonypi.home import media, tlv  # noqa: E402
+from tonypi.home import media, moves, tlv  # noqa: E402
 from tonypi.home.rtp import (H264Assembler, Reorder, RtpPacket, SoundAssembler, Srtp, Ticks, Timeline,  # noqa: E402
                              parse_rtp)
 
@@ -148,3 +148,25 @@ def test_a_sheet_zooms_in_on_what_moves():
     high = media.framed(near, images[0], 0.12, least=0.1)
     assert (high[2] - high[0]) / (near[2] - near[0]) == pytest.approx(1.24, abs=0.02)  # no wider than it has to be
     assert (high[3] - high[1]) / (near[3] - near[1]) == pytest.approx(1.24, abs=0.02)
+
+
+def test_of_the_room_only_what_he_can_reach_is_shown():
+    room = np.zeros((1000, 2000, 3), np.uint8)
+    assert media.reach([400, 500, 450, 900], room) == [100, 300, 750, 1000]
+    assert media.reach([400, 500, 450, 900], room, up=1.2) == [100, 420, 750, 1000]
+    assert media.reach([400, 800, 600, 900], room) == [100, 300, 900, 1000]  # he lies there and may get up
+    assert media.reach([200, 60, 400, 895], room) == list(media.WHOLE)  # right in front of the camera
+    assert media.back([500, 0, 1000, 500], [100, 300, 750, 1000]) == [425, 300, 750, 650] and media.back([], room) == []
+
+    him, shots = [400, 500, 450, 900], []
+    for i in range(6):
+        image = np.full((500, 1000, 3), 90, np.uint8)
+        image[20:430, 380 + 15 * i:440 + 15 * i] = 30  # somebody passes right behind him
+        image[250:450, 400:450] = 200
+        shots.append(("", image))
+    part, view = moves._around(shots, him)
+    assert 300 == view[1] <= part[1] < 400 and view[3] == 1000  # up to where he could lift his arms, and the floor
+    assert view[0] <= part[0] < 390 and 500 < part[2] <= view[2] < 600
+    part, view = moves._around([("", shots[0][1])], him)  # nobody moves
+    assert view == [333, 367, 517, 1000] and part == [333, 452, 517, 948]
+    assert moves._around([("", shots[0][1])], [])[1] == media.WHOLE  # nobody knows where he is
