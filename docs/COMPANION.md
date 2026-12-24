@@ -25,7 +25,7 @@ camera 1 Hz ─> motion diff ─> (rate-limited) cloud look: people, facing, ges
 
 | Before | Now |
 |---|---|
-| sherpa-onnx wake word "Tony" started GPT-Live | Any speech onset that stands out from the background wakes the voice. The 2 s before the onset is held and replayed, so the first words arrive whole. People arriving or waving, and being handled, wake it too. |
+| sherpa-onnx wake word "Tony" started GPT-Live | Any speech onset that stands out from the background wakes the voice; while his motors run, the first words do. The 2 s before that are held and replayed, so the first words arrive whole. People arriving or waving, and being handled, wake it too. |
 | GPT-Live slept after 30 s; only "Tony" woke it | The voice sleeps after 3 minutes with nothing going on (`TONYPI_TALK_IDLE_S`; GPT-Live after 60 s, `TONYPI_VOICE_IDLE_S`). The senses never sleep, so the next words wake it. |
 | Keyword stop: spotter + transcript regex, latched | Stop is an intent in the engine (below). |
 | Bridge only if "Tony" was said within 60 s | Bridge only what the engine judged addressed. L gets an `<attention>` note when the engine doubts. |
@@ -181,6 +181,11 @@ Hearing is an energy voice detector over 20 ms chunks. The noise floor falls fas
 someone talks. What comes in while Tony talks himself is ignored here.
 
 - **Onset:** 9 dB over the floor for 160 ms. The offset comes after 0.6 s of quiet.
+- **His own motors** sound like somebody talking, and nearly every move opened a conversation (2026-12-24). While they are on,
+  and half a second longer, no sound does. The second pair of ears reads along then anyway, and the first words that seem to be
+  for him open it, a single word only if it is his name, a stop or a command. When nobody reads along 1.2 s after such a
+  sound (no key, no network), it counts after all. Whether somebody is in the middle of a sentence, words alone tell him then,
+  too. The last words of a conversation that has just ended do not open the next one.
 - **Habituation:** segments judged *no* teach the engine the background level, for example a TV. After that, an
   onset wakes the voice only if it is 6 dB louder than that background, or if someone is engaged with Tony. Words to
   somebody else by name and talk about him do not count for it: whoever says them is in the room, and next they may say

@@ -26,6 +26,7 @@ from urllib.parse import urlencode
 
 import httpx2
 from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosedError
 
 from tonypi.brain import live_dir
 from tonypi.core.files import keep, kept
@@ -403,11 +404,11 @@ class ElevenTalk(Talk):
             self.held = [x for x in self.held if x[0] == "client_tool_call"]  # what he would have said, they have talked over
             self.whom.heard(text)
 
-    async def news(self, text: str) -> None:
+    async def news(self, text: str, more: str = "") -> None:
         """Of what he began for words that were for somebody else he just knows the end. It can come before he knows that: a
         look can fail at once."""
         if await self._meant(FOR.get()):
-            await super().news(text)
+            await super().news(text, more)
         else:
             await self.tell(f"<senses>{text}</senses>", answer=False)
 
@@ -481,16 +482,21 @@ async def read_along(audio: Audio, words: Callable[[str, bool], None], needed: C
     how = urlencode({"model_id": EARS, "audio_format": f"pcm_{MIC_RATE}", "language_code": "en",
                      "commit_strategy": "vad", "vad_silence_threshold_secs": 0.3})
 
+    over = False
+
     async def listen() -> None:
+        nonlocal over
         while needed():
             pcm = b"".join([await mic.get() for _ in range(3)])
             await ws.send(json.dumps({"message_type": "input_audio_chunk", "commit": False, "sample_rate": MIC_RATE,
                                       "audio_base_64": base64.b64encode(pcm).decode()}))
+        over = True
+        ready(False)  # nobody hears from now on, however long the goodbye takes
         await ws.close()
 
     try:
         async with connect(f"{API.replace('http', 'ws', 1)}/v1/speech-to-text/realtime?{how}",
-                           additional_headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]}, open_timeout=5,
+                           additional_headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]}, open_timeout=5, close_timeout=1,
                            ping_interval=2, ping_timeout=2, compression=None) as ws:  # a lost "stop" is soon noticed
             listening = asyncio.create_task(listen())
             try:
@@ -505,6 +511,9 @@ async def read_along(audio: Audio, words: Callable[[str, bool], None], needed: C
             finally:
                 listening.cancel()
                 await asyncio.gather(listening, return_exceptions=True)
+    except ConnectionClosedError:
+        if not over:  # else it was he who hung up, and ElevenLabs does not always answer that
+            raise
     finally:
         ready(False)
         audio.open_listeners.remove(mic.put_nowait)

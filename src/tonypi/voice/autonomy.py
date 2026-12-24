@@ -229,6 +229,8 @@ class Autonomy:
         try:
             rl = await self.host.rate_limits()
         except Exception as e:  # unknown limits don't block: Codex refuses by itself when the account is out
+            if "401 Unauthorized" in str(e):
+                return "ChatGPT does not accept his sign-in"
             log.warning("rate limits unavailable: %s", e)
             rl = None
         if why := rate_limited(rl):

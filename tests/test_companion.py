@@ -239,7 +239,7 @@ def test_engine_does_not_wait_for_the_end_of_an_utterance_that_nobody_reports():
     """The second pair of ears heard "stop", the conversation made nothing of it. The next request still counts."""
     c, fx = Clock(), Fx()
     e = CompanionEngine(fx, clock=c)
-    fx.state["busy"] = True
+    fx.state["busy"] = fx.awake = True
     e.on_partial("Stop")
     fx.state.update(busy=False, latched=True)
     c.t += 10
@@ -249,7 +249,7 @@ def test_engine_does_not_wait_for_the_end_of_an_utterance_that_nobody_reports():
 
 def test_engine_doubts_words_for_somebody_else_while_they_are_said():
     c, fx = Clock(), Fx()
-    e = CompanionEngine(fx, clock=c)
+    e, fx.awake = CompanionEngine(fx, clock=c), True
     for so_far in ("Sarah,", "Sarah, did", "Sarah, did you", "Sarah, did you take"):
         e.on_partial(so_far)
     assert fx.kinds() == ["doubt"]  # once
@@ -260,6 +260,41 @@ def test_engine_doubts_words_for_somebody_else_while_they_are_said():
     c.t += 10
     e.on_partial("Sarah, look at that")
     assert fx.kinds() == ["doubt", "attention", "doubt", "doubt"]
+
+
+def test_his_own_motors_open_no_conversation_but_words_do():
+    """They sound like somebody talking, and he began to listen with nearly every move (2026-12-24)."""
+    def sounds(seconds, level=3000, motors=True):
+        for _ in range(round(seconds / 0.02)):
+            c.t += 0.02
+            e.on_body(motors, False, whirrs=motors)
+            e.on_mic(chunk(level))
+    for ears in True, False:
+        c, fx = Clock(), Fx()
+        e = CompanionEngine(fx, clock=c)
+        sounds(2, 60, motors=False)
+        sounds(1)  # he begins to move, and only now somebody is needed who reads along
+        fx.reading = ears
+        sounds(0.2)
+        assert "wake" not in fx.kinds() and e.sound_t < 0
+        sounds(4)
+        assert ("wake" in fx.kinds()) != ears  # nobody does: then it may be somebody
+    c, fx = Clock(), Fx()
+    e, fx.reading, fx.state["busy"] = CompanionEngine(fx, clock=c), True, True
+    sounds(2)
+    for words in "Yeah.", "Sarah, did you take the keys?", "Stop", "Teddy", "And what is", "That looks good":
+        fx.calls, fx.awake = [], False
+        e.on_partial(words)
+        assert ("wake" in fx.kinds()) == (words not in ("Yeah.", "Sarah, did you take the keys?")), words
+        assert ("stop" in fx.kinds()) == (words == "Stop")
+    fx.calls, fx.awake = [], True
+    sounds(0.1)
+    fx.awake = False
+    e.on_partial("Goodnight, Teddy.")  # that was the end of a conversation, and not the beginning of the next
+    assert not fx.calls
+    sounds(1, 60, motors=False)
+    sounds(0.2, motors=False)  # he stands still: at once, as ever
+    assert fx.kinds() == ["wake"] and e.sound_t == c.t
 
 
 def test_a_television_does_not_talk_over_him():

@@ -75,10 +75,20 @@ how far it goes. `look` answers with how far it goes and refuses when it goes no
 saying that he turned it while it was at its limit (2026-12-23). His body tells nobody when a look or a nod is over, so
 the voice waits for it itself, and "look left, then wave" gets to the wave. Some models make two calls of that instead of
 one: what he begins in one answer comes one after the other, and only new words overtake it. When one of them goes wrong,
-the others do not follow by themselves. He is told which they are and does them if they still make sense, like a wave after
-a turn that his cable cut short. Whether a walk still does is not left to him, he walked 4 of 4 times, the wrong way: after a
-turn or a walk that went wrong he hears that he has left out the next ones, and `act` refuses them until somebody says
-something to him (told no more than that, he began the walk by himself 3 of 8 times). After a stop nothing goes on.
+his body goes on with the next one at once, and he only tells what happened: asked whether it still made sense, he dropped
+the wave after a squat that his hot knee refused, in 7 of 22 answers, and since then none of 36 moves (2026-12-24). If he
+then asks for that move all the same (4 of 16 times), it is not done twice. A turn or a walk after one that went wrong would
+lead somewhere else. It is left out, and `act` refuses it until somebody says something to him (told no more than that, he
+began the walk by himself 3 of 8 times). After a stop nothing goes on, nor when he lies on the floor and cannot get up.
+
+What his body gives up before it has begun, because of a hot joint for example, is the answer to the call, and he speaks of
+it in the same breath as of the rest. Everything else that he notices waits until he has finished what he is saying, a long
+story too (`Hub.pause`). Asked what he sees and for a story, he told only what he saw, 6 of 12 times: so what comes of a look
+reminds him that there may be more to do.
+
+What his real body has not learned yet (`LEARNING` in `voice/talk.py`: turns, walks, kicks, whatever stands on one leg) stands
+apart in the list of his moves. He never offers it. Asked for it he does it, and the answer to the call has him say that he is
+still learning it, once in a conversation: from the list alone he said it of waving, 4 of 9 times, and of walking never.
 
 His arms go with what he says (`voice/hands.py`). The small gestures no model picks. The ones with a meaning he writes
 into his own words: "👋 Goodnight." The voice leaves the sign out by itself and tells when it gets there, and his arm
@@ -94,7 +104,9 @@ tune gets softer with it but never louder than usual, so that "stop" gets throug
 the answer is spoken when it comes. It is a Codex thread with a shell, the web, the robot's and the phone's tools,
 background workers and his own goals (docs/BRAIN.md). If ChatGPT is out of reach, or the plan's limit is used up, Claude
 answers. It has the web and the robot's own tools, but no shell, no workers and no memory of the thread, and he does not
-wander until ChatGPT is back.
+wander until ChatGPT is back. Whether ChatGPT still accepts his sign-in he asks every ten minutes, which costs nothing: when
+it does not, he has it renewed (the owner's yes, 2026-12-24; at most once an hour). When ChatGPT refuses that, too, he asks
+once to be signed in again, and until then Claude thinks from the first word on (`LiveBrain.watch_login`).
 
 **Stop never depends on either.** The companion engine reads along and stops the body on the first words, with a latch.
 
