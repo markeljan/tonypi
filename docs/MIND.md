@@ -74,7 +74,8 @@ the voice waits for it itself, and "look left, then wave" gets to the wave. Some
 one: what he begins in one answer comes one after the other, and only new words overtake it. When one of them goes wrong,
 the others do not follow by themselves. He is told which they are and does them if they still make sense, like a wave after
 a turn that his cable cut short. Whether a walk still does is not left to him, he walked 4 of 4 times, the wrong way: after a
-turn or a walk that went wrong he hears that he has left out the next ones. After a stop nothing goes on.
+turn or a walk that went wrong he hears that he has left out the next ones, and `act` refuses them until somebody says
+something to him (told no more than that, he began the walk by himself 3 of 8 times). After a stop nothing goes on.
 
 His arms go with what he says (`voice/hands.py`). The small gestures no model picks. The ones with a meaning he writes
 into his own words: "👋 Goodnight." The voice leaves the sign out by itself and tells when it gets there, and his arm

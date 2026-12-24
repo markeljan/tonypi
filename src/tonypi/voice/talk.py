@@ -57,6 +57,7 @@ BACK = "turn_back"  # and what comes after a look aside
 TURNS = {"turn_left": "turning left", "turn_right": "turning right", BACK: "turning back"}  # by degrees, not by steps
 TURN_DEG, LOOK_DEG, STEP_DEG = 45, 40, 15  # if nobody says how far; to look aside; of one step
 ASTRAY = {FACING, *TURNS.values(), *WAYS}  # when one of these goes wrong, he is not where the next way was to begin
+LEADS = {*WAYS, *TURNS} - {BACK}  # the next way: one of these
 HEAD = {"left": "turning your head to the left", "right": "turning your head to the right", "up": "looking up",
         "down": "looking down", "ahead": "looking ahead", "human": "looking for your human, not found yet"}
 HEAD_MOVES = {f"look_{way}": way for way in HEAD} | {"look_center": "ahead"}  # the same as moves for `act`
@@ -167,17 +168,6 @@ def begun(doing: str, **more) -> dict:
     """The answer to a call that will take a while. Some models say "Done." when it has only begun, and what they are doing
     a second time."""
     return {"ok": True, "doing": doing, "finished": False, **{k: v for k, v in more.items() if v}, "now": SAID}
-
-
-def left_out(news: str, wrong: str = "", steps: Iterable[str] = ()) -> str:
-    """What went wrong, with the moves that were to come after it. Told only that his cable had cut a turn short, he took
-    the wave after it for done. Asked whether a walk after it still made sense, he walked, 4 of 4 times, and the wrong way
-    (2026-12-24)."""
-    lost = [s for s in steps if wrong in ASTRAY and s.partition(" ")[0] in {*WAYS, *TURNS} - {BACK}]
-    rest = [s for s in steps if s not in lost]
-    more = [f"So you have left out {', '.join(lost)}: from here it would lead somewhere else."] * bool(lost) + [
-        f"What was to come after that you have not done: {', '.join(rest)}. Do it now if it still makes sense."] * bool(rest)
-    return " ".join([news.rstrip(".") + ".", *more]) if more else news
 
 
 def part_of(text: str, line: str, close: float = 0.85) -> bool:
@@ -298,6 +288,7 @@ class Talk:
         self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
         self.to_somebody = False  # what he says or does next answers what somebody said
         self.kept = False  # he has kept how he stands, and nobody has moved his joints since
+        self.astray = False  # he has left out a walk or a turn, and nobody has said anything to him since
         self._tasks: set[asyncio.Task] = set()
 
     # ---- the wire ------------------------------------------------------------------------------------------------
@@ -378,6 +369,7 @@ class Talk:
             self.to_somebody = self.to_somebody and not text.startswith("<")
             self.at_it.clear()
             self.n_said *= text.startswith("<senses>")
+            self.astray = self.astray and text.startswith("<senses>")
             self.gone_on = self.gone_on + 1 if text is GO_ON else GO_ONS if text.startswith("<senses>") else 0
         await self._tell(text, answer)
 
@@ -396,7 +388,7 @@ class Talk:
 
     def heard(self, text: str) -> None:
         self._was_said()  # whoever answers has heard him
-        self.gone_on = self.n_said = 0
+        self.gone_on, self.n_said, self.astray = 0, 0, False
         self.at_it.clear()
         if text := text.strip():
             self.to_somebody = True
@@ -506,11 +498,13 @@ class Talk:
         if name in memory_tools.TOOLS:
             return {"ok": True, "result": memory_tools.call(name, args)}
         if name == "act":
+            move, then = str(args.get("move") or ""), [str(s) for s in args.get("then") or [] if s]
+            if self.astray and (lost := [s for s in (move, *then) if spelled(s, LEADS)]):
+                return {"ok": False, "why": f"you have left that out: {', '.join(lost)}. From where you are now it would lead "
+                                            "somewhere else. Do it only when your human asks for it again", "now": SAID}
             self.hub.wait_unlatched()
             film = bool(args.get("film"))
-            return self._act(str(args.get("move") or ""), int(args.get("count") or 0),
-                             [str(s) for s in args.get("then") or [] if s],
-                             bool(args.get("after")) or self.began and not film, film)
+            return self._act(move, int(args.get("count") or 0), then, bool(args.get("after")) or self.began and not film, film)
         if name == "stop":
             self.row = (None, "", [])
             return {**self.body.call_tool(name, args), "now": ENOUGH}
@@ -879,7 +873,22 @@ class Talk:
         if not left and (doing == TURNS[BACK] or there and not found):
             await self.tell(f"<senses>{text}</senses>", answer=False)
         else:
-            await self.news(left_out(text, wrong, left) + NOT_TWICE * told)
+            await self.news(self.left_out(text, wrong, left) + NOT_TWICE * told)
+
+    def left_out(self, news: str, wrong: str = "", steps: Iterable[str] = ()) -> str:
+        """What went wrong, with the moves that were to come after it. Told only that his cable had cut a turn short, he took
+        the wave after it for done. Asked whether a walk after it still made sense, he walked, 4 of 4 times, and the wrong
+        way. Told that he has left it out, he began it by himself 3 of 8 times, so that is refused until somebody says
+        something (2026-12-24)."""
+        lost = [s for s in steps if wrong in ASTRAY and spelled(s, LEADS)]
+        rest = [s for s in steps if s not in lost]
+        news += "." * (news[-1] not in ".!?…")
+        if lost:
+            self.astray = True
+            news += f" So you have left out {', '.join(lost)}: from here it would lead somewhere else."
+        if rest:
+            news += f" What was to come after that you have not done: {', '.join(rest)}. Do it now if it still makes sense."
+        return news
 
     def moved(self, job: int | None, move: str, result: str) -> tuple[str, list[str]]:
         """A move is over. The next one of the row begins, unless this one was cut short. Returns what went wrong and what he
@@ -904,7 +913,7 @@ class Talk:
         got = await asyncio.to_thread(self._act, name, int(count or 0), then)
         if not got["ok"]:
             wrong = FACING if name == FACE else TURNS.get(name, name)
-            await self.news(left_out(f"{name.replace('_', ' ')}: did not begin. {got['why']}", wrong, then))
+            await self.news(self.left_out(f"{name.replace('_', ' ')}: did not begin. {got['why']}", wrong, then))
 
     async def _open_camera(self) -> None:
         """The desk camera takes some seconds to open. Whatever he does then, the home service cuts out as a clip."""
