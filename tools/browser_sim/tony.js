@@ -335,21 +335,21 @@ export class Tony {
   delete() { this.data.delete(); this.model.delete(); }
 
   // The world he lives in: friction, mass, strength, stiffness as shares of the model's; soft: how deep his soles sink into
-  // the carpet when he stands, in millimetres; ahead: how much further in front his weight is, too; slope in degrees; gravity
-  // as a share of the earth's; offsets: how far his joints really are from what he thinks, in degrees; crooked, zero: what is
-  // wrong with his balance sensor (Feel).
+  // the carpet when he stands, in millimetres; damping: 1 = it only gives way, less = it swings back; ahead: how much further
+  // in front his weight is, too; slope in degrees; gravity as a share of the earth's; offsets: how far his joints really are
+  // from what he thinks, in degrees; crooked, zero: what is wrong with his balance sensor (Feel).
   world(changes) {
-    const v = this.v = { friction: 1, mass: 1, strength: 1, stiffness: 1, soft: 0, ahead: 0, slope: [0, 0], gravity: 1, crooked: [0, 0], zero: [0, 0, 0],
-      ...this.v, ...changes };
-    const m = this.model, u = this.usual, robot = this.body.balls[0].body, { springy, spring, middle } = this.body.carpet;
+    const v = this.v = { friction: 1, mass: 1, strength: 1, stiffness: 1, soft: 0, damping: 1, ahead: 0, slope: [0, 0], gravity: 1, crooked: [0, 0],
+      zero: [0, 0, 0], ...this.v, ...changes };
+    const m = this.model, u = this.usual, robot = this.body.balls[0].body, { springy, give } = this.body.carpet;
     this.offsets = (v.offsets || new Array(16).fill(0)).map((x) => x * RAD);
     for (let i = 0; i < u.geom_friction.length; i += 3) m.geom_friction[i] = u.geom_friction[i] * v.friction;
     for (let i = 0; i < u.pair_friction.length; i += 5) for (const k of [i, i + 1]) m.pair_friction[k] = u.pair_friction[k] * v.friction;
-    for (const foot of this.body.pads) foot.forEach((pad, i) => {  // the first pad is the one in the middle
+    this.body.pads.forEach((foot, side) => foot.forEach((pad, i) => {
       for (const k of [5 * pad, 5 * pad + 1]) m.geom_solimp[k] = v.soft > 0 ? springy : u.geom_solimp[k];
-      m.geom_solref[2 * pad] = v.soft > 0 ? Math.sqrt(v.soft / spring / (i ? 1 : middle)) : u.geom_solref[2 * pad];
-      m.geom_solref[2 * pad + 1] = v.soft > 0 ? 1 : u.geom_solref[2 * pad + 1];
-    });
+      m.geom_solref[2 * pad] = v.soft > 0 ? give[side][i] * Math.sqrt(v.soft) / v.damping : u.geom_solref[2 * pad];
+      m.geom_solref[2 * pad + 1] = v.soft > 0 ? v.damping : u.geom_solref[2 * pad + 1];
+    }));
     const t = this.body.torso, weight = u.body_mass.slice(0, robot).reduce((a, b) => a + b);
     const front = u.body_ipos[3 * t + 1] - v.ahead / 1000 * weight / u.body_mass[t];  // he faces -y
     if (m.body_mass[1] !== u.body_mass[1] * v.mass || m.body_ipos[3 * t + 1] !== front) {
