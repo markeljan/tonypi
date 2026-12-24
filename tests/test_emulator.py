@@ -50,6 +50,15 @@ def test_a_servo_carries_on_until_its_next_command_has_come_through():
     assert puppet.pos[16] == pytest.approx(592)
 
 
+def test_a_stop_counts_at_once_also_for_what_a_servo_has_not_begun_yet(wired):
+    e, b = wired
+    b.move(20, {8: 700})
+    time.sleep(0.005)  # it takes 19 ms to set out
+    b.stop([8])
+    time.sleep(0.1)
+    assert b.read_position(8) == 500
+
+
 def test_reads_take_as_long_as_on_the_servo_bus_and_a_dead_servo_stays_silent(wired):
     e, b = wired
     t = time.monotonic()

@@ -36,7 +36,7 @@ from tonypi.lab import check, dream, feel, worlds
 from tonypi.lab import moves as lab_moves
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.joints import JOINTS
-from tonypi.lab.physics import LIMP_FRICTION, LYING, SIDS, Physics, Program, Variant, build
+from tonypi.lab.physics import BOARD_MM, LIMP_FRICTION, LYING, SIDS, Physics, Program, Variant, build
 from tonypi.lab.sim import World, model_path
 from tonypi.motion import balance, gait
 from tonypi.motion.library import ORIGINAL_DIR, REPO_DATA_DIR
@@ -94,7 +94,8 @@ def carpet(physics: Physics) -> dict:
     """How `Physics.variant` makes a floor soft: the impedance, and pad by pad the time constant when he sinks in by a
     millimetre and the floor only gives way. It grows with the root of the softness, and a floor that swings divides it."""
     soft = physics.variant(Variant(soft=1.0, damping=1.0))
-    return {"springy": float(soft.geom_solimp[physics.pads[0, 0], 0]), "give": soft.geom_solref[physics.pads, 0].tolist()}
+    return {"springy": float(soft.geom_solimp[physics.pads[0, 0], 0]), "give": soft.geom_solref[physics.pads, 0].tolist(),
+            "board": BOARD_MM}
 
 
 def body_facts(physics: Physics, model) -> dict:

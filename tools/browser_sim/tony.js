@@ -269,7 +269,7 @@ export class Walk {
         spin = Math.min(0, q / both - 1) + Math.max(0, 1 - (stand - q) / both);  // slides only while both feet stand
       } else {
         const a = (q - stand) / g.swing;
-        at = smooth(a) - 0.5; up = g.lift * Math.sin(Math.PI * a); spin = 1 - 2 * smooth(a);
+        at = smooth(a) - 0.5; up = g.lift * Math.sin(Math.PI * a) ** g.land; spin = 1 - 2 * smooth(a);
       }
       const j = this.leg(side, s.ahead + at * ahead + side * spin * slide, out + side * (at * sideways - body),
         s.height + k * (g.push * press - up));
@@ -341,14 +341,14 @@ export class Tony {
   world(changes) {
     const v = this.v = { friction: 1, mass: 1, strength: 1, stiffness: 1, soft: 0, damping: 1, ahead: 0, slope: [0, 0], gravity: 1, crooked: [0, 0],
       zero: [0, 0, 0], ...this.v, ...changes };
-    const m = this.model, u = this.usual, robot = this.body.balls[0].body, { springy, give } = this.body.carpet;
+    const m = this.model, u = this.usual, robot = this.body.balls[0].body, { springy, give, board } = this.body.carpet;
     this.offsets = (v.offsets || new Array(16).fill(0)).map((x) => x * RAD);
     for (let i = 0; i < u.geom_friction.length; i += 3) m.geom_friction[i] = u.geom_friction[i] * v.friction;
     for (let i = 0; i < u.pair_friction.length; i += 5) for (const k of [i, i + 1]) m.pair_friction[k] = u.pair_friction[k] * v.friction;
     this.body.pads.forEach((foot, side) => foot.forEach((pad, i) => {
-      for (const k of [5 * pad, 5 * pad + 1]) m.geom_solimp[k] = v.soft > 0 ? springy : u.geom_solimp[k];
-      m.geom_solref[2 * pad] = v.soft > 0 ? give[side][i] * Math.sqrt(v.soft) / v.damping : u.geom_solref[2 * pad];
-      m.geom_solref[2 * pad + 1] = v.soft > 0 ? v.damping : u.geom_solref[2 * pad + 1];
+      for (const k of [5 * pad, 5 * pad + 1]) m.geom_solimp[k] = v.soft > board ? springy : u.geom_solimp[k];
+      m.geom_solref[2 * pad] = v.soft > board ? give[side][i] * Math.sqrt(v.soft) / v.damping : u.geom_solref[2 * pad];
+      m.geom_solref[2 * pad + 1] = v.soft > board ? v.damping : u.geom_solref[2 * pad + 1];
     }));
     const t = this.body.torso, weight = u.body_mass.slice(0, robot).reduce((a, b) => a + b);
     const front = u.body_ipos[3 * t + 1] - v.ahead / 1000 * weight / u.body_mass[t];  // he faces -y
