@@ -77,7 +77,8 @@ his own computer one try in the simulator takes longer.
 
 `tools/latency.py` measures this on the simulated board (`hal/emulator.py`: the real protocol and the real timing of the
 servo bus). The same numbers come out while the dreamer uses all four cores. **On the robot they still have to be
-measured.**
+measured:** `tools/latency.py --him -n 10` lets the Tony that runs there shrug ten times, stops every second shrug halfway
+and reads the times from his own joints. It takes a minute, and both his feet stay on the floor.
 
 | | before 2026-12-22 | now |
 |---|---|---|
