@@ -5,7 +5,7 @@ together, which model does what, how the memory works, and what all of it was me
 
 ```
 microphone ─> companion engine ─ wakes ─> THE QUICK HALF: a live voice (ElevenLabs, voice/eleven.py)
-camera ────>  (docs/COMPANION.md)          hears, talks and acts by itself, 13 tools
+camera ────>  (docs/COMPANION.md)          hears, talks and acts by itself, 14 tools
 body ──────>   stops the body itself         │ think                         ▲ the answer, spoken
                                              ▼                               │
                                            THE DEEP HALF: Codex or Claude (voice/live.py, docs/BRAIN.md)
@@ -69,14 +69,19 @@ back, he still reckons from where he looked at first.
 His head goes 20 degrees to each side, 25 up and 40 down, as long as he has not found out more: asked to test it
 (`test_neck`), he tries both sides in small steps that the camera checks, for a minute and never beyond 40 degrees, and says
 how far it goes. `look` answers with how far it goes and refuses when it goes no further: told only "ok", he went on
-saying that he turned it while it was at its limit (2026-12-23). His body tells nobody
-when a look or a nod is over, so the voice waits for it itself, and "look left, then wave" gets to the wave.
+saying that he turned it while it was at its limit (2026-12-23). His body tells nobody when a look or a nod is over, so
+the voice waits for it itself, and "look left, then wave" gets to the wave. Some models make two calls of that instead of
+one: what he begins in one answer comes one after the other, and only new words overtake it.
 
 His arms go with what he says (`voice/hands.py`). The small gestures no model picks. The ones with a meaning he writes
 into his own words: "👋 Goodnight." The voice leaves the sign out by itself and tells when it gets there, and his arm
 waves. A tool for this was tried first: after a tool call the model is asked again, and in 14 of 24 such answers he said
 the same sentence twice. When a dance has a tune, he plays it from his own loudspeaker and can still be talked to
 (docs/COMPANION.md).
+
+Told "not so loud", "speak up" or "whisper", he changes how loud he talks (`volume`): a step is 4 dB, a whisper 14 dB less than
+usual, and 100 percent is twice as loud as usual, which is 50. It lasts until somebody changes it, over a restart too. A
+tune gets softer with it but never louder than usual, so that "stop" gets through. From a shell: `tony volume`.
 
 **The deep half** gets what needs looking up, working out or time, through `think`. The quick half goes on talking;
 the answer is spoken when it comes. It is a Codex thread with a shell, the web, the robot's and the phone's tools,
@@ -272,8 +277,8 @@ had 24 of 45. Run the rest with `tools/memory_eval.py`.
 ## The `tony` command
 
 `tony memory` what he has in mind, `tony recall QUESTION`, `tony remember TEXT`, `tony forget WORDS`, `tony history
---today`, `tony diary`, `tony sleep`, `tony goal ...`, `tony inbox`, `tony autonomy ...`, `tony models`. `tony --help`
-has the rest.
+--today`, `tony diary`, `tony sleep`, `tony goal ...`, `tony inbox`, `tony volume`, `tony autonomy ...`, `tony
+models`. `tony --help` has the rest.
 
 ## Setting it up
 

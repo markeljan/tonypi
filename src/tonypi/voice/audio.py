@@ -55,6 +55,10 @@ STREAM_BEHIND_S = 2.0  # a live source never plays later than this
 # How loud a tune is, and while he talks. As loud as it is written, 32 of 76 calls to stop came through it, and so 54, more
 # than through his voice (six test voices beside whirring motors in a simulated room; without a tune all of them).
 TUNE, TUNE_BESIDE = 0.3, 0.15
+# How loud he talks, in percent of as loud as he can. At NORMAL his voice is as it comes. Louder, its highest tops would not
+# fit any more: above BEND they are bent, because cutting them off crackles. At LOUDEST that is one sample in a hundred.
+NORMAL, SOFTEST, LOUDEST = 50, 5, 100
+BEND = 20_000
 # Half duplex: the microphone stays muted this long after his last word has left the speaker. Too short and he hears the
 # end of his own "Yes" and answers it, on and on (2026-10-30, with buffers three times as long).
 ECHO_TAIL_S = float(os.environ.get("TONYPI_ECHO_TAIL_S", "0.45"))
@@ -79,6 +83,14 @@ def mix(a: bytes, b: bytes) -> bytes:
 
 def louder(chunk: bytes, times: float) -> bytes:
     return (np.frombuffer(chunk, np.int16) * times).clip(-32768, 32767).astype(np.int16).tobytes()
+
+
+def at(percent: float, x: np.ndarray) -> np.ndarray:
+    """His voice, as loud as that."""
+    if percent == NORMAL:
+        return x
+    y, room = np.abs(x * (percent / NORMAL)), 32767 - BEND
+    return (np.sign(x) * np.where(y > BEND, BEND + room * np.tanh((y - BEND) / room), y)).astype(np.int16)
 
 
 def mic_gain(db: int) -> bool:
@@ -116,6 +128,7 @@ class Speaker(threading.Thread):
     def __init__(self) -> None:
         super().__init__(name="speaker", daemon=True)
         self.lock = threading.Lock()
+        self.percent = NORMAL  # how loud
         self.queue = bytearray()
         self.live = bytearray()
         self.given: collections.deque[bytes] = collections.deque(maxlen=50)  # for the echo canceller
@@ -130,11 +143,12 @@ class Speaker(threading.Thread):
 
     # ---- what to play --------------------------------------------------------------------------------------------
 
-    def say(self, pcm: bytes | np.ndarray, rate: int = OUT_RATE) -> None:
+    def say(self, pcm: bytes | np.ndarray, rate: int = OUT_RATE, percent: float | None = None) -> None:
         """More of his speech, after what is still waiting."""
         x = np.frombuffer(pcm, np.int16) if isinstance(pcm, (bytes, bytearray)) else pcm
         if not len(x):
             return
+        x = at(percent or self.percent, x)
         if rate * 2 == OUT_RATE:  # the usual case: twice the samples, joined smoothly to the piece before
             out = np.empty(2 * len(x), np.int16)
             out[1::2] = x
@@ -148,6 +162,7 @@ class Speaker(threading.Thread):
 
     def stream(self, pcm: np.ndarray) -> None:
         """A live source at 48 kHz that never stops, silence included (WebRTC)."""
+        pcm = at(self.percent, pcm)
         with self.lock:
             self.live += pcm.tobytes()
             del self.live[:max(0, len(self.live) - int(STREAM_BEHIND_S * OUT_RATE) * 2)]
@@ -193,7 +208,8 @@ class Speaker(threading.Thread):
             out = piece if out is SILENCE else mix(out, piece)
         if len(tune):  # between two of his words it does not swell at once
             was, self._tune_loud = self._tune_loud, TUNE_BESIDE if a or b else min(TUNE, self._tune_loud + 0.01)
-            tune = (tune * np.linspace(was, self._tune_loud, len(tune))).astype(np.int16)
+            loud = min(1.0, self.percent / NORMAL)  # and never so loud that it covers a "stop"
+            tune = (tune * np.linspace(was, self._tune_loud, len(tune)) * loud).astype(np.int16)
             out = mix(out, tune.tobytes().ljust(OUT_BYTES, b"\0"))
         return out
 
@@ -325,7 +341,7 @@ class Audio:
                 and time.monotonic() - self.sounds_until > HISS_AFTER_S:
             self.learned = starts
             self.echo.filter.forget()
-            self.speaker.say(hiss())
+            self.speaker.say(hiss(), percent=NORMAL)
 
     async def _read_mic(self) -> None:
         """Never ends: when arecord does (device busy, USB hiccup) it is started again."""

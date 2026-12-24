@@ -19,6 +19,7 @@ from collections.abc import Callable, Coroutine, Iterator
 from concurrent.futures import Future, wait
 from contextlib import contextmanager
 from functools import partial
+from operator import itemgetter
 
 import numpy as np
 
@@ -34,7 +35,7 @@ from tonypi.mind.tools import Tool
 from tonypi.motion.around import GLANCES, NEAR_DEG, QUIET_S, SIDE_DEG, Ended, Turning, bearing, pixels
 from tonypi.motion.tunes import TUNES
 from tonypi.tonyd.pulse import ports
-from tonypi.voice.audio import MIC_RATE, NEVER
+from tonypi.voice.audio import LOUDEST, MIC_RATE, NEVER, NORMAL, SOFTEST
 from tonypi.voice.hands import Hands
 
 log = logging.getLogger("tonypi.voice.talk")
@@ -68,6 +69,7 @@ NOT_YET = f"not taken yet, it will be {PAGE}"  # he has to turn first, or the de
 SAID = "If you have already said something about it, end your turn without another word."
 GOODNIGHT = "Say a word of goodnight, if you have not said it yet. Then you are asleep."
 ENOUGH = "A word, or none. What you were telling is over, too, until your human asks you to go on."
+MOVED_SINCE = "<senses>Hands have moved your joints since you kept how you stand. This is another pose.</senses>"
 
 _S = {"type": "string"}
 # His own tools. The moves are named in the prompt, not here: they change, and some providers keep a tool as it was
@@ -115,6 +117,10 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          "hands and says \"save this\", \"remember this\" or \"stand like that\". Again each time they say so: their hands may "
          "have moved you since. It moves nothing and is done at once.",
          {"undo": {"type": "boolean", "description": "true: stand the way you stood before after all."}}, (), None),
+    Tool("volume", "How loud you talk and play music, from now on and until you are told otherwise.",
+         {"to": {**_S, "enum": ["softer", "louder", "whisper", "normal"]},
+          "percent": {"type": "integer", "description": "Only when they name a number. 50 is normal, 100 as loud as you can."}},
+         (), None),
     *memory_tools.TOOLS.values(),
     Tool("daydream", "Try out ways to move in your head for a minute while your body rests. One that works becomes a move "
          "of yours; you will notice when it does.",
@@ -163,6 +169,17 @@ def network() -> str:
     """How he reaches the world."""
     by = {word for port in ports() for start, word in (("wl", "Wi-Fi"), ("e", "a network cable")) if port.startswith(start)}
     return " and ".join(sorted(by)) or "nobody knows how"
+
+
+def spelled(step: str, known: set[str]) -> str | None:
+    """One of his moves, and a number if there is one. Some models write it as words: "look left", "turn left by 90"."""
+    words = step.lower().replace("_", " ").split()
+    for name in (step.split(" ")[0], *("_".join(words[:n]) for n in range(len(words), 0, -1))):
+        rest = " ".join(words[name.count("_") + 1:])
+        number = re.search(r"-?\d+", rest)
+        if name in known and (number or not rest):
+            return f"{name} {number[0]}" if number else name
+    return None
 
 
 def mirrored(text: str) -> str:
@@ -247,6 +264,7 @@ class Talk:
         self.was_cut = False  # somebody has talked over him in this conversation
         self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
         self.to_somebody = False  # what he says or does next answers what somebody said
+        self.kept = False  # he has kept how he stands, and nobody has moved his joints since
         self._tasks: set[asyncio.Task] = set()
 
     # ---- the wire ------------------------------------------------------------------------------------------------
@@ -289,6 +307,13 @@ class Talk:
         except Exception as e:
             log.info("closing the voice: %s", e)
         self.body.close()
+
+    def touched(self) -> None:
+        """Somebody moves his joints. Without a word about it he takes "from now on stand like this" for what he has just kept,
+        and the new pose is lost."""
+        if self.kept:
+            self.kept = False
+            self.go(self.tell(MOVED_SINCE, answer=False))
 
     def go(self, work: Coroutine) -> None:
         """Do something next to the conversation, and end with it."""
@@ -441,8 +466,10 @@ class Talk:
             return {"ok": True, "result": memory_tools.call(name, args)}
         if name == "act":
             self.hub.wait_unlatched()
-            return self._act(str(args.get("move") or ""), args.get("count"), [str(s) for s in args.get("then") or [] if s],
-                             bool(args.get("after")), bool(args.get("film")))
+            film = bool(args.get("film"))
+            return self._act(str(args.get("move") or ""), int(args.get("count") or 0),
+                             [str(s) for s in args.get("then") or [] if s],
+                             bool(args.get("after")) or self.began and not film, film)
         if name == "stop":
             self.row = (None, "", [])
             return {**self.body.call_tool(name, args), "now": ENOUGH}
@@ -471,12 +498,22 @@ class Talk:
         if name == "sleep":
             return {"ok": True, "now": GOODNIGHT} if self.hub.fall_asleep() else {
                 "ok": False, "why": "you would not hear your name: only the voice from ElevenLabs can listen for it"}
+        if name == "volume":
+            to = str(args.get("to") or "")
+            now, was = itemgetter("percent", "was")(self.hub.volume(to, args.get("percent")))
+            if now == was and to != "normal":
+                return {"ok": False, "why": f"you talk at {now} percent already" + (
+                    ", louder you cannot" if now == LOUDEST else ", softer nobody would hear you" if now == SOFTEST else "")}
+            return {"ok": True, "you_talk_at": f"{now} percent", "now": "A word, so that they hear it."} | (
+                {"music": "gets no louder than usual, so that you still hear \"stop\""} if now > NORMAL else {})
         if name == "keep_stance":
             try:
                 if args.get("undo"):
                     return {"ok": True, **self.body.forget_stance(), "you_stand": "the way you stood before"}
-                return {"ok": True, **self.body.keep_stance(), "you_stand": "like this from now on, after every move",
-                        "now": "A word, or none if they want no answer."}
+                got, self.kept = self.body.keep_stance(), True
+                return {"ok": True, **got, "you_stand": "like this from now on, after every move",
+                        "now": "If they want no answer, end your turn without a word. Else one word. When they say it again, "
+                               "save it again: their hands may have moved you by then."}
             except BodyError as e:
                 return {"ok": False, "why": str(e)}
         if name == "daydream" and (dream := self.body.tools().get(name)):
@@ -485,10 +522,13 @@ class Talk:
                 return {"ok": False, "why": "you have that move already, so there is nothing to dream about: it is for `act`"}
         if name == "look" and (way := str(args.get("to"))) in HEAD:
             self.hub.wait_unlatched()
-            return self._look_to(way, int(args.get("further") or 0), [])
+            more = int(args.get("further") or 0)
+            if self.began and self.row[1] in HEAD.values():
+                return self._act(f"look_{way}", more, [], after=True)
+            return self._look_to(way, more, [])
         got = self.body.call_tool(name, args)
         if name == "feel":
-            got["connected_by"] = network()
+            got["internet"] = f"over {network()}. It works, or you would have no voice"
         if name == "daydream" and got["ok"]:
             self.dreaming = str(args.get("about"))
             return got | begun("trying it out in your head")
@@ -502,6 +542,12 @@ class Talk:
             return begun("looking at the picture you have just taken" if keep else "looking",
                          the_picture_will_be=keep and PAGE)
         return got
+
+    @property
+    def began(self) -> bool:
+        """He is at something that he has begun in this very answer. "Look left, and then wave" are two calls for some models,
+        and the wave began 0.3 s after the look, before his eyes had seen that his head turns (3 of 3 times, 2026-12-24)."""
+        return bool(self.at_it and self.row[1])
 
     def later(self, work: Coroutine) -> None:
         """What takes longer than the answer to a tool call. When something goes wrong with it, the conversation goes on."""
@@ -521,27 +567,31 @@ class Talk:
         await self.hub.pause()
         await self.tell(f"<senses>{text}</senses>")
 
-    def _act(self, move: str, count: int | None, then: list[str], after: bool = False, film: bool = False) -> dict:
+    def _act(self, move: str, count: int, then: list[str], after: bool = False, film: bool = False) -> dict:
         """The first move begins now, after the one that he is doing, or when the camera is open that is to film it; the
         others when the one before them is over."""
         job, doing, row = self.row
-        if film or after and doing:
-            then = [f"{move} {count}" if count else move, *then]
-        if then and (strange := {s.split(" ")[0] for s in then} - {m["name"] for m in self.body.moves()} - MADE_HERE):
-            return {"ok": False, "why": f"no such move: {', '.join(strange)}"}
+        steps = [f"{move} {count}" if count else move, *then]
+        if then or film or after and doing or " " in move:
+            known = {m["name"] for m in self.body.moves()} | MADE_HERE | HEAD_MOVES.keys()
+            if strange := [s for s in steps if not spelled(s, known)]:
+                return {"ok": False, "why": f"no such move: {', '.join(strange)}"}
+            steps = [spelled(s, known) for s in steps]
         if after and doing:
-            self.row = (job, doing, row + then)
-            return begun(doing, then=row + then)
+            self.row = (job, doing, row + steps)
+            return begun(doing, then=row + steps)
         if film:
-            self.row = (None, CAMERA, then)
+            self.row = (None, CAMERA, steps)
             self.later(self._open_camera())
-            return begun(CAMERA, then=then, the_film_will_be=PAGE)
+            return begun(CAMERA, then=steps, the_film_will_be=PAGE)
+        move, _, number = steps[0].partition(" ")
+        count, then = int(number or 0), steps[1:]
         if move != BACK and move in {FACE, *TURNS, *WAYS}:
             self.ahead = NEVER, 0.0
         if move == FACE or move in TURNS:
             return self._turn(move, count, then)
         if move in HEAD_MOVES:
-            return self._look_to(HEAD_MOVES[move], count or 0, then)
+            return self._look_to(HEAD_MOVES[move], count, then)
         if move == NECK:
             return self._turns(TESTING, then, self._test_neck)
         if then and move in SWINGS:  # his body tells the end of its own moves only
@@ -573,13 +623,13 @@ class Talk:
         """He is at one of those, or about to turn back: what he sees now is not yet what he is to look at."""
         return (self.row[0] or 0) < 0 or self.row[1] == BACK
 
-    def _turn(self, move: str, count: int | None, then: list[str]) -> dict:
+    def _turn(self, move: str, count: int, then: list[str]) -> dict:
         """To somebody, or by so many degrees."""
         if move == FACE:
             return self._turns(FACING, then, self._to_human)
         if move == BACK:
             return self._turns(TURNS[move], then, self._back)
-        deg = TURN_DEG if not count else count * STEP_DEG if count <= 5 else count
+        deg = (count * STEP_DEG if count <= 5 else count) or TURN_DEG
         if deg == 180 and (cable := self.body.tonyd.state()["tether"])["on"]:  # the same on both sides, but for his cable
             move = "turn_right" if cable["turned_deg"] > 0 else "turn_left"
         return self._turns(TURNS[move], then, partial(self._by_degrees, deg if move == "turn_left" else -deg))
@@ -624,7 +674,7 @@ class Talk:
         him does."""
         head = self.body.tonyd.state()["head"]
         if way == "human":
-            return self._turn(FACE, None, then) if "pan" in head["locked"] else self._turns(HEAD[way], then, self._at_human)
+            return self._turn(FACE, 0, then) if "pan" in head["locked"] else self._turns(HEAD[way], then, self._at_human)
         (pan, tilt), how_far = LOOKS[way], ""
         if way == "ahead" and abs(self._aside(way)) >= NEAR_DEG or pan and "pan" in head["locked"]:
             if way == "ahead":
@@ -796,7 +846,7 @@ class Talk:
         if not move:
             return  # he was stopped just now
         name, _, count = move.partition(" ")
-        got = await asyncio.to_thread(self._act, name, int(n[0]) if (n := re.match(r"\d+", count)) else None, then)
+        got = await asyncio.to_thread(self._act, name, int(count or 0), then)
         if not got["ok"]:
             await self.news(f"{name.replace('_', ' ')}: did not begin. {got['why']}")
 

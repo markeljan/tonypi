@@ -156,6 +156,9 @@ class Brain:
     def fall_asleep(self) -> bool:
         return True
 
+    def volume(self, to: str = "", percent: float | None = None) -> dict:
+        return {"percent": percent or {"softer": 30, "louder": 83, "whisper": 10}.get(to, 50), "was": 50}
+
     def lately(self) -> str:
         return ""
 

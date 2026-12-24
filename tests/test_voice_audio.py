@@ -10,7 +10,19 @@ import pytest
 from conftest import until
 
 from tonypi.voice import audio
-from tonypi.voice.audio import CHUNK_S, MIC_CHUNK, MIC_RATE, OUT_BYTES, Audio, Speaker, drain, rms
+from tonypi.voice.audio import (
+    CHUNK_S,
+    LOUDEST,
+    MIC_CHUNK,
+    MIC_RATE,
+    NORMAL,
+    OUT_BYTES,
+    Audio,
+    Speaker,
+    drain,
+    hiss,
+    rms,
+)
 from tonypi.voice.echo import PIECE, SILENCE, Echo, Follower, Gate, others_since
 
 
@@ -449,6 +461,30 @@ def test_a_tune_goes_on_beside_his_words():
     for _ in range(40):  # as long as a room may ring
         a.on_chunk(np.full(320, 3000, np.int16).tobytes())
     assert not heard[0] and heard[-1] and not a.sounds
+
+
+def test_he_talks_softer_and_louder():
+    a = Audio()
+    s, n = a.speaker, OUT_BYTES // 2
+
+    def played(level: int) -> int:
+        s.say(np.full(n, level, np.int16))
+        return int(np.frombuffer(s.next(), np.int16)[0])
+    assert played(4000) == 4000 and played(-20_000) == -20_000
+    s.percent = 25
+    assert played(4000) == 2000 and played(-20_000) == -10_000
+    s.percent = LOUDEST
+    assert played(4000) == 8000 and played(-10_000) == -20_000
+    tops = [played(level) for level in (11_000, 14_000, 17_000, 20_000)]  # bent, not cut off
+    assert 20_000 < tops[0] < tops[1] < tops[2] < tops[3] < 32_767 and played(-20_000) == -tops[3]
+    s.play(np.full(50 * n, 10_000, np.int16))
+    assert (np.frombuffer(s.next(), np.int16) == 3000).all()  # a tune never covers a "stop"
+    s.percent = 25
+    assert (np.frombuffer(s.next(), np.int16) == 1500).all()
+    s.end_tune()
+    s.next()
+    s.say(hiss(), percent=NORMAL)  # as he learns what the room does to a sound
+    assert bytes(s.queue) == hiss().tobytes()
 
 
 def test_the_voice_check_hears():

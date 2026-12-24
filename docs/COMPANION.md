@@ -174,7 +174,8 @@ tonyd feels it (`tonyd/touch.py`): lifted, tilted, turned, a limb moved while th
 event wakes the voice, except set-down, and reaches it as a rate-limited `<senses>` line, for example "Someone is
 moving my left arm." `held` in the body's state says that he is in somebody's hands. For two minutes after that his arms
 do not talk along and he does not look up by himself (`engine.handled`): somebody may be setting a pose. Asked to stand like
-that from now on he keeps it (the voice's tool `keep_stance`).
+that from now on he keeps it (the voice's tool `keep_stance`), and when hands move him after that he learns it, or he would
+take the next "stand like this" for the pose he has kept already.
 
 What is wrong with his body (`warn`: battery, charger, heat, camera, neck, a fall, his computer went off) he says when
 somebody is there who can help: seen, heard talking to him or felt in the last 150 s, and nobody in the middle of a

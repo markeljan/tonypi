@@ -9,6 +9,7 @@ allowed (tonypi.local_models: "fallback"), on-device speech recognition and Pipe
 Socket /run/tonypi/voice.sock, JSON lines ({"op", "rid"?, ...} -> {"ok", "rid", ...}):
   {"op":"say","text":"..."}                          speak unprompted. "spoken": false = not yet; an error = he can't
   {"op":"text","text":"...","source":"typed"}        a typed request (phone bridge: phone_mic)
+  {"op":"volume","to":"softer"}                      or louder, whisper, normal; or "percent":30 (50 is normal); or neither
   {"op":"status"} / {"op":"models"} / {"op":"tasks"} / {"op":"ping"}
   {"op":"inject","wav":"/path.wav"}                  tests: play a WAV into the mic as if somebody said it
   {"op":"record","seconds":5,"path":"/path.wav"}     debugging: record the mic (as the voice hears it) to a WAV
@@ -54,7 +55,19 @@ from tonypi.mind.loop import Mind
 from tonypi.motion.tunes import TUNES, tune
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.voice import eleven, sock
-from tonypi.voice.audio import CHUNK_S, ECHO_TAIL_S, MIC_RATE, NEVER, OUT_RATE, SPEAKER_S, Audio, resample
+from tonypi.voice.audio import (
+    CHUNK_S,
+    ECHO_TAIL_S,
+    LOUDEST,
+    MIC_RATE,
+    NEVER,
+    NORMAL,
+    OUT_RATE,
+    SOFTEST,
+    SPEAKER_S,
+    Audio,
+    resample,
+)
 from tonypi.voice.live import LiveBrain, part_of
 
 log = logging.getLogger("tonypi.voice")
@@ -69,6 +82,7 @@ HEARD_AWAKE_S = float(os.environ.get("TONYPI_HEARD_AWAKE_S", "120"))
 VOICE_START_TIMEOUT_S = 28.0  # below the 30 s the microphone is held: what was said is not lost
 READY_EVERY_S = 60
 RETRY_S = 120  # the deep brain, or the cloud voice while the local ears stand in
+SOFTER, WHISPER = 0.6, 10  # one step of his loudness, and how many percent are a whisper
 WAKE_FAILS_LOCAL = 2  # failed starts in a row before the local ears take over
 CANNOT_EVERY_S = 300  # somebody who goes on talking to him hears only this often that he can't answer
 BODY_POLL_S = 0.05
@@ -532,6 +546,18 @@ class Hub:
             self.audio.release_hold(**live.replay())
             return True
 
+    def volume(self, to: str = "", percent: float | None = None) -> dict:
+        """How loud he talks and plays from now on, in percent. It lasts until somebody changes it, over a restart too."""
+        was = self.audio.speaker.percent
+        if percent is None:
+            percent = {"softer": was * SOFTER, "louder": was / SOFTER, "whisper": WHISPER, "normal": NORMAL}.get(to, was)
+        now = round(min(LOUDEST, max(SOFTEST, float(percent))))
+        if now != was:
+            log.info("he talks at %d percent now, before at %d", now, was)
+            self.audio.speaker.percent = now
+            keep(live_dir() / "volume.json", {"percent": now})
+        return {"percent": now, "was": was}
+
     def fall_asleep(self) -> bool:
         """Until somebody calls him by his name, or writes to him, he does not listen, look, wander or speak up, unless he was
         asked to remind somebody. It costs nothing but some seconds of the second pair of ears whenever somebody talks.
@@ -663,6 +689,8 @@ class Hub:
             self.play_along(ev)
         if ev.topic in ("moving", "stopped"):
             return
+        if ev.topic == "felt.limb_moved" and self.live.talk:
+            self.live.talk.touched()
         self.fell |= ev.topic == "fell"
         if ev.topic.startswith("felt.") and self.engine.on_felt(ev.topic.partition(".")[2], text):
             return
@@ -843,6 +871,8 @@ class Hub:
             if self.asleep and (msg.get("source") != "phone_mic" or called(str(msg.get("text", "")))):
                 self.wake_up("somebody wrote to him")
             return await self.live.send_text(str(msg.get("text", "")), str(msg.get("source", "typed")))
+        if op == "volume":
+            return self.volume(str(msg.get("to") or ""), msg.get("percent"))
         if op == "tasks":
             return {"tasks": {k: {kk: vv for kk, vv in w.items() if kk not in ("started", "brief")}
                               for k, w in self.live.workers.items()}}
@@ -923,6 +953,7 @@ class Hub:
             await asyncio.Event().wait()
         await self.audio.start()
         self.asleep = kept(live_dir() / "asleep.json", {}).get("since", 0.0)
+        self.audio.speaker.percent = kept(live_dir() / "volume.json", {}).get("percent", NORMAL)
         self.start_senses()
         Mind(self.remind).start()
         if self.live.was_restarted() and not self.asleep:
