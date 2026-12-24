@@ -496,7 +496,7 @@ def test_lab_end_to_end_with_fake_body(tmp_path, world):
     assert lab.library.trials()[-1]["move"] == "salute_low"
     bad = lab.try_move({"name": "kick", "keyframes": [{"ms": 300, "pose": {"left_hip_pitch": -60}, "ease": "linear"}]},
                        execute=True)
-    assert not bad["executed"] and len(robot.played) == 1
+    assert not bad["executed"] and robot.played[1:] == ["ready"]  # it was tried from the stand too
     lab.save_move(ARM_UP)
     lab.mirror("salute_low", "salute_low_right")
     assert [m["name"] for m in lab.library.own()] == ["salute_low", "salute_low_right"]
