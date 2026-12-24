@@ -424,6 +424,33 @@ def test_tests_can_speak_into_the_microphone():
     assert [level(b) for b in heard] == [3, 4, 9] and heard[1][100:] == bytes(MIC_CHUNK * 2 - 100)
 
 
+def test_a_tune_goes_on_beside_his_words():
+    a = Audio()
+    s, n = a.speaker, OUT_BYTES // 2
+
+    def played() -> np.ndarray:
+        return np.frombuffer(s.next(), np.int16)
+    s.play(np.full(100 * n, 10_000, np.int16))
+    assert (played() == 3000).all() and a.sounds and not a.talking
+    s.say(np.full(3 * n, 2000, np.int16))
+    assert (np.diff(played().astype(int)) <= 0).all()
+    assert (abs(played() - 3500) < 3).all()  # softer while he talks
+    s.cut()
+    assert a.sounds and 1499 <= played().min() < played().max() < 2000  # it swells slowly
+    for _ in range(20):
+        last = played()
+    assert last[-1] == 3000
+    heard = []
+    a.mic_listeners.append(lambda chunk: heard.append(any(chunk)))
+    a.on_chunk(np.full(320, 3000, np.int16).tobytes())
+    s.end_tune()
+    assert played()[0] == 3000 and played().max() == 0
+    s.until, s.tune_until = s.until - 2, s.tune_until - 2
+    for _ in range(40):  # as long as a room may ring
+        a.on_chunk(np.full(320, 3000, np.int16).tobytes())
+    assert not heard[0] and heard[-1] and not a.sounds
+
+
 def test_the_voice_check_hears():
     """tools/voice_check.py runs the real Audio with a stop watch as its loudspeaker."""
     code = "import voice_check; a = voice_check.Brain().audio; a.on_chunk(bytes(640)); print(a.mic_q.qsize())"

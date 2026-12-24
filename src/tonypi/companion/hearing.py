@@ -83,17 +83,18 @@ class Hearing:
         return min(self._last)
 
     def feed(self, chunk: bytes | np.ndarray, deaf: bool = False) -> list[str]:
-        """deaf: Tony is talking (half duplex, the mic chunk is muted) or it is otherwise not the world: ignored. What was
-        being said when he began is over soon after."""
+        """deaf: Tony talks or plays a tune, and this is what his filters leave of it. That is neither the floor nor speech,
+        and no quiet before a startle, but a shout is louder: of 384 answers, while he stood still or was moved, held or
+        covered in a simulated room, it was never more than 44 dB. What was being said when he began is over soon after."""
         now = self.clock()
         events: list[str] = []
-        if deaf:  # muted chunks (zeros) or Tony's own voice: neither the floor nor speech, and no quiet before a startle
-            self._above = self._loud = self._shout = self._quiet_before = 0
-            self._below += 1
-            return self._over(now)
         level = self.rms(chunk)
         db = _db(level / max(self.floor, 1.0))
         self._last.append(db)
+        if deaf:
+            self._above = self._loud = self._quiet_before = 0
+            self._below += 1
+            return self._over(now) + self._shouts(db)
         # floor: fast down, slow up, frozen while someone talks
         if level < self.floor:
             self.floor += (level - self.floor) * 0.05
@@ -114,7 +115,6 @@ class Hearing:
             if self._loud == 0:
                 self._quiet_before = self._quiet_before + 1 if db < self.onset_db else 0
             self._loud = 0
-        self._shout = self._shout + 1 if db >= self.shout_db else 0
         if self.segment is None and self._above >= n_min:
             self.segment = Segment(start=now - n_min * CHUNK_S)
             events.append("onset")
@@ -127,9 +127,11 @@ class Hearing:
             events += self._over(now)
         if self._loud == self._last.maxlen and self._quiet_before >= 10:
             events.append("startle")
-        if self._shout == self._last.maxlen:
-            events.append("shout")
-        return events
+        return events + self._shouts(db)
+
+    def _shouts(self, db: float) -> list[str]:
+        self._shout = self._shout + 1 if db >= self.shout_db else 0
+        return ["shout"] if self._shout == self._last.maxlen else []
 
     def _over(self, now: float) -> list[str]:
         if self.segment is None or self._below * CHUNK_S < self.hangover_s:

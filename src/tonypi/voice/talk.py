@@ -32,7 +32,7 @@ from tonypi.mind import tools as memory_tools
 from tonypi.mind.memory import working_memory
 from tonypi.mind.tools import Tool
 from tonypi.motion.around import GLANCES, NEAR_DEG, QUIET_S, SIDE_DEG, Ended, Turning, bearing, pixels
-from tonypi.motion.neck import RANGE
+from tonypi.motion.tunes import TUNES
 from tonypi.tonyd.pulse import ports
 from tonypi.voice.audio import MIC_RATE, NEVER
 from tonypi.voice.hands import Hands
@@ -47,12 +47,14 @@ AROUND = "looking around"  # his head goes to both sides and back
 FACE, FACING = "face_human", "turning to your human"  # a move for `act`: he turns until he looks at whoever is there
 ARMS_DOWN = "arms_down"  # one more: back into the pose he is in. Asked to stand he would get up from his knees
 LOOK_AT = "look_human"  # another one: his head alone finds them
-MADE_HERE = {FACE, LOOK_AT, ARMS_DOWN, "get_up"}  # names that the body's own list does not have
+NECK, TESTING = "test_neck", "finding out how far your head goes"
+NECK_S, NECK_REST_S = 60, 15  # one side may take so long, and then his neck rests: a servo of it broke once
+MADE_HERE = {FACE, LOOK_AT, ARMS_DOWN, NECK, "get_up"}  # names that the body's own list does not have
 BACK = "turn_back"  # and what comes after a look aside
 TURNS = {"turn_left": "turning left", "turn_right": "turning right", BACK: "turning back"}  # by degrees, not by steps
 TURN_DEG, LOOK_DEG, STEP_DEG = 45, 40, 15  # if nobody says how far; to look aside; of one step
 HEAD = {"left": "turning your head to the left", "right": "turning your head to the right", "up": "looking up",
-        "down": "looking down", "ahead": "looking ahead", "human": "looking for your human"}
+        "down": "looking down", "ahead": "looking ahead", "human": "looking for your human, not found yet"}
 HEAD_MOVES = {f"look_{way}": way for way in HEAD} | {"look_center": "ahead"}  # the same as moves for `act`
 SWINGS = {"nod": "nodding", "shake_head": "shaking your head"}
 SAME_DEG = 2.0  # nobody sees a difference
@@ -110,7 +112,8 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
     Tool("feel", "How your body is right now: posture, battery, heat, what just happened to it, and whether you are on "
          "Wi-Fi or on a network cable.", {}, (), None),
     Tool("keep_stance", "Stand from now on the way you stand at this moment: for when your human has set your joints with their "
-         "hands and says \"save this\", \"remember this\" or \"stand like that\". It moves nothing and is done at once.",
+         "hands and says \"save this\", \"remember this\" or \"stand like that\". Again each time they say so: their hands may "
+         "have moved you since. It moves nothing and is done at once.",
          {"undo": {"type": "boolean", "description": "true: stand the way you stood before after all."}}, (), None),
     *memory_tools.TOOLS.values(),
     Tool("daydream", "Try out ways to move in your head for a minute while your body rests. One that works becomes a move "
@@ -121,7 +124,7 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          {"minutes": {"type": "integer", "description": "At most so many. 5 if nobody says."}}, (), None),
     Tool("sleep", "Sleep until somebody calls you by your name. You do not look, answer or speak up meanwhile, except for "
          "what you were asked to remind somebody of. For \"go to sleep until I call you\", \"hibernate\", \"leave me alone for "
-         "a while\". Not for a goodnight.",
+         "a while\". Not for a goodnight, and not for \"be quiet\": then you only say nothing.",
          {}, (), None),
     Tool("think", "Give something to your slower, deeper mind and go on talking: anything you are not sure of, facts, "
          "news, weather, the web, plans, your own code, your phone, the house, learning a new move, long work. Not a story, "
@@ -192,14 +195,17 @@ def moves_text(body: BodyClient) -> str:
     to_you = {"name": FACE, "description": "turn to whoever is there",
               "ok": all(m.get("ok") for m in rows if m["name"] in TURNS)}
     at_you = {"name": LOOK_AT, "description": "look at whoever is there", "ok": True}
+    neck = {"name": NECK, "description": "find out how far your head goes to each side, for a minute, only when you are "
+                                         "asked to", "ok": True}
     down = {"name": ARMS_DOWN, "description": "let both arms hang",
             "ok": any(m.get("ok") for m in rows if m["name"] == "stand")}
-    rows = [up, to_you, at_you, down, *(m for m in in_rows(rows) if not m["name"].startswith("get_up"))]
+    rows = [up, to_you, at_you, neck, down, *(m for m in in_rows(rows) if not m["name"].startswith("get_up"))]
     told: dict[str, str] = {}
     can, own = [], []
     for m in (m for m in rows if m.get("ok")):
         name, text = m["name"], MAKERS_NOTE.sub("", m.get("description") or "")
-        text = f"{name.replace('_', ' ')} on the spot by `count` degrees" if name in TURNS else text
+        text = f"{name.replace('_', ' ')} on the spot by `count` degrees" if name in TURNS else (
+            text + ", to a tune that you play" * (name in TUNES))
         told[name], twin = text, mirrored(name)
         if text and twin != name and told.get(twin) == mirrored(text):
             text = "the other side"
@@ -348,7 +354,7 @@ class Talk:
 
     def near(self) -> str:
         """The words that he is saying just now, and a few before and after them."""
-        words, began, end = self.saying.split(), self.audio.began_t, self.audio.voice_until
+        words, began, end = self.saying.split(), self.audio.voice_t, self.audio.voice_until
         at = round(len(words) * (time.monotonic() - began) / max(1.0, end - began))
         return " ".join(words[max(0, at - 10):at + 4])
 
@@ -369,7 +375,7 @@ class Talk:
 
     def interrupted(self) -> None:
         """The second pair of ears noticed that somebody talks over him: he stops. The clock says how far he got."""
-        now, began, end = time.monotonic(), self.audio.began_t, self.audio.voice_until
+        now, began, end = time.monotonic(), self.audio.voice_t, self.audio.voice_until
         words = self.saying.split()
         if now < end:
             words = words[:int(len(words) * (now - began) / (end - began))]
@@ -469,7 +475,8 @@ class Talk:
             try:
                 if args.get("undo"):
                     return {"ok": True, **self.body.forget_stance(), "you_stand": "the way you stood before"}
-                return {"ok": True, **self.body.keep_stance(), "you_stand": "like this from now on, after every move"}
+                return {"ok": True, **self.body.keep_stance(), "you_stand": "like this from now on, after every move",
+                        "now": "A word, or none if they want no answer."}
             except BodyError as e:
                 return {"ok": False, "why": str(e)}
         if name == "daydream" and (dream := self.body.tools().get(name)):
@@ -484,10 +491,12 @@ class Talk:
             got["connected_by"] = network()
         if name == "daydream" and got["ok"]:
             self.dreaming = str(args.get("about"))
+            return got | begun("trying it out in your head")
         if name == "practise" and got["ok"]:
             if not got["will_try"]:
                 return {"ok": False, "why": "there is nothing you have only dreamed so far: `daydream` first"}
             self.practises_until = time.monotonic() + 60 * got["for_minutes_at_most"] + 60  # the last one may take longer
+            return got | begun("practising")
         if name == "see" and got["ok"]:
             self.later(self._look(args, question, keep, got))
             return begun("looking at the picture you have just taken" if keep else "looking",
@@ -495,11 +504,14 @@ class Talk:
         return got
 
     def later(self, work: Coroutine) -> None:
-        """What takes longer than the answer to a tool call."""
+        """What takes longer than the answer to a tool call. When something goes wrong with it, the conversation goes on."""
         async def whole() -> None:
             self.calls += 1
             try:
                 await work
+            except Exception as e:
+                log.exception("what he was at")
+                await self.news(f"What you were at went wrong: {type(e).__name__}: {e}")
             finally:
                 self.calls -= 1
         self.loop.call_soon_threadsafe(self.go, whole())
@@ -530,6 +542,8 @@ class Talk:
             return self._turn(move, count, then)
         if move in HEAD_MOVES:
             return self._look_to(HEAD_MOVES[move], count or 0, then)
+        if move == NECK:
+            return self._turns(TESTING, then, self._test_neck)
         if then and move in SWINGS:  # his body tells the end of its own moves only
             return self._turns(SWINGS[move], then, partial(self._head_swings, move))
         self.row = (None, "", [])
@@ -624,11 +638,11 @@ class Talk:
             sign, now = 1 if goal > 0 else -1, head["head_deg"][axis]
             if head["moving"]:
                 now = sign * max(sign * now, sign * head["goal_deg"][axis])
-            limit = RANGE[axis][sign > 0]
+            limit = head["range_deg"][axis][sign > 0]
             goal = now + sign * more if more else goal if sign * (goal - now) >= SAME_DEG else limit
             goal = sign * min(sign * goal, sign * limit)
-            how_far = f"{abs(goal):.0f} degrees {self._side(axis, goal)}" + (
-                ", which is as far as your neck goes" if goal == limit else "")
+            how_far = f"{abs(goal):.0f} degrees {self._side(axis, goal)}, " + (
+                "which is as far as your neck goes" if goal == limit else f"and it goes {abs(limit - goal):.0f} further {way}")
             if sign * (goal - now) < SAME_DEG and not then:
                 return {"ok": False, "why": f"your head is there already: {how_far}"}
             pan, tilt = (goal, None) if axis == "pan" else (None, goal)
@@ -662,6 +676,23 @@ class Talk:
             return True, "You have moved your head, but it is too dark for you to see how far."
         return not why, f"Your head did not get there: {why}" if why else ""
 
+    def _test_neck(self) -> tuple[bool, str]:
+        """To each side in small steps that the camera checks, and never further than 40 degrees (motion/neck.py)."""
+        row, goes = self.row, []
+        for side in ("left", "right"):
+            if goes:
+                time.sleep(NECK_REST_S)
+                if self.row is not row:
+                    return False, ""  # he was stopped, or does something else by now
+            with self._keeping_still(), bus.subscribe("looked") as ends:
+                self.body.explore_neck(side)
+                while (end := ends.get(NECK_S)) and end.data.get("explored") != side:
+                    pass
+            if why := end.data["why"] if end else "your neck does not answer":
+                return False, "" if "stop" in why else f"You could not find out how far your head goes to the {side}: {why}"
+            goes.append(f"{abs(end.data['pan']):.0f} degrees to the {side}")
+        return True, f"You have found out how far your head goes: {' and '.join(goes)}."
+
     def _head_swings(self, move: str) -> tuple[bool, str]:
         why = self.body.act(move, wait=True)["look"]["why"]
         return not why, ""
@@ -685,10 +716,11 @@ class Talk:
             return False, ""  # he was stopped, or is to look somewhere else
         them = min(people, key=lambda p: (not p["facing"], p["distance_m"] or 99.0))
         at = view.heading + bearing(them["x"], view)
-        there, why = self._head_goes(max(RANGE["pan"][0], min(RANGE["pan"][1], at)), None)
+        low, high = self.body.tonyd.state()["head"]["range_deg"]["pan"]
+        there, why = self._head_goes(max(low, min(high, at)), None)
         if not there or why:
             return there, why
-        return True, "You look at your human now." if abs(at) < RANGE["pan"][1] + SIDE_DEG / 2 else (
+        return True, "You look at your human now." if low - SIDE_DEG / 2 < at < high + SIDE_DEG / 2 else (
             f"Your human is {abs(at):.0f} degrees {self._side('pan', at)}, further than your neck goes. You just see them.")
 
     def _aside(self, to: str) -> float:
@@ -741,7 +773,8 @@ class Talk:
         self.moved(job, "", "done" if there and not stopped else "failed")
         if stopped or not text or self.hub.last_stop_t > began and doing in TURNS.values():
             return  # he knows that already
-        found = doing in (FACING, HEAD["human"]) and not then  # "I'm here." comes too early if he then walks there
+        # "I'm here." comes too early if he then walks there
+        found = doing in (FACING, HEAD["human"], TESTING) and not then
         if doing == TURNS[BACK] or there and not found:
             await self.tell(f"<senses>{text}</senses>", answer=False)
         else:
@@ -756,7 +789,7 @@ class Talk:
             self.row = (None, "", [])
             if then and result == "done":
                 self.row = (None, then[0], then[1:])
-                self.go(self._next())
+                self.later(self._next())
 
     async def _next(self) -> None:
         _, move, then = self.row

@@ -125,9 +125,17 @@ spoken; GPT-Live itself is not asked to judge: an earlier attempt made it delega
   heard words of his own in 58 of 72 answers, with it in none of 108 (standing still 4 of 24, now 1 of 36). Of what others
   say meanwhile 20 to 29 % of the words arrive, before 15 to 18 %, and 80 % as before while he stands still. A stop is
   one of the words that can get lost then: a shout pauses him all the same. In his own ears it is not measured yet.
+- **His music.** To a dance that has a tune (`motion/tunes.py`) he plays it himself, from the event `moving` until the move
+  is over, he falls or is stopped (`Hub.play_along`). It runs beside his voice and gets softer while he talks. For his ears
+  it is the same as his voice: the conversation gets silence, the second pair of ears hears on, and he is told in words what
+  somebody says, while he dances on. Without that pair of ears he dances in silence. He plays it at a third of the
+  loudness it was written with: beside noisy servos a recogniser made out 54 of 76 calls to stop through it, at full
+  loudness 32, and without a tune all of them (six test voices in a simulated room, 2026-12-24).
 - **Idle:** a stop judged *yes* stops tonyd and latches. A doubtful one goes to the voice like any words, with the note.
 - **Startle:** a shout (≥ 48 dB over the floor, held ≥ 140 ms; servo clicks don't qualify) pauses a moving body. It
-  does not latch, and he is told that a sound startled him, not that somebody told him to stop. A sudden sound that is
+  does not latch, and he is told that a sound startled him, not that somebody told him to stop. It counts while he talks
+  or plays a tune, too: what his filters leave of himself is never that loud (at most 44 dB in 384 answers in simulated
+  rooms, moved, held or covered, and 31 dB of a tune). A sudden sound that is
   only as loud as talk (≥ 26 dB, from quiet) is somebody who says "and then bow", a laugh or a knock: it stops nothing
   while the second pair of ears is connected, for that hears a "stop" (owner, 2026-12-23: "only stop, wait and shouts").
   Without it he pauses at once. Getting up after a fall he does not pause, because half way up he would only fall again;

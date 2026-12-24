@@ -51,9 +51,10 @@ from tonypi.core.feed import BodyFeed, BodyState, Eye
 from tonypi.core.files import keep, kept
 from tonypi.mind import models
 from tonypi.mind.loop import Mind
+from tonypi.motion.tunes import TUNES, tune
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.voice import eleven, sock
-from tonypi.voice.audio import CHUNK_S, ECHO_TAIL_S, MIC_RATE, NEVER, Audio, resample
+from tonypi.voice.audio import CHUNK_S, ECHO_TAIL_S, MIC_RATE, NEVER, OUT_RATE, SPEAKER_S, Audio, resample
 from tonypi.voice.live import LiveBrain, part_of
 
 log = logging.getLogger("tonypi.voice")
@@ -142,6 +143,7 @@ class Hub:
         self.untold: dict[str, str] = {}  # what is wrong with his body, until somebody is there to hear it
         self.asleep = 0.0  # since when (epoch): nothing wakes him but his name. Lasts over a restart
         self._listens: asyncio.Task | None = None  # ... for it
+        self.tunes: dict[str, np.ndarray] = {}  # of the moves that have one
         self.dreamed = ""  # what he tried out in his head lately
         self.news: list[str] = []  # what he found out and what came to an end while nobody talked to him: for the next talk
         self.last_stop_latched = False
@@ -211,6 +213,7 @@ class Hub:
         self.last_stop_t, self.last_stop_latched = time.monotonic(), latch
         log.warning("stop (%s): stopping tonyd directly%s", why, " with a latch" if latch else "")
         self._tonyd("stop", lambda c: c.stop(latch=latch))
+        self.audio.speaker.end_tune()
         asyncio.create_task(self.live.interrupt_all(body_only=True, knows=latch and bool(self.over)))  # no brain moves on
 
     def unlatch(self, why: str) -> None:
@@ -228,13 +231,13 @@ class Hub:
     # ---- what he hears ---------------------------------------------------------------------------------------------
 
     def _hear(self, chunk: bytes) -> None:
-        """Every 20 ms: the engine's ears. Muted chunks and his own voice are not the world."""
+        """Every 20 ms: the engine's ears. While he talks or plays, only a shout counts of what his filters leave of it."""
         audio, now = self.audio, time.monotonic()
-        self.engine.on_mic(chunk, deaf=audio.talking or not any(chunk[:64]))
-        if not audio.talking or self.over or not self.live.talk:
+        self.engine.on_mic(chunk, deaf=audio.sounds or not any(chunk[:64]))
+        if not audio.sounds or self.over or not self.live.talk:
             return
         audio.whirrs = self._whirrs()
-        if now < audio.voice_until or audio.let_in_t > audio.began_t:
+        if now < audio.sounds_until or audio.let_in_t > audio.began_t:
             return
         # He has said his last word. Has somebody begun to talk before the microphone is open again, a quick answer, or said
         # "yes" while he talked?
@@ -251,7 +254,7 @@ class Hub:
                 # 7 s for the rest of it, whatever he is told (3 of 8 short answers got nothing back, 2026-12-23). So he
                 # hears nothing before that word would have been read.
                 self.over, audio.shut = [""], True
-                self._then(audio.voice_until + ECHO_TAIL_S + READ_LATE_S - now, self._pass_on, now)
+                self._then(audio.sounds_until + ECHO_TAIL_S + READ_LATE_S - now, self._pass_on, now)
             return
         since = 0 if stopped else audio.others_s()  # what was said before a stop must not come after it
         if ago < 1:
@@ -271,10 +274,10 @@ class Hub:
         if self.over:
             self.over[-1] = text
         elif self.live.talk and audio.let_in_t < audio.began_t:
-            open_t, whirrs = max(audio.speaker.until + ECHO_TAIL_S, self.opened_t), self._whirrs()
+            open_t, whirrs = max(audio.sounds_until + ECHO_TAIL_S, self.opened_t), self._whirrs()
             talks = None if whirrs else self.engine.hearing.segment or self.engine.hearing.last
             missed_s = SILENT_S if short and not whirrs else LITTLE_S
-            if audio.talking:
+            if audio.sounds:
                 self._over_him(text, paused)
             elif first_t - open_t < missed_s and not (talks and talks.start > open_t + 0.1):
                 self.over, audio.shut = [text], True  # it was begun before the microphone was open again
@@ -300,7 +303,7 @@ class Hub:
         if not self.live.talk:
             return
         # the word is still on its way to him, or waits until he has finished; or somebody goes on
-        if self.audio.talking or self.audio.replaying or self.engine.hearing.speaking and not self._whirrs():
+        if self.audio.sounds or self.audio.replaying or self.engine.hearing.speaking and not self._whirrs():
             self._then(0.1, self._no_more, since, word)
         else:
             self.live.talk.no_more(since, word)
@@ -313,7 +316,7 @@ class Hub:
             return
         text, now = " ".join(filter(None, self.over)), time.monotonic()
         self.audio.shut, self.opened_t = False, now  # from now on he hears for himself again
-        if text or not self._whirrs():
+        if (text or not self._whirrs()) and now > self.audio.speaker.tune_until:  # else he goes on hearing his own tune
             self.audio.let_in_t = now
         if not text:
             if (talks := self.engine.hearing.segment) and not self._whirrs():  # somebody has begun just now
@@ -645,17 +648,21 @@ class Hub:
 
     def start_senses(self) -> None:
         """Ears, touch and sight, all the time."""
-        self.audio.mic_listeners.append(self._hear)
+        self.audio.open_listeners.append(self._hear)
         self.senses = True
         loop = self._loop = asyncio.get_running_loop()
-        bus.subscribe("felt", "moved", "fell", "recovered", "dreamed", "practised", "practising", "learned", "warn", "home",
-                      "seen", on_event=lambda ev: loop.call_soon_threadsafe(self.on_event, ev))
+        bus.subscribe("felt", "moving", "moved", "stopped", "fell", "recovered", "dreamed", "practised", "practising",
+                      "learned", "warn", "home", "seen", on_event=lambda ev: loop.call_soon_threadsafe(self.on_event, ev))
 
     def on_event(self, ev: bus.Event) -> None:
         """What the body, the eyes and the house report."""
         text = str(ev.data.get("text") or "")
         if ev.src == "eyes":
             return  # our own look; the engine has seen to it
+        if ev.topic in ("moving", "moved", "stopped", "fell"):
+            self.play_along(ev)
+        if ev.topic in ("moving", "stopped"):
+            return
         self.fell |= ev.topic == "fell"
         if ev.topic.startswith("felt.") and self.engine.on_felt(ev.topic.partition(".")[2], text):
             return
@@ -666,6 +673,19 @@ class Hub:
             self.untold[str(ev.data.get("kind") or text[:12])] = noticed
         else:
             self.live.happened(ev)
+
+    def play_along(self, ev: bus.Event) -> None:
+        """Some dances have a tune, and he plays it from where he is in the move until that is over. The microphone is as
+        good as closed meanwhile, so he does it only while the second pair of ears hears a "stop"."""
+        notes = self.tunes.get(ev.data.get("move")) if ev.topic == "moving" and self.reading else None
+        if notes is None:
+            self.audio.speaker.end_tune()
+        else:
+            self.audio.speaker.play(notes[round((time.monotonic() + SPEAKER_S - ev.mono) * OUT_RATE):])
+
+    async def write_tunes(self) -> None:
+        """It takes a second, and by then the dance would have begun."""
+        self.tunes = await asyncio.to_thread(lambda: {move: tune(move) for move in TUNES})
 
     async def watch_body(self) -> None:
         while True:
@@ -693,6 +713,8 @@ class Hub:
         def ready(yes: bool) -> None:
             # as long as it does, the engine lets words decide whether he goes on moving
             self.reading, self.read_t = yes, 0.0
+            if not yes:
+                self.audio.speaker.end_tune()
 
         while not models.missing("eleven"):
             await asyncio.sleep(BODY_POLL_S)
@@ -906,7 +928,7 @@ class Hub:
         if self.live.was_restarted() and not self.asleep:
             self.say("I'm back.")
         await asyncio.gather(self.serve(), self.keep_brain(), self.keep_voice(), self.watch_body(), self.watch_eyes(),
-                             self.watch_dreams(), self.read_along())
+                             self.watch_dreams(), self.read_along(), self.write_tunes())
 
 
 def main() -> None:
