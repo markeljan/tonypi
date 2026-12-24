@@ -149,9 +149,9 @@ one is rooms 0 to 23 as a look shows them now; with the whole view those gave 22
 | `claude-sonnet-5-6` low | 18 right | 35, 15 | 12 of 18 | 15 s |
 | `claude-opus-5-6` low, 2026-12-24 | 23 right | 27, 3 | 22 of 24 | 17 s |
 
-In the three wrong ones of the last row something stood right behind him, seen from the camera, and he hid a part of it. The
-model gave it to one way only, though it reached into the next. (He would not have walked: his cables were tight there, or
-he stood at the edge.)
+In the three wrong ones of the last row something stood right behind him, seen from the camera, and he hid a part of it. Two
+of them the model gave to one way only, though they reached into the next, and one it took for further away. (He would not
+have walked: his cables were tight there, or he stood at the edge.)
 
 ## Devices
 
