@@ -3,6 +3,7 @@
     tonypi-lab check data/moves/wave.json                       one move, or a sequence of moves in the same folder
     tonypi-lab check data/moves/get_up_*.json                   the get-ups together, from real falls
     tonypi-lab check --write ...                                and store the result in the file as "verified"
+    tonypi-lab check --his                                      all of them in the worlds he takes for his own by now
     tonypi-lab convert my_wave                                  a recording in servo counts as such a file, to check it
 
 tonyd plays a move file only with `verified`, and only while it is exactly the move that was checked (its digest).
@@ -30,7 +31,7 @@ from .moves import (MoveError, compile_move, file_digest, from_anywhere, objecti
                     validate)
 from .physics import SIDS, Program, Variant
 from .sim import World, controller, radians
-from .worlds import sample
+from .worlds import Belief, sample
 
 WORLDS = 64
 EVERYDAY, STANDS_UP = 0.9, 0.95  # shares that have to work out
@@ -89,13 +90,13 @@ def _starts(n: int, seed: int) -> list[dict[int, float]]:
     return [{s: stand[s] + float(e) for s, e in zip(SIDS, rng.normal(0, START_NOISE_DEG, 16))} for _ in range(n)]
 
 
-def everyday(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0) -> dict:
+def everyday(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0, draw=sample) -> dict:
     """Share of worlds in which the move passes the gate, what stopped the others, and how far it carries him."""
     moves = parts(path)
     compiled = [joined(moves, cal, q) for q in _starts(n, seed)]
     if all(c["errors"] for c in compiled):
         raise MoveError(f"{path.stem}: " + "; ".join(compiled[0]["errors"][:3]))
-    rows = world.judged(world.run(compiled, sample(n, seed), seed=seed))
+    rows = world.judged(world.run(compiled, draw(n, seed), seed=seed))
     verdicts = [{"passed": False, "blocked_by": ["too fast or too far from where he stood"]} if c["errors"]
                 else gate.verdict(gate.checks(c, r)) for c, r in zip(compiled, rows)]
     steps = STEPS if "sequence" in read_file(path) else 1
@@ -116,8 +117,8 @@ def walked(world: World, name: str, cal: Calibration, worlds: list[Variant], see
     return trace, rows, [gate.verdict(gate.checks({"errors": [], "move": {"limits": limits}}, r)) for r in rows]
 
 
-def steered(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0, count: int = STEPS) -> dict:
-    trace, rows, verdicts = walked(world, read_file(path)["gait"], cal, sample(n, seed), seed, count)
+def steered(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0, draw=sample, count: int = STEPS) -> dict:
+    trace, rows, verdicts = walked(world, read_file(path)["gait"], cal, draw(n, seed), seed, count)
     for v, share in zip(verdicts, _its_way(rows)):
         if share < ITS_WAY:
             v["passed"] = False
@@ -158,11 +159,11 @@ def _rise(world: World, states: np.ndarray, compiled: list[dict], worlds: list[V
     return stands, ends
 
 
-def get_ups(world: World, paths: list[Path], cal: Calibration, n: int = WORLDS, seed: int = 0) -> dict[str, dict]:
+def get_ups(world: World, paths: list[Path], cal: Calibration, n: int = WORLDS, seed: int = 0, draw=sample) -> dict[str, dict]:
     """Knock him over n times and let the get-ups bring him back, chosen like on the robot. Per move: how often it was
     tried and worked, and the share of falls that ended on his feet with all of them together."""
     p, moves = world.physics, {q.stem: read_file(q)["move"] for q in paths}
-    rng, worlds = np.random.default_rng(seed), sample(n, seed)
+    rng, worlds = np.random.default_rng(seed), draw(n, seed)
     models = [p.variant(w) for w in worlds]
     stand = standing()
     pose = np.radians([stand[s] for s in SIDS]) + np.radians(rng.normal(0, 10, (n, 16)))
@@ -199,12 +200,12 @@ def get_ups(world: World, paths: list[Path], cal: Calibration, n: int = WORLDS, 
             for q in paths for name in [q.stem]}
 
 
-def risen(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0) -> dict:
+def risen(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int = 0, draw=sample) -> dict:
     """A get-up from his knees or his seat, from wherever the move that leads there left him in each world."""
     move = read_file(path)["move"]
     way_down = read_file(path.with_name(f"{move['after']}.json"))["move"]
     down = [joined([way_down], cal, q) for q in _starts(n, seed)]
-    trace = world.run(down, sample(n, seed), seed=seed)
+    trace = world.run(down, draw(n, seed), seed=seed)
     there = [i for i, (c, r) in enumerate(zip(down, world.judged(trace))) if gate.passes(c, r)]
     joints = np.degrees(trace.joints[:, -1])
     up = [compile_move(move, cal, dict(zip(SIDS, map(float, joints[i])))) for i in there]
@@ -217,16 +218,16 @@ def risen(world: World, path: Path, cal: Calibration, n: int = WORLDS, seed: int
 
 
 def check(world: World, paths: list[Path], cal: Calibration | None = None, n: int = WORLDS, seed: int = 0,
-          write: bool = False) -> dict[str, dict]:
-    """Every file with its result; `write` stores it in the files that are good enough."""
+          write: bool = False, draw=sample) -> dict[str, dict]:
+    """Every file with its result; `write` stores it in the files that are good enough. draw(n, seed): the worlds."""
     paths, cal = [Path(p) for p in paths], cal or Calibration()
     ups = [p for p in paths if (m := read_file(p).get("move")) and objective_of(m) == "recover" and not m.get("after")]
-    out = get_ups(world, ups, cal, n, seed) if ups else {}
+    out = get_ups(world, ups, cal, n, seed, draw) if ups else {}
     for p in paths:
         if p not in ups:
             row = read_file(p)
             way = steered if "gait" in row else risen if row.get("move", {}).get("after") else everyday
-            out[p.stem] = way(world, p, cal, n, seed)
+            out[p.stem] = way(world, p, cal, n, seed, draw)
     if write:
         for p in paths:
             if (got := out[p.stem])["ok"]:
@@ -234,3 +235,12 @@ def check(world: World, paths: list[Path], cal: Calibration | None = None, n: in
                 row["verified"] = {k: v for k, v in got.items() if k not in ("ok", "why_not")} | {"t": time.strftime("%Y-%m-%d")}
                 keep(p, row)
     return out
+
+
+def on_his_body(world: World, root: Path, paths: list[Path], n: int = WORLDS, seed: int = 0) -> dict[str, dict]:
+    """The same in the worlds that he takes for his own by now (worlds.json), the worst first: which moves he has to be
+    careful with, the way he is built and stands today. It is stored nowhere, `verified` counts for every Tony."""
+    belief = Belief(root / "worlds.json", centre=world.physics.centre_mm)
+    out = check(world, paths, Calibration.load(root / "calibration.json"), n, seed,
+                draw=lambda n, seed: belief.worlds(n, seed, open_minded=0.0))
+    return dict(sorted(out.items(), key=lambda row: row[1]["passed"] / row[1]["worlds"]))

@@ -8,7 +8,7 @@ import pytest
 from test_lab import needs_model
 
 from tonypi.lab.calibration import Calibration
-from tonypi.lab.check import ITS_WAY, _its_way, check, from_recording, get_ups, parts
+from tonypi.lab.check import ITS_WAY, _its_way, check, from_recording, get_ups, on_his_body, parts
 from tonypi.lab.moves import ends, file_digest, standing
 from tonypi.lab.physics import SIDS
 from tonypi.lab.worlds import FIELDS, Belief, sample
@@ -154,3 +154,16 @@ def test_belief_moves_towards_the_world_he_is_in(tmp_path):
     likely = [w.friction for w in belief.worlds(40, seed=1)]
     assert np.mean(likely) < 0.8 and max(likely) > 0.75  # some worlds still come from the first guess
     assert belief.worlds(40, seed=1) == belief.worlds(40, seed=1) and sample(4, 2) == sample(4, 2)
+
+
+@needs_model
+def test_what_he_has_learned_says_which_moves_to_be_careful_with(world, tmp_path):
+    """Somebody has tied something to his chest: he can still wave mostly, but with both arms up he falls every third time."""
+    belief = Belief(tmp_path / "worlds.json", centre=world.physics.centre_mm)
+    belief.rows[:, list(FIELDS).index("ahead")] = 17
+    belief.save()
+    wave, stretch = (REPO_DATA_DIR / "moves" / f"{name}.json" for name in ("wave", "stretch"))
+    before = stretch.read_bytes()
+    got = on_his_body(world, tmp_path, [wave, stretch], n=16)
+    assert list(got) == ["stretch", "wave"] and got["stretch"]["passed"] < 12 < got["wave"]["passed"]
+    assert check(world, [stretch], n=16)["stretch"]["passed"] > got["stretch"]["passed"] and stretch.read_bytes() == before

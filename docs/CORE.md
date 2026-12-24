@@ -227,6 +227,8 @@ No brain is needed for these and none can switch them off:
   dreamed, one move after the other, and with `keep_on` also what he dreams meanwhile, until somebody stops him
   (docs/MOTION_LAB.md, "Learning").
 - **Check** (`tonypi-lab check FILE`): the same worlds for the moves in `data/moves`; tonyd plays only what has passed.
+  `tonypi-lab check --his` tries all of them in the worlds that he takes for his own by now, and names those that he should
+  be careful with: after somebody has given him something to carry, or when a move goes wrong again and again.
 
 ## A simulated Tony
 

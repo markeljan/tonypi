@@ -8,6 +8,7 @@
     tonypi-lab moves | save FILE.json | mirror NAME NEW              library
     tonypi-lab calibration                                           calibration summary
     tonypi-lab check [--write] FILE.json ...                         everyday moves, each in 64 worlds (check.py)
+    tonypi-lab check --his [FILE.json ...]                           which of them are shaky on his own body as he knows it
     tonypi-lab convert RECORDING [--travels]                         one in servo counts as a move file, for `check`
     tonypi-lab dream [--seconds 60] [--about crouch]                 daydream (dream.py); without --seconds as a service
     tonypi-lab dream --pass-on                                       what was dreamed here, for every Tony (data/dreams.json)
@@ -97,8 +98,9 @@ def main(argv=None) -> None:
     p.add_argument("new_name")
     sub.add_parser("calibration")
     p = sub.add_parser("check")
-    p.add_argument("files", nargs="+", type=Path)
+    p.add_argument("files", nargs="*", type=Path)
     p.add_argument("--write", action="store_true", help='store the result in the files that pass, as "verified"')
+    p.add_argument("--his", action="store_true", help="in the worlds he takes for his own by now; without files all everyday moves")
     p.add_argument("--worlds", type=int, default=64)
     p.add_argument("--seed", type=int, default=0)
     p = sub.add_parser("convert", help="a recording in servo counts as a move file, for `check`")
@@ -122,14 +124,27 @@ def main(argv=None) -> None:
 
     ensure_gl()
     if args.cmd == "check":
-        from .check import check
+        from .calibration import LAB_DIR
+        from .check import check, on_his_body
+        from .library import BASIC
         from .sim import World
 
+        if not (args.files or args.his) or args.his and args.write:
+            ap.error("check needs files, and --his writes nothing")
         try:
-            out = check(World(), args.files, n=args.worlds, seed=args.seed, write=args.write)
+            if args.his:
+                out = on_his_body(World(), LAB_DIR, args.files or sorted(BASIC.glob("*.json")), args.worlds, args.seed)
+            else:
+                out = check(World(), args.files, n=args.worlds, seed=args.seed, write=args.write)
         except (ValueError, OSError) as e:  # MoveError: which step he cannot follow, or no such file
             sys.exit(str(e))
-        print(json.dumps(out, indent=1))
+        if args.his:
+            shaky = {k: r for k, r in out.items() if r["passed"] < 0.95 * r["worlds"]}
+            for name, r in shaky.items():
+                print(f"{r['passed']}/{r['worlds']} {name}: {', '.join(list(r.get('why_not', {}))[:3])}")
+            print(f"{len(out) - len(shaky)} of {len(out)} moves hold up in 95 % of them")
+        else:
+            print(json.dumps(out, indent=1))
         sys.exit(0 if all(r["ok"] for r in out.values()) else 1)
     if args.cmd == "convert":
         from tonypi.tonyd.studio import Studio
