@@ -238,3 +238,10 @@ and nobody tells him: a test of whether he finds out and stays on his feet meanw
 Everything of his lives in `TONYPI_RUN_DIR`, also what the real one keeps in `~/.local/share/tonypi` (`user/`: job log,
 self-made moves, what he learned about his body), so the two never meet. To give him the real one's moves and
 calibration, copy them there, or point `TONYPI_USER_DIR` at a copy.
+
+`uv run python tools/endurance.py --minutes 4 --seed 1` lets such a Tony live through rough minutes by himself: moves cut
+short, storms of requests, stops, shoves, being laid down, his own moves, practice, a killed tonyd or lab. It ends with
+what was wrong, for example a joint that moved after a stop, or a program that needs more and more memory. Run it after a
+change in `core/`, `tonyd/` or `lab/`, best with three seeds side by side. Its first runs (2026-12-24) found what no test
+had asked for: every client left its connection to tonyd open, the lab grew to twice its size, and a move began with
+"too fast for the servo" when his arms were up.

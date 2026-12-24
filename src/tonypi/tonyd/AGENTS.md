@@ -7,7 +7,8 @@ body samples, camera frames and events are in shared memory (docs/CORE.md). Acti
 ## Rules for changing this directory
 - This is safety code. Changing or restarting it needs the owner's yes first. Then run
   `uv run pytest -q tests/test_tonyd.py tests/test_motion_runtime.py tests/test_emulator.py` (a simulated board, no robot)
-  and restart only when they pass and Tony is idle in a stable pose (sitting or lying):
+  and `uv run python tools/endurance.py` (a simulated Tony lives through four rough minutes, which finds what no test asks
+  for), and restart only when both are fine and Tony is idle in a stable pose (sitting or lying):
   `sudo systemctl restart tonypi-tonyd`. Never mid-motion.
 - Keep the reflexes no brain can bypass: `stop` freezes the servos at once, and its latch refuses every move until the
   owner speaks again; the temperature guard (skip a motion at >= 81 C, stop and unload at 83 C); torque off 1.5 s after

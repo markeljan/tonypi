@@ -853,7 +853,8 @@ class Tonyd:
         name = str(msg.get("move") or msg.get("skill") or "")
         if name in GESTURES:
             self._alive()
-            answer = lambda look: reply({"job": {"skill": name, "state": "done" if look.ok else "failed", "look": look.public()}})  # noqa: E731
+            answer = lambda look: reply({"job": {"skill": name, "state": "done" if look.ok else "failed",  # noqa: E731
+                                                 "error": look.why or None, "look": look.public()}})
             if msg.get("wait"):
                 self.head.gesture(name, done=answer)
             else:

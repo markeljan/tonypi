@@ -20,6 +20,7 @@ from tonypi.lab.moves import file_digest, full_pose, move_digest, read_file, sta
 from tonypi.mind.models import NoModel
 from tonypi.motion import around, going
 from tonypi.motion.library import REPO_DATA_DIR, Frame
+from tonypi.motion.neck import Look
 
 ARM_UP = {"name": "arm_up", "description": "raise the left arm", "return_to_start": True, "return_ms": 400,
           "keyframes": [{"ms": 400, "pose": {"left_shoulder_pitch": -40}, "ease": "linear"}]}
@@ -172,9 +173,12 @@ def test_before_a_turn_nobody_is_waited_for(client, tony, monkeypatch):
     assert eye.asked[2:] == ["at once", "new"] * 2
 
 
-def test_the_head_can_be_asked_for_by_both_names_of_the_request(client, tony):
+def test_the_head_can_be_asked_for_by_both_names_of_the_request(client, tony, monkeypatch):
     for ask in ({"op": "act", "move": "look_up"}, {"op": "execute", "skill": "look_up"}):
         assert tony.c.call(**ask)["job"]["state"] == "running"
+    monkeypatch.setattr(tony.d.head.neck, "aim", lambda *a, **k: Look(why="something holds it"))
+    job = client.act("look_down", wait=True)
+    assert (job["state"], job["error"]) == ("failed", "something holds it")  # as for every other move
 
 
 def test_a_gesture_by_the_way_is_in_nobodys_way(client, tony, monkeypatch):
