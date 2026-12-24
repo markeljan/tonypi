@@ -60,7 +60,7 @@ def plan(library: Library) -> list[tuple[str, str]]:
     for kind, moves in kinds.items():
         moves.sort(key=lambda m: m[0])
         done = max((i for i, (_, trials, _) in enumerate(moves) if trials["ok"]), default=-1)
-        left = moves[done + 1:]
+        left = [m for m in moves if not m[1]["ok"]] if EFFECTS[kind].composed else moves[done + 1:]  # no dance is part of another
         tips = any(trials["failed"] for _, trials, _ in left)
         for farthest, (_, _, move) in enumerate([left[(len(left) - 1) // 2], left[-1]][:len(left)] if left else []):
             later = EFFECTS[kind].lifts or EFFECTS[kind].composed or bool(move.get("balance"))

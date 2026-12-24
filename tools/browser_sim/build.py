@@ -260,8 +260,11 @@ def everyday() -> list[dict]:
 
 def dreamed(folder: Path) -> list[dict]:
     """Of what he dreamed up (data/dreams.json) the farthest he gets with each thing he dreams about: the lowest crouch, the
-    highest foot. Leaves them in the folder as move files."""
-    rows, best = [], {r["effect"]: r for r in json.loads(dream.GIVEN.read_text())["dreams"]}  # they stand there in this order
+    highest foot, the liveliest dance. Leaves them in the folder as move files."""
+    rows, best = [], {}
+    for r in json.loads(dream.GIVEN.read_text())["dreams"]:  # they stand there in this order, his dances as he made them up
+        if not dream.EFFECTS[r["effect"]].composed or r["quality"] > best.get(r["effect"], {"quality": 0})["quality"]:
+            best[r["effect"]] = r
     for r in best.values():
         path, n = folder / f"{r['move']['name']}.json", dream.FINAL_WORLDS
         path.write_text(json.dumps({"move": r["move"], "verified": {"passed": round(r["share"] * n), "worlds": n}}))

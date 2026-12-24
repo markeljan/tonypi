@@ -5,12 +5,14 @@ leaning), his arms from raising, reaching and flapping, and both do them in a rh
 the same. Eight beats of that, from the stand back to the stand, are a figure. He tries many in his head, those that hold up
 and move him most become the dance: one figure, another, the first again to the other side, and a big pose to end with.
 
-A dance is a dream like every other (dream.EFFECTS): the liveliest of each length has a place in his library, `dance_14s`.
-Every keyframe but the last, his way back, ends on a beat, so its tune can be made from the move (motion/tunes.py).
+His dances have numbers, `dance_3`. He keeps DANCES of them ready, and a livelier one takes the place of the dullest that his
+body has not danced yet. Whoever asks for a dance gets another one. Every keyframe but the last, his way back, ends on a beat,
+so its tune can be made from the move (motion/tunes.py).
 """
 
 from __future__ import annotations
 
+from itertools import product
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -23,10 +25,11 @@ if TYPE_CHECKING:
     from .dream import Effect, Idea, Mind
 
 BEATS_MS = (480, 540)  # 125 or 111 beats a minute, on the dreamer's time grid
-FORMS = tuple((figures, stays) for figures in (2, 3) for stays in (1, 3, 5))  # beats he stays in the pose at the end
+FORMS = tuple((figures, stays) for figures in (2, 3) for stays in (1, 2, 3))  # beats he stays in the pose at the end
 TRIES, FURTHER = 48, 10  # figures he has for a dance, and how many of them he tries again
 ENDS = 6  # and so many poses to end with
-WORLDS = 16  # in all of which they have to hold up: a dance is as safe as all of its figures together
+WORLDS = 16  # in which they are tried
+DANCES = 8  # so many he makes up without being asked
 IS_ARM = np.array([JOINTS[s].group == "arm" for s in SIDS])
 IS_ELBOW = np.array([JOINTS[s].part == "elbow" for s in SIDS])
 IS_LEFT = np.array([JOINTS[s].side == "left" for s in SIDS])
@@ -37,36 +40,32 @@ ARMS_DO = ("a.A.a.A.", "aAaAaAa.", "a.a.A.A.", "a.b.a.b.", "aAbBaAb.", "aaAAaaA.
 LEGS_DO = ("a.a.a.a.", "aAaAaAa.", "a.A.a.A.", "aaAAaaA.", "a...A...", "........")
 ARMS_SLOWLY, LEGS_SLOWLY = ("a.A.", "aAa.", "a.b.", "abA."), ("a.a.", "a.A.", "aAa.", "....")
 Known = list[tuple[str, np.ndarray]]  # a dream and its farthest pose, degrees from the stand
-
-
-def seconds(form: tuple[int, int], beat_ms: int) -> float:
-    figures, stays = form
-    return (8 * figures + 4 + stays) * beat_ms / 1000
+Try = tuple["Idea", np.ndarray, float]  # part of a dance, the worlds it held up in, how much it moves him without tilting him
 
 
 def compose(mind: Mind, effects: dict[str, Effect]) -> tuple[Idea, float] | None:
-    """A dance, and how lively it is. Of a length that he has none of yet, as long as there is one. None: nothing he had for
-    it held up this time."""
+    """A dance, and how lively it is. None: he had nothing for it this time."""
     rng, arms, legs = mind.rng, *what_he_found(mind, effects)
     if not arms or not legs:
         return None
-    ways = [(form, beat) for form in FORMS for beat in BEATS_MS]
-    new = [w for w in ways if ("dance", int(seconds(*w))) not in mind.elites]
-    (figures, stays), beat = (new or ways)[rng.integers(len(new or ways))]
+    (figures, stays), beat = FORMS[rng.integers(len(FORMS))], int(rng.choice(BEATS_MS))
     ideas = [figure(mind, arms, legs, beat, slowly=k % 4 == 3) for k in range(TRIES)]
     ideas += [the_end(mind, arms, legs, beat, stays) for _ in range(ENDS)]
-    ideas = [i for i in ideas if i is not None]
-    good = _held_up(mind, ideas, effects["dance"])
-    ends, danced = [i for i in good if i.hold[-1]], [i for i in good if not i.hold[-1]]
-    quick = [i for i in danced if i.ms[0] == beat]
-    if not ends or not quick:
+    tries = _tried(mind, [i for i in ideas if i is not None], effects["dance"])
+    ends, danced = [t for t in tries if t[0].hold[-1]], [t for t in tries if not t[0].hold[-1]]
+
+    def together(parts: tuple[Try, Try, Try]) -> tuple:
+        """First in how many worlds all three hold up: the dance is no safer than that, and in some worlds nothing works. Then
+        how much the first moves him, and whether the second is another one: with other moves, slow after the quick one."""
+        (first, held, moves), (second, held_2, _), (_, held_3, moves_3) = parts
+        fresh = len(set(second.origin.split(", ")) - set(first.origin.split(", "))) + (second.ms[0] > beat)
+        return (held & held_2 & held_3).sum(), moves, fresh + lively(mind, second) / 100, moves_3
+
+    best = max(product([t for t in danced if t[0].ms[0] == beat], danced, ends), key=together, default=None)
+    if best is None:
         return None
-    first = quick[0]
-    others = [i for i in danced if i is not first]
-    # another one: with other moves, slow after the quick one, and lively
-    fresh = lambda i: len(set(i.origin.split(", ")) - set(first.origin.split(", "))) + (i.ms[0] > beat)  # noqa: E731
-    second = max(others, key=lambda i: fresh(i) + lively(mind, i) / 100, default=first)
-    parts = [first, second, first.copy(angles=mirrored(first.angles))][:figures] + ends[:1]
+    first, second, end = (idea for idea, *_ in best)
+    parts = [first, second, first.copy(angles=mirrored(first.angles))][:figures] + [end]
     names = dict.fromkeys(name for p in parts for name in p.origin.split(", "))
     whole = first.copy(angles=np.concatenate([p.angles for p in parts]), ms=np.concatenate([p.ms for p in parts]),
                        hold=np.concatenate([p.hold for p in parts]), origin=", ".join(names))
@@ -144,17 +143,16 @@ def lively(mind: Mind, idea: Idea) -> float:
     return float(way / idea.seconds)
 
 
-def _held_up(mind: Mind, ideas: list[Idea], effect: Effect) -> list[Idea]:
-    """Those that he can do in all the worlds he may be in. First what moves him most without tilting him."""
-    def tried(ideas: list[Idea], n: int) -> list[Idea]:
+def _tried(mind: Mind, ideas: list[Idea], effect: Effect) -> list[Try]:
+    """All of them once, then those that move him most in many worlds he may be in, the same ones for each. What moves him
+    most without tilting him comes first."""
+    def tried(ideas: list[Idea], n: int) -> list[Try]:
         worlds = mind.likely(n) if n > 1 else None
         compiled, rows, _ = mind.play([i for i in ideas for _ in range(n)], worlds and worlds * len(ideas))
-        good = []
-        for k, idea in enumerate(ideas):
-            runs = slice(k * n, (k + 1) * n)
-            if all(mind._passes(c, r, effect) for c, r in zip(compiled[runs], rows[runs])):
-                good.append((lively(mind, idea) - max(r["max_tilt_deg"] for r in rows[runs]), k))
-        return [ideas[k] for _, k in sorted(good, reverse=True)]
+        held = np.array([mind._passes(c, r, effect) for c, r in zip(compiled, rows)]).reshape(-1, n)
+        tilt = np.array([r["max_tilt_deg"] for r in rows]).reshape(-1, n)
+        return sorted(((idea, h, lively(mind, idea) - np.median(t)) for idea, h, t in zip(ideas, held, tilt) if h.any()),
+                      key=lambda t: -t[2])
 
-    some = tried(ideas, 1)
+    some = [idea for idea, *_ in tried(ideas, 1)]
     return tried([i for i in some if i.hold[-1]] + [i for i in some if not i.hold[-1]][:FURTHER], WORLDS)

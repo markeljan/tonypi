@@ -77,7 +77,8 @@ def test_repeat_without_backoff_yields_to_speech_and_stays_stopped(idle, monkeyp
     d, voice = idle
     seen, waits = [], []
 
-    def simulate(about):
+    def simulate(about, another):
+        assert not another  # nobody waits for anything
         seen.append(about)
         d.mind.rounds += 1
         if len(seen) == 2:
@@ -125,7 +126,8 @@ def test_one_request_does_not_reenable_idle_dreams(idle, monkeypatch):
     d._asked.put({"about": "crouch", "seconds": 60, "idea": {"name": "nod", "keyframes": [{"ms": 600, "pose": {"left_knee": 60}}]}})
     seen = []
 
-    def simulate(about):
+    def simulate(about, another):
+        assert another
         seen.extend([about, d.mind.wish.origin])
         d.until = 0
         return []

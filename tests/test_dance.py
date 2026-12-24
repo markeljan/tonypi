@@ -1,5 +1,6 @@
 """Dances that he makes up from his dreams (lab/dance.py), and the tunes to them (motion/tunes.py)."""
 
+import time
 from pathlib import Path
 
 import numpy as np
@@ -7,6 +8,7 @@ import pytest
 
 pytest.importorskip("mujoco")
 
+from tonypi.core import bus
 from tonypi.lab import dance, dream
 from tonypi.lab.dream import EFFECTS, Dreamer, Idea, what_for
 from tonypi.lab.joints import JOINTS, mirror
@@ -48,12 +50,11 @@ def test_he_makes_up_a_dance_and_a_tune_to_it(dreamer, world, tmp_path, monkeypa
     monkeypatch.setattr(dance, "compose", lambda mind, effects: made)
     monkeypatch.setattr(dream, "HOLDS_UP", 0.5)  # with so few ideas the first dance need not be a safe one
     (key,) = mind.round("dance")
-    assert key == ("dance", int(idea.seconds)) and mind.round("dance") == []  # one as lively as that he has
-    name = f"dance_{key[1]}s"
+    name, seconds = f"dance_{key[1]}", int(idea.seconds)
     mind.elites = {key: mind.elites[key]}
     assert dreamer.harvest(ripe=0) == [name]
     move = dreamer.library.get(name)["move"]
-    assert what_for(move) == key and move["description"] == f"Dance for {key[1]} seconds to a tune of its own"
+    assert what_for(move) == key and move["description"] == f"Dance for {seconds} seconds to a tune of its own"
     again = Dreamer(tmp_path / "lab", world=world, seed=2)  # after a restart it still is in time
     again.close()
     assert np.array_equal(again.mind.elites[key].idea.ms, idea.ms) and np.array_equal(again.mind.elites[key].idea.hold, idea.hold)
@@ -73,12 +74,75 @@ def test_he_makes_up_a_dance_and_a_tune_to_it(dreamer, world, tmp_path, monkeypa
     assert len(tunes.get(name)) < len(pcm)
 
 
+@pytest.fixture
+def quick(dreamer, monkeypatch):
+    """A dreamer without a simulator: every idea holds up, and the next dance is as lively as it is told."""
+    monkeypatch.setattr(dreamer.mind, "shares", lambda ideas, n: ([1.0] * len(ideas), [1.0] * len(ideas)))
+    idea = dreamer.mind.elites["dance", 1].idea
+    dreamer.lively = 30.0
+    monkeypatch.setattr(dance, "compose", lambda mind, effects: dreamer.lively and (idea, dreamer.lively))
+    return dreamer
+
+
+def danced(dreamer, number: int) -> None:
+    """His body has done it."""
+    dreamer.library.note_trial(dreamer.library.get(f"dance_{number}")["move"], {"ok": True, "broken_off": False})
+
+
+def test_he_keeps_a_few_dances_ready_and_never_loses_one_that_he_has_danced(quick):
+    mind, given = quick.mind, sum(kind == "dance" for kind, _ in quick.mind.elites)
+    make = lambda lively: setattr(quick, "lively", lively) or [n for _, n in mind.round("dance")]  # noqa: E731
+    more = [make(30.0) for _ in range(given, dance.DANCES)]
+    assert more == [[n] for n in range(given + 1, dance.DANCES + 1)]
+    assert quick.harvest(most=9, ripe=0) == [f"dance_{n}" for (n,) in reversed(more)]
+    danced(quick, given + 1)
+    assert make(30.5) == [] and make(40.0) == [given + 2]  # in the place of the dullest that he has not danced
+    for number in range(1, dance.DANCES + 1):
+        danced(quick, number)
+    assert make(99.0) == []
+
+
+def test_whoever_asks_for_a_dance_gets_another_one(quick, monkeypatch):
+    """However many he has, as soon as he has it, and with a word about it. What comes of any other wish he says as well."""
+    d, tries = quick, []
+    monkeypatch.setattr(dance, "DANCES", 1)
+    compose = dance.compose
+
+    def not_at_once(mind, effects):
+        tries.append(d.until - time.monotonic())
+        return compose(mind, effects) if len(tries) == 3 else None
+
+    monkeypatch.setattr(dance, "compose", not_at_once)
+    monkeypatch.setattr(d, "why_not", lambda: "he is busy")  # which does not matter to who waits for it
+    monkeypatch.setattr(d, "_sleep", lambda seconds: setattr(d, "running", not seconds))  # once he is through
+    another = max(n for kind, n in d.mind.elites if kind == "dance") + 1
+    heard = bus.subscribe("dreamed", "dreaming")
+    d._asked.put({"about": "dance", "seconds": 20})
+    d.running = True
+    d.run()
+    told = [e.data for e in iter(lambda: heard.get(0.2), None)]
+    assert len(tries) == 3 and min(tries) > 200  # a minute may be too short for it
+    assert [e["name"] for e in told if "name" in e] == [f"dance_{another}"] and d.library.has(f"dance_{another}")
+    assert [e["found"] for e in told if e.get("state") == "over"] == [[f"dance_{another}"]]
+
+    monkeypatch.setattr(d.mind, "round", lambda about, another: setattr(d, "until", 0) or [])
+    d._asked.put({"about": "crouch"})
+    d.running = True
+    d.run()
+    (over,) = [e.data for e in iter(lambda: heard.get(0.2), None) if e.data.get("state") == "over"]
+    assert over["about"] == "crouch" and over["found"] == []
+
+
 def test_dances_come_late_in_his_practice(dreamer):
-    """After everything else that he does with both feet on the floor and without his ankles' help."""
-    order = [(kind, dreamer.library.get(name)["move"]) for name, kind in plan(dreamer.library)]
+    """After everything else that he does with both feet on the floor and without his ankles' help, and each for itself."""
+    lib = dreamer.library
+    order = [(kind, lib.get(name)["move"]) for name, kind in plan(lib)]
     first = [kind for kind, _ in order].index("dance")
     calm = {kind for kind, move in order if not (EFFECTS[kind].lifts or EFFECTS[kind].composed or move.get("balance"))}
     assert len(calm) > 8 and calm <= {kind for kind, _ in order[:first]}
+    last = max(n for kind, n in dreamer.mind.elites if kind == "dance")
+    danced(dreamer, last)  # which says nothing about the others
+    assert {f"dance_{last - 1}"} <= {name for name, kind in plan(lib) if kind == "dance"} <= {f"dance_{n}" for n in range(1, last)}
 
 
 def test_the_other_side_of_what_has_no_sides_is_the_stand():

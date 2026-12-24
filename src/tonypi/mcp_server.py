@@ -174,10 +174,10 @@ def status() -> dict:
 
 def _in_rows(moves: list[dict]) -> dict:
     """What he dreamed up differs in one number: crouch_2cm to crouch_5cm are one row, crouch_2/3/4/5cm. So a few dozen
-    moves take few words."""
+    moves take few words. His dances are only numbered."""
     made, kinds = [], {}
     for m in moves:
-        n = re.fullmatch(r"(\w+_)(\d+)(cm|deg|s|x)", m["name"]) if m["author"] == "dream" else None
+        n = re.fullmatch(r"(\w+_)(\d+)(cm|deg|s|x|)", m["name"]) if m["author"] == "dream" else None
         if n:
             kinds.setdefault((n[1], n[3]), {})[int(n[2])] = m
         else:
@@ -187,6 +187,9 @@ def _in_rows(moves: list[dict]) -> dict:
         numbers = sorted(dreamed)
         one = dreamed[numbers[0]]
         row = {"does": re.sub(rf"\b{numbers[0]}\b", "so many", one["description"])}
+        if not unit:
+            long = sorted(int(n) for m in dreamed.values() for n in re.findall(r"\d+", m["description"]))
+            row = {"does": re.sub(r"\d+", f"{long[0]} to {long[-1]}", one["description"])}
         for how in one["trials"]:
             if names := [dreamed[n]["name"] for n in numbers if dreamed[n]["trials"][how]]:
                 row[f"{how} on the body"] = names

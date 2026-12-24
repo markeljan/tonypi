@@ -151,11 +151,14 @@ STOP (header button or Esc) latches tonyd's stop; only the owner clears it (Unla
   `LabClient().dreams(since)` says what he has tried since a time and what is new.
 - **Dances of his own** (`dance.py`) are dreams put together from others. Every beat is a pose: his legs take theirs from
   bobbing, crouching and leaning, his arms from raising, reaching and flapping, both in rhythms like there and back, left
-  and right, twice the same. Eight beats, from the stand back to the stand, are a figure. He tries 48 of them, and of those
-  that hold up in all of 16 likely worlds the liveliest become a dance: one figure, another, the first to the other side,
-  and a big pose to end with. Then it is checked like every dream, and he keeps the liveliest of each length, `dance_10s`
-  to `dance_17s`. In a quarter of an hour on 2026-12-24 (120 rounds, four cores) he made 29. The best of each length went
-  through 64 fresh worlds twice more, and five of the eight held up both times: those every Tony gets.
+  and right, twice the same. Eight beats, from the stand back to the stand, are a figure. He tries 48 of them, the liveliest
+  ten also in 16 likely worlds, and from those that hold up together in the most of these he makes a dance: one figure,
+  another, the first to the other side, and a big pose to end with. Then it is checked like every dream.
+  They have numbers, `dance_3`. He keeps eight ready, and a livelier one takes the place of the dullest that his body has not
+  danced yet. Whoever asks for a dance (`daydream`, `dream.ask` about "dance") gets another one as soon as he has it: that
+  takes half a minute of one core of a fast computer (18 of 18 times on 2026-12-24, 18 to 65 s; before he looked at the
+  worlds of all parts together, one in which nothing works cost him the whole round, and it took 53 s). The first five
+  went through 64 fresh worlds twice more before every Tony got them.
   The dance is also the score of its tune (`motion/tunes.py`): his left hand plays a music box, his right hand a flute, and
   the higher the hand, the higher the note.
 - **Practising** (`practice.py`): when somebody asks, his body does what he has only dreamed, the gentle things first and

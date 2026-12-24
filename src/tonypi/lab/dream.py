@@ -17,12 +17,13 @@ whenever his voice and body are idle. A faster computer can dream for him too: `
 data/dreams.json, and every Tony takes that over once. Events:
 
     dream.ask   {"about": "crouch" or null, "seconds": 60, "idea": a move or null}   think about this now
-    dreaming    {"state": "thinking" or why not, "about", "tried", "knows"}
+    dreaming    {"state": "thinking", why not, or "over", "about", "tried", "knows"}   over: `found` is what came of a wish
     dreamed     {"name", "effect", "value", "unit", "says", "holds_up", "from"}      a new move is in the library
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import math
@@ -65,6 +66,7 @@ LONGEST_MS = 20_000  # longer moves are no start for a dream, and none becomes l
 COOL_C, HOT_C = 58.0, 75.0  # in between he thinks less and less of the time, above not at all
 SAY_S, SCENE_S = 10.0, 4.0  # how often he says how far he is, and shows something of what he dreams
 TRY_WORLDS, FINAL_WORLDS, HOLDS_UP = 10, 64, 0.9
+MAKES_UP_S = 300.0  # a dance somebody asked for gets so long at most: he is through as soon as he has one
 MOVES_DEG = 1.5  # joints that never move further than this are left out of a saved move
 LOOK_EVERY, STOOD = 14, 6  # simulator steps between two looks at a dream, and looks in a row, to call it standing
 OTHER = {"left": "right", "right": "left", "both": "both", "": ""}  # legs, seen in a mirror
@@ -79,7 +81,7 @@ class Effect:
     travels: bool = False  # it takes him somewhere
     least: int = 1  # fewer steps than this are not worth a place in the library
     lifts: bool = False  # a foot leaves the floor for it
-    composed: bool = False  # put together from the others (dance.py), and `step` is its seconds: no other move is one by chance
+    composed: bool = False  # put together from the others (dance.py). They are numbered, and `says` tells their seconds
 
     def amount(self, steps: int) -> str:
         return self.says.format(f"{self.step * steps:g}")
@@ -133,13 +135,19 @@ def next_effect(rounds: int) -> str:
 def called(effect: str, steps: int) -> str:
     """The name of the move that does so many steps of an effect."""
     e = EFFECTS[effect]
-    return f"{e.name}_{e.step * steps:g}{e.unit}"
+    return f"{e.name}_{steps}" if e.composed else f"{e.name}_{e.step * steps:g}{e.unit}"
 
 
 def what_for(move: dict) -> tuple[str, int] | None:
     """The other way round: what a move he dreamed up is for, and how many steps of it he does. None: he did not dream it."""
     e = EFFECTS.get(move["tags"][-1]) if move.get("author") == "dream" and move.get("tags") else None
-    return e and (e.name, round(float(move["name"][len(e.name) + 1:-len(e.unit)]) / e.step))
+    return e and (e.name, round(float(move["name"][len(e.name) + 1:].removesuffix(e.unit)) / e.step))
+
+
+def does(key: tuple[str, int], idea: Idea) -> str:
+    """What he does in it, in words."""
+    effect = EFFECTS[key[0]]
+    return effect.amount(int(idea.seconds) if effect.composed else key[1])
 
 
 def effects(t: Trace) -> dict[str, np.ndarray]:
@@ -248,6 +256,7 @@ class Mind:
         self.elites: dict[tuple[str, int], Elite] = {}
         self.ideas: list[Idea] = [Idea(np.zeros((1, 16)), np.array([600]), np.array([0]), "standing")]
         self.wish: Idea | None = None  # what somebody asked him to think about
+        self.free: Callable[[str], bool] = lambda name: True  # may something new have this name?
         self.tried = self.rounds = 0
         self.checkpoint: Callable[[], None] | None = None
         self.scene: tuple[Idea, str] = (self.ideas[0], "standing")  # something of the last round, to look at
@@ -419,12 +428,13 @@ class Mind:
                  + travel + drift + 20 * row["torque_saturation_s"] + (2 if idea.leg else 0)
                  + (0 if effect.name.startswith("lean") else 0.3 * row["max_tilt_deg"]))
 
-    def round(self, about: str | None = None, kids: int = KIDS) -> list[tuple[str, int]]:
-        """One round of thinking. Returns the steps he can do now and could not (or not as well) before."""
+    def round(self, about: str | None = None, kids: int = KIDS, another: bool = False) -> list[tuple[str, int]]:
+        """One round of thinking. Returns the steps he can do now and could not (or not as well) before. another: somebody
+        waits for a new dance."""
         if self.cal.refresh():  # somebody measured his joints meanwhile
             self._ranges()
         if about and EFFECTS[about].composed:
-            return self._dance()
+            return self._dance(another)
         parents = self._parents(kids, about)
         ideas = [self.vary(a, parents[(i + 1) % kids][0]) for i, (a, _) in enumerate(parents)]
         compiled, rows, got = self.play(ideas)
@@ -441,20 +451,26 @@ class Mind:
         self.rounds += 1  # an interrupted batch leaves the same effect due next time
         brought = {found[k][1] for k in better}
         i = found[better[0]][1] if better else int(self.rng.integers(kids))
-        self.scene = ideas[i], EFFECTS[better[0][0]].amount(better[0][1]) if better else f"what if ... ({ideas[i].origin})"
+        self.scene = ideas[i], does(better[0], ideas[i]) if better else f"what if ... ({ideas[i].origin})"
         for i, (_, e) in enumerate(parents):
             if e is not None:
                 e.drive = min(3.0, e.drive + 0.5) if i in brought else max(0.1, e.drive * 0.97)
         return better
 
-    def _dance(self) -> list[tuple[str, int]]:
-        """A round in which he makes up a dance."""
+    def _dance(self, another: bool) -> list[tuple[str, int]]:
+        """A round in which he makes up a dance: one more while he has few, or for whoever waits for one, else a livelier one
+        for the dullest that may go."""
         better, made = [], dance.compose(self, EFFECTS)
         if made:
             idea, lively = made
-            key = ("dance", int(idea.seconds))
-            self.scene = idea, EFFECTS["dance"].amount(key[1])
-            if key not in self.elites or lively > self.elites[key].quality + 1:
+            mine = {k: e.quality for k, e in self.elites.items() if k[0] == "dance"}
+            if another or len(mine) < dance.DANCES:
+                numbers = itertools.count(max((n for _, n in mine), default=0) + 1)
+                key = "dance", next(n for n in numbers if self.free(called("dance", n)))
+            else:
+                key = min((k for k in mine if self.free(called(*k))), key=mine.get, default=None)
+            self.scene = idea, does(("dance", 0), idea)
+            if key and lively > mine.get(key, -math.inf) + 1:
                 better = self._keep([(key, idea, lively)])
         self.rounds += 1
         return better
@@ -563,7 +579,9 @@ class Dreamer:
                 self.mind.ideas.append(self.mind.idea_of(move))
             except MoveError as e:
                 log.info("%s is no start for a dream: %s", move.get("name"), e)
+        self.mind.free = self._free
         self.feed, self.about, self.until, self.state, self._said, self._shown = BodyFeed(), None, 0.0, "", 0.0, 0.0
+        self.wanted, self.found = False, []  # somebody waits for what comes of `about`, and what has come of it
         self._asked: queue.SimpleQueue = queue.SimpleQueue()
         self._wake, self.running = threading.Event(), True
         self._ear = bus.subscribe("dream.ask", "dream.control", on_event=self._ask)
@@ -633,8 +651,11 @@ class Dreamer:
         while not self._asked.empty():
             want = self._asked.get()
             about = want.get("about")
-            self.about, self.mind.wish = about if about in EFFECTS else None, None
-            self.until = time.monotonic() + min(600.0, float(want.get("seconds") or 60))
+            self.about, self.mind.wish, self.found = about if about in EFFECTS else None, None, []
+            seconds = min(600.0, float(want.get("seconds") or 60))
+            if self.about and EFFECTS[self.about].composed:
+                seconds = max(seconds, MAKES_UP_S)
+            self.until = time.monotonic() + seconds
             if want.get("idea"):
                 try:
                     self.mind.wish = self.mind.idea_of(want["idea"])
@@ -670,15 +691,16 @@ class Dreamer:
             raise InterruptedDream("asked")
         self._idle_mode()
 
-    def _say(self, state: str, again: bool = False) -> None:
+    def _say(self, state: str, again: bool = False, **more) -> None:
         now = time.monotonic()
         if again or state != self.state or now - self._said > SAY_S:
             self.state, self._said = state, now
-            bus.publish("dreaming", {"state": state, "about": self.about, "tried": self.mind.tried, "knows": len(self.mind.elites)})
+            bus.publish("dreaming", {"state": state, "about": self.about, "tried": self.mind.tried,
+                                     "knows": len(self.mind.elites)} | more)
 
     def run(self, seconds: float | None = None) -> None:
         """Dream until `close`, or for this long whatever his body does."""
-        begin, pause, finish_request = time.monotonic(), 0.0, False
+        begin, pause = time.monotonic(), 0.0
         due = self.mind.rounds + self.HARVEST
         while self.running and (seconds is None or time.monotonic() - begin < seconds):
             self._listen()
@@ -687,19 +709,22 @@ class Dreamer:
             repeat = False
             try:
                 if asked:
-                    finish_request = True
+                    self.wanted = True
                 else:
-                    if finish_request:  # explicit one-off requests work even with idle dreaming switched off
+                    if self.wanted:  # explicit one-off requests work even with idle dreaming switched off
                         self.harvest(ripe=0)
-                        self.about, self.mind.wish, finish_request = None, None, False
+                        self._say("over", again=True, found=self.found)
+                        self.about, self.mind.wish, self.wanted = None, None, False
                     repeat = self._idle_mode() == "until-stop"
                     self.mind.checkpoint = self._checkpoint
                     if repeat:
                         self.about = next_effect(self.mind.rounds)
                 self._say("thinking")
-                better = self.mind.round(self.about)
+                better = self.mind.round(self.about, another=asked)
                 if not asked:
                     self._checkpoint()
+                elif better and EFFECTS[better[0][0]].composed and self._check([(k, self.mind.elites[k]) for k in better]):
+                    self.until = 0.0  # he has what somebody waits for
                 if time.monotonic() - self._shown > SCENE_S:
                     self._shown, (idea, says) = time.monotonic(), self.mind.scene
                     bus.publish("dream.scene", {"says": says, "move": self.mind.move_of(idea)})
@@ -737,26 +762,32 @@ class Dreamer:
         new = {k for k, _ in found if not self.library.has(called(*k))}
         found = sorted(found, key=lambda ke: (ke[0][0] == self.about, ke[1].doubted, ke[0] in new, ke[0][1]), reverse=True)
         found = found[:max(self.CHECKS, len(found) // 4) if most is None else most]
-        out = []
-        for some in (found[i:i + self.CHECKS] for i in range(0, len(found), self.CHECKS)):
-            shares, values = self.mind.shares([(EFFECTS[k[0]], e.idea) for k, e in some], FINAL_WORLDS)
-            for (key, e), share, value in zip(some, shares, values):
-                if self.mind.checkpoint:
-                    self.mind.checkpoint()
-                if not _good(key, share, value):
-                    del self.mind.elites[key]  # luck: it does not hold up
-                    if e.doubted:
-                        self._give_up(called(*key))
-                    continue
-                e.share, e.saved, e.doubted = share, True, False
-                if name := self._save(key, e, share, value):
-                    out.append(name)
+        out = [name for i in range(0, len(found), self.CHECKS) for name in self._check(found[i:i + self.CHECKS])]
         self._write()
+        return out
+
+    def _check(self, found: list[tuple[tuple[str, int], Elite]]) -> list[str]:
+        """The full check. Returns the names of what has a place in the library now."""
+        out = []
+        shares, values = self.mind.shares([(EFFECTS[k[0]], e.idea) for k, e in found], FINAL_WORLDS)
+        for (key, e), share, value in zip(found, shares, values):
+            if self.mind.checkpoint:
+                self.mind.checkpoint()
+            if not _good(key, share, value):
+                del self.mind.elites[key]  # luck: it does not hold up
+                if e.doubted:
+                    self._give_up(called(*key))
+                continue
+            again, e.share, e.saved, e.doubted = e.doubted, share, True, False
+            if name := self._save(key, e, share, value):
+                out.append(name)
+                if self.wanted and self.about in (None, key[0]) and not again:
+                    self.found.append(name)
         return out
 
     def _save(self, key: tuple[str, int], e: Elite, share: float, value: float) -> str | None:
         effect, name = EFFECTS[key[0]], called(*key)
-        says = effect.amount(key[1])
+        says = does(key, e.idea)
         if not self._free(name):
             return None
         new = not self.library.has(name)
@@ -773,7 +804,8 @@ class Dreamer:
 
 def _good(key: tuple[str, int], share: float, value: float) -> bool:
     """Does it hold up, and still do in the middle of them what its name says?"""
-    return share >= HOLDS_UP and value >= 0.8 * EFFECTS[key[0]].step * key[1]
+    effect = EFFECTS[key[0]]
+    return share >= HOLDS_UP and (effect.composed or value >= 0.8 * effect.step * key[1])
 
 
 def _of_all(share: float) -> str:
@@ -795,7 +827,7 @@ def pass_on(root: Path, out: Path = GIVEN, threads: int = 4) -> int:
     found = [(k, e) for k, e in mind.elites.items() if e.saved and not EFFECTS[k[0]].travels]
     for (key, e), share, value in zip(found, *mind.shares([(EFFECTS[k[0]], e.idea) for k, e in found], FINAL_WORLDS)):
         if _good(key, share, value):
-            effect, says = EFFECTS[key[0]], EFFECTS[key[0]].amount(key[1])
+            effect, says = EFFECTS[key[0]], does(key, e.idea)
             rows.append({"effect": key[0], "step": key[1], "value": round(value, 1), "quality": round(e.quality, 2),
                          "share": round(share, 3), "from": e.idea.origin,
                          "move": mind.move_of(e.idea, called(*key), effect, says[0].upper() + says[1:])})
