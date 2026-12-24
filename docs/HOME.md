@@ -139,13 +139,19 @@ A "yes" from an earlier look is enough to walk; before believing a "no", look an
 
 How good a model is at this shows `tools/where_eval.py`: it draws rooms in the simulator, of which every distance is
 known, asks about them and counts what matters, above all how often "plenty" is said where there is not. One run costs 24
-questions of the owner's plan. These were with the whole view (`--whole`).
+questions of the owner's plan. The first three rows are rooms 24 to 47 with the whole view (`--first 24 --whole`), the last
+one is rooms 0 to 23 as a look shows them now; with the whole view those gave 22 right and 24, 3.
 
 | 24 rooms, 2026-12-23 | which way he faces | "plenty", of these wrong | enough floor (40 cm) called plenty | one look |
 |---|---|---|---|---|
 | `claude-opus-5-6` low | 22 right | 23, 3 | 13 of 18 | 18 s |
 | `claude-opus-5-6` medium | 22 right | 22, 3 | 13 of 18 | 22 s |
 | `claude-sonnet-5-6` low | 18 right | 35, 15 | 12 of 18 | 15 s |
+| `claude-opus-5-6` low, 2026-12-24 | 23 right | 27, 3 | 22 of 24 | 17 s |
+
+In the three wrong ones of the last row something stood right behind him, seen from the camera, and he hid a part of it. The
+model gave it to one way only, though it reached into the next. (He would not have walked: his cables were tight there, or
+he stood at the edge.)
 
 ## Devices
 
