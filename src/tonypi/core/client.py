@@ -26,7 +26,6 @@ import http.client
 import json
 import socket
 import time
-from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
 from tonypi.core import bus
@@ -49,7 +48,6 @@ class Tool:
     description: str
     properties: dict
     required: tuple[str, ...]
-    run: Callable[..., dict]
 
     @property
     def schema(self) -> dict:
@@ -132,16 +130,20 @@ class BodyClient:
 
     def act(self, move: str, count: int = 1, wait: bool = False, timeout: float = 120.0, label: str | None = None,
             hold_s: float = 0.0) -> dict:
-        """Do a move by name; it takes over from a running one. BodyError says why it may not. A move he made up is
-        simulated first, from where he is now (about 0.3 s). hold_s: more is to come, so he stays that long as he ends
-        it before he goes back to how he stands around."""
-        if any(m["name"] == move and m["source"] == "self-made" for m in self.moves()):
-            got = self.lab.run(move, wait=wait)
-            if not got["executed"]:
-                raise BodyError(f"{move} would not work from here: {got['simulation']['verdict']}")
-            return got["body"]["job"] if wait else {"id": None, "skill": move, "state": "running"}
-        return self.tonyd.call("act", timeout=timeout + 5 if wait else 5, move=move, count=count, wait=wait,
-                               wait_s=timeout, label=label, hold_s=hold_s)["job"]
+        """Do a move by name; it takes over from a running one. BodyError says why it may not. A move he made up, which his
+        body does not know, is simulated first, from where he is now (about 0.3 s). hold_s: more is to come, so he stays
+        that long as he ends it before he goes back to how he stands around. The job's "ms": about how long it takes."""
+        try:
+            return self.tonyd.call("act", timeout=timeout + 5 if wait else 5, move=move, count=count, wait=wait,
+                                   wait_s=timeout, label=label, hold_s=hold_s)["job"]
+        except BodyError:
+            own = next((m for m in self.moves() if m["name"] == move and m["source"] == "self-made"), None)
+            if own is None:
+                raise
+        got = self.lab.run(move, wait=wait)
+        if not got["executed"]:
+            raise BodyError(f"{move} would not work from here: {got['simulation']['verdict']}")
+        return got["body"]["job"] if wait else {"id": None, "skill": move, "state": "running", "ms": own["ms"]}
 
     def aside(self, move: str) -> float:
         """One of `asides()`, by the way: only when his body has nothing else to do, and whatever he is asked for takes
@@ -191,9 +193,11 @@ class BodyClient:
         return self.feed.latest(max_age=1.0)
 
     def moves(self) -> list[dict]:
-        """Every move he knows, with those he made up himself: name, description, ok, and why not when it is not ok."""
-        asked, rows = self._moves
-        if time.monotonic() - asked > MOVES_S or bus.recent("skill_saved", n=1, max_age_s=time.monotonic() - asked):
+        """Every move he knows, with those he made up himself: name, description, ok, and why not when it is not ok.
+        "went" says how often his body has done exactly this move ("done") and how often it has thrown him over ("fell");
+        without it he has never tried."""
+        now, (asked, rows) = time.monotonic(), self._moves
+        if now - asked > MOVES_S or bus.recent("skill_saved", "moved", n=1, max_age_s=now - asked):
             rows = self.tonyd.call("moves")["moves"]
             self._asides = [m["name"] for m in rows if m.get("aside") and m["ok"]]
             rows = [m for m in rows if not m.get("aside")]
@@ -202,9 +206,10 @@ class BodyClient:
             except BodyError:
                 own, self._about = [], {}
             rows += [{"name": m["name"], "description": m["description"], "ok": m["ok"], "ms": m["duration_ms"],
-                      "source": "self-made", **({} if m["ok"] else {"why": "it did not hold up in the simulator"})}
+                      "source": "self-made", **({} if m["ok"] else {"why": "it did not hold up in the simulator"}),
+                      **({"went": {"done": t["ok"], "fell": t["failed"]}} if any((t := m["trials"]).values()) else {})}
                      for m in own if m["name"] not in known]
-            self._moves = (time.monotonic(), rows)
+            self._moves = (now, rows)
         return rows
 
     def picture(self, eye: str = "head", max_side: int | None = None) -> bytes | None:
@@ -309,31 +314,29 @@ class BodyClient:
         kinds = "; ".join(f"{name}: {text}" for name, text in self._about.items())
         dream = Tool("daydream", "Work on a new move in your head while your body rests: you imagine thousands of ways, and "
                      f"one that works becomes a move of yours. You can think about: {kinds}", {
-                         "about": {"type": "string", "enum": sorted(self._about)}}, ("about",), self._daydream)
+                         "about": {"type": "string", "enum": sorted(self._about)}}, ("about",))
         practise = Tool("practise", "Do with your real body what you have only dreamed so far, the gentle things first. What "
                         "works is yours, what tips you over twice you give up. Anything else you do ends it. Nothing on the "
                         "list means: dream first.", {
                             "minutes": {"type": "integer", "minimum": 1, "maximum": 480, "description": "Only when they say "
                                         "how long. Otherwise it is 5, or until you are told to stop."},
                             "keep_on": {"type": "boolean", "description": "For \"keep trying new things until I stop you\": "
-                                        "then you also try what you dream meanwhile, about every ten minutes."}},
-                        (), self._practise)
+                                        "then you also try what you dream meanwhile, about every ten minutes."}}, ())
         return {t.name: t for t in (
             *([dream, practise] if self._about else []),
             Tool("act", "Do something with your body, now. It starts at once and takes over from what you were doing. "
                  f"Your moves: {known}", {
                      "move": {"type": "string", "enum": sorted(can) or ["none"]},
                      "count": {"type": "integer", "minimum": 1, "maximum": 5,
-                               "description": "Steps or repeats of walking and turning moves."}}, ("move",), self._act),
-            Tool("stop", "Stand still at once and do not move again until your human asks you to.", {}, (), self._stop),
-            Tool("look", "Turn your head.", {"to": {"type": "string", "enum": list(LOOKS)}}, ("to",), self._look),
+                               "description": "Steps or repeats of walking and turning moves."}}, ("move",)),
+            Tool("stop", "Stand still at once and do not move again until your human asks you to.", {}, ()),
+            Tool("look", "Turn your head.", {"to": {"type": "string", "enum": list(LOOKS)}}, ("to",)),
             Tool("see", "Take a look: the newest picture from one of your eyes.", {
                 "eye": {"type": "string", "enum": ["head", "around", "desk"],
                         "description": "head: what is in front of you. around: the room in one wide picture; your head "
                                        "turns left and right for it, about 10 s. desk: yourself, seen from the desk camera."}},
-                 (), self._see),
-            Tool("feel", "How your body is: posture, battery, heat, what just happened to it.", {}, (),
-                 lambda: {"body": self.context()}))}
+                 ()),
+            Tool("feel", "How your body is: posture, battery, heat, what just happened to it.", {}, ()))}
 
     def tool_schemas(self, style: str = "openai") -> list[dict]:
         """Function definitions in the shape of "openai" (Realtime and Responses), "gemini" or "anthropic"."""
@@ -353,37 +356,38 @@ class BodyClient:
         """Answer a model's function call: {"ok": true, ...} or {"ok": false, "why": ...}. `see` puts JPEG bytes in
         "jpeg"; how a picture is handed over differs per model, so that is up to the caller."""
         try:
-            tool = self.tools().get(name)
-            if tool is None:
+            if (run := getattr(self, f"_tool_{name}", None)) is None:
                 raise ValueError(f"there is no tool {name}")
-            return {"ok": True, **tool.run(**(args or {}))}
+            return {"ok": True, **run(**(args or {}))}
         except (BodyError, OSError, ValueError, TypeError) as e:
             return {"ok": False, "why": str(e)}
 
-    def _act(self, move: str, count: int = 1) -> dict:
+    def _tool_act(self, move: str, count: int = 1) -> dict:
         job = self.act(move, int(count))
-        ms = next((m.get("ms") for m in self.moves() if m["name"] == move), None)
-        return {"doing": move, "job": job.get("id"), **({"takes_about_s": round(ms / 1000, 1)} if ms else {}),
+        return {"doing": move, "job": job.get("id"), **({"takes_about_s": round(ms / 1000, 1)} if (ms := job.get("ms")) else {}),
                 **({"note": job["note"]} if job.get("note") else {})}
 
-    def _daydream(self, about: str) -> dict:
+    def _tool_daydream(self, about: str) -> dict:
         self.lab.dream(about)
         return {"thinking_about": about, "for_about_s": 60}
 
-    def _practise(self, minutes: int | None = None, keep_on: bool = False) -> dict:
+    def _tool_practise(self, minutes: int | None = None, keep_on: bool = False) -> dict:
         got = self.lab.practise(minutes, bool(keep_on))
         then = {"after_that": "every ten minutes what you have dreamed meanwhile, until you are told to stop"}
         return {"will_try": got["moves"], "for_minutes_at_most": got["minutes"] and round(got["minutes"])} | (
             then if got.get("keeps_on") else {})
 
-    def _stop(self) -> dict:
+    def _tool_stop(self) -> dict:
         self.stop(latch=True)
         return {"stopped": True}
 
-    def _look(self, to: str) -> dict:
+    def _tool_look(self, to: str) -> dict:
         return {"head_deg": self.look(*LOOKS[to], stays=True)}
 
-    def _see(self, eye: str = "head") -> dict:
+    def _tool_feel(self) -> dict:
+        return {"body": self.context()}
+
+    def _tool_see(self, eye: str = "head") -> dict:
         if eye == "around":
             return {"eye": eye, "age_s": 0.0, **self.look_around()}
         frame = Eye(eye).latest(max_age=EYE_AGE_S.get(eye, 10.0))

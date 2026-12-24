@@ -27,7 +27,9 @@ from tonypi.core import bus
 from .gate import FALL_DEG
 
 log = logging.getLogger(__name__)
-BEFORE_S, AFTER_S = 0.5, 3.0  # so much before a move and after it; with a fall also all that is still known from before
+# so much before a move, with a fall also all that is still known from before; and so much after it, because the carpet goes on
+# swinging under him when his motors have long let go
+BEFORE_S, AFTER_S = 0.5, 8.0
 READ_S, KNOWN_S = 4.0, 9.0  # tonyd keeps its samples a little longer than that
 LONGEST_S = 120.0  # no move takes so long: tonyd went away in the middle of it
 LAST, FALLS = 60, 400  # recordings that stay, about 100 KB each

@@ -242,12 +242,14 @@ def test_what_holds_up_in_a_dream_is_kept(world, tmp_path, monkeypatch):
 
 def test_he_takes_over_once_what_a_faster_computer_dreamed(world, tmp_path):
     """All of it is there to practise at once, nothing of his own gets lost, and what he gave up does not come back."""
+    from tonypi.lab.check import simulator
     from tonypi.lab.dream import EFFECTS, GIVEN, Dreamer, called, what_for
     from tonypi.lab.practice import plan
 
     file = json.loads(GIVEN.read_text())
     given = file["dreams"]
     assert file["stand"] == [round(standing()[s], 1) for s in range(1, 17)]  # else: tonypi-lab dream, then dream --pass-on
+    assert file["simulator"] == simulator(world.physics)  # the same after a correction of the simulator
     assert len(given) > 40 and all(r["share"] >= 0.9 and not EFFECTS[r["effect"]].travels for r in given)
     assert all(what_for(r["move"]) == (r["effect"], r["step"]) for r in given)
     lab, heard = tmp_path / "lab", bus.subscribe("dreamed", "skill_saved")
@@ -260,6 +262,7 @@ def test_he_takes_over_once_what_a_faster_computer_dreamed(world, tmp_path):
     assert {r["name"] for r in first.library.own()} == {called(r["effect"], r["step"]) for r in given}
     assert first.library.get(his["name"])["move"] == his and first.library.get(other["name"])["move"] == other
     assert len(first.mind.elites) == len(given) - 1 and heard.get(0.1) is None  # no news: nobody has to hear it all
+    assert not any(e.doubted for e in first.mind.elites.values())
     assert len(plan(first.library)) > 20
     first.library.delete(other["name"])  # his body could not do it
     again = Dreamer(lab, world=world, seed=1)

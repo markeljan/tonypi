@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 
 MAX_BYTES = 180_000  # one datagram; events are small, pictures and audio go through feed.py
 HISTORY_BYTES = 2_000_000
+BLOCK = 1 << 16  # read at once, from the end
 REMEMBER_BYTES = 4_000  # longer ones (the servo frames in `moving`) are for whoever listens now
 ONLY_NOW = "dream.scene"  # so is this: every few seconds for hours, it would push out all that happened before
 
@@ -156,24 +157,39 @@ def _remember(raw: bytes) -> None:
         path.replace(path.with_suffix(".old.jsonl"))
 
 
+def _newest_first(path: Path) -> Iterator[bytes]:
+    """The lines of a file from the last one back; no more of it is read than somebody goes on asking for."""
+    with open(path, "rb") as f:
+        at, rest = f.seek(0, os.SEEK_END), b""
+        while at:
+            size = min(at, BLOCK)
+            at -= size
+            f.seek(at)
+            rest, *lines = (f.read(size) + rest).split(b"\n")
+            yield from reversed(lines)
+        yield rest
+
+
 def recent(*prefixes: str, n: int = 50, max_age_s: float | None = None) -> list[Event]:
-    """The newest events already sent (oldest first), so a process that starts later knows what just happened."""
+    """The newest events already sent (oldest first), so a process that starts later knows what just happened. With
+    max_age_s it is a quick question (0.3 ms), without it he may have to go through everything he remembers."""
     now, out = time.monotonic(), []
-    base = run_dir() / "events.jsonl"
+    base, named = run_dir() / "events.jsonl", [f'"{p}'.encode() for p in prefixes]
     for path in (base, base.with_suffix(".old.jsonl")):
         try:
-            lines = path.read_bytes().splitlines()
+            for line in _newest_first(path):
+                if max_age_s is None and named and not any(name in line for name in named):
+                    continue  # nobody asks for its age either
+                if (ev := _decode(line)) is None:
+                    continue
+                if max_age_s is not None and now - ev.mono > max_age_s:
+                    return out[::-1]
+                if matches(ev.topic, prefixes):
+                    out.append(ev)
+                    if len(out) >= n:
+                        return out[::-1]
         except OSError:
             continue
-        for line in reversed(lines):
-            ev = _decode(line)
-            if ev is None or not matches(ev.topic, prefixes):
-                continue
-            if max_age_s is not None and now - ev.mono > max_age_s:
-                return out[::-1]
-            out.append(ev)
-            if len(out) >= n:
-                return out[::-1]
     return out[::-1]
 
 

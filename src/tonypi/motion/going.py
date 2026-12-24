@@ -25,7 +25,7 @@ ASTRAY_DEG = 15.0  # so far off his way he turns before he goes on
 MOST = 5  # steps at once, then he looks
 LOOKS, ROUNDS = 12, 12
 CLOSE_CM = 3.5  # about one step
-LOOK_S = 1.5  # so long he waits for his own look at the carpet
+LOOK_S = 3.5  # so long he waits for his own look at the carpet, which takes 2 s more in the dark
 AHEAD, BACK, LEFT, RIGHT = "walk_forward", "walk_backward", "step_left", "step_right"
 TURN = "turn_left"  # what `may_go` is asked before a turn, to either side
 
@@ -91,7 +91,7 @@ def go_back(body: BodyClient, may_go: Callable[[str], None] = lambda move: None)
 
 
 def _where(body: BodyClient) -> dict:
-    """What he reckons, once he has looked at the carpet after his last step: that takes him half a second."""
+    """What he reckons, once he has looked at the carpet after his last step: that takes him half a second by day."""
     until = time.monotonic() + LOOK_S
     while (at := body.tonyd.state()["tether"]).get("looking") and time.monotonic() < until:
         time.sleep(0.05)

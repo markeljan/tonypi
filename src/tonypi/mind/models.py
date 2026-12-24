@@ -149,10 +149,10 @@ class _Health:
             self.bad.pop(r, None)
             self.took[r] = seconds
 
-    def failed(self, r: Route, why: str) -> None:
+    def failed(self, r: Route, why: str, rest_s: float = 0.0) -> None:
         with self.lock:
             n = self.bad.get(r, (0, 0.0, ""))[0] + 1
-            self.bad[r] = (n, time.monotonic() + min(3600, 60 * 2 ** (n - 1)), why)
+            self.bad[r] = (n, time.monotonic() + (rest_s or min(3600, 60 * 2 ** (n - 1))), why)
 
 
 health = _Health()
@@ -299,7 +299,8 @@ def _codex(r: Route, prompt: str, system: str, schema: dict | None, images: list
     with tempfile.TemporaryDirectory(prefix="ask-") as d:
         out = Path(d, "answer.txt")
         cmd = [binary("codex"), "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
-               "--ignore-rules", "--no-subagents", "--sandbox", "read-only", "--color", "never", "--model", r.model,
+               "--ignore-rules", "--sandbox", "read-only", "--color", "never", "--model", r.model,
+               "--config", "features.multi_agent=false",  # not every version has an option for it
                "--config", f'model_reasoning_effort="{r.effort or "low"}"',
                "--config", f'web_search="{"live" if tools else "disabled"}"',
                "--output-last-message", str(out)]

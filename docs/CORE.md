@@ -38,7 +38,8 @@ for ev in bus.subscribe("felt", "moved"):     # ev.topic, ev.data, ev.t, ev.src
 tony = BodyClient()
 tony.act("wave")                              # also moves he made up; those are simulated first
 tony.tool_schemas("openai")                   # act, stop, look, see, feel, daydream, practise; or "gemini", "anthropic"
-tony.call_tool("act", {"move": "bow"})        # {"ok": true, ...} or {"ok": false, "why": "..."}
+tony.call_tool("act", {"move": "bow"})        # {"ok": true, "takes_about_s": 3.4, ...} or {"ok": false, "why": "..."}
+tony.moves()                                  # each with "ok" or "why" not, and how it goes: {"went": {"done": 9, "fell": 1}}
 tony.aside("talk_open_left")                  # a gesture by the way, while he talks; BodyError = not now
 tony.look_around()                            # his head turns left, right and back (10 s): the room as one wide picture
 tony.turn(-45); tony.face()                   # to the right by his gyro; to whoever looks at him ("look at me")
@@ -51,6 +52,10 @@ alone (tag `arms` without `legs`). It is played only when his body has nothing e
 not told to stop, not held, not sitting or lying, no warm servo, nobody holding the robot lock, no other gesture
 running. It is no job: no events, not `busy`, and whatever he is asked for takes over from it at once. `aside("stand")`
 ends one early. `voice/hands.py` uses them.
+
+`went` counts what his body has done with a move and how often it has thrown him over (`tonyd/record.py`), from the first
+time on that he has this very version of it. So a move that was made anew begins at nothing, and one without `went` he has
+never tried. What was stopped halfway is not counted. The simulator says what ought to hold up; this says what does.
 
 How he is right now: `state()["posture"]` is standing, kneeling, sitting, lying, leaning or, half way between two of
 them, nothing. The feed carries `kneeling` and `sitting` as flags, and `context()` says it in words. On his knees
@@ -77,7 +82,8 @@ his own computer one try in the simulator takes longer.
 
 `tools/latency.py` measures this on the simulated board (`hal/emulator.py`: the real protocol and the real timing of the
 servo bus). The same numbers come out while the dreamer uses all four cores. **On the robot they still have to be
-measured.**
+measured:** `tools/latency.py --him -n 10` lets the Tony that runs there shrug ten times, stops every second shrug halfway
+and reads the times from his own joints. It takes a minute, and both his feet stay on the floor.
 
 | | before 2026-12-22 | now |
 |---|---|---|
@@ -87,6 +93,7 @@ measured.**
 | Reading all joints | 39 ms | 0.2 ms |
 | Falling (0.6 s to the floor): start to servos letting go | 842 ms | 390 ms |
 | One move through the simulator | 351 to 567 ms | 31 to 61 ms |
+| A voice asks for a move after a full day: until his body hears of it | 141 ms (until 2026-12-24) | under 1 ms |
 
 ## Events
 
@@ -137,8 +144,9 @@ On the simulated Tony, with a drawn room in front of his eyes (three kinds of ca
 | The same after a fall that he got up from | 10 cm | 1 cm |
 | "Go back to your place" ends so far from it | up to 13 cm | 1 to 4 cm |
 
-On a carpet without any pattern he recognizes two of three places and is 2 cm off on average, 10 at worst. In the dark, or
-with somebody's feet in front of him, he recognizes nothing and the reckoning goes on alone. On the real carpet he
+On a carpet without any pattern he recognizes two of three places and is 2 cm off on average, 10 at worst. In the dark one
+picture is mostly noise: there he lays up to twelve on top of each other, for two seconds. When it is quite dark, or with
+somebody's feet in front of him, he recognizes nothing and the reckoning goes on alone. On the real carpet he
 recognized it after both turns that he looked at (2026-12-23), 1.7 and 1.9 cm from where he had reckoned; the event
 `placed` tells how it goes on.
 

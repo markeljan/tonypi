@@ -33,6 +33,10 @@ print(json.dumps(r))
 FAKE_CODEX = """
 import json, os, sys
 a = sys.argv[1:]
+KNOWN = '''exec -c --config --enable --disable --strict-config -i --image -m --model -p --profile -s --sandbox -C --cd --add-dir
+--skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules --output-schema --color --json -o --output-last-message -'''
+if strange := [x for x in a if x.startswith("-") and x not in KNOWN.split()]:  # as version 0.166.0 does, which the robot has
+    sys.exit(f"error: unexpected argument '{strange[0]}' found")
 out = a[a.index("--output-last-message") + 1]
 json.dump({"args": a, "stdin": sys.stdin.read(), "key": os.environ.get("OPENAI_API_KEY"),
            "home": os.environ["CODEX_HOME"], "schema": "--output-schema" in a and json.load(open(a[a.index("--output-schema") + 1])),
@@ -149,7 +153,7 @@ def test_the_next_route_answers_when_one_is_down(tools, tmp_path):
     ran = tools("codex")
     assert ran["key"] is None and ran["home"].endswith("codex") and ran["schema"] == SCHEMA
     assert ran["stdin"].endswith("Did he fall?") and ran["images"] == ["\xff\xd8jpeg"]
-    assert "read-only" in ran["args"] and "--ignore-user-config" in ran["args"]
+    assert {"read-only", "--ignore-user-config", "features.multi_agent=false"} <= set(ran["args"])
     # claude rests now: it is not tried again until its pause is over
     (tmp_path / "claude").unlink()
     models.ask("And now?", job="judge")

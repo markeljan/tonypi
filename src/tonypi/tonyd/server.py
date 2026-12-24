@@ -57,8 +57,9 @@ from tonypi.tonyd.leash import At, Leash, Step, older
 from tonypi.tonyd.look import Look
 from tonypi.tonyd.motor import IDS
 from tonypi.tonyd.movebook import ARMS, MAX_COUNT, READY
-from tonypi.tonyd.place import Places
+from tonypi.tonyd.place import Exposure, Places
 from tonypi.tonyd.pulse import Now, Pulse
+from tonypi.tonyd.record import Record
 from tonypi.tonyd.stance import HANDS, Pose, Shown
 from tonypi.tonyd.studio import parse_frames
 from tonypi.tonyd.touch import Touch
@@ -111,6 +112,7 @@ class Job:
     params: dict | None = None  # what ran: frames count/ms/hash for "_play"
     t_start: float | None = None  # wall clock (epoch s), to line up with camera frames and logs
     t_end: float | None = None
+    ms: int | None = None  # about how long it takes, known before it begins (moves of the library)
     end_tilt_deg: float | None = None  # posture right after the job (fell = lying_after)
     lying_after: bool | None = None
     hottest_before: list | None = None  # [servo, joint, deg C]
@@ -156,7 +158,8 @@ class Tonyd:
         self.stop_latched = self.latch_file.exists()
         self.head.overrule(blocked=self.stop_latched)
         self.leash = Leash(body.studio.user_dir / "tether.json", self.run_dir / "leash.json")
-        self.places, self.eye, self.looked = Places(self.leash), Eye("head"), -1e9
+        self.record = Record(body.studio.user_dir / "record.json")
+        self.places, self.eye, self.exposure, self.looked = Places(self.leash), Eye("head"), Exposure(), -1e9
         self.looked_after: int | None = None  # the job before the last look
         self.torque_maybe_on = True
         self.limp_t = 0.0  # since then
@@ -289,14 +292,14 @@ class Tonyd:
         """Queue a job; it starts within a millisecond and takes over from a running one. ValueError = refused.
         since: the `generation` it was decided at; refused when a stop or another job came in between.
         balance: the legs whose ankles keep his balance (motion/balance.py) from frame `balance_from` on."""
-        params = None
+        params, ms = None, 0
         if everyday:
             if type(count) is not int or not 1 <= count <= MAX_COUNT:
                 raise ValueError("count must be an integer from 1 to 5")
             if frames is not None:
                 raise ValueError("custom frames require learning mode")
             if skill != "get_up":
-                self.body.book.resolve(skill, count)
+                ms = sum(m.duration_ms for m in self.body.book.resolve(skill, count))
         elif frames is not None:
             parsed, skill = parse_frames(frames), "_play"
             frames = [{"ms": f.ms, "pos": f.pos} for f in parsed]
@@ -317,7 +320,7 @@ class Tonyd:
         job = Job(next(self.ids), skill, steps, hold_s=max(0.0, min(120.0, float(hold_s or 0))), frames=frames,
                   guard_tilt_deg=None if guard_tilt_deg is None else max(5.0, min(120.0, float(guard_tilt_deg))),
                   label=None if label is None else str(label)[:80], params=params, want_trace=bool(trace),
-                  everyday=everyday, in_hands=self.touch.held, step=step, aside=aside)
+                  ms=ms or None, everyday=everyday, in_hands=self.touch.held, step=step, aside=aside)
         with self.command_lock:
             if since not in (None, self.generation):
                 raise ValueError("overtaken by a stop or a newer command")
@@ -516,6 +519,7 @@ class Tonyd:
             entry[2]({"job": rec, "timed_out": False})
         self._tell((json.dumps({"event": "job", "t": round(time.time(), 2), **rec}) + "\n").encode())
         if job.started is not None:
+            self._count(job)
             bus.publish("moved", {"move": job.move, "job": job.id, "result": job.state, "error": job.error,
                                   "t_start": job.t_start, "t_end": job.t_end, "max_tilt_deg": job.max_tilt_deg,
                                   "turn_deg": job.yaw_deg, "went_cm": job.went_cm, "lying": job.lying_after, "label": job.label,
@@ -528,6 +532,13 @@ class Tonyd:
                 f.write(json.dumps(rec, separators=(",", ":")) + "\n")
         except OSError as e:
             log.warning("job log: %s", e)
+
+    def _count(self, job: Job) -> None:
+        """How often a move goes well on this body is for `moves` to say."""
+        how, version = job.params or {}, self.body.book.version(job.move) if job.everyday else None
+        fell = how.get("recoveries", 0) > 0 or how.get("guard") == "tilt"
+        if version and (fell or job.state == "done"):
+            self.record.count(job.move, version, fell)
 
     def job(self, job_id=None) -> dict:
         """A job's record: the last finished one, or by id (running/queued ones too)."""
@@ -781,14 +792,14 @@ class Tonyd:
             self.places.blind()
             return
         stood = frame.age() < LOOK_STILL_S / 2 and not frame.meta.get("head_moving") and s.attitude_at(frame.mono)
-        if not stood:
+        if not stood or (picture := self.exposure.add(frame, stood[0])) is None:
             return
         job, was = self.recent[-1]["id"] if self.recent else None, self.leash.at
         pushed = shaken and job == self.looked_after  # if he is somewhere else, he has not gone there himself
         self.looked, self.looked_after = now, job
         head = frame.meta.get("head_deg") or {}
         try:
-            at = self.places.look(frame.bgr, stood[0], head.get("pan") or 0.0, head.get("tilt") or 0.0,
+            at = self.places.look(picture, stood[0], head.get("pan") or 0.0, head.get("tilt") or 0.0,
                                   self.body.book.degrees(s.positions()), pushed)
         except Exception:
             self.places.blind()  # not again before the next step
@@ -934,7 +945,7 @@ class Tonyd:
         return {"skills": {k: v.get("description", "") for k, v in details.items()}, "details": details, "max_count": MAX_COUNT}
 
     def _op_moves(self, msg):
-        rows = self.body.book.list()
+        rows = [m | ({"went": went} if (went := self.record.of(m["name"], m["digest"])) else {}) for m in self.body.book.list()]
         turns = {"look_left", "look_right", "shake_head"}
         return {"moves": rows + [{"name": n, "description": SAYS[n], "source": "head"} | (
             {"ok": True} if self.head.pan_ok or n not in turns else {"ok": False, "why": "the pan servo is off"})

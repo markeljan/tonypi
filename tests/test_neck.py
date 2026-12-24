@@ -39,9 +39,9 @@ def view(pan, tilt, world=ROOM):
 class Head:
     """PWM servos: go where they are told, unless `fault` says otherwise. The body under them may turn too."""
 
-    def __init__(self, fault=None, gain=1.0, world=ROOM, end=90.0):
+    def __init__(self, fault=None, gain=1.0, world=ROOM, end=90.0, play=0.0):
         self.pan = self.tilt = self.body = 0.0
-        self.fault, self.gain, self.world, self.end = fault, gain, world, end
+        self.fault, self.gain, self.world, self.end, self.play = fault, gain, world, end, play / 2
         self.told, self.sent, self.t = {"pan": 0.0, "tilt": 0.0}, [], 0.0
 
     def send(self, ms, pulses):
@@ -53,7 +53,7 @@ class Head:
             self.pan = 70.0
         elif not (self.fault == "stuck" and abs(self.told["pan"]) > 6):
             self.pan = max(-self.end, min(self.end, self.told["pan"] * self.gain))
-        self.tilt = self.told["tilt"]
+        self.tilt = min(self.told["tilt"] + self.play, max(self.told["tilt"] - self.play, self.tilt))  # the gears
 
     def eye(self):
         return SimpleNamespace(bgr=view(self.pan + self.body, self.tilt, self.world), mono=self.t)
@@ -198,6 +198,15 @@ def test_a_stuck_servo_is_not_pushed_harder():
     got = make(head).aim(30, 0)
     assert not got.ok and "stuck" in got.why
     assert max(abs(s[0]) for s in head.sent) <= 6.1 + neck.STEP_DEG
+
+
+def test_a_small_step_back_that_gets_lost_in_the_gears_is_no_broken_servo(tmp_path):
+    head = Head(play=2.0)
+    n = make(head, tmp_path)
+    assert n.aim(0, -20).ok
+    got = n.aim(0, n.angle["tilt"] + 1.8)  # so it was on 2026-12-24 at the end of a look, and he locked his neck
+    assert got.ok and got.seen and got.tilt == pytest.approx(head.tilt, abs=0.5) and not n.locked
+    assert n.aim(0, 0).ok and head.tilt == pytest.approx(0, abs=1.3)
 
 
 def test_the_head_rests_after_travelling_one_way():

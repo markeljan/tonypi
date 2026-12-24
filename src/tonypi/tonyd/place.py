@@ -3,8 +3,8 @@
 floor out of the picture in front of him, as if seen from straight above, and compares it with how it looked from places he
 knows. The first of them is where nothing was known yet: where his cables were laid out, or somebody set him down.
 
-In drawn rooms he is right within 2 cm (docs/CORE.md). On a carpet without any pattern, in the dark or with somebody in
-front of him he recognizes little or nothing, and the reckoning goes on alone. Nothing here moves him.
+In drawn rooms he is right within 2 cm (docs/CORE.md). On a carpet without any pattern, when it is quite dark or with
+somebody in front of him he recognizes little or nothing, and the reckoning goes on alone. Nothing here moves him.
 """
 
 from __future__ import annotations
@@ -34,7 +34,11 @@ REACH_M, REACH_DEG = 0.35, 60.0  # from further away the two pictures share too 
 CLOSE_M, CLOSE_DEG = 0.08, 12.0  # one picture is enough for places this close together
 SIGHT = 1.0  # doubt (in steps) that one comparison adds
 TRIES, MISSES, KEEP = 4, 4, 40  # places to compare with at once, times in a row he misses one that count, places to remember
-DARK = 25  # brightness (of 255) below which there is more noise than carpet
+BRIGHT, MOST = 60, 12  # brightness (of 255) at which one picture is enough, and how many he takes at most when it is less
+BRIGHTER = 6.0  # so many times brighter he makes what he has got then
+DARK = 8  # below this not even that helps
+SWAY_DEG = 0.25  # pictures between which he has leaned no more than this show the same
+PAUSE_S = 0.6  # and longer ago he may have been anywhere
 
 
 @dataclass(frozen=True)
@@ -135,8 +139,34 @@ def seen_from(up, pan: float = 0.0, tilt: float = 0.0, joints: dict | None = Non
     return neck.attitude(up) @ (np.mean(legs, 0) / 1000 + NECK + neck.axes(pan, tilt) @ EYE)
 
 
-def floor(bgr: np.ndarray, up, pan: float = 0.0, tilt: float = 0.0, joints: dict | None = None) -> Floor | None:
-    """The floor in this picture. None when there is too little to see on it."""
+class Exposure:
+    """In the dark a picture is mostly noise. But he stands still, so he lays several on top of each other until the carpet
+    comes out: 4 at brightness 30, 12 of them (two seconds, because his camera slows down then) from 17 on down."""
+
+    def __init__(self) -> None:
+        self.sum, self.n, self.seq, self.t, self.up, self.head = None, 0, None, 0.0, None, None
+
+    def add(self, frame, up) -> np.ndarray | None:
+        """What he has seen so far in grey, as soon as that is enough. He begins anew when he or his head has moved."""
+        import cv2
+
+        if frame.seq == self.seq:
+            return None
+        grey, head = cv2.cvtColor(frame.bgr, cv2.COLOR_BGR2GRAY).astype(np.float32), frame.meta.get("head_deg")
+        if (not self.n or head != self.head or frame.mono - self.t > PAUSE_S
+                or math.degrees(math.dist(up, self.up)) > SWAY_DEG):
+            self.sum, self.n, self.up, self.head = np.zeros_like(grey), 0, up, head
+        self.sum += grey
+        self.n, self.seq, self.t = self.n + 1, frame.seq, frame.mono
+        light = max(1.0, float(self.sum[len(grey) // 2:].mean()) / self.n)  # below is where the floor is
+        if self.n < min(MOST, (BRIGHT / light) ** 2):
+            return None
+        seen, self.n = self.sum / self.n, 0
+        return seen
+
+
+def floor(picture: np.ndarray, up, pan: float = 0.0, tilt: float = 0.0, joints: dict | None = None) -> Floor | None:
+    """The floor in this picture (bgr, or grey from `Exposure`). None when there is too little to see on it."""
     import cv2
 
     lens, stands, here = neck.Lens.load(), neck.attitude(up), seen_from(up, pan, tilt, joints)
@@ -146,12 +176,14 @@ def floor(bgr: np.ndarray, up, pan: float = 0.0, tilt: float = 0.0, joints: dict
     u, v = cv2.initUndistortRectifyMap(lens.matrix, lens.distortion, np.linalg.inv(sees), np.eye(3), size, cv2.CV_32FC1)
     col, row = np.meshgrid(*map(np.arange, size), sparse=True)
     right, down, ahead = (a * col + b * row + c for a, b, c in sees)
-    height, width = bgr.shape[:2]
+    height, width = picture.shape[:2]
     seen = ((ahead > 0.05) & (right**2 + down**2 < EDGE * ahead**2)
             & (u > 0) & (u < width - 1) & (v > 0) & (v < height - 1))
-    above = cv2.remap(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), u, v, cv2.INTER_LINEAR)
-    if cv2.mean(above, seen.astype(np.uint8))[0] < DARK:
+    above = cv2.remap(picture if picture.ndim == 2 else cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY), u, v, cv2.INTER_LINEAR)
+    if (light := cv2.mean(above, seen.astype(np.uint8))[0]) < DARK:
         return None
+    if above.dtype != np.uint8:
+        above = cv2.convertScaleAbs(above, alpha=max(1.0, min(BRIGHTER, 2 * BRIGHT / light)))
     above = cv2.createCLAHE(4.0, (8, 8)).apply(above)  # a plain carpet has little contrast
     whole = cv2.erode(seen.astype(np.uint8), np.ones((PATCH, PATCH), np.uint8))
     orb = cv2.ORB_create(POINTS, nlevels=1, edgeThreshold=PATCH // 2 + 1, patchSize=PATCH, fastThreshold=5)

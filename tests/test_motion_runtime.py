@@ -626,6 +626,27 @@ def test_stop_after_dequeue_before_worker_start_does_not_restart_motion(library,
     assert tony.d.current is None and not tony.moves()
 
 
+def how_it_went(tony, name):
+    return tony.d.record.of(name, tony.body.book.version(name))
+
+
+def test_he_counts_how_his_moves_go_on_his_body(library):
+    """On 2026-12-24 the simulator said 62 of 64 for one leg, and his body fell both times."""
+    from tonypi.tonyd.record import Record
+
+    tony, record = library, library.d.record
+    for _ in range(2):
+        tony.c.call("execute", skill="wave", wait=True)
+    tony.c.call("execute", skill="wave")
+    until(lambda: tony.d.current)
+    tony.c.stop(latch=False)  # says nothing about the move
+    until(lambda: not tony.c.state()["busy"])
+    until(lambda: how_it_went(tony, "wave") == {"done": 2, "fell": 0})
+    assert how_it_went(tony, "bow") is None
+    record.count("wave", "made anew", fell=True)
+    assert Record(record.path).of("wave", "made anew") == {"done": 0, "fell": 1} and how_it_went(tony, "wave") is None
+
+
 def test_a_push_during_a_walk_is_caught_and_he_goes_on(library):
     tony = library
     tony.c.call("tether", on=False)
@@ -645,6 +666,7 @@ def test_a_push_during_a_walk_is_caught_and_he_goes_on(library):
     assert tony.arm() == [510, 520, 610, 520, 530, 540]  # the interrupted segment once more, then the rest
     assert let_go - t < 0.4  # soft before he is on the floor
     assert topics == ["falling", "fell", "recovered", "moved"]
+    until(lambda: how_it_went(tony, "walk_forward") == {"done": 0, "fell": 1})
 
 
 def test_peak_tilt_covers_all_segments(library):

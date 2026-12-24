@@ -83,7 +83,7 @@ docs/MOVES.md has every move, how it was made and how sure we are of it. Everyda
 for while he talks (`talk_*`), 10 poses for photos, `model`, which goes through six of them, and `one_leg_left` /
 `one_leg_right` (he balances on that leg for 5 s). tonyd plays one only while it carries `verified` for exactly its
 content, so after any change: `tonypi-lab check --write data/moves/<name>.json` (64 random worlds, on carpets like
-his). Walks are steered from the IMU while they run (`motion/gait.py`), and a move with `"balance"` balances with the
+his), and all of them after a correction of the simulator. Walks are steered from the IMU while they run (`motion/gait.py`), and a move with `"balance"` balances with the
 ankles of the legs that carry him (`motion/balance.py`: kicks, whatever stands on one leg, the end of every get-up).
 `data/original/` holds Hiwonder's 116 official moves (MIT, with their notice; results in `data/original_moves.json`);
 they are material to learn from, not everyday moves. The 23 other recordings from the old Hiwonder image are not
