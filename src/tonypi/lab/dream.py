@@ -23,6 +23,7 @@ data/dreams.json, and every Tony takes that over once. Events:
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import logging
@@ -52,7 +53,7 @@ from .library import Library
 from .moves import MoveError, compile_move, read_file, standing, validate
 from .physics import SIDS, Trace
 from .reach import ARM, LEG, ROW, Reach, mirrored
-from .worlds import Belief, sample
+from .worlds import FIELDS, Belief, sample, variant
 
 log = logging.getLogger(__name__)
 GIVEN = REPO_DATA_DIR / "dreams.json"  # what he dreamed on a faster computer
@@ -554,6 +555,16 @@ def voice_busy() -> str | None:
     return None
 
 
+def _simulator(physics) -> str:
+    """The body, the servos, the floor and the worlds that dreams are tried in, as one short word: another one when
+    somebody has corrected any of them."""
+    import mujoco as mj
+
+    model = physics.variant(variant([typical for typical, _ in FIELDS.values()]))
+    mj.mj_saveModel(model, None, numbers := np.zeros(mj.mj_sizeModel(model), np.uint8))
+    return hashlib.sha1(repr(FIELDS).encode() + numbers.tobytes()).hexdigest()[:10]
+
+
 class Dreamer:
     """When he thinks, about what, and what becomes of it."""
 
@@ -572,6 +583,7 @@ class Dreamer:
             self.taken, self.counts_on = own.get("taken"), own.get("counts_on")
         except (OSError, ValueError, KeyError, TypeError):
             pass  # nothing dreamed yet
+        self.simulator = _simulator(world.physics)
         self._doubt()
         self._take(json.loads(GIVEN.read_text()))
         for move in moves_he_knows(self.library, root.parent / "moves"):
@@ -592,9 +604,10 @@ class Dreamer:
         self._ear.close()
 
     def _doubt(self) -> None:
-        """His dreams count on the pose he stands in and on what he takes himself for. When that is not what it was, each
-        of them gets the full check again (harvest)."""
-        now = {"stand": self.mind.stand.round(1).tolist(), "believes": {k: round(v, 1) for k, v in self.belief.told.items()}}
+        """His dreams count on the pose he stands in, on what he takes himself for and on the simulator. When that is not
+        what it was, each of them gets the full check again (harvest)."""
+        now = {"stand": self.mind.stand.round(1).tolist(), "believes": {k: round(v, 1) for k, v in self.belief.told.items()},
+               "simulator": self.simulator}
         if now == self.counts_on:
             return
         self.counts_on = now
