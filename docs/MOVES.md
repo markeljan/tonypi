@@ -439,7 +439,12 @@ more steps he needs for the same angle. A simulated Tony does `turn_left:2` in 5
 third (2.6: found 1.9), but it tells the floors apart. Above about 2 he should turn still more gently (`SPIN.max_turn`
 10: 5 falls in 192 turns, but slow).
 
-Everything else on this page still has to be tried on him. In this order, the gentlest first:
+Everything else on this page still has to be tried on him. **A simulated Tony goes first**: `tools/rehearse.sh
+"try_moves.py --careful turn_left:2" measure_body.py` starts the whole body program and the Motion Lab in a folder of
+their own, in a world like his (or another one: `WORLD="friction=2"`), and calls each tool as it will be called on him.
+On 24 December the list below went through it, also with the stance he was given by hand: no fall in his own moves (all
+90 upright ones in a row take 9 minutes), one in Hiwonder's 90 (`put_down_object`). `look_around.py` and `neck_range.py`
+need a real camera. Then he himself, in this order, the gentlest first:
 
 1. `tools/find_middle.py`: is his weight now where the model has it? With `--write` when it says that it is not. Then
    `wave_left`, `sway`, `hands_on_hips`, `shrug`, and a pose that balances with both feet on the floor: does the ankle
