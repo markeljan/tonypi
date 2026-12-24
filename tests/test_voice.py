@@ -117,7 +117,7 @@ def test_getting_up_is_news_after_a_fall_but_not_on_the_way_to_a_move(mk):
         async def tell(text, answer):
             told.append((text, answer))
         brain.tell_voice = tell
-        brain.talk = SimpleNamespace(turning=False, whole_t=NEVER, jobs={7}, moved=lambda *_: None)
+        brain.talk = SimpleNamespace(turning=False, whole_t=NEVER, jobs={7}, moved=lambda *_: ("", []))
         for topic, data in (("recovered", {"tries": 1}),  # asked to dance while he sat
                             ("moved", {"job": 7, "move": "dance", "result": "done", "got_up_first": True}),
                             ("fell", {"tilt": 80}), ("recovered", {"tries": 2})):

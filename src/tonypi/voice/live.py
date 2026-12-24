@@ -601,17 +601,17 @@ class LiveBrain(Codex):
             if not (self.talk.dreaming and str(ev.data.get("name")).startswith(self.talk.dreaming)):
                 return
             self.talk.dreaming = ""
-        left: list[str] = []
+        wrong, left = "", []
         if ev.topic == "moved":
             if self.talk.turning or ev.mono < self.talk.whole_t + 0.3:
                 return  # one turn of many: he is told when he is through with all of them
-            left = self.talk.moved(ev.data.get("job"), str(ev.data.get("move")), str(ev.data.get("result")))
+            wrong, left = self.talk.moved(ev.data.get("job"), str(ev.data.get("move")), str(ev.data.get("result")))
         if ev.topic == "practising" and ev.data.get("state") == "over":
             self.talk.practises_until = NEVER
         if text := describe(ev.topic, ev.data):
             news = ev.topic in ("recovered", "dreamed", "practising", "learned") or bool(left) or (
                 ev.data.get("job") in self.talk.jobs and ev.data.get("result") == "failed")
-            asyncio.create_task(self.tell_voice(f"<senses>{left_out(text, left)}</senses>", answer=news))
+            asyncio.create_task(self.tell_voice(f"<senses>{left_out(text, wrong, left)}</senses>", answer=news))
 
     # ---- thread L ------------------------------------------------------------------------------------------
 

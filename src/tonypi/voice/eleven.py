@@ -346,10 +346,11 @@ class ElevenTalk(Talk):
             log.warning("ElevenLabs: %s", json.dumps(m)[:500])
 
     def _signs(self, letters: dict | None) -> None:
-        """A piece of his voice tells the time of each letter, also of the signs, which it does not say."""
+        """A piece of his voice tells the time of each letter, also of the signs, which it does not say. Beside a move that he
+        was asked for a sign is one thing too many: "Nodding. 👍" were two nods (2026-12-24)."""
         from_now = max(0.0, self.audio.voice_until - time.monotonic())
         for c, ms in zip(letters["chars"], letters["char_start_times_ms"]) if letters else ():
-            if c in SIGNS:
+            if c in SIGNS and not self.acts:
                 self.hands.show(c, from_now + ms / 1000)
 
 

@@ -15,7 +15,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Iterable, Iterator
 from concurrent.futures import Future, wait
 from contextlib import contextmanager
 from functools import partial
@@ -54,10 +54,12 @@ MADE_HERE = {FACE, LOOK_AT, ARMS_DOWN, NECK, "get_up"}  # names that the body's 
 BACK = "turn_back"  # and what comes after a look aside
 TURNS = {"turn_left": "turning left", "turn_right": "turning right", BACK: "turning back"}  # by degrees, not by steps
 TURN_DEG, LOOK_DEG, STEP_DEG = 45, 40, 15  # if nobody says how far; to look aside; of one step
+ASTRAY = {FACING, *TURNS.values(), *WAYS}  # when one of these goes wrong, he is not where the next way was to begin
 HEAD = {"left": "turning your head to the left", "right": "turning your head to the right", "up": "looking up",
         "down": "looking down", "ahead": "looking ahead", "human": "looking for your human, not found yet"}
 HEAD_MOVES = {f"look_{way}": way for way in HEAD} | {"look_center": "ahead"}  # the same as moves for `act`
 SWINGS = {"nod": "nodding", "shake_head": "shaking your head"}
+HEAD_ALONE = {*HEAD.values(), *SWINGS.values()}  # beside whatever the rest of him is doing
 SAME_DEG = 2.0  # nobody sees a difference
 GLANCE_DEG = GLANCES[1]  # his head turns so far to see what is on one side: his lens sees 45 degrees further
 ASIDE_S = 120  # after so long, where he looks is ahead
@@ -160,11 +162,15 @@ def begun(doing: str, **more) -> dict:
     return {"ok": True, "doing": doing, "finished": False, **{k: v for k, v in more.items() if v}, "now": SAID}
 
 
-def left_out(news: str, steps: list[str]) -> str:
+def left_out(news: str, wrong: str = "", steps: Iterable[str] = ()) -> str:
     """What went wrong, with the moves that were to come after it. Told only that his cable had cut a turn short, he took
-    the wave after it for done (2026-12-24)."""
-    return f"{news.rstrip('.')}. What was to come after that you have not done: {', '.join(steps)}. Do it now if it still " \
-           "makes sense." if steps else news
+    the wave after it for done. Asked whether a walk after it still made sense, he walked, 4 of 4 times, and the wrong way
+    (2026-12-24)."""
+    lost = [s for s in steps if wrong in ASTRAY and s.partition(" ")[0] in {*WAYS, *TURNS} - {BACK}]
+    rest = [s for s in steps if s not in lost]
+    more = [f"So you have left out {', '.join(lost)}: from here it would lead somewhere else."] * bool(lost) + [
+        f"What was to come after that you have not done: {', '.join(rest)}. Do it now if it still makes sense."] * bool(rest)
+    return " ".join([news.rstrip(".") + ".", *more]) if more else news
 
 
 def _jpeg(bgr: np.ndarray) -> bytes:
@@ -532,7 +538,7 @@ class Talk:
         if name == "look" and (way := str(args.get("to"))) in HEAD:
             self.hub.wait_unlatched()
             more = int(args.get("further") or 0)
-            if self.began and self.row[1] in HEAD.values():
+            if self.began and self.row[1] in HEAD_ALONE:
                 return self._act(f"look_{way}", more, [], after=True)
             return self._look_to(way, more, [])
         got = self.body.call_tool(name, args)
@@ -557,6 +563,11 @@ class Talk:
         """He is at something that he has begun in this very answer. "Look left, and then wave" are two calls for some models,
         and the wave began 0.3 s after the look, before his eyes had seen that his head turns (3 of 3 times, 2026-12-24)."""
         return bool(self.at_it and self.row[1])
+
+    @property
+    def acts(self) -> bool:
+        """His body was asked for a move since he last got words to answer, and it did not refuse."""
+        return any(call.startswith("act ") for call in self.at_it)
 
     def later(self, work: Coroutine) -> None:
         """What takes longer than the answer to a tool call. When something goes wrong with it, the conversation goes on."""
@@ -603,7 +614,7 @@ class Talk:
             return self._look_to(HEAD_MOVES[move], count, then)
         if move == NECK:
             return self._turns(TESTING, then, self._test_neck)
-        if then and move in SWINGS:  # his body tells the end of its own moves only
+        if move in SWINGS:
             return self._turns(SWINGS[move], then, partial(self._head_swings, move))
         self.row = (None, "", [])
         s = self.body.now()
@@ -651,7 +662,7 @@ class Talk:
                 return turn()
             except (BodyError, OSError) as e:
                 return False, f"{doing} did not work: {e}"
-        beside, began = self.row[1] and not then and doing in HEAD.values(), time.monotonic()
+        beside, began = self.row[1] and not then and doing in HEAD_ALONE, time.monotonic()
         job = None if beside else self._whole(doing, then)
         going = asyncio.run_coroutine_threadsafe(asyncio.to_thread(turns), self.loop)
         if wait([going], REFUSED_S).done and not (got := going.result())[0] and self.hub.last_stop_t < began:
@@ -830,7 +841,7 @@ class Talk:
             return  # he does something else by now
         _, doing, then = self.row
         stopped = (s := self.body.now()) and s.latched
-        left = self.moved(job, "", "done" if there and not stopped else "failed")
+        wrong, left = self.moved(job, "", "done" if there and not stopped else "failed")
         if stopped or not text or self.hub.last_stop_t > began:
             return  # he knows that already
         # "I'm here." comes too early if he then walks there
@@ -838,21 +849,21 @@ class Talk:
         if not left and (doing == TURNS[BACK] or there and not found):
             await self.tell(f"<senses>{text}</senses>", answer=False)
         else:
-            await self.news(left_out(text, left))
+            await self.news(left_out(text, wrong, left))
 
-    def moved(self, job: int | None, move: str, result: str) -> list[str]:
-        """A move is over. The next one of the row begins, unless this one was cut short. Returns what he leaves out because
-        it went wrong."""
+    def moved(self, job: int | None, move: str, result: str) -> tuple[str, list[str]]:
+        """A move is over. The next one of the row begins, unless this one was cut short. Returns what went wrong and what he
+        leaves out because of it."""
         mine, name, then = self.row
         if not (job == mine if mine else move == name):  # the lab does not tell the number of the job
-            return []
+            return "", []
         if self.turning:
             self.whole_t = time.monotonic()
         self.row = (None, "", [])
         if then and result == "done":
             self.row = (None, then[0], then[1:])
             self.later(self._next())
-        return then if result == "failed" else []
+        return (name, then) if result == "failed" else ("", [])
 
     async def _next(self) -> None:
         _, move, then = self.row
@@ -862,7 +873,8 @@ class Talk:
         name, _, count = move.partition(" ")
         got = await asyncio.to_thread(self._act, name, int(count or 0), then)
         if not got["ok"]:
-            await self.news(left_out(f"{name.replace('_', ' ')}: did not begin. {got['why']}", then))
+            wrong = FACING if name == FACE else TURNS.get(name, name)
+            await self.news(left_out(f"{name.replace('_', ' ')}: did not begin. {got['why']}", wrong, then))
 
     async def _open_camera(self) -> None:
         """The desk camera takes some seconds to open. Whatever he does then, the home service cuts out as a clip."""
