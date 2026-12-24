@@ -631,7 +631,7 @@ class Dreamer:
                 continue
             try:
                 self.mind.elites[key] = Elite(self.mind.idea_of(move), r["value"], r["quality"], r["share"], saved=True,
-                                              doubted=self.belief.seen > 0)
+                                              doubted=self.belief.seen > 0 or given.get("simulator") != self.simulator)
             except MoveError as e:  # his joints as measured do not go that far
                 log.info("%s is nothing for him: %s", move["name"], e)
                 continue
@@ -836,7 +836,8 @@ def pass_on(root: Path, out: Path = GIVEN, threads: int = 4) -> int:
                          "move": mind.move_of(e.idea, called(*key), effect, says[0].upper() + says[1:])})
     rows.sort(key=lambda r: ([*EFFECTS].index(r["effect"]), r["step"]))
     made = time.strftime("%Y-%m-%d %H:%M")
-    out.write_text(f'{{"made": "{made}", "tried": {tried}, "stand": {dreamer.counts_on["stand"]}, "dreams": [\n'
+    out.write_text(f'{{"made": "{made}", "tried": {tried}, "stand": {dreamer.counts_on["stand"]}, '
+                   f'"simulator": "{dreamer.simulator}", "dreams": [\n'
                    + ",\n".join(map(json.dumps, rows)) + "\n]}\n")
     return len(rows)
 
