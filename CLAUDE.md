@@ -78,17 +78,17 @@ were 160 from the factory files until 2026-10-29, which pulled the right arm out
 ## Motion library
 docs/MOVES.md has every move, how it was made and how sure we are of it. Everyday moves are the files in `data/moves/`
 (Motion Lab format, simulator degrees): `stand`, `rest`, `kneel` (both hands free, legs off), `sit_down`, `lie_down`,
-`lie_down_front`, a get-up from each of them, seven walks and turns, 51 gestures (wave, bow, squat, kicks, punches, a
-dance, `high_five`, `shake_hands` ...), `push_ups`, 10 small ones for while he talks (`talk_*`), 10 poses for photos,
-`model`, which goes through six of them, and `one_leg_left` / `one_leg_right` (he balances on that leg for 5 s). tonyd
-plays one only while it carries `verified` for exactly its content, so after any change: `tonypi-lab check --write
-data/moves/<name>.json` (64 random worlds, on carpets like his). Walks are steered from the IMU while they run
-(`motion/gait.py`), and a move with `"balance"` balances with the ankles of the legs that carry him
-(`motion/balance.py`: kicks, whatever stands on one leg, the end of every get-up). `data/original/` holds Hiwonder's 116 official moves (MIT,
-with their notice; results in `data/original_moves.json`); they are material to learn from, not everyday moves. The 23
-other recordings from the old Hiwonder image are not covered by that licence: they live on the robot
-(`~/.local/share/tonypi/factory-motions/`, docs/FACTORY_MOTIONS.md) and stay out of Git, like everything in
-`data/motions/`.
+`lie_down_front`, a get-up from each of them, seven walks and turns, 52 gestures (wave, bow, squat, kicks, punches,
+`dance`, `dance_disco` with a tune from `motion/tunes.py`, `high_five`, `shake_hands` ...), `push_ups`, 10 small ones
+for while he talks (`talk_*`), 10 poses for photos, `model`, which goes through six of them, and `one_leg_left` /
+`one_leg_right` (he balances on that leg for 5 s). tonyd plays one only while it carries `verified` for exactly its
+content, so after any change: `tonypi-lab check --write data/moves/<name>.json` (64 random worlds, on carpets like
+his). Walks are steered from the IMU while they run (`motion/gait.py`), and a move with `"balance"` balances with the
+ankles of the legs that carry him (`motion/balance.py`: kicks, whatever stands on one leg, the end of every get-up).
+`data/original/` holds Hiwonder's 116 official moves (MIT, with their notice; results in `data/original_moves.json`);
+they are material to learn from, not everyday moves. The 23 other recordings from the old Hiwonder image are not
+covered by that licence: they live on the robot (`~/.local/share/tonypi/factory-motions/`, docs/FACTORY_MOTIONS.md)
+and stay out of Git, like everything in `data/motions/`.
 
 ## Architecture (rebuilt 2026-12-22; docs/CORE.md has the picture, the numbers and every event)
 ```
