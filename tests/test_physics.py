@@ -165,7 +165,7 @@ def test_whoever_steers_him_begins_with_what_his_sensor_felt_before():
     start = P.settle(np.zeros(16), worlds, models)
     bent = np.zeros(16)
     bent[[1, 9]] = math.radians(10)  # both ankles: he tips back
-    bow = P.run(start, [Program(np.array([50, 100]), np.stack([bent, bent]))], worlds, models, settle_s=0)
+    bow = P.run(start, [Program(np.array([40, 80]), np.stack([bent, bent]))], worlds, models, settle_s=0)
 
     def first_look(before):
         said = []
@@ -179,7 +179,7 @@ def test_whoever_steers_him_begins_with_what_his_sensor_felt_before():
 
     (t0, plain), (t1, after) = first_look(None), first_look(bow)
     true = np.degrees(np.arctan2(-bow["up"][0, -1, 1], bow["up"][0, -1, 2]))
-    assert t0 is None and 100 * P.dt - 0.04 < t1 <= 100 * P.dt
+    assert t0 is None and 80 * P.dt - 0.04 < t1 <= 80 * P.dt
     assert plain[0] == pytest.approx(true, abs=0.2) and 0.2 < abs(after[0] - true) < 6  # it believes nearly that
     assert plain[2] == 0 and after[2] != 0  # and it knows how fast he tips
 

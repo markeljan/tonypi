@@ -607,7 +607,7 @@ def test_he_learns_from_a_few_steps_where_his_weight_sits(world, ahead, tmp_path
     said = [heard.get(1.0).data] if abs(ahead) > 10 else []
     assert [n["what"] for n in said] == ["ahead"] * len(said) and all("further in front than I thought" in n["text"] for n in said)
     now = lab.belief.summary()["ahead"]
-    assert before["give_or_take"] > 6 and abs(now["believes"] - ahead) < 5 and now["give_or_take"] < 5
+    assert abs(now["believes"] - ahead) < abs(before["believes"] - ahead) / 2 and now["give_or_take"] < 3.5 < before["give_or_take"]
 
 
 @pytest.mark.parametrize("late", [0.01, 0.04])
@@ -636,7 +636,7 @@ def test_he_learns_how_stiffly_his_servos_hold(world, late, tmp_path):
         twin.learn()
     twin.close()
     now = belief.summary()["stiffness"]
-    assert before["believes"] > 2.4 and abs(now["believes"] - 1.8) < 0.5 and now["give_or_take"] < before["give_or_take"]
+    assert before["believes"] > 2.2 and abs(now["believes"] - 1.8) < 0.3 and now["give_or_take"] < before["give_or_take"]
 
 
 def test_his_body_practises_what_he_has_dreamed(lab, tony, monkeypatch):

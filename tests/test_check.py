@@ -176,9 +176,9 @@ def test_belief_moves_towards_the_world_he_is_in(tmp_path):
 
 @needs_model
 def test_what_he_has_learned_says_which_moves_to_be_careful_with(world, tmp_path):
-    """Somebody has tied something to his chest: he can still wave mostly, but with both arms up he falls every third time."""
+    """Somebody has tied something to his chest: he can still wave mostly, but with both arms up he falls every other time."""
     belief = Belief(tmp_path / "worlds.json", centre=world.physics.centre_mm)
-    belief.rows[:, list(FIELDS).index("ahead")] = 17
+    belief.rows[:, list(FIELDS).index("ahead")] = 15
     belief.save()
     wave, stretch = (REPO_DATA_DIR / "moves" / f"{name}.json" for name in ("wave", "stretch"))
     before = stretch.read_bytes()
