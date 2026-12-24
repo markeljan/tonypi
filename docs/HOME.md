@@ -56,8 +56,9 @@ For sound, Audio Streaming must be on in the Blink app (the camera's settings, P
 | A terminal | `tonypi-home status`, `tonypi-home picture > now.jpg`, `tonypi-home where`, `tonypi-home check`, `tonypi-home film > night.mp4` (his best moves as one film) |
 
 A look opens the camera (some seconds, at most half a minute) and it stays open for 30 s; `watching` keeps it open for
-the length of its block. While Tony moves it opens by itself (`auto_watch`), until 60 % of the day's minutes are used up:
-the rest is for who asks. The last 4 minutes stay in memory, still encoded, so a move can be cut out afterwards.
+the length of its block. It does not open by itself: people live in that room. With `auto_watch` true in the settings it
+does, while Tony moves and when a conversation with him begins, until 60 % of the day's minutes are used up; the rest is
+for who asks. The last 4 minutes stay in memory, still encoded, so a move can be cut out afterwards.
 
 ## Judging moves
 
@@ -127,14 +128,14 @@ counts gets lost. Only when he is not there does the model get the whole view.
 
 A look takes about 20 seconds, nearly all of it thinking (`claude-opus-5-6`, low effort; medium was no better at this), and
 up to 20 more while the camera opens: far too long to wait for before every few steps.
-So the service looks by itself when somebody begins to talk to him, and again when he has gone somewhere while he is talked
-to or was asked about it: not once 60 % of the day's minutes are used up, and not when his cable setting (`tether`) is off,
-because then he may walk where nobody sees him. And a look stays good while he goes on: what he walked and turned since
-then, as his body reckons it (`went_cm` and `turn_deg` of its `moved` event), is taken off, with something for the doubt,
-and what the look did not measure becomes "unclear" (`judge.carried`; `reckoned` is true then).
-It ends when he falls, sits or lies down, or somebody takes him up. In a thousand made-up rooms, with steps that come out
-a little different each time, a "plenty" reckoned like that was wrong in 2.7 of 100 cases, one straight from a look with
-perfect eyes in 1.6.
+With `auto_watch` the service therefore looks by itself when somebody begins to talk to him, and again when he has gone
+somewhere while he is talked to or was asked about it: not once 60 % of the day's minutes are used up, and not when his
+cable setting (`tether`) is off, because then he may walk where nobody sees him. Without it the first walk waits for a
+look. And a look stays good while he goes on: what he walked and turned since then, as his body reckons it (`went_cm`
+and `turn_deg` of its `moved` event), is taken off, with something for the doubt, and what the look did not measure
+becomes "unclear" (`judge.carried`; `reckoned` is true then). It ends when he falls, sits or lies down, or somebody
+takes him up. In a thousand made-up rooms, with steps that come out a little different each time, a "plenty" reckoned
+like that was wrong in 2.7 of 100 cases, one straight from a look with perfect eyes in 1.6.
 
 - `desk.where()` always looks anew.
 - `desk.where(max_age_s=300)` answers at once when the last look is not older than that, else it looks.
@@ -174,7 +175,7 @@ Limits that do not depend on a prompt:
 
 ## Settings: `~/.config/tonypi/home.json` (chmod 600)
 
-`desk_camera` (its name), `daily_minutes`, `auto_watch` (true), `place` (where Tony may walk), `allow` (devices the agent
+`desk_camera` (its name), `daily_minutes`, `auto_watch` (false), `place` (where Tony may walk), `allow` (devices the agent
 may switch although they are guarded), and `homebridge` (Tony's login, written by the setup). Changes count at once.
 
 ## When there is no picture

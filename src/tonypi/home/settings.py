@@ -4,7 +4,8 @@ provision/homebridge.sh:
     {"homebridge": {"url": "http://127.0.0.1:8581", "username": "tony", "password": "..."},
      "desk_camera": "Desk",      the camera that watches Tony; empty = the only one, or the one called desk
      "daily_minutes": 120,       most live view a day (without it: 120, or 10 for a camera on batteries)
-     "auto_watch": true,         open the desk camera by itself while Tony moves
+     "auto_watch": true,         open the desk camera by itself, while Tony moves and when a conversation begins (without it
+                                 only for who asks for a picture, a look, a test or a film)
      "place": "the carpet",      where Tony may walk, in words that a vision model finds in the desk camera's picture
      "allow": ["Front door"]}    locks, garage doors and alarms the agent may switch; only the owner edits this
 """
