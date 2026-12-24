@@ -78,8 +78,8 @@ def test_he_knows_his_moves_by_name_and_not_how_they_were_made(tony):
     assert "knee_bends (bend the knees in three steps down and up again, a pause at each depth)" in text
     assert "kick_left (stand on the right foot, swing" in text and "kick_right (the other side)" in text
     assert "MuJoCo" not in text and "tools/" not in text
-    can, learns = text.split("Your body is still learning these")
-    assert "wave (" in can and "step_left (" in can and "you never offer them" in learns and "kick" not in can  # he may fall
+    can, learns = text.split("Not yet: your body is still learning these")
+    assert "wave (" in can and "step_left (" in can and "never to show something" in learns and "kick" not in can  # he may fall
     assert LEARNING - {"face_human"} <= {m["name"] for m in body.moves()}
     assert body.call_tool("act", {"move": "get_up"})["ok"]
     body.close()
@@ -920,6 +920,9 @@ def test_after_a_move_that_went_wrong_he_does_the_next_one(house, monkeypatch):
             assert not any("too hot" in m.get("text", "") for m in h.eleven.got)
             late[0] = 0.3  # it had begun
             await news(hot.replace("did not begin", "failed") + rest.format("wave"), "bow", "wave", does=["wave"])
+            await h.eleven.speaks("👋 The wave is done.")
+            await soon(lambda: said()[-1:] == ["The wave is done."])
+            assert not h.hub.live.talk.hands._chosen  # and his arm does not do it again
             h.hub.live.talk.row = (None, "dance_6", [])  # one he has made up: nobody tells him its number
             bus.publish("moved", {"job": 99, "move": "dance_6", "result": "failed", "error": "my right hip is too hot"})
             await soon(lambda: any("hip" in m.get("text", "") and m["type"] == "user_message" for m in h.eleven.got))

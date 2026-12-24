@@ -87,14 +87,16 @@ story too (`Hub.pause`). Asked what he sees and for a story, he told only what h
 reminds him that there may be more to do.
 
 What his real body has not learned yet (`LEARNING` in `voice/talk.py`: turns, walks, kicks, whatever stands on one leg) stands
-apart in the list of his moves. He never offers it. Asked for it he does it, and the answer to the call has him say that he is
-still learning it, once in a conversation: from the list alone he said it of waving, 4 of 9 times, and of walking never.
+apart in the list of his moves. Asked for it he does it, and the answer to the call has him say that he is still learning it,
+once in a conversation: from the list alone he said it of waving, 4 of 9 times, and of walking never. He is not to offer it.
+Told only that, he danced one of them for a friend, 1 of 3 times. Since the other list is called what he can do, show and offer,
+it was 1 of 24 (2026-12-24).
 
 His arms go with what he says (`voice/hands.py`). The small gestures no model picks. The ones with a meaning he writes
 into his own words: "👋 Goodnight." The voice leaves the sign out by itself and tells when it gets there, and his arm
-waves, unless he has just been asked for a move. A tool for this was tried first: after a tool call the model is asked
-again, and in 14 of 24 such answers he said the same sentence twice. When a dance has a tune, he plays it from his own
-loudspeaker and can still be talked to (docs/COMPANION.md).
+waves, unless he has just been asked for a move or hears what became of it: "👋 The wave is done." is no second wave. A tool
+for this was tried first: after a tool call the model is asked again, and in 14 of 24 such answers he said the same sentence
+twice. When a dance has a tune, he plays it from his own loudspeaker and can still be talked to (docs/COMPANION.md).
 
 Told "not so loud", "speak up" or "whisper", he changes how loud he talks (`volume`): a step is 4 dB, a whisper 14 dB less than
 usual, and 100 percent is twice as loud as usual, which is 50. It lasts until somebody changes it, over a restart too. A

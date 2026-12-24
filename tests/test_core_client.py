@@ -57,8 +57,10 @@ def test_a_checked_move_runs_from_where_the_joints_are_and_a_changed_one_does_no
     assert moved[0] == Calibration().to_pulse(8, -40) and moved[-1] == STANDING[8]  # the angle asked for, then back
     with pytest.raises(BodyError, match="arm_higher"):
         client.act("arm_higher")
+    until(lambda: tony.d.record.of("arm_up", tony.body.book.version("arm_up")))
     rows = {m["name"]: m for m in client.moves()}
     assert rows["arm_up"]["ok"] and rows["arm_up"]["ms"] == 800 and not rows["arm_higher"]["ok"]
+    assert rows["arm_up"]["went"] == {"done": 1, "fell": 0} and "went" not in rows["bow"]
 
 
 def test_a_walk_that_was_not_checked_is_refused_and_nothing_else_plays(client, tony):
@@ -274,6 +276,17 @@ def test_a_model_can_use_the_body(client, tony):
     assert not refused["ok"] and "stop latch" in refused["why"]
     client.unlatch()
     assert client.call_tool("act", {"move": "arm_up"})["ok"]
+
+
+def test_a_request_goes_straight_to_the_body(client, monkeypatch):
+    """Not by way of the list of all his moves: tonyd and the lab take 40 ms and more for that."""
+    monkeypatch.setattr(client, "moves", None)
+    assert client.call_tool("act", {"move": "arm_up"})["ok"] and client.call_tool("stop")["ok"]
+
+
+def test_he_knows_how_long_a_walk_will_take(tony):
+    a_step, three = (sum(m.duration_ms for m in tony.body.book.resolve("walk_forward", n)) for n in (1, 3))
+    assert 500 < a_step < 3000 and abs(three - 3 * a_step) <= 3
 
 
 def test_mistakes_of_a_model_come_back_as_words(client):
