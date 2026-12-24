@@ -153,7 +153,7 @@ def test_he_walks_where_he_is_told(want, least):
 def test_he_turns_to_a_heading_and_stops(heading):
     body = Body(gait.stand())
     walk = gait.Walk(heading=heading)
-    moved = body.walk(walk, 14.0)
+    moved = body.walk(walk, 22.0)
     body.move(gait.stand(), 0.5)
     assert walk.done and moved[2] == pytest.approx(heading, abs=10)
     assert np.hypot(*moved[:2]) < 120 and body.max_tilt < 15
@@ -170,7 +170,7 @@ def test_he_walks_without_an_imu_too():
 def test_everyday_walks_by_name(name):
     body = Body(gait.stand())
     walk = gait.MOVES[name](5)
-    forward, left, turned = body.walk(walk, 25.0)
+    forward, left, turned = body.walk(walk, 32.0)
     assert walk.done and body.max_tilt < 15
     got = {"walk": forward, "step": left, "turn": turned}[name.split("_")[0]]
     if name != "step_in_place":  # backward is slow in this model, its servos are soft
@@ -247,11 +247,11 @@ def test_a_turn_to_the_left_is_the_mirror_image_of_one_to_the_right():
 
 def test_a_turn_that_does_not_work_ends_anyway():
     walk = gait.Walk(heading=30)
-    for _ in range(round(15 / gait.FRAME_S)):
+    for _ in range(round(20 / gait.FRAME_S)):
         walk.step({"heading": 0.0}, gait.FRAME_S)
         if walk.done:
             break
-    assert walk.done and 9 < walk.time < 12
+    assert walk.done and 13 < walk.time < 16
 
 
 def test_heading_wraps_around():

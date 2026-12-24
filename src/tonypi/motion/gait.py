@@ -115,10 +115,11 @@ WALK = Gait(period=0.9, height=197.0, out=48.0, ahead=20.5, lean=5.9, lean_speed
             level_rate=0.5, level_at=3.5, side_level=2.0)
 # ... and turning on the spot: slower steps with more time on both feet, because that is when he turns. The sway and the
 # ankles bring him further over the standing foot than in a walk: a foot that still drags when it swings back turns him
-# back too.
+# back too. max_turn is how far the feet slide, and the more a carpet grips them, the more that shakes him: with 15 he
+# fell in 13 of 100 turns on carpets that grip like rubber, with 12 in 5.
 SPIN = Gait(period=1.19, height=194.0, out=48.0, ahead=17.5, lean=7.0, lean_speed=-2.5, sway=22.0, sway_lead=-0.035,
             dwell=1.62, lift=18.0, swing=0.34, hip_out=3.4, ankle_out=-4.5, arms=12.0, turn_wide=5.0, roll_p=0.38,
-            roll_d=0.045, pitch_p=0.08, pitch_d=0.035, ankle_share=4.0, max_turn=15.0, slip=0.83, back_slip=0.87,
+            roll_d=0.045, pitch_p=0.08, pitch_d=0.035, ankle_share=4.0, max_turn=12.0, slip=0.83, back_slip=0.87,
             side_slip=0.55, turn_slip=0.34, creep=3.0, side_wide=10.0, level=0.7, level_share=1.0,
             level_rate=0.3, level_at=5.0, side_level=2.0)
 # Both feet flat, his weight over the middle of the soles. His hips are 7 mm further back than in Hiwonder's stand,
@@ -171,7 +172,7 @@ class Walk:
 
     def _first(self) -> float:
         """The phase he begins with. Everything begins with the right foot, but a turn to the left on the spot with the
-        left one: so it is the mirror image of a turn to the right. Begun with the outer foot, a turn carries him back."""
+        left one: so it mirrors a turn to the right. Begun with the outer foot, a turn carries him back."""
         on_the_spot = not (self.want[0] or self.want[1])
         return 0.5 if on_the_spot and (self.want[2] if self.heading is None else self._off()) > 0 else 0.0
 
@@ -264,7 +265,7 @@ class Walk:
             return
         if self.turned is None or abs(off) < HEADING_OK:
             self.ending = self._arrived = True
-        elif self.time > 4 + abs(self.heading) / 5:  # he does not get there: slippery floor, weak battery
+        elif self.time > 4 + abs(self.heading) / 3:  # he does not get there: slippery floor, weak battery
             self.finish()
 
     def _feel(self, state) -> None:

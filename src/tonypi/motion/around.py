@@ -4,7 +4,7 @@
     got = look_around(BodyClient())           # about 10 s: ahead, his head to the left, to the right, and back
     got.wide                                  # all that in one picture (height x width x 3, BGR), 122 degrees wide
     got.why                                   # why he saw less than that, or None
-    look_around(BodyClient(), STOPS)          # the same with his whole body: 25 s and some steps for 170 degrees
+    look_around(BodyClient(), STOPS)          # the same with his whole body: 33 s and some steps for 170 degrees
     turn_by(BodyClient(), 45)                 # 45 degrees to the left, 7 s
     face(BodyClient(), look)                  # to whoever is there; look(jpeg).people says where (companion/sight.py)
 

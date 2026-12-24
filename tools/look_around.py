@@ -1,7 +1,7 @@
 """Tony looks to the left and to the right and puts what he sees into one wide picture (motion/around.py).
 
     uv run python tools/look_around.py                  # his head alone, as far as his neck may turn: 10 s
-    uv run python tools/look_around.py --body           # all of him, 40 degrees to the left, to the right, back: 25 s
+    uv run python tools/look_around.py --body           # all of him, 40 degrees to the left, to the right, back: 33 s
     uv run python tools/look_around.py 0 40 80 -40 -80  # all of him, to these directions, + = left
     uv run python tools/look_around.py --body --watch   # first the desk camera has to see that there is room to turn
 

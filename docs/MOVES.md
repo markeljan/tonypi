@@ -160,14 +160,19 @@ so that it still knows how the move will end.
   him back: 8 of 100 turns ended where they had begun, or on the wrong side. So in a turn the sway and the ankles bring
   him further over the standing foot than in a walk, and it is 2 of 100. A turn to a heading measures itself with the
   gyro and corrects up to three times.
+- How fast he turns is how far his soles slide with every step, and the more the floor grips them, the more that shakes
+  him. Nobody has measured how much his carpet grips. On simulated carpets with a friction of 1.5 to 2 instead of about
+  1 he fell in 13 of 100 turns at 15 degrees a second, and in 5 at 12, which is what he does since 2026-12-24 (384 turns
+  each). Walking does not mind the grip. 39 degrees take 8 s now instead of 6; on a floor that grips he needs more
+  steps for the same turn, and gives up after 4 s and a third of a second for every degree.
 - He begins with the right foot, but a turn to the left on the spot with the left one, so that both turns are mirror
   images. Begun with the outer foot, three counts carried him 2 cm back on average, up to 5 on some carpets. Now it is
   nothing on average. In a single turn it is still 5 cm one way or the other, by chance and by the carpet.
 
 `tonypi-lab check` lets every random world steer its own walk, three counts each, and it counts only if he went the way
-he should: 58 to 62 of 64 for each of the seven. In 1792 such walks and turns, in other worlds than the numbers were
-tuned in and with his weight up to 2 cm off, he fell 46 times. With the numbers from before the carpet he fell in one of
-ten, without any error in his weight.
+he should: 59 to 62 of 64 for each of the seven. In 1792 such walks and turns, in other worlds than the numbers were
+tuned in and with his weight up to 2 cm off, he fell 46 times, still with the faster turns. With the numbers from before
+the carpet he fell in one of ten, without any error in his weight.
 
 Another 64 worlds, 5 seconds each; walking, he is pushed twice with 0.15 m/s:
 
@@ -179,10 +184,10 @@ Another 64 worlds, 5 seconds each; walking, he is pushed twice with 0.15 m/s:
 | backward 45 mm/s | 59 | 57 mm/s |
 | left 25 mm/s, right 25 mm/s | 62 and 62 | 26 and 25 mm/s |
 | forward 50 mm/s, curving left or right 8 degrees/s | 61 and 58 | 2.3 and 1.6 degrees/s |
-| turn 45 degrees on the spot (no push) | 60 left, 60 right | 38 and 39 degrees in 6 s |
-| turn 90 degrees (no push) | 60 left, 58 right | 81 and 82 degrees in 11 s |
+| turn 45 degrees on the spot (no push) | 62 left, 60 right | 38 and 38 degrees in 8 s |
+| turn 90 degrees (no push) | 62 left, 60 right | 81 and 82 degrees in 15 s |
 
-A carpet holds the soles, so turning takes longer than on a board (42 degrees in 6 s there), and a curve hardly bends.
+A carpet holds the soles, so turning takes longer than on a board, and a curve hardly bends.
 In the simulator the pads also creep a little under a sideways load. How far the real one turns has to be seen.
 
 ## Gestures
@@ -333,7 +338,7 @@ head really turned he knows from the pictures themselves.
 
 `look_around(BodyClient(), STOPS)` does it with his whole body, and so does the plain one while his neck may not turn
 (the servo is switched off, or the neck has locked it): ready, ahead, 40 degrees to the left, 40 to the right with the
-everyday turns, and back, 170 degrees in 25 seconds. He goes by his gyro and corrects until he is within 9 degrees; in
+everyday turns, and back, 170 degrees in 33 seconds. He goes by his gyro and corrects until he is within 9 degrees; in
 the simulator he then stood within 4 degrees of where he had begun. Everything that watches over a turn does here too.
 
 A stop, a fall or another wish for his head or his body ends either. When his cable does not allow a side, or his neck
@@ -348,7 +353,7 @@ turn.
 degrees to the left, then to the right, which with what his lens shows covers 200 degrees, and turns back when nobody is
 there. Who knows already where in his picture somebody was gives `x` and saves the first look. In the simulator, with a
 person drawn into the room and found in his own crooked picture, he ended within 10 degrees of them ten times of ten:
-after 3 s when they stood ahead, 7 to 18 s for up to 100 degrees to the left, about 30 s to the right, 46 s for nobody.
+after 3 s when they stood ahead, 12 to 24 s for up to 100 degrees to the left, about 40 s to the right, 48 s for nobody.
 
 `turn_by(BodyClient(), 90)` turns by so many degrees. Both go by the gyro and correct like `look_around`; a stop, a fall
 or another request ends them, also one that came while somebody was still looking at the picture. `bearing(x)` says how
