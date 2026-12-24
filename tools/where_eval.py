@@ -4,6 +4,7 @@ which every distance is known.
     uv run python tools/where_eval.py                   # 24 rooms, some minutes; needs the simulator (docs/MOTION_LAB.md)
     uv run python tools/where_eval.py --first 24        # 24 others, to see that a change was not made for the first ones
     uv run python tools/where_eval.py --whole           # with the whole view, as when nobody knows where he is
+    uv run python tools/where_eval.py --cut head        # the picture ends above his legs; "feet": it does not show them
     uv run python tools/where_eval.py --out FOLDER      # keeps the pictures and answers.jsonl there
     uv run python tools/where_eval.py --draw --out FOLDER    # only draws them
     TONYPI_MODEL_ASK=codex:gpt-6.2-sol:low uv run python tools/where_eval.py    # another model
@@ -37,6 +38,7 @@ from tonypi.motion.gait import stand
 NEEDS_CM = 25  # five steps forward and a toe
 LANE, FAR_CM, NEAR_FOOT_CM = 0.09, 150, 10  # half his width; no further than this; a cable so near closes a side
 SIZE, FOV = (1920, 1080), 62.0
+FEET_AT = {"": (0.78, 0.95), "head": (0.2, 0.33), "feet": (1.05, 1.3)}  # how high in the picture, and what its edge cuts off
 # along the floor, x to the right and y away from the camera
 WAYS = {side: (-math.sin(math.radians(45 * n)), -math.cos(math.radians(45 * n))) for n, side in enumerate(judge.SIDES)}
 
@@ -44,12 +46,12 @@ WAYS = {side: (-math.sin(math.radians(45 * n)), -math.cos(math.radians(45 * n)))
 class Room:
     """x to the right in the picture, y away from the camera, metres. Tony stands at 0, 0."""
 
-    def __init__(self, seed: int) -> None:
+    def __init__(self, seed: int, cut: str = "") -> None:
         dice = random.Random(seed)
         self.turned = 45 * (seed % 8) + dice.uniform(-12, 12)  # clockwise from above, 0 = he looks at the camera
         self.edge = [dice.uniform(0.25, 1.1) for _ in range(4)]  # how far the carpet goes on: left, right, near, far
         self.eye = (dice.uniform(-0.12, 0.12), -dice.uniform(0.5, 0.8), dice.uniform(0.28, 0.5))
-        self.feet_at = (dice.uniform(0.38, 0.62), dice.uniform(0.78, 0.95))  # of the picture's width and height
+        self.feet_at = (dice.uniform(0.38, 0.62), dice.uniform(*FEET_AT[cut]))  # of the picture's width and height
         self.things = []
         for _ in range(dice.randint(2, 4)):
             way, gap = dice.uniform(0, 2 * math.pi), dice.uniform(0.15, 0.7)
@@ -170,11 +172,12 @@ def main() -> int:
     p.add_argument("--rooms", type=int, default=24)
     p.add_argument("--first", type=int, default=0)
     p.add_argument("--whole", action="store_true")
+    p.add_argument("--cut", choices=["head", "feet"], default="")
     p.add_argument("--draw", action="store_true")
     p.add_argument("--out", type=Path)
     args = p.parse_args()
     ensure_gl()
-    rooms = [Room(args.first + n) for n in range(args.rooms)]
+    rooms = [Room(args.first + n, args.cut) for n in range(args.rooms)]
     drawn = [room.draw(args.whole) for room in rooms]
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
@@ -216,7 +219,8 @@ def main() -> int:
     plenty, cable = [r for r in rows if r["said"] == "plenty"], [r for r in rows if r["cable"]]
     enough = [r for r in rows if r["cm"] >= 1.6 * NEEDS_CM and not r["cable"]]
     off = [abs(r["said_cm"] - r["cm"]) for r in rows if r["said_cm"] is not None and r["cm"] < 80]
-    print(f"\nwhich way he faces: right in {sum(t['said']['faces'] == t['faces'] for t in told)} of {len(told)}")
+    print(f"\nwhich way he faces: right in {sum(t['said']['faces'] == t['faces'] for t in told)} of {len(told)}; his feet are "
+          f"seen in {sum(t['said']['feet'] for t in told)}, and he may walk in {sum(t['said']['may_walk'] for t in told)}")
     print(f"\"plenty\" said {len(plenty)} times, wrong (less than {NEEDS_CM} cm) {sum(r['cm'] < NEEDS_CM for r in plenty)}")
     print(f"enough floor (from {1.6 * NEEDS_CM:.0f} cm) {len(enough)} times, called plenty "
           f"{sum(r['said'] == 'plenty' for r in enough)}")
