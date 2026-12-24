@@ -126,7 +126,8 @@ def home(monkeypatch, tmp_path):
     page = Page([camera_service("Desk", camera.port), json.loads(json.dumps(LAMP)), json.loads(json.dumps(LOCK))])
     monkeypatch.setattr(settings, "CONFIG", tmp_path / "home.json")
     monkeypatch.setattr(settings, "DATA", tmp_path / "data")
-    settings.CONFIG.write_text(json.dumps({"homebridge": {"url": page.url, "username": "tony", "password": "right"}}))
+    settings.CONFIG.write_text(json.dumps({
+        "homebridge": {"url": page.url, "username": "tony", "password": "right"}, "auto_watch": True}))
     monkeypatch.setattr(home_service, "_about", lambda move: "raises one arm")
     home = home_service.Home()
     server = ThreadingHTTPServer(("127.0.0.1", 0), type("H", (home_service.Handler,), {"home": home}))
@@ -138,6 +139,15 @@ def home(monkeypatch, tmp_path):
     yield home
     home.close()
     server.shutdown()
+
+
+def test_nobody_is_filmed_unless_somebody_wants_it(home):
+    settings.CONFIG.write_text(json.dumps({"homebridge": settings.load()["homebridge"]}))
+    now = time.time()
+    for topic, data in (("heard", {"text": "Teddy?"}), ("moving", {"move": "wave_left"}), ("state", {"mode": "active"}),
+                        ("moved", {"move": "turn_left", "job": 1, "t_start": now, "t_end": now})):
+        home._on_event(SimpleNamespace(topic=topic, src="tonyd", data=data))
+    assert home.desk.status()["watching"] == [] and home.desk.session is None and not home._look_now.is_set()
 
 
 def test_the_service_shows_the_desk(home):

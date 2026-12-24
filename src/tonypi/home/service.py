@@ -171,9 +171,10 @@ class Home:
                 self._moved(ev.data)
 
     def _may_watch(self) -> bool:
-        """Whether to open the desk camera though nobody asked for it. The rest of the day's minutes is for who asks."""
+        """Whether to open the desk camera though nobody asked for it: only where the owner wants that. The rest of the day's
+        minutes is for who asks."""
         config, today = settings.load(), self.desk.status()["today"]
-        return bool(config.get("auto_watch", True) and config.get("homebridge")) and (
+        return bool(config.get("auto_watch") and config.get("homebridge")) and (
             today["minutes"] < SHARE * today["limit"])
 
     @staticmethod

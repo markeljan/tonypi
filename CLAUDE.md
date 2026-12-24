@@ -231,11 +231,12 @@ The lab never clears a stop latch and holds the robot lock while a move runs.
 
 ## Home (2026-12-22): Homebridge, the desk camera, the home's devices
 `src/tonypi/home/`, `tonypi-home.service` (127.0.0.1:8771) next to `homebridge.service` (its page: :8581), docs/HOME.md.
-A Blink camera on the desk shows Tony from outside: opened only while he moves or somebody looks (Blink's cloud: it
-stops for seconds, 5 minutes a view, one viewer, a daily limit), shared as the `desk` eye, on `/stream`, as clips and sheets. Every
+A Blink camera on the desk shows Tony from outside: opened only when somebody asks for a look, a test or a film (owner,
+2026-12-24; `auto_watch` is off), because it is Blink's cloud (it stops for seconds, 5 minutes a view, one viewer, a daily
+limit) and shows a room people live in. Shared as the `desk` eye, on `/stream`, as clips and sheets. Every
 move seen is scored (`eval.desk`; evidence in `~/.local/share/tonypi/home/moves`, only his part of the picture and without
 sound, because people live in that room, and models see little more; as a page on the dashboard's `/desk/`, the best as one MP4 with `tonypi-home film`). Before and after he walks ask `desk.where()` (`tonypi-home where`):
-whether he is on his place, whole in the picture and may walk, and how much room he has each way. Agent tools:
+whether he is on his place, with his feet in the picture, and may walk, and how much room he has each way. Agent tools:
 `see_myself`, `home_devices`, `home_set`, `home_camera`, `home_scan`, `home_setup`. Settings `~/.config/tonypi/home.json`
 (chmod 600). The owner alone types passwords and codes (`tonypi-home blink`); never sign in to Blink from code or repeat
 a sign-in, or the account is locked. It only watches: no path from here to the body, and no control loop on its picture.
