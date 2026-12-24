@@ -59,15 +59,15 @@ The answer says `finished: false`, or some models describe the room before they 
 meanwhile, he told another one with the news, half of the time and more. Now he hears with the news that everything else
 has been told (`NOT_TWICE` in `voice/talk.py`): 16 of 16 answers were the news alone.
 
-Asked to look around or to find something, he turns his head to both sides, or all of himself where his neck may not
-(`see` with the eye `around`, `motion/around.py`, 10 or 33 s). He goes on talking meanwhile, and says where things are once a model with eyes
-has seen the wide picture. "Look at me" is for his head, too (`look` with `human`): a picture ahead, one to each side, and it
-stays with whoever a model sees there, best somebody who looks at him. "Turn to me" is a move of all of him, `face_human`:
-he looks, turns by the angle at which he sees somebody and looks again, up to half a circle. Turns go by degrees, as many
-steps as it takes ("turn left by 90 degrees"). For what is on his left or right his head turns there, 16 degrees are enough
-for a lens that sees 45 to each side, takes a picture and turns back while the model looks at it (the eyes `left` and
-`right`). While his neck may not turn, all of him does all of this, by 40 degrees; asked for the other side before he is
-back, he still reckons from where he looked at first.
+Asked to look around or to find something, he turns his head to both sides, or all of himself where his neck may not (`see`
+with the eye `around`, `motion/around.py`, 10 or 33 s). He goes on talking meanwhile, and says where things are once a model
+with eyes has seen the wide picture. "Look at me" is for his head, too (`look` with `human`): a picture ahead, one to each
+side, and it stays with whoever a model sees there, best somebody who looks at him. "Turn to me" is a move of all of him,
+`face_human`: he looks, turns by the angle at which he sees somebody and looks again, up to half a circle. Turns go by
+degrees, as many steps as it takes ("turn left by 90 degrees"). For what is on his left or right his head turns there, 16
+degrees are enough for a lens that sees 45 to each side, takes a picture and turns back while the model looks at it (the
+eyes `left` and `right`). While his neck may not turn, all of him does all of this, by 40 degrees; asked for the other side
+before he is back, he still reckons from where he looked at first.
 
 His head goes 20 degrees to each side, 25 up and 40 down, as long as he has not found out more: asked to test it
 (`test_neck`), he tries both sides in small steps that the camera checks, for a minute and never beyond 40 degrees, and says
@@ -86,11 +86,14 @@ it in the same breath as of the rest. Everything else that he notices waits unti
 story too (`Hub.pause`). Asked what he sees and for a story, he told only what he saw, 6 of 12 times: so what comes of a look
 reminds him that there may be more to do.
 
-What his real body has not learned yet (`LEARNING` in `voice/talk.py`: turns, walks, kicks, whatever stands on one leg) stands
-apart in the list of his moves. Asked for it he does it, and the answer to the call has him say that he is still learning it,
-once in a conversation: from the list alone he said it of waving, 4 of 9 times, and of walking never. He is not to offer it.
-Told only that, he danced one of them for a friend, 1 of 3 times. Since the other list is called what he can do, show and offer,
-it was 1 of 24 (2026-12-24).
+What he is still learning his body tells: it counts how often it has done each move, in the version that he has, and how
+often it fell (`went`, docs/CORE.md). Turns, walks, kicks and whatever stands on one leg (`LEARNING` in `voice/talk.py`) it
+has to have done three times, a move he dreamed up once, and none may throw him over more than once in ten times. So a move
+that was made anew he learns anew, and what he has practised he offers. The others stand apart in the list of his moves.
+Asked for one he does it, and the answer to the call has him say that he is still learning it, once in a conversation: from
+the list alone he said it of waving, 4 of 9 times, and of walking never. He is not to offer it. Told only that, he danced
+one of them for a friend, 1 of 3 times. Since the other list is called what he can do, show and offer, it was 1 of 24
+(2026-12-24).
 
 His arms go with what he says (`voice/hands.py`). The small gestures no model picks. The ones with a meaning he writes
 into his own words: "👋 Goodnight." The voice leaves the sign out by itself and tells when it gets there, and his arm

@@ -45,7 +45,8 @@ from tonypi.voice.gemini_live import GeminiTalk
 from tonypi.voice.live import LiveBrain, aloud
 from tonypi.voice.echo import SILENCE
 from tonypi.voice.talk import (
-    AIM, AND_THEN, FINISH, GO_ON, LEARNING, NOT_TWICE, SAID, STILL_LEARNING, TOOLS, Talk, in_rows, moves_text, spelled)
+    AIM, AND_THEN, FINISH, GO_ON, LEARNING, NOT_TWICE, SAID, STILL_LEARNING, TOOLS, Talk, in_rows, learning, moves_text,
+    spelled)
 
 ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
 PCM = base64.b64encode(pcm(0.2)).decode()
@@ -80,7 +81,7 @@ def test_he_knows_his_moves_by_name_and_not_how_they_were_made(tony):
     assert "MuJoCo" not in text and "tools/" not in text
     can, learns = text.split("Not yet: your body is still learning these")
     assert "wave (" in can and "step_left (" in can and "never to show something" in learns and "kick" not in can  # he may fall
-    assert LEARNING - {"face_human"} <= {m["name"] for m in body.moves()}
+    assert LEARNING <= {m["name"] for m in body.moves()}
     assert body.call_tool("act", {"move": "get_up"})["ok"]
     body.close()
 
@@ -96,6 +97,22 @@ def test_what_he_is_told_about_his_moves_stays_short():
     text = moves_text(SimpleNamespace(moves=lambda: own, tools=dict))  # he knows which ones he has dreamed up
     assert "smallest number first: lean_back_20deg/35deg (Do lean_back_20deg), crouch_2cm/3cm/4cm" in text
     assert text.index("bow (Do bow)") < text.index("Dreamed up")
+
+
+def test_what_his_body_has_done_he_offers():
+    def row(name: str, done: int = 0, fell: int = 0, source: str = "basic moves") -> dict:
+        went = {"went": {"done": done, "fell": fell}} if done or fell else {}
+        return {"name": name, "ok": True, "source": source, **went}
+    dream = "self-made"
+    rows = [row("bow"), row("wave", 3, 1), row("squat", 8, 2), row("turn_left", 3), row("turn_right", 2),
+            row("kick_left", 9, 1), row("kick_right", 8, 1), row("crouch_2cm", 1, 0, dream), row("crouch_3cm", 2, 0, dream),
+            row("crouch_4cm", 0, 0, dream), row("salute", 1, 1, dream)]
+    assert learning(rows) == {"squat", "turn_right", "face_human", "kick_right", "crouch_4cm", "salute"}
+    assert not learning([row("turn_left", 3), row("turn_right", 12, 1)])  # and so he turns to whoever is there, too
+    can, own, not_yet, dreams, _ = moves_text(SimpleNamespace(moves=lambda: rows, tools=dict)).splitlines()[2:]
+    assert "bow, wave, turn_left" in can and "kick_left" in can and "crouch" not in can and "squat" not in can
+    assert own.endswith("done them: crouch_2cm/3cm.") and dreams.endswith("first: crouch_4cm, salute.")
+    assert not_yet.endswith("face_human (turn to whoever is there), squat, turn_right (the other side), kick_right.")
 
 
 # ---- the agent in the owner's workspace -------------------------------------------------------------------------------
