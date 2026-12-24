@@ -87,6 +87,22 @@ def test_late_joiner_reads_recent_events(monkeypatch):
     assert watching.get(2) and bus.recent("dream.scene") == [] and bus.recent("moved", n=5) == got
 
 
+def test_a_look_back_reads_no_further_than_it_has_to(monkeypatch):
+    """On 2026-12-24 he went through his whole day three times (0.15 s) before each move that somebody asked for."""
+    monkeypatch.setattr(bus, "BLOCK", 100)  # the lines lie across many of them
+    for i in range(300):
+        bus.publish("said", {"i": i})
+    asked = time.monotonic()
+    time.sleep(0.01)
+    for i in range(3):
+        bus.publish("moved", {"i": i})
+    read, decode = [], bus._decode
+    monkeypatch.setattr(bus, "_decode", lambda line: line and (read.append(line) or decode(line)) or None)
+    assert [e.data["i"] for e in bus.recent("moved", max_age_s=time.monotonic() - asked)] == [0, 1, 2] and len(read) == 4
+    assert bus.recent("skill_saved", max_age_s=time.monotonic() - asked) == [] and len(read) == 8
+    assert [e.data["i"] for e in bus.recent("said", n=300)] == list(range(300))
+
+
 def _publish_from_child():
     bus.publish("child", {"pid": os.getpid()}, src="child")
 

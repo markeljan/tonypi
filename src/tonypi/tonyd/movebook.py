@@ -104,6 +104,10 @@ class MoveBook:
         path = self._own(name)
         return {} if path is None else read_move(path)
 
+    def version(self, name: str) -> str | None:
+        """What tells this move from an older or a newer one of the same name."""
+        return (self._row(name).get("verified") or {}).get("digest")
+
     def _checked(self, path: Path) -> bool:
         """It passed the checks (tonypi-lab check), and it is still exactly the move that passed them."""
         from tonypi.lab.moves import file_digest
@@ -318,7 +322,8 @@ class MoveBook:
     def _segments(self, path: Path, count: int) -> list[Motion | Later]:
         row = read_move(path)
         if "gait" in row:
-            return [Later("stand", self._to_stand), Later(row["gait"], lambda: self._steered(row["gait"], count))]
+            ms = round(1000 * count * step.seconds) if (step := self.step(path.stem)) else 0
+            return [Later("stand", self._to_stand), Later(row["gait"], lambda: self._steered(row["gait"], count), ms)]
         if "sequence" not in row:
             m = row["move"]
             ms = sum(k["ms"] + k.get("hold_ms", 0) for k in m["keyframes"]) + m.get("return_ms", 900) * bool(m.get("return_to_start"))
@@ -383,7 +388,7 @@ class MoveBook:
         for name in sorted({path.stem for folder in self.own for path in folder.glob("*.json") if read_move(path)}):
             row = self._row(name)
             entry = {"name": name, "description": row.get("description") or row.get("move", {}).get("description", ""),
-                     "source": "basic moves", "digest": (row.get("verified") or {}).get("digest"),
+                     "source": "basic moves", "digest": self.version(name),
                      **({"aside": True} if "talk" in self._tags(name) else {})}  # no move to ask for
             try:
                 entry |= {"ok": True, "ms": sum(m.duration_ms for m in self.resolve(name))}
