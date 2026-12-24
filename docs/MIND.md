@@ -71,13 +71,16 @@ His head goes 20 degrees to each side, 25 up and 40 down, as long as he has not 
 how far it goes. `look` answers with how far it goes and refuses when it goes no further: told only "ok", he went on
 saying that he turned it while it was at its limit (2026-12-23). His body tells nobody when a look or a nod is over, so
 the voice waits for it itself, and "look left, then wave" gets to the wave. Some models make two calls of that instead of
-one: what he begins in one answer comes one after the other, and only new words overtake it.
+one: what he begins in one answer comes one after the other, and only new words overtake it. When one of them goes wrong,
+the others do not follow by themselves. He is told which they are and does them if they still make sense, like a wave after
+a turn that his cable cut short. Whether a walk still does is not left to him, he walked 4 of 4 times, the wrong way: after a
+turn or a walk that went wrong he hears that he has left out the next ones. After a stop nothing goes on.
 
 His arms go with what he says (`voice/hands.py`). The small gestures no model picks. The ones with a meaning he writes
 into his own words: "👋 Goodnight." The voice leaves the sign out by itself and tells when it gets there, and his arm
-waves. A tool for this was tried first: after a tool call the model is asked again, and in 14 of 24 such answers he said
-the same sentence twice. When a dance has a tune, he plays it from his own loudspeaker and can still be talked to
-(docs/COMPANION.md).
+waves, unless he has just been asked for a move. A tool for this was tried first: after a tool call the model is asked
+again, and in 14 of 24 such answers he said the same sentence twice. When a dance has a tune, he plays it from his own
+loudspeaker and can still be talked to (docs/COMPANION.md).
 
 Told "not so loud", "speak up" or "whisper", he changes how loud he talks (`volume`): a step is 4 dB, a whisper 14 dB less than
 usual, and 100 percent is twice as loud as usual, which is 50. It lasts until somebody changes it, over a restart too. A
@@ -297,4 +300,6 @@ Without the ElevenLabs key he talks with ChatGPT's voice or Google's. Nothing of
   ElevenLabs, a pretend Codex and a simulated body stand in.
 - `uv run python tools/voice_check.py`: talks to the real voice without a robot and prints the seconds to hear, act and
   speak. Run it after changing the prompt, the model or the tools.
+- `.venv/bin/python tools/voice_numbers.py` on the robot: how soon he answered in his real talks of the last day, whether he
+  heard himself, what stopped him and how loud people were. It prints no word of what was said.
 - `uv run python tools/memory_eval.py`: LongMemEval, search only or with answers.

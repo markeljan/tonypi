@@ -502,3 +502,30 @@ def test_the_same_complaint_a_thousand_times_is_logged_once(caplog):
     asyncio.run(drain(complains(), "arecord"))
     assert [r.getMessage() for r in caplog.records] == [
         "arecord: overrun!!! (at least 0.5 ms long)", "arecord: read error: No such device"]
+
+
+def test_numbers_from_his_log_without_a_word_of_it(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "tools"))
+    from voice_numbers import numbers
+
+    at = "2026-12-20 10:00:{},000 INFO tonypi.voice: {}"
+    log = [at.format(second, text) for second, text in (
+        ("01", "waking the voice (someone started talking)"),
+        ("05", "companion: heard {'text': 'Teddy, sing for the moon.', 'addressed': 'yes', 'p': 0.99, 'db': 31}"),
+        ("06", "he answers 0.71 s after the last word"),
+        ("07", 'think({"task": "What is a lamp (of): {\'ok\': True} in 0.02 s'),
+        ("12", "companion: heard {'text': 'the moon is a lamp', 'addressed': 'no', 'p': 0.2, 'source': 'mic', 'db': None}"),
+        ("13", "he stays silent"),
+        ("20", "somebody talked over him: 'a lamp that nobody'"),
+        ("30", "somebody talked over him: 'Which lamp do you mean?'"),
+        ("31", "companion: stop {'why': \"heard 'stop' while moving\", 'latch': True}"),
+        ("32", "companion: stop {'why': 'startled by a sudden loud sound (52 dB)', 'latch': False}"),
+        ("33", 'act({"move": "bow"}): {\'ok\': False, \'why\': \'too hot\'} in 0.02 s'))] + ["Traceback: moon"]
+    t = time.mktime((2026, 12, 20, 10, 0, 10, 0, 0, -1))
+    got = "\n".join(numbers(log, [(t, "The moon is a lamp that nobody has to dust.")]))
+    assert not any(word in got for word in ("moon", "lamp", "hot", "sing"))
+    for line in ("conversations: 1, broken off 0", "for him, 0 perhaps, 1 not", "with three words or more, his own: 1",
+                 "talked over him: 2, his own words: 1", "silent: 1", "first sound: 1: median 0.7",
+                 "for him, dB over the quiet: 1: median 31", "by words: 1, by hands: 0, by a loud sound: 1 [52] dB",
+                 "tools: think 1, act 1 (1 refused)"):
+        assert line in got, got

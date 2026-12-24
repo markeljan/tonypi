@@ -146,6 +146,7 @@ class Hub:
         self.wakes = 0  # times the engine woke the voice (status, tests)
         self.last_heard_t = self.last_wake_t = self.last_stop_t = self.last_switch_t = self.last_cannot_t = NEVER
         self.answering = ""  # the last words he got to answer
+        self.unanswered = False  # ... and he has not said anything since then
         self.word_over, self.word_over_t = [], NEVER  # somebody said a word while he talked
         self.read_t = 0.0  # when the second pair of ears had the first word of what is being said, 0: nothing is
         self.opened_t = NEVER  # when his own were opened later than usual
@@ -248,6 +249,10 @@ class Hub:
         """Every 20 ms: the engine's ears. While he talks or plays, only a shout counts of what his filters leave of it."""
         audio, now = self.audio, time.monotonic()
         self.engine.on_mic(chunk, deaf=audio.sounds or not any(chunk[:64]))
+        if self.unanswered and audio.voice_t > self.last_heard_t:
+            self.unanswered = False
+            if now - self.last_heard_t < 5:  # else it is no answer
+                log.info("he answers %.2f s after the last word", now - self.engine.hearing.speech_t)
         if not audio.sounds or self.over or not self.live.talk:
             return
         audio.whirrs = self._whirrs()
@@ -339,6 +344,7 @@ class Hub:
             log.info("somebody talked over him: %r", text)
             talk.hush()
             talk.heard(text)
+            self.unanswered = False  # nobody can tell when it was said
             stop = len(text.split()) < 5 and (STOP_WORDS.match(text) or WAIT_WORDS.match(text))
             talk.go(talk.stopped(text) if stop else talk.tell(text))
         self.over = []
@@ -378,6 +384,7 @@ class Hub:
             return None
         if not text:
             return None
+        self.unanswered = True
         verdict = self.engine.on_utterance(text, "mic", replayed_stop=self._replayed_stop())
         if not verdict.stop:
             self.live.utterance_done(text, verdict)

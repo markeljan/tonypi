@@ -430,7 +430,9 @@ def house(tony, monkeypatch):
     return House
 
 
-def test_somebody_talks_to_him_asleep_and_he_does_it(house):
+def test_somebody_talks_to_him_asleep_and_he_does_it(house, caplog):
+    caplog.set_level("INFO")
+
     async def run():
         async with house() as h:
             assert h.hub.voice == "off" and not h.eleven.prompt  # no conversation while nobody talks
@@ -447,6 +449,8 @@ def test_somebody_talks_to_him_asleep_and_he_does_it(house):
             assert h.hub.status()["voice"] == str(ROUTE) and not h.hub.live.up
             moved = await soon(lambda: [m for m in h.eleven.got if "wave: done" in m.get("text", "")], 8)
             assert moved[0]["type"] == "contextual_update"  # he feels that it is over
+            times, = [m for m in caplog.messages if m.endswith("after the last word")]
+            assert 0 < float(times.split()[2]) < 2
     asyncio.run(run())
 
 
@@ -762,6 +766,49 @@ def test_he_turns_to_whoever_asks_and_by_degrees(house, monkeypatch):
     asyncio.run(run())
 
 
+def test_he_knows_what_he_has_not_come_to(house, monkeypatch):
+    """What was to come after a move that went wrong. Not after a stop: then he does not go on by himself."""
+    def turn(body, deg):
+        time.sleep(0.3)
+        return {"turned_deg": 28.0, "why": "my cable is too short"}
+    monkeypatch.setattr(BodyClient, "turn", turn)
+
+    async def run():
+        async with house() as h:
+            perform = h.tony.d.body.perform
+
+            def too_hot(move, *a, **k):
+                if move == "bow":
+                    raise ValueError("my left knee is too hot")
+                return perform(move, *a, **k)
+            monkeypatch.setattr(h.tony.d.body, "perform", too_hot)
+
+            async def news(text, move, *then):
+                h.eleven.got.clear()
+                await ask(h, "Teddy, do this, and then that.", lambda e: e.calls("act", move=move, then=list(then)))
+                await soon(lambda: any(text in m.get("text", "") and m["type"] == "user_message" for m in h.eleven.got), 8)
+                assert not h.hub.live.talk.row[1]
+            rest = ". What was to come after that you have not done: {}. Do it now if it still makes sense.</senses>"
+            cable = "28 degrees to the left: my cable is too short"
+            await news(cable + rest.format("wave, shrug"), "turn_left", "wave", "shrug")
+            astray = ". So you have left out {}: from here it would lead somewhere else"
+            await news(cable + astray.format("walk_forward 3") + ".</senses>", "turn_left", "walk_forward 3")
+            await news(cable + astray.format("walk_forward 3, turn_right 90") + rest.format("bow"),
+                       "turn_left", "walk_forward 3", "bow", "turn_right 90")
+            await news("bow: failed. my left knee is too hot" + rest.format("wave"), "bow", "wave")
+            await news("bow: failed. my left knee is too hot" + rest.format("turn_left 90"), "bow", "turn_left 90")
+            await news("bow: failed. my left knee is too hot</senses>", "wave", "bow")
+
+            h.eleven.got.clear()
+            await ask(h, "Nod, and then wave.", lambda e: e.calls("act", move="nod", then=["wave"]))
+            await asyncio.sleep(0.2)
+            h.hub.stop_body("a shout", latch=False)
+            await soon(lambda: not h.hub.live.talk.row[1])
+            await asyncio.sleep(0.7)
+            assert not any("have not done" in m.get("text", "") or "did not work" in m.get("text", "") for m in h.eleven.got)
+    asyncio.run(run())
+
+
 def test_he_looks_aside_and_turns_back(house, monkeypatch):
     asked, looked, faces, now, startled = [], [], [0.0], BodyClient.now, []
 
@@ -923,12 +970,23 @@ def test_he_knows_how_far_his_head_goes(house, neck):
             await ask(h, "Bow, then salute, and look down.", beside)
             await soon(lambda: h.hub.body_now().move == "salute_left", 12)
             assert neck[-1] == (-15, -30)
+            await soon(lambda: not h.hub.live.talk.row[1], 8)
+
+            async def nods(e):  # its end is told by nobody, and what comes after it waited for ever
+                assert (await e.calls("act", move="nod"))["result"]["doing"] == "nodding"
+                assert (await e.calls("look", to="ahead"))["result"]["then"] == ["look_ahead"]
+                assert (await e.calls("act", move="bow"))["result"]["then"] == ["look_ahead", "bow"]
+            await ask(h, "Nod, look straight ahead, and then bow.", nods)
+            await soon(lambda: h.hub.body_now().move == "bow", 8)
+            assert neck[-1] == (0, 0)
+            await ask(h, "And nod.", lambda e: e.calls("act", move="nod"))
+            assert h.hub.live.talk.row[1:] == ("bow", [])  # beside it
 
             h.tony.d.head.neck.aim = lambda *_, **__: Look(why="I can't watch my neck now")
             async def refused(e):
                 assert (await e.calls("look", to="ahead"))["result"] == {
                     "ok": False, "why": "Your head did not get there: I can't watch my neck now"}
-                assert h.hub.live.talk.row[1] == "salute_left"
+                assert h.hub.live.talk.row[1] == "bow"
             await ask(h, "Look ahead.", refused)
     asyncio.run(run())
 
@@ -1197,7 +1255,8 @@ def test_he_talks_as_loud_as_he_is_told_to(house, capsys):
                     "ok": False, "why": "you talk at 5 percent already, softer nobody would hear you"}
                 assert "stop" in (await volume(percent=100))["music"]
                 assert "louder you cannot" in (await volume(to="louder"))["why"]
-                assert (await volume(to="softer"))["you_talk_at"] == "60 percent"
+                assert (await volume(to="normal"))["you_talk_at"] == "50 percent, as loud as usual"
+                assert (await volume(percent=60))["you_talk_at"] == "60 percent"
             await ask(h, "Not so loud, please.", softer)
 
         async with house() as h:  # he was switched off and on again
@@ -1423,6 +1482,19 @@ def test_a_sign_in_his_words_is_for_his_arms(house, monkeypatch):
             assert 1.0 < time.monotonic() - t0[0] < 2.0  # not before he gets there
             await soon(lambda: said() == ["Good. You rather need it. Goodnight."])
             assert "👋 hello" in h.eleven.prompt
+
+            await soon(h.hub.live.talk.hands._chosen.done, 8)
+            nods, act = [], body.head.gesture
+            monkeypatch.setattr(body.head, "gesture", lambda name, *a, **k: nods.append(name) or act(name, *a, **k))
+            await h.somebody_says("Teddy, are you there?", lambda e: e.speaks("👍 Yes.", 0.5))
+            await soon(lambda: nods == ["nod"])
+
+            async def asked(e):
+                await e.calls("act", move="nod")
+                await e.speaks("Nodding. 👍 There.", 2.0)
+            await h.somebody_says("Nod for me.", asked)
+            await soon(lambda: said()[-1] == "Nodding. There.", 6)
+            assert nods == ["nod"] * 2  # the sign beside it would have been another one
     asyncio.run(run())
 
 

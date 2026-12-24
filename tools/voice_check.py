@@ -35,6 +35,7 @@ os.environ["TONYPI_RUN_DIR"] = tempfile.mkdtemp(prefix="voice-check-", dir="/tmp
 from tonypi.core import bus  # noqa: E402
 from tonypi.mind import models  # noqa: E402
 from tonypi.mind.memory import memory  # noqa: E402
+from tonypi.tonyd.head import SAYS  # noqa: E402
 from tonypi.tonyd.movebook import SHIPPED  # noqa: E402
 from tonypi.voice.audio import CHUNK_S, MIC_CHUNK, MIC_RATE, Audio  # noqa: E402
 
@@ -84,7 +85,8 @@ class Body:
     def moves(self) -> list[dict]:
         rows = [(f.stem, json.loads(f.read_text())) for f in sorted(SHIPPED.glob("*.json"))]
         return [{"name": name, "ok": True, "description": m.get("description", "")} for name, m in rows
-                if "talk" not in m.get("tags", ())]
+                if "talk" not in m.get("tags", ())] + [{"name": name, "ok": True, "description": says, "source": "head"}
+                                                       for name, says in SAYS.items()]
 
     def asides(self) -> list[str]:
         return []
