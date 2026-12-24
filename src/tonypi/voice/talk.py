@@ -69,7 +69,8 @@ NOT_YET = f"not taken yet, it will be {PAGE}"  # he has to turn first, or the de
 SAID = "If you have already said something about it, end your turn without another word."
 GOODNIGHT = "Say a word of goodnight, if you have not said it yet. Then you are asleep."
 ENOUGH = "A word, or none. What you were telling is over, too, until your human asks you to go on."
-MOVED_SINCE = "<senses>Hands have moved your joints since you kept how you stand. This is another pose.</senses>"
+MOVED_SINCE = ("<senses>Hands have moved your joints since you kept how you stand. This is another pose, and it is not "
+               "saved.</senses>")
 
 _S = {"type": "string"}
 # His own tools. The moves are named in the prompt, not here: they change, and some providers keep a tool as it was
@@ -157,6 +158,13 @@ def begun(doing: str, **more) -> dict:
     """The answer to a call that will take a while. Some models say "Done." when it has only begun, and what they are doing
     a second time."""
     return {"ok": True, "doing": doing, "finished": False, **{k: v for k, v in more.items() if v}, "now": SAID}
+
+
+def left_out(news: str, steps: list[str]) -> str:
+    """What went wrong, with the moves that were to come after it. Told only that his cable had cut a turn short, he took
+    the wave after it for done (2026-12-24)."""
+    return f"{news.rstrip('.')}. What was to come after that you have not done: {', '.join(steps)}. Do it now if it still " \
+           "makes sense." if steps else news
 
 
 def _jpeg(bgr: np.ndarray) -> bytes:
@@ -504,7 +512,8 @@ class Talk:
             if now == was and to != "normal":
                 return {"ok": False, "why": f"you talk at {now} percent already" + (
                     ", louder you cannot" if now == LOUDEST else ", softer nobody would hear you" if now == SOFTEST else "")}
-            return {"ok": True, "you_talk_at": f"{now} percent", "now": "A word, so that they hear it."} | (
+            usual = ", as loud as usual" if now == NORMAL else ""
+            return {"ok": True, "you_talk_at": f"{now} percent{usual}", "now": "A word, so that they hear it."} | (
                 {"music": "gets no louder than usual, so that you still hear \"stop\""} if now > NORMAL else {})
         if name == "keep_stance":
             try:
@@ -641,7 +650,7 @@ class Talk:
             try:
                 return turn()
             except (BodyError, OSError) as e:
-                return False, f"You have not turned: {e}"
+                return False, f"{doing} did not work: {e}"
         beside, began = self.row[1] and not then and doing in HEAD.values(), time.monotonic()
         job = None if beside else self._whole(doing, then)
         going = asyncio.run_coroutine_threadsafe(asyncio.to_thread(turns), self.loop)
@@ -744,8 +753,9 @@ class Talk:
         return True, f"You have found out how far your head goes: {' and '.join(goes)}."
 
     def _head_swings(self, move: str) -> tuple[bool, str]:
-        why = self.body.act(move, wait=True)["look"]["why"]
-        return not why, ""
+        if why := self.body.act(move, wait=True)["look"]["why"]:
+            raise BodyError(why)
+        return True, ""
 
     def _at_human(self) -> tuple[bool, str]:
         """His head finds whoever is there, best somebody who looks at him, and stays with them. His feet do nothing for it:
@@ -820,26 +830,29 @@ class Talk:
             return  # he does something else by now
         _, doing, then = self.row
         stopped = (s := self.body.now()) and s.latched
-        self.moved(job, "", "done" if there and not stopped else "failed")
-        if stopped or not text or self.hub.last_stop_t > began and doing in TURNS.values():
+        left = self.moved(job, "", "done" if there and not stopped else "failed")
+        if stopped or not text or self.hub.last_stop_t > began:
             return  # he knows that already
         # "I'm here." comes too early if he then walks there
         found = doing in (FACING, HEAD["human"], TESTING) and not then
-        if doing == TURNS[BACK] or there and not found:
+        if not left and (doing == TURNS[BACK] or there and not found):
             await self.tell(f"<senses>{text}</senses>", answer=False)
         else:
-            await self.news(text)
+            await self.news(left_out(text, left))
 
-    def moved(self, job: int | None, move: str, result: str) -> None:
-        """A move is over. The next one of the row begins, unless this one was cut short."""
+    def moved(self, job: int | None, move: str, result: str) -> list[str]:
+        """A move is over. The next one of the row begins, unless this one was cut short. Returns what he leaves out because
+        it went wrong."""
         mine, name, then = self.row
-        if job == mine if mine else move == name:  # the lab does not tell the number of the job
-            if self.turning:
-                self.whole_t = time.monotonic()
-            self.row = (None, "", [])
-            if then and result == "done":
-                self.row = (None, then[0], then[1:])
-                self.later(self._next())
+        if not (job == mine if mine else move == name):  # the lab does not tell the number of the job
+            return []
+        if self.turning:
+            self.whole_t = time.monotonic()
+        self.row = (None, "", [])
+        if then and result == "done":
+            self.row = (None, then[0], then[1:])
+            self.later(self._next())
+        return then if result == "failed" else []
 
     async def _next(self) -> None:
         _, move, then = self.row
@@ -849,7 +862,7 @@ class Talk:
         name, _, count = move.partition(" ")
         got = await asyncio.to_thread(self._act, name, int(count or 0), then)
         if not got["ok"]:
-            await self.news(f"{name.replace('_', ' ')}: did not begin. {got['why']}")
+            await self.news(left_out(f"{name.replace('_', ' ')}: did not begin. {got['why']}", then))
 
     async def _open_camera(self) -> None:
         """The desk camera takes some seconds to open. Whatever he does then, the home service cuts out as a clip."""

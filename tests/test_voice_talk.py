@@ -762,6 +762,43 @@ def test_he_turns_to_whoever_asks_and_by_degrees(house, monkeypatch):
     asyncio.run(run())
 
 
+def test_he_knows_what_he_has_not_come_to(house, monkeypatch):
+    """What was to come after a move that went wrong. Not after a stop: then he does not go on by himself."""
+    def turn(body, deg):
+        time.sleep(0.3)
+        return {"turned_deg": 28.0, "why": "my cable is too short"}
+    monkeypatch.setattr(BodyClient, "turn", turn)
+
+    async def run():
+        async with house() as h:
+            perform = h.tony.d.body.perform
+
+            def too_hot(move, *a, **k):
+                if move == "bow":
+                    raise ValueError("my left knee is too hot")
+                return perform(move, *a, **k)
+            monkeypatch.setattr(h.tony.d.body, "perform", too_hot)
+
+            async def news(text, move, *then):
+                h.eleven.got.clear()
+                await ask(h, "Teddy, do this, and then that.", lambda e: e.calls("act", move=move, then=list(then)))
+                await soon(lambda: any(text in m.get("text", "") and m["type"] == "user_message" for m in h.eleven.got), 8)
+                assert not h.hub.live.talk.row[1]
+            rest = ". What was to come after that you have not done: {}. Do it now if it still makes sense.</senses>"
+            await news("28 degrees to the left: my cable is too short" + rest.format("wave, shrug"), "turn_left", "wave", "shrug")
+            await news("bow: failed. my left knee is too hot" + rest.format("wave"), "bow", "wave")
+            await news("bow: failed. my left knee is too hot</senses>", "wave", "bow")
+
+            h.eleven.got.clear()
+            await ask(h, "Nod, and then wave.", lambda e: e.calls("act", move="nod", then=["wave"]))
+            await asyncio.sleep(0.2)
+            h.hub.stop_body("a shout", latch=False)
+            await soon(lambda: not h.hub.live.talk.row[1])
+            await asyncio.sleep(0.7)
+            assert not any("have not done" in m.get("text", "") or "did not work" in m.get("text", "") for m in h.eleven.got)
+    asyncio.run(run())
+
+
 def test_he_looks_aside_and_turns_back(house, monkeypatch):
     asked, looked, faces, now, startled = [], [], [0.0], BodyClient.now, []
 
@@ -1197,7 +1234,8 @@ def test_he_talks_as_loud_as_he_is_told_to(house, capsys):
                     "ok": False, "why": "you talk at 5 percent already, softer nobody would hear you"}
                 assert "stop" in (await volume(percent=100))["music"]
                 assert "louder you cannot" in (await volume(to="louder"))["why"]
-                assert (await volume(to="softer"))["you_talk_at"] == "60 percent"
+                assert (await volume(to="normal"))["you_talk_at"] == "50 percent, as loud as usual"
+                assert (await volume(percent=60))["you_talk_at"] == "60 percent"
             await ask(h, "Not so loud, please.", softer)
 
         async with house() as h:  # he was switched off and on again

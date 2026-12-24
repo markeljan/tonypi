@@ -71,7 +71,9 @@ His head goes 20 degrees to each side, 25 up and 40 down, as long as he has not 
 how far it goes. `look` answers with how far it goes and refuses when it goes no further: told only "ok", he went on
 saying that he turned it while it was at its limit (2026-12-23). His body tells nobody when a look or a nod is over, so
 the voice waits for it itself, and "look left, then wave" gets to the wave. Some models make two calls of that instead of
-one: what he begins in one answer comes one after the other, and only new words overtake it.
+one: what he begins in one answer comes one after the other, and only new words overtake it. When one of them goes wrong,
+the others do not follow by themselves. He is told which they are and does them if they still make sense: a wave does
+after a turn that his cable cut short, a walk does not. After a stop nothing goes on.
 
 His arms go with what he says (`voice/hands.py`). The small gestures no model picks. The ones with a meaning he writes
 into his own words: "👋 Goodnight." The voice leaves the sign out by itself and tells when it gets there, and his arm
