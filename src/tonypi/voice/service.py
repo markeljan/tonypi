@@ -30,6 +30,7 @@ import threading
 import time
 import wave
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
 import numpy as np
@@ -51,9 +52,10 @@ from tonypi.core import bus
 from tonypi.core.client import LabClient
 from tonypi.core.feed import BodyFeed, BodyState, Eye
 from tonypi.core.files import keep, kept
+from tonypi.core.paths import user_dir
 from tonypi.mind import models
 from tonypi.mind.loop import Mind
-from tonypi.motion.tunes import TUNES, tune
+from tonypi.motion.tunes import Tunes
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.voice import eleven, sock
 from tonypi.voice.audio import (
@@ -99,6 +101,7 @@ GOODNIGHT_S = 4  # told to sleep, he goes after so much silence: somebody may ha
 NAME_S = 1.5  # asleep, he listens for his name until nobody has talked for this long
 WISHES = re.compile(r"\b(good ?(?:night|bye)|night,? night|sleep (?:well|tight)|sweet dreams|bye)\b", re.I)
 DREAMS_S, DREAMS_EVERY_S = 3 * 3600, 600  # so far back he knows what he dreamed; how often he asks the lab
+TUNES_EVERY_S = 600  # a livelier dance takes the place of an old one without any news
 LOOK_UP_DEG = 20  # whoever talks to him is far above him
 UPRIGHT_DEG = 20  # he stands when he leans less than that
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
@@ -159,7 +162,8 @@ class Hub:
         self.untold: dict[str, str] = {}  # what is wrong with his body, until somebody is there to hear it
         self.asleep = 0.0  # since when (epoch): nothing wakes him but his name. Lasts over a restart
         self._listens: asyncio.Task | None = None  # ... for it
-        self.tunes: dict[str, np.ndarray] = {}  # of the moves that have one
+        self.tunes = Tunes(user_dir() / "lab/moves")  # to his dances
+        self.new_dance = asyncio.Event()  # he has made one up
         self.dreamed = ""  # what he tried out in his head lately
         self.news: list[str] = []  # what he found out and what came to an end while nobody talked to him: for the next talk
         self.last_stop_latched = False
@@ -699,6 +703,8 @@ class Hub:
             self.play_along(ev)
         if ev.topic in ("moving", "stopped"):
             return
+        if ev.topic == "dreamed" and ev.data.get("effect") == "dance":
+            self.new_dance.set()
         if ev.topic == "felt.limb_moved" and self.live.talk:
             self.live.talk.touched()
         self.fell |= ev.topic == "fell"
@@ -715,15 +721,26 @@ class Hub:
     def play_along(self, ev: bus.Event) -> None:
         """Some dances have a tune, and he plays it from where he is in the move until that is over. The microphone is as
         good as closed meanwhile, so he does it only while the second pair of ears hears a "stop"."""
-        notes = self.tunes.get(ev.data.get("move")) if ev.topic == "moving" and self.reading else None
+        notes = self.tunes.get(str(ev.data.get("move"))) if ev.topic == "moving" and self.reading else None
         if notes is None:
             self.audio.speaker.end_tune()
         else:
             self.audio.speaker.play(notes[round((time.monotonic() + SPEAKER_S - ev.mono) * OUT_RATE):])
 
     async def write_tunes(self) -> None:
-        """It takes a second, and by then the dance would have begun."""
-        self.tunes = await asyncio.to_thread(lambda: {move: tune(move) for move in TUNES})
+        """One takes a second, and by then its dance would have begun: so all of them now, and whatever is missing when he has
+        made up another."""
+        while True:
+            self.new_dance.clear()
+            t0 = time.monotonic()
+            try:
+                await asyncio.to_thread(self.tunes.write)
+            except Exception:  # he dances that one in silence
+                log.exception("a tune")
+            if (took := time.monotonic() - t0) > 0.2:  # else there was nothing new
+                log.info("tunes written in %.1f s", took)
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self.new_dance.wait(), TUNES_EVERY_S)
 
     async def watch_body(self) -> None:
         while True:

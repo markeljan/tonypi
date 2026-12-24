@@ -25,13 +25,17 @@ from tonypi.companion.sight import Percept
 from tonypi.core import bus
 from tonypi.core.client import BodyClient, BodyError
 from tonypi.core.feed import EyeWriter
+from tonypi.core.files import keep
+from tonypi.core.paths import user_dir
 from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
+from tonypi.lab.dream import GIVEN
 from tonypi.lab.moves import standing
 from tonypi.mind import models, pictures
 from tonypi.mind.memory import memory
 from tonypi.mind.models import Route
 from tonypi.motion.neck import RANGE, Look
+from tonypi.motion.tunes import tune_to
 from tonypi.voice import eleven
 from tonypi.voice.audio import MIC_CHUNK, NEVER, Audio
 from tonypi.voice.eleven import Account, ElevenTalk
@@ -1844,12 +1848,12 @@ def test_a_shout_pauses_him_while_he_talks(house):
 
 
 def test_he_plays_the_tune_of_a_dance(house):
-    """He hears remarks and a stop through it, and it is over with the move."""
+    """He hears remarks and a stop through it, and it is over with the move. Each dance that he makes up has its own."""
     async def run():
         async with house() as h:
-            speaker, played = h.hub.audio.speaker, [SILENCE]
+            speaker, played, tunes = h.hub.audio.speaker, [SILENCE], h.hub.tunes
             following, speaker.next = speaker.next, lambda: played.append(following()) or played[-1]
-            await soon(lambda: h.hub.tunes)
+            await soon(lambda: tunes.get("dance_disco") is not None)
             h.hub.tunes = {"wave_right": np.full(60 * 48_000, 8000, np.int16)}
             for count, word in ((2, ""), (5, "Stop.")):
                 await h.somebody_says("Teddy, wave.", lambda e, n=count: e.calls("act", move="wave", count=n))
@@ -1869,9 +1873,19 @@ def test_he_plays_the_tune_of_a_dance(house):
                 await soon(lambda: not len(speaker.tune), 20)
                 assert h.eleven.heard_s - before < 0.1 and h.hub.body_now().latched == bool(word)
                 await soon(lambda: not h.hub.audio.sounds and not h.hub.body_now().busy)
-            bus.publish("moving", {"move": "bow", "job": 9})
-            await asyncio.sleep(0.2)
-            assert not len(speaker.tune)
+            async def dances(move):
+                bus.publish("moving", {"move": move, "job": 9})
+                await asyncio.sleep(0.2)
+                return len(speaker.tune)
+            assert not await dances("bow")
+
+            h.hub.tunes, dreams = tunes, json.loads(GIVEN.read_text())["dreams"]
+            for move in [d["move"] for d in dreams if d["effect"] == "dance"][:2]:  # the second is livelier, say
+                keep(user_dir() / "lab/moves/dance_10s.json", {"move": move})
+                assert not await dances("dance_10s")
+                bus.publish("dreamed", {"name": "dance_10s", "effect": "dance"})
+                await soon(lambda: tunes.get("dance_10s") is not None)
+                assert await dances("dance_10s") and np.array_equal(speaker.tune[-9600:], tune_to(move)[-9600:])
     asyncio.run(run())
 
 

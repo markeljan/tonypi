@@ -155,7 +155,9 @@ measured: docs/MIND.md). Below 20 the line was for somebody else.
   it is the same as his voice: the conversation gets silence, the second pair of ears hears on, and he is told in words what
   somebody says, while he dances on. Without that pair of ears he dances in silence. He plays it at a third of the
   loudness it was written with: beside noisy servos a recogniser made out 54 of 76 calls to stop through it, at full
-  loudness 32, and without a tune all of them (six test voices in a simulated room, 2026-12-24).
+  loudness 32, and without a tune all of them (six test voices in a simulated room, 2026-12-24). The dances that he makes
+  up himself have tunes too, and those let no fewer through (23 to 26 of 37, the disco 21). Writing one takes half a second
+  here, and he would have begun by then: so they are written when the service starts and whenever he has made up a dance.
 - **Idle:** a stop judged *yes* stops tonyd and latches. A doubtful one goes to the voice like any words, with the note.
 - **Startle:** a shout (≥ 48 dB over the floor, held ≥ 140 ms; servo clicks don't qualify) pauses a moving body. It
   does not latch, and he is told that a sound startled him, not that somebody told him to stop. It counts while he talks
