@@ -186,6 +186,13 @@ class BodyClient:
         did not work out. Only when his human asks for it, one side after the other with a rest in between."""
         self.tonyd.call("head", explore=side)
 
+    def free_neck(self) -> list[str]:
+        """Only when his human has just said that they have looked at his neck and that it is free: nothing else takes the
+        lock off a neck that did not follow. He tries it in small steps, each one checked with the camera, and looks ahead;
+        what still does not follow is locked again. Returns at once what was locked ("tilt", "pan"); a few seconds later
+        the event `looked` has `freed` and, when it did not work out, `why`."""
+        return self.tonyd.call("head", free=True)["was_locked"]
+
     # ---- knowing ----------------------------------------------------------------------------------------------------
 
     def now(self) -> BodyState | None:

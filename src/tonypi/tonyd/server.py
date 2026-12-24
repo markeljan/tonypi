@@ -145,8 +145,9 @@ class Tonyd:
         self.run_dir = run_dir()
         self.head = Head(body.board, camera.newest if camera else lambda: None, self._attitude,
                          body.studio.user_dir / "neck.json")
-        self.head.on_stuck = lambda why: self.emit("warn", text=f"Something is wrong with my neck ({why}). I'll keep "
-                                                   "it still until you have looked at it.", kind="neck")
+        self.head.on_stuck = lambda why: self.emit("warn", text=f"Something is wrong with my neck ({why}). I'll keep it "
+                                                   "still until you have looked at it and tell me that it is free.",
+                                                   kind="neck")
         self.latch_file = self.run_dir / "stop-latched"  # the run dir survives service restarts
         self.look = Look(self.head, camera, Path(os.environ.get("TONYD_SNAP_DIR", self.run_dir)), self.heading)
         self.command_lock = threading.Lock()  # ordering of commands; never held while the body moves
@@ -976,6 +977,10 @@ class Tonyd:
             self.head.explore(side, lambda look: looked(look, explored=side, steps=look.public()["steps"],
                                                         range_deg=self.head.neck.state()["range_deg"]))
             return {"exploring": side}
+        if msg.get("free"):
+            was, now = list(self.head.neck.locked), lambda: self.head.neck.locked
+            self.head.free(lambda look: looked(look, freed=[axis for axis in was if axis not in now()]))
+            return {"was_locked": was}
         return {"head_deg": self.head.aim(msg.get("pan_deg", 0), msg.get("tilt_deg", 0), msg.get("ms", 400), looked,
                                           stays=bool(msg.get("stays")))}
 

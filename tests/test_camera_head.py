@@ -83,6 +83,20 @@ def test_somebody_may_ask_him_how_far_his_head_goes(watching):
         body.explore_neck("up")
 
 
+def test_his_human_frees_his_neck_with_a_word(watching):
+    d, body = watching.d, BodyClient()
+    d.head.neck.lock("tilt", "stuck: asked for -1 degrees twice, the camera saw +0.0")
+    with bus.subscribe("looked", "warn") as heard:
+        body.look(tilt=-10)
+        told = [heard.get(5), heard.get(5)]
+        assert ["tilt is locked" in e.data["why"] if e.topic == "looked" else "tell me that it is free" in e.data["text"]
+                for e in told] == [True, True]
+        assert body.free_neck() == ["tilt"]
+        end = heard.get(10).data
+    assert end["ok"] and end["freed"] == ["tilt"] and abs(end["tilt"]) < 1.5 and not d.head.state()["locked"]
+    assert body.look(tilt=-10)["tilt"] == -10
+
+
 def heads(tony):
     """Pulses that reached the head servos: {channel: us}."""
     return [v for _, kind, v in list(tony.board.log) if kind == "head"]
