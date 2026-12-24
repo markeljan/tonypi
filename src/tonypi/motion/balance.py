@@ -4,14 +4,14 @@
 carries him takes off what he leans away from the pose. A move file asks for it with `"balance": "left"`, "right" or
 "both".
 
-On one leg on his carpet nothing else holds him: he sinks in a millimetre or two, tips with the floor, and tips it
-further. In the simulator the crane ended on the floor in 32 of 64 worlds without this, and in none or one with it. On
-both feet he needs it when he has just got up: he used to reach his feet and tip back over, in one of ten falls.
-The numbers are the ones that also hold when the servos answer 25 ms later than we think (docs/MOVES.md).
+On one leg on his carpet nothing else holds him: it gives way like a spring, and he swings on it. In the simulator he
+ends on the floor in 54 to 70 of 128 worlds without this, and in 3 or 4 with it. On both feet he needs it when he has
+just got up: he used to reach his feet and tip back over, in one of ten falls.
+It answers how fast he tips more than how far. From the sensor to the ankle takes a tenth of a second, so a strong answer
+to the angle comes when he is on his way back already: that threw him over twice on 24 December 2026 (docs/MOVES.md).
 
 Which way: one degree more of either ankle joint takes one degree off his lean, forward and to the left, on both legs.
-That is so in the model (tests/test_motion_balance.py). On the real Tony no balanced move has run yet: begin with one
-that keeps both feet on the floor, where an ankle that answers the wrong way is a wobble and not a fall.
+That is so in the model (tests/test_motion_balance.py) and in the recordings of those two falls.
 
 It has `start`, `step` and `done` like `gait.Walk`, so it runs wherever a walk runs.
 """
@@ -21,7 +21,7 @@ from __future__ import annotations
 import bisect
 import math
 
-PER_DEG, PER_DPS, PER_DEG_S = 0.45, 0.2, 0.8  # degrees of ankle per degree off, per degree/s, and per degree and second
+PER_DEG, PER_DPS, PER_DEG_S = 0.4, 0.2, 0.6  # degrees of ankle per degree off, per degree/s, and per degree and second
 MOST, FASTEST = 8.0, 200.0  # degrees, and degrees/s, that the ankle goes away from the pose
 NEAR, FAR = 20.0, 40.0  # degrees off: up to the first the ankle does what it can, from the second on nothing: he falls
 EASE_S = 0.4  # it begins and ends gently; before and after the move he stands on both feet
