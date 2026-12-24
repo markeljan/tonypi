@@ -30,8 +30,8 @@ from types import SimpleNamespace
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-os.environ["TONYPI_BRAIN_DIR"] = tempfile.mkdtemp(prefix="voice-check-")  # never his real memory
-os.environ["TONYPI_RUN_DIR"] = tempfile.mkdtemp(prefix="voice-check-", dir="/tmp")  # nor his real body
+OWN = tempfile.TemporaryDirectory(prefix="voice-check-", dir="/tmp", ignore_cleanup_errors=True)  # /tmp: a short path
+os.environ["TONYPI_BRAIN_DIR"] = os.environ["TONYPI_RUN_DIR"] = OWN.name  # never his real memory, nor his real body
 
 from tonypi.core import bus  # noqa: E402
 from tonypi.mind import models  # noqa: E402
