@@ -12,7 +12,7 @@ running() { systemctl is-active -q "$1"; }
 
 main() {
   cd "${TONYPI_REPO:-/home/pi/tonypi}"
-  local want=${1:-main} before own unit script to voice= parts=() well=0 files=provision/files
+  local want=${1:-main} before own loose= unit script to voice= parts=() well=0 files=provision/files
   before=$(git rev-parse --short HEAD)
 
   if grep -qs tonypi-voice /proc/self/cgroup; then # his own brain runs this, and it would end with the voice below
@@ -37,8 +37,16 @@ if s["busy"] or s["torque_on"]:
 PY
 
   git fetch -q origin
+  if [[ -n $(git log --oneline HEAD --not --branches --remotes) ]]; then # he has changed his own code while he was on no branch
+    loose=own/$before
+    git branch "$loose"
+  fi
   if git show-ref -q --verify "refs/remotes/origin/$want"; then
     git switch -q "$want"
+    if [[ $loose ]] && git merge -q --ff-only "$loose" 2> /dev/null; then # as if he had been on this one
+      git branch -q -D "$loose"
+      loose=
+    fi
     if ! git merge -q --ff-only "origin/$want" 2> /dev/null; then # he has changed his own code (skill self-upgrade)
       own=$(git rev-parse --short HEAD)
       if git rebase -q "origin/$want" &> /dev/null; then
@@ -53,6 +61,10 @@ PY
     fi
   else
     git switch -q --detach "$want"
+  fi
+  if [[ $loose ]]; then
+    echo "His own changes wait on the branch $loose:"
+    git log --oneline "$loose" --not --remotes
   fi
   uv sync -q --all-extras
   .venv/bin/tonypi-sim install > /dev/null || echo "the simulator's model was not updated (network?)"

@@ -90,6 +90,24 @@ def test_what_does_not_fit_the_new_version_waits_on_a_branch(tony):
     assert tony.update(own)[0] == 0 and tony.has("walk") == "very slow\n"  # the way back
 
 
+def test_what_he_changed_while_a_commit_was_checked_out_is_not_left_behind(tony):
+    """An update to a commit leaves him on no branch, as on 2026-12-24. The next one goes back to main."""
+    old = tony.git(tony.his, "rev-parse", "--short", "HEAD")
+    assert tony.update(tony.commit(tony.source, "faster", walk="fast\n"))[0] == 0
+    own = tony.commit(tony.his, "live: says good morning", talk="good morning\n")
+    tony.commit(tony.source, "faster still", walk="very fast\n")
+    code, said = tony.update()
+    assert code == 0 and (tony.has("walk"), tony.has("talk")) == ("very fast\n", "good morning\n")
+    assert f"{own} live: says good morning" in said and tony.git(tony.his, "branch", "--format=%(refname:short)") == "main"
+    tony.git(tony.his, "reset", "-q", "--hard", "origin/main")
+    assert tony.update(old)[0] == 0
+    own = tony.commit(tony.his, "auto: walks slower", walk="very slow\n")  # on the old version, and main has gone on
+    for where in ("main", old):
+        code, said = tony.update(where)
+        assert code == 0 and tony.git(tony.his, "show", f"own/{own}:walk") == "very slow", said
+        assert (f"wait on the branch own/{own}" in said and "auto: walks slower" in said) == (where == "main")
+
+
 def test_half_done_work_is_never_touched(tony):
     tony.commit(tony.source, "faster", walk="fast\n")
     (tony.his / "talk").write_text("in the middle of a sen")
