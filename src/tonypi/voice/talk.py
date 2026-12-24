@@ -845,6 +845,7 @@ class Talk:
         _, move, then = self.row
         if not move:
             return  # he was stopped just now
+        self.row = (None, "", [])  # else a look would take itself for one beside something, and never end
         name, _, count = move.partition(" ")
         got = await asyncio.to_thread(self._act, name, int(count or 0), then)
         if not got["ok"]:

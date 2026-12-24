@@ -912,6 +912,7 @@ def test_he_knows_how_far_his_head_goes(house, neck):
             await ask(h, "Look left, then right, then a little to the left, and then wave and look up.", calls)
             await soon(lambda: neck[-1] == (-15, 20), 12)
             assert neck[-4:] == [(20, 0), (-20, 0), (-15, 0), (-15, 20)]
+            await soon(lambda: not h.hub.live.talk.row[1], 5)  # also a look at the end of a row is over at some time
 
             async def beside(e):
                 await e.calls("act", move="bow", then=["salute_left"])
