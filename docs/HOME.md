@@ -97,8 +97,10 @@ on his place, at its edge, off it).
 
 ## Where he may walk
 
-He may walk only where the camera sees him: on his place, `place` in the settings ("the carpet"). `desk.where()` (or
-`tonypi-home where`) takes one picture and lets a model say where he is, for his next step:
+To somebody who calls him he walks by his own eyes: he looks at the floor in front of him (docs/MOVES.md, "Coming, and
+going back"). This camera decides where he cannot see that himself, and for tests from outside (`tools/try_moves.py
+--watch`): then he may walk only where it sees him, on his place, `place` in the settings ("the carpet"). `desk.where()`
+(or `tonypi-home where`) takes one picture and lets a model say where he is, for his next step:
 
 ```json
 {"may_walk": true, "why_not": "", "may_go": ["left"], "into_view": [], "aim": "", "place": "on", "feet": true,

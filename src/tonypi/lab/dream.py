@@ -824,24 +824,33 @@ def _holds_up(share: float) -> str:
 def pass_on(root: Path, out: Path = GIVEN, threads: int = 4) -> int:
     """Writes what was dreamed in this lab for every Tony, as far as it holds up once more in FINAL_WORLDS that nobody knows
     yet: the best of thousands was also lucky, and another Tony stands on another floor. Without what takes him somewhere:
-    his steered walks do that better. Returns how many."""
+    his steered walks do that better. Of the dances only a few, the calmest first. Returns how many."""
     dreamer = Dreamer(root, threads)
     dreamer.close()
     mind, tried, rows = dreamer.mind, dreamer.mind.tried, []
     mind.belief = None
     found = [(k, e) for k, e in mind.elites.items() if e.saved and not EFFECTS[k[0]].travels]
-    for (key, e), share, value in zip(found, *mind.shares([(EFFECTS[k[0]], e.idea) for k, e in found], FINAL_WORLDS)):
-        if _good(key, share, value):
-            effect, says = EFFECTS[key[0]], does(key, e.idea)
-            rows.append({"effect": key[0], "step": key[1], "value": round(value, 1), "quality": round(e.quality, 2),
-                         "share": round(share, 3), "from": e.idea.origin,
-                         "move": mind.move_of(e.idea, called(*key), effect, says[0].upper() + says[1:])})
+    shares, values = mind.shares([(EFFECTS[k[0]], e.idea) for k, e in found], FINAL_WORLDS)
+    held = [(key, e, share, value) for (key, e), share, value in zip(found, shares, values) if _good(key, share, value)]
+    for key, e, share, value in [h for h in held if h[0][0] != "dance"] + _few([h for h in held if h[0][0] == "dance"]):
+        effect, says = EFFECTS[key[0]], does(key, e.idea)
+        rows.append({"effect": key[0], "step": key[1], "value": round(value, 1), "quality": round(e.quality, 2),
+                     "share": round(share, 3), "from": e.idea.origin,
+                     "move": mind.move_of(e.idea, called(*key), effect, says[0].upper() + says[1:])})
     rows.sort(key=lambda r: ([*EFFECTS].index(r["effect"]), r["step"]))
     made = time.strftime("%Y-%m-%d %H:%M")
     out.write_text(f'{{"made": "{made}", "tried": {tried}, "stand": {dreamer.counts_on["stand"]}, '
                    f'"simulator": "{dreamer.simulator}", "dreams": [\n'
                    + ",\n".join(map(json.dumps, rows)) + "\n]}\n")
     return len(rows)
+
+
+def _few(dances: list[tuple]) -> list[tuple]:
+    """Six at most, so that he has room for his own: from the calmest to the liveliest, and of those that are about as lively
+    the one that holds up best. They get new numbers."""
+    ranked = sorted(dances, key=lambda h: h[1].quality)
+    parts = [[ranked[i] for i in part] for part in np.array_split(np.arange(len(ranked)), dance.DANCES - 2) if len(part)]
+    return [(("dance", n), *max(part, key=lambda h: h[2])[1:]) for n, part in enumerate(parts, 1)]
 
 
 def cpu_celsius() -> float:

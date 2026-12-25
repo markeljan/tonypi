@@ -2,6 +2,7 @@
 
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,7 +11,7 @@ pytest.importorskip("mujoco")
 
 from tonypi.core import bus
 from tonypi.lab import dance, dream
-from tonypi.lab.dream import EFFECTS, Dreamer, Idea, what_for
+from tonypi.lab.dream import EFFECTS, Dreamer, Idea, _few, what_for
 from tonypi.lab.joints import JOINTS, mirror
 from tonypi.lab.practice import plan
 from tonypi.lab.sim import World, model_path
@@ -100,6 +101,15 @@ def test_he_keeps_a_few_dances_ready_and_never_loses_one_that_he_has_danced(quic
     for number in range(1, dance.DANCES + 1):
         danced(quick, number)
     assert make(99.0) == []
+
+
+def test_a_few_dances_are_passed_on_from_the_calmest_to_the_liveliest():
+    quality = lambda q: SimpleNamespace(quality=q)  # noqa: E731
+    seventeen = [(("dance", n), quality(n * 7 % 17), 0.98 if n * 7 % 17 % 3 == 1 else 0.91, 12.0) for n in range(1, 18)]
+    few = _few(seventeen)
+    assert [key for key, *_ in few] == [("dance", n) for n in range(1, 7)]
+    assert [e.quality for _, e, _, _ in few] == [1, 4, 7, 10, 13, 16]  # of each three the safest
+    assert [key for key, *_ in _few(seventeen[:2])] == [("dance", 1), ("dance", 2)] and _few([]) == []
 
 
 def test_whoever_asks_for_a_dance_gets_another_one(quick, monkeypatch):

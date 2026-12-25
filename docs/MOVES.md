@@ -370,11 +370,18 @@ far to the left something is in his picture: his lens sees 91 degrees across, 22
 
 ## Coming, and going back
 
-`come(BodyClient(), look)` is "come here": he finds somebody like `face`, walks up to them, at most five steps at a time
-and only 0.8 of the way that is left, and looks again after each walk, because the `distance_m` of a look is a guess. He
-stops when that says 70 cm or less. When his cable allows fewer steps he makes those, and `why` says that it ends there;
-it also says when he lost them. In the simulator, with guesses 20 percent off, he came to 55 to 92 cm of them six times
-of six, in 7 seconds when he only had to turn and up to 31 for 40 cm.
+`come(BodyClient(), look)` is "come here": he finds somebody like `face` and then looks down at the floor between them
+(`motion/way.py`): knees bent, head at -35 degrees. Over that picture he draws the edges of a strip as wide as he is, with
+marks beside it every 10 cm, and a model says how far the strip is free, what lies there, and where somebody's feet stand.
+He walks up at most five steps at a time, stops 8 cm before whatever is in his way, and looks again after each walk. With
+their feet in the picture he knows how far away they are and keeps his head down until he is there; without them he goes
+0.8 of the way that he guesses and looks up for them again. He stops 70 cm in front of them. When his cable allows fewer
+steps he makes those, and `why` says that it ends there; it also says when he lost them, or "a black cable is right in
+front of me".
+
+On a simulated Tony in a drawn room, with a stand-in for the model that reads the marks correctly, he saw somebody 1.6 m
+away and a cable at 45 cm: 11 seconds until he knew that, 30 cm in two walks, and he stood with his toes 12 cm before the
+cable. How well a real model reads the marks `tools/way_eval.py` says: 24 drawn rooms with cables, boxes, edges and legs.
 
 `go_back(BodyClient())` is "go back to your place": to where his cables were laid out or somebody set him down, looking
 the way he did there. He turns first, then walks back or ahead, then sideways. tonyd says where he is (`ahead_cm` and
@@ -382,8 +389,9 @@ the way he did there. He turns first, then walks back or ahead, then sideways. t
 (docs/CORE.md, "Where he stands"). With drawn carpets in front of the simulated Tony he ended 1 to 4 cm from his place.
 Where he recognizes nothing it goes by his steps alone: 1 to 7 cm in three rehearsals, after coming to somebody.
 
-Both ask `may_go(move)` before every turn and walk, if they are given one: it raises a `BodyError` when there is no room.
-`BodyClient().come()` and the tool `go` (docs/MOTION_LAYER.md) give one that asks the desk camera while his cables hold him.
+`BodyClient().come()` and the tool `go` (docs/MOTION_LAYER.md) ask the desk camera only where he cannot see the floor
+himself, because his neck is locked or his camera is out, say, and before a turn only what it saw a while ago: that he
+does not turn into his cables. `go_back` asks `may_go(move)` before every walk, if it is given one.
 
 ## The neck
 

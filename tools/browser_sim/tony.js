@@ -134,7 +134,8 @@ export class Balanced {
     const off = [pitch, roll].map((x, i) => x - wants.reduce((sum, w) => sum + w[i], 0) / legs.length);
     const near = Math.max(0, Math.min(1, (g.FAR - Math.hypot(...off)) / (g.FAR - g.NEAR)));  // too far off: he falls
     this.held = this.held.map((h, i) => clip(h + near * g.PER_DEG_S * off[i] * dt, g.MOST));
-    const fix = off.map((o, i) => near * clip(g.PER_DEG * o + g.PER_DPS * rate[i] + this.held[i], g.MOST));
+    const much = legs.length === 2 ? g.BOTH : 1;
+    const fix = off.map((o, i) => near * clip(much * (g.PER_DEG * o + g.PER_DPS * rate[i]) + this.held[i], g.MOST));
     this.fix = this.fix.map((f, i) => f + clip(fix[i] - f, g.FASTEST * dt));
     this.time += dt;
     const end = this.ends[this.ends.length - 1], pose = this.pose();

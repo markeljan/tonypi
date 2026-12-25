@@ -128,7 +128,7 @@ before `tools/bench.py`** or anything else that opens the board.
   120° to one side, reckoned from his legs (`tonyd/legs.py`) and the gyro (`tonyd/leash.py`); the way back is free. Set down on
   his feet by hand he starts anew. After steps, a turn or a fall he recognizes the carpet in his own camera's picture and
   puts right where he thinks he is (`tonyd/place.py`, event `placed`). Where he can't, every step makes him less sure, until
-  he may not go out any more; a look from outside settles that (`seen`; the tool `go` asks the desk camera). `tether {on,
+  he may not go out any more; a look from outside settles that (`seen`). `tether {on,
   max_steps, reset, seen}` op / learning MCP tool. Turn it off when Tony runs on battery.
 - Learning-profile internals, not an everyday tool path: writing moves (`studio.py`): user layer in `~/.local/share/tonypi/` (`motions/*.json` =
   recordings in servo counts, before Hiwonder's of the same name; `skills.json` = name → sequence of them with `"*step"`

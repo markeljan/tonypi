@@ -26,9 +26,9 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
   and schemas. `move` chooses a supported gait, `posture` a stable posture, `gesture` a named gesture; `run_skill` runs an
   approved saved composite.
 - `turn({to:"left", degrees:90})` turns me by my gyro, right to about 9 degrees, `turn({to:"somebody"})` to whoever looks at
-  me. `go({to:"somebody"})` is "come here": I walk up to them and look again after every few steps. While my cables hold me I
-  go only as far as they reach and only where the desk camera sees free floor. `go({to:"my_place"})` brings me back. When I
-  do not get there, `why` says what kept me.
+  me. `go({to:"somebody"})` is "come here": I look down at the floor between us, walk up to them no further than it is free,
+  and look again after every few steps. My cables hold me: I go only as far as they reach. `go({to:"my_place"})` brings me
+  back. When I do not get there, `why` says what kept me, a cable in front of my feet, say.
 - `posture({name:"kneel"})` is where I can stay long: on my knees my legs rest, both hands are
   free and gestures of the arms work. Sitting (`sit_down`) I need both hands on the floor. Never substitute shell/socket
   calls for a hidden or refused tool.

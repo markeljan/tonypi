@@ -86,6 +86,25 @@ def test_cut_off_by_the_edge_he_may_only_step_back_into_the_picture(camera):
         try_moves.may_go("walk_forward")
 
 
+def test_where_the_desk_camera_sees_no_feet_he_looks_himself(monkeypatch):
+    """Since 2026-12-24 it shows him from the head to the thighs. Behind him he has no eyes, so only back where he came from."""
+    sees = try_moves.way.Free(20.0, "a cable")
+    monkeypatch.setattr(try_moves, "Turning", lambda body: None)
+    monkeypatch.setattr(try_moves.way, "ahead", lambda turning: sees)
+    try_moves.he_sees_it(None, "walk_forward", 3, (0.0, 0.0))
+    with pytest.raises(ValueError, match="20 of 29 cm"):
+        try_moves.he_sees_it(None, "walk_forward", 5, (0.0, 0.0))
+    try_moves.he_sees_it(None, "walk_backward", 2, (8.0, 0.0))
+    try_moves.he_sees_it(None, "step_left", 2, (0.0, -6.0))
+    for name, count in ("walk_backward", 5), ("step_left", 5), ("step_right", 5):
+        with pytest.raises(ValueError, match="not come from there"):
+            try_moves.he_sees_it(None, name, count, (8.0, 0.0))
+    for name in "wave_left", "turn_left":
+        try_moves.he_sees_it(None, name, 2, (0.0, 0.0))
+    with pytest.raises(ValueError, match="around him"):
+        try_moves.he_sees_it(None, "lie_down", 1, (0.0, 0.0))
+
+
 def test_down_to_the_floor_only_where_there_is_enough_of_it(camera):
     """On that picture a box stood 22 cm to his right: his arm would have hit it as he lay down."""
     free, room = {"forward": 50, "back": 45, "left": 55, "right": 22}, {"right": "little"}

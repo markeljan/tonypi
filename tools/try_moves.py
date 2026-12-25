@@ -7,6 +7,7 @@
     uv run python tools/try_moves.py turn_left:2 bow    # two counts of the first one
     uv run python tools/try_moves.py --watch            # the desk camera looks on (docs/HOME.md)
     uv run python tools/try_moves.py --careful turn_left:2 turn_right:2    # moves that he may fall in
+    uv run python tools/try_moves.py --ahead walk_forward:3 walk_backward:3    # he looks himself whether the floor is free
 
 Everything goes through tonyd and its guards, gentlest move first. Before each one Tony has to be on his feet, cool and
 charged: after a fall he gets up, above 65 C he rests with his motors off, and the round ends below 11 V, when he
@@ -19,6 +20,10 @@ him off, the one thing he may do is a step or two that bring him back into it.
 
 --careful: the round ends with his first fall, and tools/why_he_fell.py says at once what explains it. It looks at every
 turn too, because a turn shows most about his carpet.
+
+--ahead: for steps where the desk camera does not see his feet. Before he goes forward he looks down and has to see that
+the floor is free so far (motion/way.py). Other steps only take him back where he has come from in this round, and he does
+not go down to the floor.
 
 Results in ~/.local/share/tonypi/trials/<time>/: moves.jsonl, one line per move, with what the simulator beside him had
 expected (`compared`, while tonypi-lab runs) and how far it took him, as his legs tell (`went_cm`), as he sees it on the
@@ -37,13 +42,15 @@ from pathlib import Path
 
 from tape import Tape
 
+from tonypi.core.client import BodyClient
 from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.check import EVERYDAY
 from tonypi.lab.moves import ends, read_file
 from tonypi.lab.recorder import read
 from tonypi.lab.robot import robot_lock
-from tonypi.motion.around import measured
+from tonypi.motion import way
+from tonypi.motion.around import Turning, measured
 from tonypi.motion.library import REPO_DATA_DIR, load
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.tonyd.studio import USER_DIR
@@ -132,6 +139,22 @@ def may_go(name: str, count: int = 1) -> dict | None:
     return at
 
 
+def he_sees_it(body: BodyClient, name: str, count: int, came: tuple[float, float]) -> None:
+    """ValueError when he does not know that the floor is free where this takes him. came: how far ahead and to the left of
+    where the round began he stands, cm."""
+    if name in FLOOR:
+        raise ValueError("nobody sees how much floor there is around him")
+    for side, cm in needs(name, count).items():
+        if side == "forward":
+            free = way.ahead(Turning(body))
+            then = f", then {free.what}" if free.what else ""
+            print(f"  he sees {free.cm:.0f} cm of free floor in front of him{then}", flush=True)
+            if free.cm < cm:
+                raise ValueError(f"not enough floor in front of him: {free.cm:.0f} of {cm} cm")
+        elif {"back": came[0], "left": -came[1], "right": came[1]}[side] < cm - 2 * SPARE_CM:
+            raise ValueError("he has not come from there, so nobody knows what is there")
+
+
 def _into_view(at: dict, name: str, count: int) -> bool:
     """A step or two back into the picture, and nothing is wrong but that its edge cuts him off."""
     return (WAY.get(name) in at.get("into_view", ()) and count <= INTO_VIEW and at["pose"] == "standing"
@@ -213,6 +236,7 @@ def main() -> int:
     p.add_argument("--original", action="store_true")
     p.add_argument("--watch", action="store_true")
     p.add_argument("--careful", action="store_true")
+    p.add_argument("--ahead", action="store_true")
     args = p.parse_args()
     tonyd = TonydClient()
     own = {m["name"]: m.get("ms", 0) for m in tonyd.call("moves")["moves"] if m["ok"] and m["source"] == "basic moves"}
@@ -225,7 +249,7 @@ def main() -> int:
     folder = USER_DIR / "trials" / time.strftime("%Y%m%d-%H%M%S")
     folder.mkdir(parents=True)
     (folder / "calibration.json").write_text(json.dumps(Calibration.load().data))
-    rows, why = [], "all done"
+    rows, why, came = [], "all done", (0.0, 0.0)
     watch = desk.watching("trying moves", 1800) if args.watch else nullcontext()
     with robot_lock(), (folder / "moves.jsonl").open("a") as f, watch:
         for n, name in enumerate(names):
@@ -236,6 +260,8 @@ def main() -> int:
                 ready(tonyd)
                 if args.watch and (before := may_go(name, int(count or 1))):
                     tonyd.call("tether", seen=True)  # all is well with his cables: no more doubt about where he is
+                if args.ahead:
+                    he_sees_it(BodyClient(), name, int(count or 1), came)
                 with Tape() as tape:
                     job = play(tonyd, name, int(count or 1), set() if args.original else set(own), saved)
                     seen = tape.wait("compared", 4, job=job["id"])
@@ -257,6 +283,8 @@ def main() -> int:
                   f"{'  ' + row['error'] if row['error'] else ''}", flush=True)
             if name.startswith(GOES) and "id" in job:
                 print(on_the_carpet(placed), flush=True)
+                went = job.get("went_cm") or (0.0, 0.0)  # after a turn his back is somewhere else
+                came = (0.0, 0.0) if name.startswith("turn_") else (came[0] + went[0], came[1] + went[1])
             if args.watch and "id" in job:
                 row["desk"] = looked(job)
                 gone, after = out_of_place(name, row["desk"])

@@ -119,10 +119,10 @@ def turn(to: Literal["left", "right", "somebody"], degrees: Annotated[float, Fie
 
 @_tool()
 def go(to: Literal["somebody", "my_place"]) -> dict:
-    """somebody ("come here"): he turns to whoever looks at him, walks up a few steps at a time, looking again after each
-    walk, and stops 70 cm in front of them. On his cables he goes only as far as they reach and only where the desk camera
-    sees free floor. my_place ("go back"): to where his cables were laid out, looking the way he did there. Up to two
-    minutes; stop ends it. why: what kept him from getting there."""
+    """somebody ("come here"): he turns to whoever looks at him, looks down at the floor between them, walks up a few steps
+    at a time and no further than it is free, looking again after each walk, and stops 70 cm in front of them. On his
+    cables he goes only as far as they reach. my_place ("go back"): to where his cables were laid out, looking the way he
+    did there. Up to two minutes; stop ends it. why: what kept him from getting there."""
     with _robot():
         return body.come() if to == "somebody" else body.go_back()
 
