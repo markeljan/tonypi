@@ -109,13 +109,15 @@ to put that right (1 of 4 times), and when `look` refused it he took `act`. Now 
 (2026-12-25).
 
 What he is still learning his body tells: it counts how often it has done each move, in the version that he has, and how
-often it fell (`went`, docs/CORE.md). Turns, walks, kicks and whatever stands on one leg (`LEARNING` in `voice/talk.py`) it
-has to have done three times, a move he dreamed up once, and none may throw him over more than once in ten times. So a move
-that was made anew he learns anew, and what he has practised he offers. The others stand apart in the list of his moves.
-Asked for one he does it, and the answer to the call has him say that he is still learning it, once in a conversation: from
-the list alone he said it of waving, 4 of 9 times, and of walking never. He is not to offer it. Told only that, he danced
-one of them for a friend, 1 of 3 times. Since the other list is called what he can do, show and offer, it was 1 of 24
-(2026-12-24).
+often it fell (`went`, docs/CORE.md). Turns, walks, kicks and whatever stands on one leg (`LEARNING` in `voice/talk.py`)
+it has to have done three times, a move he dreamed up once, and none may throw him over more than once in ten times. So a
+move that was made anew he learns anew, and what he has practised he offers. The others stand apart in the list of his
+moves. Asked for one he does it, and the answer to the call has him say that he is still learning it, once in a
+conversation: from the list alone he said it of waving, 4 of 9 times, and of walking never. The answer says as well that
+he is doing it all the same: without that he added "so I have not taken the steps" while he took them, 2 of 4 times, and
+since then 0 of 60. When such a move is over he hears that he has not fallen, or he makes a fall up, 1 of 6 kicks
+(2026-12-25). He is not to offer it. Told only that, he danced one of them for a friend, 1 of 3 times. Since the other
+list is called what he can do, show and offer, it was 1 of 24 (2026-12-24).
 
 His arms go with what he says (`voice/hands.py`). The small gestures no model picks. The ones with a meaning he writes
 into his own words: "👋 Goodnight." The voice leaves the sign out by itself and tells when it gets there, and his arm
@@ -185,9 +187,46 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   his answer, and had said it before his first squat was over, 3 of 3 times. Then two more he counted and did not do, and
   asked how many were left he guessed (2026-12-25). So the robot counts: with `aloud` in the call to `act` it says each
   number by itself, from a recording, when tonyd tells that the next one begins (`Talk.body_says`), and on a walk, which
-  is all one part for his body, by the clock. While anybody talks it leaves the number out. His body does a move five
-  times at most at one go, so twelve are three goes (`in_goes`), and he hears of twelve. Whoever talks to him meanwhile
-  has him reminded of which one he is at and how many are to come.
+  is all one part for his body, by the clock. While anybody talks it leaves the number out. And it counts only when
+  somebody has asked for that in words (`COUNTING`): squats beside a story he wanted to count as well, 4 of 5 times, and
+  when the story was over "Four." came out of nowhere. His body does a move five times at most at one go, so twelve are
+  three goes (`in_goes`), and he hears of twelve. Whoever talks to him meanwhile has him reminded of which one he is at
+  and how many are to come. A walk that he is to count waits until they have heard him: "I'm still learning to walk, so I
+  may wobble" lasted as long as his first three steps, and he counted none of them.
+- **Not yet.** "Take three steps, and tell me when you are there": he said so with the first step, 4 of 4 times, and then
+  nothing more. So whatever they want to hear later goes into the row of moves as well, in words (`then: ["walk_forward 2",
+  "tell them that you are there", "bow"]`), and he is told when its turn has come (`REST_OF_IT`): 30 of 30 times he said it
+  there. 5 of those times he had also said it at once, in a paragraph of its own ("Sitting down.", an empty line, "Done. I
+  am sitting now."). As long as something is still to come, only the first paragraph is heard (`ElevenTalk._for_now`).
+- **Look when you are there.** "Turn around, and tell me what you see" are two calls in one breath, and "sit down, and
+  then describe the room" may be, too. For looking around he stands, so he would have got up again before he sat. A look
+  that is asked for together with a move is a step of the same row (`Talk._sees_then`): the picture of what is ahead is
+  taken when the last turn or step is over, and he looks around at the very end. While he only waves it need not wait. How
+  far he got he is told in passing, just before what he sees: asked to speak of that first, he made up the view, 1 of 6
+  times (2026-12-25). When both calls came at the same instant he looked while he was walking already, and never told them
+  what he saw, 2 of 47 times: so what moves him and what looks goes in turn, in the order in which he asks for it
+  (`IN_TURN`; a stop waits for nothing). 6 of 35 times he forgot to look at all, and after a bow or a wave 2 of 12. Then
+  the code looks for him, with their own words as the question (`Talk._forgotten`): once for each thing that they say, and
+  only when he is somewhere else than before or has said next to nothing.
+- **Once is enough.** Told what he saw he bowed once more, 2 of 20 times, or looked around once more, 3 of 71 times, which
+  takes 11 s. What he has done on the spot since they spoke he does not do again for that, and asked for the same look
+  again he is given what he has just seen (`Talk._seen_now`), unless they said "again". "What do you see, and what day is
+  it?" The day he told them at once, and with what he saw a second time, 4 of 4 times. So he is told in his own words what
+  they have heard already (`HEARD`): 0 of 22 times since then.
+- **A word as he begins.** When he had once begun to move or to look without a word, he did so for the rest of the
+  conversation: 14 of 73 answers, 10 of them in 2 of 9 conversations, with up to 18 s of silence (2026-12-25). Since the
+  answer to such a call tells him that they have not heard a word from him yet (`IF_SILENT`), the longest was 1.9 s, in 76
+  answers. That nobody was there he kept to himself, 2 of 9 times: when he says nothing for 4 s to what he has seen, he is
+  told once that they are waiting for it (`Talk._keeps_it_to_himself`).
+- **Quiet until he has seen it.** Told that he had begun, he asked for the same look once more, in 1 of 8 conversations
+  three times a second and up to 150 times, and meanwhile he said that he could not sit down. And until he saw something
+  he filled the time: "Still looking. One moment.", 25 of 85 times (2026-12-25). So a call that he repeats, and a look for
+  which he has said a word already, is answered when it is over, or when there is something else for him to answer
+  (`Talk._in_the_end`). While one of his calls has no answer he hears everybody and answers after the usual time, and when
+  it comes late he says nothing to it: 10 of 10 times. Asked for a joke as well, he is answered at once and tells it while
+  he looks. Whatever else he writes about looking before he has seen anything nobody hears, nor what he claims to see by
+  then ("Waving. I can see somebody in a grey coat."), nor a thought about his own tools ("I'll call `act` with turn_left
+  90", 1 of 45 times). Since then he filled the time 1 of 70 times.
 - **First the words, then the move.** "Count down from five, and then clap": his answer and the call come together, and he
   clapped at "five", 3 of 3 times (2026-12-25). And in 8 of 24 such answers he called first and spoke afterwards, and
   bowed before the joke. So he says `after` in the call: while he moves it means "when this move is over", and while he
@@ -352,7 +391,9 @@ asked for that in the evening he denied it, 2 of 3 times (2026-12-24).
 
 **Forgetting.** "Forget what I said about Wilhelmina" really deletes: the notes, the events behind them, the search
 index and the old log files. Nothing is asked of a model. When no memory has the words that are to name a picture ("the one
-of me"), he gets his last pictures with what is on them, and deletes the one that is meant.
+of me"), he gets his last pictures with what is on them, and deletes the one that is meant. Which one is "the last picture"
+the code decides (`when.last_ones`): of two he once deleted the first, and by its words he found only the sentence that had
+just asked for it (2026-12-25).
 
 **Reminders**, timers and alarms are notes with a time and the sentence to say. The model writes the time down as it was
 said, "3 minutes" or "Monday 08:00", and the code does the sums (`when.moment`) and gives him back the words for it: "on

@@ -489,6 +489,36 @@ def test_the_picture_of_somebody_is_one_of_the_last():
     assert [p.exists() for p in paths] == [False, True]
 
 
+def test_the_last_picture_is_the_last_one():
+    paths = [pictures.keep(b"jpeg", "head", f"Somebody at a desk, {i} fingers up.") for i in range(5)]
+    left = lambda: [i for i, p in enumerate(paths) if p.exists()]  # noqa: E731
+    forget = lambda what, sure=False: tools.call("forget", {"what": what, "sure": sure})  # noqa: E731
+    memory().event("heard", "Delete the last picture.")
+    said = forget("last picture")
+    assert said.startswith("Nothing deleted yet. This would go for good:") and "[e5]" in said and "[e6]" not in said
+    assert "1 of them with a picture" in forget("last picture", sure=True) and left() == [0, 1, 2, 3]
+
+    memory().event("heard", "And the last one, too.")  # he takes another one
+    said = forget("e2 picture")
+    assert said.startswith("Nothing deleted yet, that is not the last one.") and "[e4]" in said and left() == [0, 1, 2, 3]
+    assert "[e2]" in forget("e2") and "1 of them with a picture" in forget("e2") and left() == [0, 2, 3]
+    memory().event("heard", "Delete the last two photos.")
+    said = forget("last two photos")
+    assert said.startswith("Nothing deleted yet.") and "[e3]" in said and "[e4]" in said and left() == [0, 2, 3]
+    assert "2 of them with a picture" in forget("last two photos", sure=True) and left() == [0]
+    memory().event("heard", "Delete the picture of the duck.")  # no picture has that word, only what they have just said
+    assert "Your last pictures:" in forget("duck picture") and left() == [0]
+
+    paths[1:] = [pictures.keep(b"jpeg", "head", "Somebody dances.", b"mp4")]
+    memory().event("heard", "Delete the last one.")
+    assert "that is not the last one" in forget("e1") and left() == [0, 1]
+    memory().event("heard", "Delete the last video.")
+    assert "1 of them with a picture" in forget("last video") and left() == [0]
+    memory().event("heard", "Delete the last photo, too.")
+    assert "1 of them with a picture" in forget("last photo") and left() == []
+    assert forget("e1") == "There was nothing about that to forget."
+
+
 def test_tools_on_the_mcp_server():
     MCPServer = pytest.importorskip("mcp.server.mcpserver").MCPServer
     mcp = MCPServer("t")

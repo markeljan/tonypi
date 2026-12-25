@@ -139,6 +139,9 @@ def forget(what: str, sure: bool = False, day: str = "", **_) -> str:
     """For a model. A reminder is called off at once. Anything else goes for good only when he asks a second time, having
     seen what that would be: asked what he knew, he tidied up among his notes, unasked, 2 times in 75."""
     m, now, (ids, what) = memory(), time.time(), _named(what)
+    asked = m.events(("heard",), since=now - ASKED_S, n=1)
+    if _SHOT.search(what) and (n := when.last_ones(what)):  # both words stand only in what they have just asked for
+        ids, what = {p["id"] for p in _last_shots(what, n)}, ""
     due = [n for n in m.notes(("promise",)) if n["due"]]
     still = f" Still set: {' '.join(tell(n, now) for n in due)}" if due else ""
     over = f"Nothing called off and nothing deleted, that is over already.{still or ' No reminder is set.'}"
@@ -161,7 +164,13 @@ def forget(what: str, sure: bool = False, day: str = "", **_) -> str:
     would = m.forget(what, ids, limit=0)
     if (old := [h for h in would.get("hits", ()) if h["id"] in ids]) and all(h.get("due") and h["until"] for h in old):
         return over
-    if not would["found"]:
+    if ids and would.get("pictures") and asked and when.last_ones(asked[0]["text"]):
+        newest, once = _last_shots(asked[0]["text"]), f"last {asked[0]['id']}"
+        if newest and newest[0]["id"] not in ids and once not in m.shown[1]:  # of two he took the first, once (2026-12-25)
+            _show(now, {newest[0]["id"], once})
+            return ("Nothing deleted yet, that is not the last one. This is:\n" + tell(newest[0]) +
+                    "\nCall forget again with the id of the one that is meant.")
+    if not would["found"] or _SHOT.search(what) and would["ids"] <= {e["id"] for e in asked}:
         if _SHOT.search(what) and (last := m.events(("picture",), n=6)):  # "the picture of me": who knows what is on it
             _show(now, {p["id"] for p in last})
             return ("Nothing deleted yet, no memory has all these words. Your last pictures:\n" + "\n".join(map(tell, last)) +
@@ -183,6 +192,14 @@ def forget(what: str, sure: bool = False, day: str = "", **_) -> str:
              "If they have asked for exactly that, call forget again with sure=true now, before you say a word. If not, leave "
              "it, and say nothing about it.") +
             (f" To call off just one reminder, give its id and a word of it (\"{one} ...\")." if one else ""))
+
+
+def _last_shots(words: str, n: int = 1) -> list[dict]:
+    """The last pictures or the last videos, whichever the words are about, or else just the last."""
+    which = _SHOT.search(words)
+    film = which and which[1].lower().startswith(("video", "film", "clip"))
+    return [p for p in memory().events(("picture",), n=500)
+            if not which or p["text"].startswith("took a video") == film][-n:]
 
 
 def _leave_out(promise: dict, day: str, now: float) -> str:

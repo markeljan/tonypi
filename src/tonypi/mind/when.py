@@ -47,11 +47,18 @@ _U = r"(minute|min|hour|day|week|month|year)s?"
 _D = r"(" + "|".join(_DAYS) + r")"
 _M = r"(" + "|".join(_MONTHS) + r"|" + "|".join(m[:3] for m in _MONTHS if m != "may") + r")"
 _TH = r"(\d{1,2})(?:st|nd|rd|th)?"
+_LAST = re.compile(rf"\b(?:last|latest|newest)\b(?: {_N}\b)?+(?! (?:{_U}|{_D}|{'|'.join(_PART)}|time|summer|winter)\b)", re.I)
 _ON = re.compile(rf"\b(?:on )?(?:the )?(?:{_TH}(?: of)? {_M}|{_M}\.? {_TH})\b(?:,? (20\d\d))?,?", re.I)  # "26 December"
 
 
 def _n(s: str) -> int:
     return int(s) if s.isdigit() else _NUM[re.sub(r"\s+", " ", s.lower())]
+
+
+def last_ones(words: str) -> int:
+    """How many "the last two pictures" are. 0: it is not about the last ones, but about last night or the last two hours."""
+    found = _LAST.search(words)
+    return (_n(found[1]) if found[1] else 1) if found else 0
 
 
 def _month(s: str) -> int:

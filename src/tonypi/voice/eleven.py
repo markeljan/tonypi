@@ -58,6 +58,10 @@ SILENT = "Stay silent. Use it whenever nothing needs saying: the words were not 
 UNSAID = re.compile(r"\W*skip(_|\s?turn\b|\W*$)", re.I)  # now and then he writes that tool's name and does not call it
 TAG = "<"  # what he is told in passing stands in his history between tags, and once he copied one into an answer (2026-12-25)
 FIRST = re.compile(r"\s*(.*?(?:[.!?…](?=\s)|$))\s*(.*)", re.S)  # a sentence, and what comes after it
+# "I'll call `act` with turn_left 180 and put the `see` into the `then` list", 1 of 45 times: that was a thought (2026-12-25)
+THOUGHT = re.compile(rf"`(?:{'|'.join([*TOOLS, 'then', 'after', 'skip_turn'])})`")
+LOOKS = re.compile(r"\b(?:look(?:s|ing|ed)?|moment|still|waiting|turning|I (?:can )?see)\b", re.I)
+SEEN = re.compile(r"[^.!?…]*\bI (?:(?:can|could|only|still|now) )*see\b", re.I)  # a sentence of what he sees, up to there
 EMOJI = re.compile("[\u2600-\u27bf\u2b00-\u2bff\u200d\ufe0f\U0001f000-\U0001faff]+\\s*")  # the voice leaves them out by itself
 DOUBT = "<senses>The words you hear now are not for you: people talk to each other. Then call `skip_turn`.</senses>"
 TRUST = "<senses>The words you hear now are for you after all. Answer them.</senses>"
@@ -268,7 +272,7 @@ class Account:
 
 class ElevenTalk(Talk):
     MORE = about_signs()
-    TELLS_TIMES = True
+    TELLS_TIMES = WAITS = True
 
     def __init__(self, brain, route: Route, account: Account) -> None:
         super().__init__(brain, route)
@@ -403,6 +407,10 @@ class ElevenTalk(Talk):
         if self.whom.mine is None and ev.get("tool_name") != "stop":
             self.held.append((kind, ev))
         elif kind == "client_tool_call":
+            if not self.only_a_word:
+                if len(self.words) > self.enough:
+                    self.unsaid = -1  # only the rest of that was not to be heard
+                self.enough = math.inf
             self.words, self.spaced = [], True  # what he says after it can have the same number
             if self.whom.mine or ev["tool_name"] == "stop":
                 self.go(self.call(ev["tool_call_id"], ev["tool_name"], ev.get("parameters")))
@@ -434,7 +442,7 @@ class ElevenTalk(Talk):
             if number == self.last:
                 self.audio.speaker.cut(self.begins)
         else:
-            self.says(self._a_word(text) if self.only_a_word else text)
+            self.says(self._a_word(text) if self.only_a_word else self._for_now(text))
 
     def _a_word(self, text: str) -> str:
         """Told to wait in the middle of a story he said "Waiting." and told the rest of it, 40 s long, 1 of 6 times
@@ -449,8 +457,24 @@ class ElevenTalk(Talk):
         self._is_left(rest.split(), 0)
         return first
 
+    def _for_now(self, text: str) -> str:
+        """What they want to hear when his body is through he said at once, in a paragraph of its own, and then once more:
+        "Sitting down.", an empty line, and "Done. I am sitting now.", 5 of 30 times. When he was to look in the end he said
+        "I've taken the steps. Looking now." as he began, beside "Two steps.", 2 of 45 times (2026-12-25)."""
+        first, _, rest = EMOJI.sub(" ", text).strip().partition("\n")
+        yet = self.will_see and not self.tells
+        if THOUGHT.search(text) or yet and self.n_said and LOOKS.search(text):
+            first = ""
+        elif yet and (seen := SEEN.search(first)):  # "Waving. I can only see somebody in a grey coat.", and nobody was there
+            first = first[:seen.start()]
+        elif not rest or not self.comes_later:
+            return text
+        self.enough = len(first.split())
+        self._no_further()
+        return first
+
     def _no_further(self) -> None:
-        if len(self.words) > self.enough:
+        if len(self.words) > self.enough and self.unsaid != self.newest:
             self.audio.speaker.cut(self.words[self.enough][1] - 0.05)
             self.unsaid = self.newest  # and whatever is still to come of it
 
@@ -464,18 +488,22 @@ class ElevenTalk(Talk):
         for c, ms in zip(letters["chars"], letters["char_start_times_ms"]) if letters else ():
             if c in SIGNS and not self.acts:
                 self.hands.show(c, from_now + ms / 1000)
-            if c == TAG:
+            if c == TAG or c == "\n" and self.words and self.comes_later:
                 self.spaced, self.enough = True, min(self.enough, len(self.words))
             if c.isspace() or EMOJI.match(c):
                 self.spaced = True
             elif self.spaced:
                 self.words.append([c, now + from_now + ms / 1000])
-                self.times.append(self.words[-1][1])
+                if len(self.words) <= self.enough:
+                    self.times.append(self.words[-1][1])
                 self.spaced = False
             else:
                 self.words[-1][0] += c
+        if self.enough and THOUGHT.search(" ".join(word for word, _ in self.words)):
+            del self.times[len(self.times) - min(self.enough, len(self.words)):]
+            self.enough = 0
         if self.written < self.newest:
-            self.saying = " ".join(word for word, _ in self.words)
+            self.saying = " ".join(word for word, _ in self.words[:min(self.enough, len(self.words))])
 
     def _n_heard(self) -> int:
         """The word that he is saying just now does not count."""

@@ -35,6 +35,7 @@ class FakeEleven:
         self.saying = ""  # the words that are being said while the microphone is loud, for the second pair of ears
         self.told = ""  # ... that reached him in words: he answers those, too, and nobody tells what he heard
         self.number = 0  # of his newest answer
+        self.asked = 0  # so many tools
         self.words_first = False  # they come before the sound
         self.ears: list = []  # their connections
         self.reads_after_s = 0.0  # ... and so much later than they could they tell what was said
@@ -166,7 +167,8 @@ class FakeEleven:
 
     async def calls(self, name: str, timeout: float = 5, **args) -> dict:
         """Use one of his tools and wait for its answer."""
-        call = f"call{len(self.got)}"
+        self.asked += 1
+        call = f"call{self.asked}"
         await self.ws.send(json.dumps({"type": "client_tool_call", "client_tool_call": {
             "tool_name": name, "tool_call_id": call, "parameters": args, "event_id": 1}}))
         for _ in range(int(timeout / 0.01)):

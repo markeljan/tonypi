@@ -17,9 +17,10 @@ import json
 import logging
 import re
 import time
+from collections import deque
 from collections.abc import Callable, Coroutine, Iterable, Iterator
 from concurrent.futures import Future, wait
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from functools import partial
 from operator import itemgetter
@@ -57,7 +58,7 @@ WORDS_COME_S = 1.5  # after a call he goes on writing within this time, or he ha
 FEELS_S = 0.2  # before he walks he stands still and feels how he leans (motion/gait.py)
 AT_ONCE, MOST = 5, 20  # so often his body does a move at one go, and so often he may be asked to
 NUMBERS = [f"{when.number(n).capitalize()}." for n in range(1, MOST + 1)]  # what he says when he counts
-AROUND = "looking around"  # his head goes to both sides and back
+AROUND, ASIDE = "looking around", "looking to your"  # his head goes to both sides and back, or to one of them
 FACE, FACING = "face_human", "turning to your human"  # a move for `act`: he turns until he looks at whoever is there
 COME, COMING = "walk_to_human", "walking to your human"  # another one, up to 70 cm in front of them
 HOME, GOING = "go_back", "walking back to your place"
@@ -78,11 +79,13 @@ LEANING_DEG = 20  # from there on he does not stand any more
 # Asked how he was while he walked, he once made up a fall, and getting up broke off his walk (2026-12-24)
 ON_FEET, GOES_ON = "you are on your feet, there is nothing to get up from", ". What you are doing goes on"
 BACK = "turn_back"  # and what comes after a look aside
+SEES = "see"  # a look, as one of a row: from where the moves before it have taken him
 TURNS = {"turn_left": "turning left", "turn_right": "turning right", BACK: "turning back"}  # by degrees, not by steps
 TURN_DEG, LOOK_DEG, STEP_DEG = 45, 40, 15  # if nobody says how far; to look aside; of one step
 ALL_OF_HIM = {FACE: FACING, COME: COMING, HOME: GOING} | TURNS
 ASTRAY = {*ALL_OF_HIM.values(), *WAYS}  # when one of these goes wrong, he is not where the next way was to begin
 LEADS = {*WAYS, *TURNS} - {BACK}  # the next way: one of these
+ELSEWHERE = (*ALL_OF_HIM, *WAYS, *TO_THE_FLOOR, "stand", "rest", "look_")  # after these he sees something else than before
 # With these his feet slip, or his carpet gives way (2026-12-24): his body has to do them so often before he offers them
 LEARNING = {"turn_left", "turn_right", "walk_forward", "walk_backward", "kick_left", "kick_right", "one_leg_left",
             "one_leg_right", "pose_crane", "pose_disco", "dance_disco", "model"}
@@ -103,6 +106,15 @@ VIDEO_S = 3, 60  # a video through his own eyes: at least and at most
 PAGE = "on your page, under Pictures and clips"  # the lab's dashboard, /desk/
 NOT_YET = f"not taken yet, it will be {PAGE}"  # he has to turn first, or the desk camera to open
 SAID = "If you have already said something about it, end your turn without another word."
+SEEN_LATER = "What you see comes to you by itself, without another call. " + SAID
+# In 2 of 9 conversations he began to do such things without a word, and then he did so each time: 3 to 18 s of silence
+# (2026-12-25)
+NOT_A_WORD = "They have not heard a word from you yet. Say something now, if only {}, unless you are to be silent."
+IF_SILENT = {SAID: NOT_A_WORD.format("what you are doing"),
+             SEEN_LATER: SEEN_LATER.removesuffix(SAID) + NOT_A_WORD.format("that you are looking")}
+PATIENCE_S = 20  # so long a call may wait for its answer: ElevenLabs gives up after 30
+IN_TURN = {"act", "look", "see"}  # one after the other, in the order in which he asks for them
+STOPPED = {"ok": False, "why": "you have been stopped"}
 GOODNIGHT = "Say a word of goodnight, if you have not said it yet. Then you are asleep."
 LONG = 15  # words: a joke, and not "Looking."
 # When he has told a story or a joke meanwhile. "What you have said already, do not say again" did not keep him from telling
@@ -121,10 +133,21 @@ PROMISED = ("<senses>You have said \"{}\", but you have used no tool, so nothing
             "do, end your turn without a word.</senses>")
 # After a look, when he has said hardly anything yet: asked what he saw and for a story, 6 of 12 times he told no story
 AND_THEN = " If they asked you for something else besides, do that now, too."
+# Asked for what he sees and for the day he told them the day at once, and with what he saw once more, 4 of 4 times. And where
+# nobody was to be waved at he kept quiet about it, 1 of 3 times (2026-12-25)
+TELL = " Tell them. If they asked you for something else that you have not done or said yet, do that now, too."
+# ... and with that line once more, 4 of 4 times, so he is told in his own words what they have heard. With NOT_TWICE he left
+# out what he was to do afterwards, too: "tell me what is there, and then sit down"
+HEARD = (" Tell them. This they have heard from you already, so leave it out: \"{}\" If they asked you to do something else "
+         "that you have not done yet, do that now, too.")
+SEEN_NOW = "{} That was just now, so look no further. Tell them."
+SILENT_S = 4  # he has mostly begun to answer 2 s after he was told something
+WAITING = "<senses>They are still waiting to hear from you what you have seen. Tell them, also when nobody is there.</senses>"
 # Told so in his instructions he said it of waving and bowing, 4 of 9 times, and of walking never. Told as well that he may
 # fall, he thought a moment later that he had, 1 of 3 times (2026-12-24)
 OWN_UP = "You are still learning {}: say so in a few words"
-STILL_LEARNING = f"{OWN_UP}." + AND_THEN
+# "So I have not taken the steps, and I am not there", he added while he took them, 2 of 4 times (2026-12-25)
+STILL_LEARNING = "You are still learning {}, and you are doing it all the same: say so in a few words." + AND_THEN
 # With SAID alone he counted down twice, or said "You are good company" twice, 5 of 24 times (2026-12-25)
 # Told that it is not done yet, because they have still to hear him out, he said all of it once more, 15 of 20 times, and
 # with this never in 24 (2026-12-25)
@@ -132,9 +155,26 @@ SAID_IT = "They have heard what was to come before it. End your turn without ano
 THEN_YOU_DO = f"They have heard what was to come before it, and then you do it. {OWN_UP}, and nothing else."
 SAY_IT = ("If they are to hear something from you before it, a countdown or a joke, say it now: your body waits until they "
           "have heard it.")
+REST_OF_IT = "You have done that. Now do the rest of what they asked you for: {}."
 AT_IT = "<senses>You are in the middle of a move{}: {}. It goes on while you talk.</senses>"
-COUNTS = "aloud and by yourself, each one when it is done, so say no number now"
+# "I'm still learning to walk, so I may wobble" lasted as long as the walk: not one of his four steps was counted (2026-12-25)
+YOU_COUNT = "Your body waits until they have heard you, and then you go and count."
+THEN_YOU_COUNT = f"{OWN_UP}, and nothing else. {YOU_COUNT}"
+JUST_COUNT = f"Say in a word or two that you are going. {YOU_COUNT}"
+STEPS = "walk_", "step_"
+# Squats beside a story he wants to count, too, 4 of 5 times. When the story was over "Four." came out of nowhere (2026-12-25)
+COUNTING = re.compile(r"\bcount|\ba?loud\b|\bnumbers?\b", re.I)
+COUNTS = "aloud, as your body goes, without doing anything more for it: do not say the numbers yourself"
+# They want to hear what he sees when he is there: in what they have said, or in a wish of his row
+SIGHT = re.compile(r"\b(?:describe|(?:look|see) around|(?:have|take) a look)\b|\b(?:what|who|whether|if|how many)\b[^.?!]*"
+                   r"(?:\b(?:see|holding|wearing|behind|in front|in my hands?|(?:is|are) there|there (?:is|are))\b"
+                   r"|['’]s there\b)|\b(?:some|any)(?:body|one)(?: else)? (?:there|here|around)\b", re.I)
+ROOM = re.compile(r"\b(?:(?:look|see) around|room)\b", re.I)  # ... and that is more than what is ahead
 COUNTS_NOT = "nothing: for your body this is one move"
+TALES = re.compile(r"\b(?:jokes?|stor(?:y|ies)|poem|rhyme|riddle|song|sing|while|meanwhile)\b", re.I)  # he has something to say
+MORE = re.compile(r"\b(?:again|once more|another|until|keep|every|go on)\b", re.I)  # the same move, and not in one go
+BY_THE_WAY = re.compile(r"^\W*(?:and )?(?!\w+thing\b)\w+ing\b"  # "Turning."
+                        r"|\b(?:look(?:s|ing)?|see|moment|still|learning|new to me|wobble|fall)\b", re.I)
 SOON_S = 5  # what he was told of the time may be so old when he is to remind them within the hour
 PROMISE_S = 0.5  # what he does he mostly begins before he talks about it, and else at once
 REST_S = 1.5  # nobody has said a word for so long: whoever talked over him has his answer
@@ -159,10 +199,14 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
                                                       "For looking somewhere: how many degrees further than now."},
           "aloud": {"type": "boolean", "description": "true: when you are asked to count them. Then you say one, two, three "
                                                       "by yourself while your body goes."},
-          "then": {"type": "array", "description": "What to do after it, when you are asked for more than one thing: moves "
-                                                   "in their order, each one when the one before it is over.",
+          "then": {"type": "array", "description": "What to do after it, when you are asked for more than one thing, in "
+                                                   "that order, each one when the one before it is over.",
                    "items": {**_S, "description": "The name of a move, for walking with the number of steps and for "
-                                                  "turning with the degrees: \"turn_left 90\"."}},
+                                                  "turning with the degrees: \"turn_left 90\". Or what they want to hear "
+                                                  "from you at that point, like \"say something nice\", \"tell them what "
+                                                  "you see\" or \"tell them that you are there\": then you hear when it is "
+                                                  "time for that. A story to tell meanwhile does not belong here: you just "
+                                                  "tell it."}},
           "after": {"type": "boolean", "description": "true: not now but when the move that you are doing is over, for \"and "
                                                       "then ...\" while you still move, or when they have heard from you what "
                                                       "is to come before it: a countdown, a joke, a story."},
@@ -278,11 +322,22 @@ def has_rung(text: str, wake: bool) -> str:
             f'set a new one with `remember`{how} before you say a word, or nobody {does} them.')
 
 
+def move_of(step: str) -> str:
+    """The move of a row, without how often. Nothing for what is not a move: "say something nice"."""
+    name, _, number = step.partition(" ")
+    return name if not number or number.lstrip("-").isdigit() else ""
+
+
+def looks_next(steps: Iterable[str]) -> bool:
+    """Is a look the next thing that he does?"""
+    return next(filter(None, map(move_of, steps)), "") == SEES
+
+
 def in_goes(step: str, own: set[str]) -> list[str]:
     """As often as it says, in as many goes as his body takes for it. A move that he has dreamed up himself (`own`) it does
     once at a time, and one that ends on the floor only once."""
     name, _, number = step.partition(" ")
-    n = 1 if name in BY_NUMBER else int(number or 1)
+    n = 1 if name in BY_NUMBER or not move_of(step) else int(number or 1)
     if n < 2:
         return [step]
     if name in own or name.startswith(TO_THE_FLOOR):
@@ -292,16 +347,17 @@ def in_goes(step: str, own: set[str]) -> list[str]:
 
 def together(steps: Iterable[str]) -> list[str]:
     """The same moves as he is told of them: "squat 5", "squat 5" are ten squats."""
-    rows = [(name, list(same)) for name, same in itertools.groupby(steps, key=lambda s: s.partition(" ")[0])]
+    steps = [SEES if move_of(s) == SEES else s for s in steps]
+    rows = [(name, list(same)) for name, same in itertools.groupby(steps, key=lambda s: move_of(s) or s)]
     return [step for name, same in rows for step in (same if len(same) == 1 or name in BY_NUMBER else [
         f"{name} {sum(int(s.partition(' ')[2] or 1) for s in same)}"])]
 
 
-def begun(doing: str, then: Iterable[str] = (), **more) -> dict:
+def begun(doing: str, then: Iterable[str] = (), now: str = SAID, **more) -> dict:
     """The answer to a call that will take a while. Some models say "Done." when it has only begun, and what they are doing
     a second time."""
     more = {"then": together(then), **more}
-    return {"ok": True, "doing": doing, "finished": False, **{k: v for k, v in more.items() if v}, "now": SAID}
+    return {"ok": True, "doing": doing, "finished": False, **{k: v for k, v in more.items() if v}, "now": now}
 
 
 def part_of(text: str, line: str, close: float = 0.85) -> bool:
@@ -442,7 +498,7 @@ class Repeats:
 
     @property
     def steps(self) -> bool:
-        return self.move.startswith(("walk_", "step_"))
+        return self.move.startswith(STEPS)
 
 
 class Talk:
@@ -452,6 +508,7 @@ class Talk:
     BATCH = 2  # 20 ms chunks sent together
     MORE = ""  # what only this voice has to be told
     TELLS_TIMES = False  # it says when each of its words is to be heard
+    WAITS = False  # it hears and answers everybody while one of its calls has no answer yet
 
     def __init__(self, brain, route: models.Route) -> None:
         self.brain, self.hub, self.audio, self.route = brain, brain.hub, brain.audio, route
@@ -469,7 +526,9 @@ class Talk:
         self.wrong: list[str] = []  # what went wrong just now, until he is told
         self.goes_on: list[str] = []  # ... and what he has gone on with
         self.by_itself: set[str] = set()  # moves that his body has gone on with since somebody last spoke
+        self.gestures: set[str] = set()  # ... and those on the spot that he has asked for himself
         self.wholes = 0  # moves made of many: their jobs count down from here
+        self.sights: list[tuple[dict, str, bool]] = []  # looks of a row: with which eye, what he is to see, is it to be kept
         self.whole_t = NEVER  # when the last one of them was over
         self.ahead = NEVER, 0.0  # when he last looked aside, and which way he faced before
         self.dreaming = ""  # the kind of move he was asked to think about, until he is through with it
@@ -490,6 +549,16 @@ class Talk:
         self.rest = ""  # ... and that was still to come
         self.only_a_word = False  # ... and it was to stop him: more than a word nobody is to hear
         self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
+        self.again: dict[str, int] = {}  # how often he has asked for one of them again
+        self.in_turn = asyncio.Lock()
+        self.owed: set[str] = set()  # calls that he answers when it is over
+        self.quit_t = self.called_t = NEVER  # when he has stopped himself, and when he last asked for a tool
+        self.went = ""  # how the last move of a row ended: done, failed or cancelled
+        self.has_seen = False  # he has used his eyes, or is about to, since somebody last spoke
+        self.will_see = False  # in this very answer he has asked for a look, and he does not know yet what is there
+        self.eyes: dict[str, str] = {}  # with which of them he has looked since somebody last spoke, and for what
+        self.view, self.view_n = "", 0  # what he was told of that, and how many words he had said by then
+        self.has_said = ""  # all that he has said since somebody last spoke
         self.mid_sentence = False  # the second pair of ears is in the middle of what somebody says
         self.reminded: tuple[int, int] | None = None  # the move that he was last reminded of, and which one of several
         self.acted = False  # these words are what became of a move
@@ -497,6 +566,7 @@ class Talk:
         self.of_desk = False  # ... and that was a picture of the desk camera
         self.looked = ""  # which way he turned his head last
         self.to_somebody = False  # what he says or does next answers what somebody said
+        self.they_said: deque[str] = deque(maxlen=6)  # and that is what they said last
         self.kept = False  # he has kept how he stands, and nobody has moved his joints since
         self.learns = {*TAKES, *LEARNING}  # what he is still learning, as far as his body has told
         self.owned_up: set[str] = set()  # ... and what he has said so of: turning, walking ...
@@ -591,17 +661,42 @@ class Talk:
             self.acted = self.acts and text.startswith("<")
             self.their_word, self.of_desk = not text.startswith("<senses>"), False
             self.at_it.clear()
+            self.again.clear()
+            self.will_see = False
+            looked = more == TELL
+            if looked and "ou could not" not in text:
+                self.view, self.view_n = text.removeprefix("<senses>").removesuffix("</senses>"), self.n_said
+            owed = set(self.owed)
+            while owed & self.owed:  # their answers come before the news, and nothing is said to them
+                await asyncio.sleep(0.01)
+            if more == TELL and not (self.they_said and MORE.search(self.they_said[-1])):
+                self.by_itself |= self.gestures  # told what he saw he bowed once more, 2 of 20 times (2026-12-25)
             if not text.startswith("<senses>"):
+                self.they_said.append(text)
                 self.n_said, self.times, self.unfinished, self.astray = 0, [], False, False
-                self.called = self.promised = False
-                self.by_itself.clear()
+                self.called = self.promised = self.has_seen = False
+                self._begin_anew()
             goes_on = text.startswith(GO_ON)
             self.gone_on = self.gone_on + 1 if goes_on else GO_ONS if text.startswith("<senses>") else 0
             # asked for a look and a joke, he told the joke while he looked, and once more with what he had seen
-            more = "" if goes_on else FINISH if self.unfinished else NOT_TWICE if self.n_said >= LONG else more
+            if more == TELL and not self.tells and (heard := self._besides()):
+                more = HEARD.format(heard)
+            elif self.n_said >= LONG and (more != TELL or self.tells):
+                more = NOT_TWICE
+            more = "" if goes_on else FINISH if self.unfinished else more
             if more:
                 text = f"{text.removesuffix('</senses>')}{more}</senses>"
         await self._tell(text, answer, about)
+        if answer and looked and self.they_said and SIGHT.search(self.they_said[-1]):
+            self.go(self._keeps_it_to_himself())
+
+    async def _keeps_it_to_himself(self) -> None:
+        """"Turn right, and if somebody is there, wave": nobody was there, and he said nothing, 2 of 9 times (2026-12-25)."""
+        view, before = self.view, (self.n_said, len(self.times), self.called_t)
+        await asyncio.sleep(SILENT_S)
+        if view and self.view == view and before == (self.n_said, len(self.times), self.called_t) and not (
+                self.hub.talks() or self.brain.busy()):
+            await self.tell(WAITING)
 
     async def _keep_time(self) -> None:
         """A conversation lasts for up to two hours, and he would go on giving the time at which it began. How long a timer
@@ -642,13 +737,27 @@ class Talk:
     def heard(self, text: str) -> None:
         self._was_said()  # whoever answers has heard him
         self.gone_on, self.n_said, self.astray, self.unfinished, self.acted = 0, 0, False, False, False
-        self.only_a_word = self.called = self.promised = False
+        self.only_a_word = self.called = self.promised = self.has_seen = self.will_see = False
         self.times = []
         self.at_it.clear()
-        self.by_itself.clear()
+        self.again.clear()
+        self._begin_anew()
         if text := text.strip():
             self.to_somebody = self.their_word = True
+            self.they_said.append(text)
             self.brain.on_words(text, final=True)
+
+    def _begin_anew(self) -> None:
+        """Somebody has said something: what he has done, seen and said before that does not count any more."""
+        self.by_itself.clear()
+        self.gestures.clear()
+        self.eyes.clear()
+        self.view = self.has_said = ""
+
+    def _besides(self) -> str:
+        """What he has said since they spoke, but not that he looks, turns or comes."""
+        said = re.split(r"(?<=[.!?…])\s+", self.has_said.strip())
+        return " ".join(s for s in said if s and not BY_THE_WAY.search(s))
 
     def _answers(self) -> None:
         """He says or does something. When it is about what somebody said, that was meant for him."""
@@ -664,6 +773,7 @@ class Talk:
             self._answers()
             self.saying = text
             self.n_said += len(text.split())
+            self.has_said += f" {text}"
             self.unfinished = text.endswith(("...", "…"))
             self.go(self._until_heard(text))
 
@@ -771,24 +881,64 @@ class Talk:
         """Answer one tool call. Whatever goes wrong comes back as words."""
         self._answers()
         t0, args = time.monotonic(), dict(args or {})
-        same = f"{name} {json.dumps(args, sort_keys=True)}"
+        same = f"{name} {json.dumps({k: v for k, v in args.items() if k != 'question'}, sort_keys=True)}"
         self.calls += 1
-        self.called = True
+        self.called, self.called_t, self.will_see = True, t0, self.will_see or name == "see"
         try:
-            if same in self.at_it and (self.row[1] or self.calls > 1):  # some models ask for it again while he is at it
-                result = self.at_it[same]
-            else:
-                result = (await self.brain.think(str(args.get("task") or "")) if name == "think"
-                          else await asyncio.to_thread(self._do, name, args))
-                if result.get("finished") is False or "and_then" in result:
-                    self.at_it[same] = result
+            # "Take a step back, look to your left, and tell me what is there" came as two calls at once: he looked while he
+            # walked, and never told what he saw, 2 of 7 times (2026-12-25)
+            async with self.in_turn if name in IN_TURN else nullcontext():
+                again = same in self.at_it and bool(self.row[1] or self.calls > 1)  # some models ask again while he is at it
+                if again:
+                    result = self.at_it[same]
+                elif name in IN_TURN and self._stopped_since(t0):  # while it waited for its turn
+                    result = STOPPED
+                else:
+                    result = (await self.brain.think(str(args.get("task") or "")) if name == "think"
+                              else await asyncio.to_thread(self._do, name, args))
+                    if result.get("finished") is False or "and_then" in result:
+                        self.at_it[same] = result
+                    if name == "see":
+                        self.will_see = result.get("now") == SEEN_LATER
+            if self.WAITS and (again or result.get("now") == SEEN_LATER and self.n_said and not self.tells):
+                self.owed.add(call_id)
+                result = await self._in_the_end(same, result, again)
         except Exception as e:
             log.exception("tool %s", name)
             result = {"ok": False, "why": f"{type(e).__name__}: {e}"}
         finally:
             self.calls -= 1
         log.info("%s(%s): %s in %.2f s", name, json.dumps(args)[:200], str(result)[:200], time.monotonic() - t0)
-        await self._answer(call_id, name, result)
+        if self.TELLS_TIMES and not (self.n_said or self.times) and result.get("now") in IF_SILENT and (
+                name in ("look", "see") or name == "act" and not self.tells):
+            result = result | {"now": IF_SILENT[result["now"]]}
+        try:
+            await self._answer(call_id, name, result)
+        finally:
+            self.owed.discard(call_id)
+
+    def _stopped_since(self, t: float) -> bool:
+        return max(self.hub.last_stop_t, self.quit_t) > t
+
+    async def _in_the_end(self, same: str, result: dict, again: bool) -> dict:
+        """He has said that he looks, or asks again for what he is at. Answered at once he filled the time with "Still looking.
+        One moment.", 25 of 85 times, and in 1 of 8 conversations he asked three times a second, up to 150 times, whether it
+        was over, and said that he could not sit down (2026-12-25). So he is answered when it is over, or when there is
+        something else for him to answer: he hears whoever talks to him meanwhile, and the late answer makes him say nothing
+        (10 of 10 times)."""
+        began = time.monotonic()
+        if again:
+            self.again[same] = self.again.get(same, 0) + 1
+            if not self.n_said and self.again[same] < 2:
+                return result
+        while self.at_it.get(same) is result and time.monotonic() < began + PATIENCE_S:
+            if self._stopped_since(began):
+                return STOPPED
+            if self.went == "done" and not self.row[1] and self.calls <= len(self.owed):
+                return result | {"finished": True}  # what has gone wrong he is told
+            await asyncio.sleep(0.02)
+        # told now that it is not finished, he sat down and looked around a second time, 1 of 3 times (2026-12-25)
+        return result | {"finished": True} if self.view and not self.row[1] else result
 
     def _do(self, name: str, args: dict) -> dict:
         if name in memory_tools.TOOLS:
@@ -800,24 +950,44 @@ class Talk:
             if self.astray and (lost := [s for s in (move, *then) if spelled(s, LEADS)]):
                 return {"ok": False, "why": f"you have left that out: {', '.join(lost)}. From where you are now it would lead "
                                             "somewhere else. Do it only when your human asks for it again", "now": SAID}
-            if self.by_itself and all(spelled(s, self.by_itself) for s in (move, *then)):
-                return begun(move, then=then)  # it is under way: told so he still asked for it 4 of 16 times, and bowed twice
+            todo = [s for s in (move, *then) if not (self.view and (move_of(s) in (*TOOLS, "look_around") or SIGHT.search(s)))]
+            if self.by_itself and all(spelled(s, self.by_itself) for s in todo):
+                # it is under way, or over: told so he still asked for it 4 of 16 times, and bowed twice
+                return begun(move, then=then) | {"finished": not self.row[1]} | self._seen_now()
             self.hub.wait_unlatched()
             film, after = bool(args.get("film")), bool(args.get("after"))
-            got = self._act(move, int(args.get("count") or 0), then, after or self.began and not film, film,
-                            bool(args.get("aloud")), after and not self.began)
             learns = {n.split("_")[0]: n.replace("_", " ") for s in (move, *then)
                       if (n := (spelled(s, self.learns) or "").partition(" ")[0])}
-            if got["ok"] and (new := learns.keys() - self.owned_up):
+            new, counts = learns.keys() - self.owned_up, bool(args.get("aloud")) and any(map(COUNTING.search, self.they_said))
+            # his steps come one a second, and what he says to them would be louder than his first numbers
+            waits = counts and (bool(new) or move.startswith(STEPS))
+            got = self._act(move, int(args.get("count") or 0), then, after or self.began and not film, film, counts,
+                            (after or waits) and not self.began)
+            if got["ok"]:  # on his way he may have to take the same steps once more
+                self.view = "" if any(s.startswith(ELSEWHERE) for s in (move, *then)) else self.view
+                self.gestures |= {n for s in (move, *then) if (n := move_of(s)) and not spelled(n, {*WAYS, *ALL_OF_HIM})}
+            if got["ok"] and waits and got["now"] == SAY_IT:
+                got["now"] = JUST_COUNT
+            if got["ok"] and new:
                 self.owned_up |= new
-                what = " and ".join(n for kind, n in learns.items() if kind in new)
                 own_up = {SAID_IT: THEN_YOU_DO, SAY_IT: f"{SAY_IT} {OWN_UP}, too."}.get(got["now"], STILL_LEARNING)
-                got["now"] = own_up.format(what)
+                if waits and got["doing"] == SAYING:
+                    own_up = THEN_YOU_COUNT
+                elif any(not move_of(s) for s in got.get("then", ())):  # or he says that now, too
+                    own_up = own_up.removesuffix(AND_THEN)
+                got["now"] = own_up.format(" and ".join(n for kind, n in learns.items() if kind in new))
             return got
         if name == "stop":
-            self.row = (None, "", [])
+            self.row, self.quit_t = (None, "", []), time.monotonic()
             return {**self.body.call_tool(name, args), "now": ENOUGH}
         question, keep = (str(args.pop("question", "")), args.pop("keep", False)) if name == "see" else ("", False)
+        self.has_seen = self.has_seen or name == "see"
+        if name == "see" and not keep and not args.get("film"):
+            eye = args.get("eye") or "head"
+            if self.view and eye in self.eyes and (eye != "head" or not question or self.eyes[eye] in ("", question)) and not (
+                    self.they_said and MORE.search(self.they_said[-1])):
+                return {"ok": True, "finished": True} | self._seen_now()  # 3 of 71 times, and to look around takes 11 s
+            self.eyes[eye] = question or "What is there?"
         if name == "see" and (film := args.pop("film", None)):
             if args.get("eye") == "desk":
                 return {"ok": False, "why": "the desk camera films you when you move: that is `act` with `film`"}
@@ -828,21 +998,17 @@ class Talk:
                 self.films_until = time.monotonic() + seconds
                 self.later(self._film(seconds, question))
             return begun(f"filming the next {seconds} seconds", the_video_will_be=PAGE)
-        if name == "see" and args.get("eye") == "around":
-            self.hub.wait_unlatched()
-            self.later(self._look_around(self._whole(AROUND, []), question, keep))
-            return begun(AROUND, the_picture=keep and NOT_YET)
         args = {k: v for k, v in args.items() if v not in (None, "")}
-        if name == "see" and (side := args.get("eye")) in ("left", "right"):
-            self.hub.wait_unlatched()
-            return self._turns(f"looking to your {side}", [BACK], partial(self._glance, side, question, keep),
-                               the_picture=keep and NOT_YET)
         if name == "see" and args.get("eye") == "desk":
             self.later(self._look(args, question, keep))
-            return begun("looking", the_picture=keep and NOT_YET)  # told that the camera opens he said "Opening.", 5 of 5 times
-        if name == "see" and self.turning:
-            self.later(self._look(args, question, keep))
-            return begun(self.row[1], then=["see"], the_picture=keep and NOT_YET)
+            # told that the camera opens he said "Opening.", 5 of 5 times
+            return begun("looking", now=SEEN_LATER, the_picture=keep and NOT_YET)
+        if name == "see" and (self.turning or self.began and (
+                args.get("eye", "head") != "head" or any(s.startswith(ELSEWHERE) for s in (self.row[1], *self.row[2])))):
+            return self._sees_then(args, question, keep)
+        if name == "see":  # for a wish of his row, maybe: what comes after it is still to come, also when his head is to move
+            rest = self.row[2] if self.row[1] == SAYING and args.get("eye", "head") != "head" else []
+            return self._sees(args, question, keep, rest)
         if name == "sleep":
             return {"ok": True, "now": GOODNIGHT} if self.hub.fall_asleep() else {
                 "ok": False, "why": "you would not hear your name: only the voice from ElevenLabs can listen for it"}
@@ -874,7 +1040,7 @@ class Talk:
                 args["about"] = named[0]
         if name == "look" and (way := str(args.get("to") or args.get("further") and self.looked or "")) in HEAD:
             self.hub.wait_unlatched()
-            more, self.looked = int(args.get("further") or 0), way
+            more, self.looked, self.view = int(args.get("further") or 0), way, ""
             if self.began and self.row[1] in HEAD_ALONE:
                 return self._act(f"look_{way}", more, [], after=True)
             return self._look_to(way, more, [])
@@ -892,17 +1058,84 @@ class Talk:
             elif not args.get("keep_on"):
                 return {"ok": False, "why": "there is nothing you have only dreamed so far: `daydream` first"}
             return got | begun("practising")
-        if name == "see" and got["ok"]:
-            self.later(self._look(args, question, keep, got))
-            return begun("looking at the picture you have just taken" if keep else "looking",
-                         the_picture_will_be=keep and PAGE)
         return got
+
+    def _sees(self, args: dict, question: str, keep: bool, then: list[str]) -> dict:
+        """He looks, from where he is now."""
+        if (eye := args.get("eye")) in ("around", "left", "right"):
+            self.hub.wait_unlatched()
+        if eye == "around":
+            self.later(self._look_around(self._whole(AROUND, then), question, keep))
+            return begun(AROUND, now=SEEN_LATER, the_picture=keep and NOT_YET)
+        if eye in ("left", "right"):
+            return self._turns(f"{ASIDE} {eye}", [BACK, *then], partial(self._glance, eye, question, keep),
+                               now=SEEN_LATER, the_picture=keep and NOT_YET)
+        if not (got := self.body.call_tool("see", args))["ok"]:
+            return got
+        self.later(self._look(args, question, keep, got))
+        if then:
+            self.row = (None, then[0], then[1:])
+            self.later(self._next())
+        return begun("looking at the picture you have just taken" if keep else "looking", now=SEEN_LATER,
+                     the_picture_will_be=keep and PAGE)
+
+    def _sees_then(self, args: dict, question: str, keep: bool) -> dict:
+        """He looks when he is through with what he has begun in this answer, or with the turn that he is at. "Sit down, and
+        describe the room": looking around at once, he would have stood up again before he sat (2026-12-25)."""
+        job, doing, row = self.row
+        side = args.get("eye")
+        there = {TURNS.get(f"turn_{side}"), f"turn_{side}", HEAD.get(side), f"look_{side}"}
+        if self.began and there & {doing, *map(move_of, row)}:
+            args = args | {"eye": "head"}  # "turn to the left, and tell me what is there": by then that is ahead of him
+        at = int(row[:1] == [BACK])
+        if self.began:
+            wish = next((n for n, s in enumerate(row, 1) if not move_of(s) and SIGHT.search(s)), 0)
+            # nobody sees him take a picture of what is ahead, so that need not wait for a bow
+            at = wish or (len(row) if args.get("eye", "head") != "head" else
+                          max((n for n, s in enumerate(row, 1) if s.startswith(ELSEWHERE)), default=0))
+            at += sum(1 for _ in itertools.takewhile(lambda s: not move_of(s), row[at:]))
+        look = self._sight(args, question, keep)
+        self.row = (job, doing, [*row[:at], look, *row[at:]])
+        return begun(doing, then=[look], now=SEEN_LATER, the_picture=keep and NOT_YET)
+
+    def _seen_now(self) -> dict:
+        """For whoever asks for it once more, right after he was told what he sees."""
+        return {"now": SAID if self.n_said > self.view_n else SEEN_NOW.format(self.view)} if self.view else {}
+
+    def _sight(self, args: dict, question: str, keep: bool) -> str:
+        """A look, as a step of a row."""
+        self.sights.append((args, question, keep))
+        return f"{SEES} {len(self.sights)}"
+
+    def _forgotten(self) -> list[str]:
+        """The look that they have asked him for, if he has only done what comes before it: "take two steps and tell me what
+        you see", and he took them, 6 of 35 times, or "bow, and tell me what I am wearing", 2 of 12 times (2026-12-25)."""
+        asked = not self.has_seen and self.they_said and SIGHT.search(said := self.they_said[-1])
+        moves = [call for call in self.at_it if call.startswith(("act ", "look "))]
+        away = any(way in call for call in moves for way in ("look ", *ELSEWHERE))
+        if not asked or not moves or not away and self.n_said >= FIRST_WORDS:
+            return []  # what he sees from where he was he may have told them already
+        self.has_seen = self.will_see = True
+        what = re.split(r"[.?!]", said[asked.start():])[0]
+        eye = "around" if ROOM.search(what) else "head"
+        self.eyes[eye] = ""  # whatever they want to know
+        return [self._sight({"eye": eye}, f'You have just been asked: "{what}".', False)]
 
     @property
     def began(self) -> bool:
         """He is at something that he has begun in this very answer. "Look left, and then wave" are two calls for some models,
         and the wave began 0.3 s after the look, before his eyes had seen that his head turns (3 of 3 times, 2026-12-24)."""
         return bool(self.at_it and self.row[1])
+
+    @property
+    def tells(self) -> bool:
+        """They have asked for a joke or a story as well: there is something to say while he looks."""
+        return bool(self.they_said and TALES.search(self.they_said[-1]))
+
+    @property
+    def comes_later(self) -> bool:
+        """He has begun something in this very answer, and there is more that they want to hear, but only when it is over."""
+        return bool(self.at_it) and any(not move_of(s) for s in self.row[2]) or self.will_see and not self.tells
 
     @property
     def acts(self) -> bool:
@@ -936,10 +1169,12 @@ class Talk:
         if then or film or after and doing or words or count > 1 or " " in move:
             rows = self.body.moves()
             known = {m["name"] for m in rows} | MADE_HERE | HEAD_MOVES.keys()
-            if strange := [s for s in steps if not spelled(s, known)]:
+            if strange := [s for i, s in enumerate(steps)
+                           if not spelled(s, known) and (not i or move_of(s) and s not in (*TOOLS, "look_around"))]:
                 return {"ok": False, "why": f"no such move: {', '.join(strange)}"}
-            steps, own = [spelled(s, known) for s in steps], {m["name"] for m in rows if m.get("source") == "self-made"}
-            if any(int(n or 1) > MOST for name, _, n in (s.partition(" ") for s in steps) if name not in BY_NUMBER):
+            steps = [spelled(s, known) or (f"use `{s}`" if s in TOOLS else s.replace("_", " ")) for s in steps]
+            own = {m["name"] for m in rows if m.get("source") == "self-made"}
+            if any(int(s.partition(" ")[2] or 1) > MOST for s in steps if (name := move_of(s)) and name not in BY_NUMBER):
                 return {"ok": False, "why": f"that is too often: {MOST} times at one go is the most you do"}
             steps = [go for s in steps for go in in_goes(s, own)]
         self.aloud = aloud or self.aloud and after and bool(doing)
@@ -955,7 +1190,8 @@ class Talk:
         if words or talks_first and self.TELLS_TIMES:
             self.row = (None, SAYING, steps)
             self.later(self._when_said(words))
-            return begun(SAYING, then=steps) | {"now": SAID_IT if words else SAY_IT}
+            return begun(SAYING, then=steps, you_count=aloud and count > 1 and COUNTS) | {
+                "now": SAID_IT if words else SAY_IT}
         move, _, number = steps[0].partition(" ")
         got = self._begin(move, int(number or 0), steps[1:])
         if not got["ok"] and steps[1:]:
@@ -968,6 +1204,14 @@ class Talk:
         return got
 
     def _begin(self, move: str, count: int, then: list[str]) -> dict:
+        if move == SEES:
+            self.row, began = (None, SEES, then), time.monotonic()
+            time.sleep(QUIET_S)  # he still sways
+            _, doing, then = self.row
+            if doing != SEES:
+                return {"ok": True}  # he was told something else meanwhile
+            self.row = (None, "", [])
+            return {"ok": True} if self.hub.last_stop_t > began else self._sees(*self.sights[count - 1], then)
         if move != BACK and move in {*ALL_OF_HIM, *WAYS}:
             self.ahead = NEVER, 0.0
         if move in ALL_OF_HIM:
@@ -990,7 +1234,7 @@ class Talk:
             return self._turns(FREEING, then, self._free_neck) if self.their_word else {
                 "ok": False, "why": "nobody has told you that your neck is free. Ask your human to look at it, and to say so"}
         if move in SWINGS:
-            return self._turns(SWINGS[move], then, partial(self._head_swings, move))
+            return self._turns(SWINGS[move], then, partial(self._head_swings, move, count))
         self.row = (None, "", [])
         s = self.body.now()
         name = move if move != ARMS_DOWN else "kneel" if s and s.kneeling else "sit_down" if s and s.sitting else "stand"
@@ -1016,7 +1260,7 @@ class Talk:
                 doing = up if name in ("stand", "ready", "get_up") else f"{up}, and then {doing}"
             if again and "takes_about_s" in got:
                 got["takes_about_s"] = round(got["takes_about_s"] * again.n / again.goes, 1)
-            return got | begun(doing, itertools.dropwhile(lambda s: s.partition(" ")[0] == move, then), times=again and again.n,
+            return got | begun(doing, itertools.dropwhile(lambda s: move_of(s) == move, then), times=again and again.n,
                                you_count=self.aloud and (COUNTS if again else "" if then else COUNTS_NOT))
         return got
 
@@ -1047,7 +1291,7 @@ class Talk:
 
     def _again(self, move: str, count: int, then: list[str]) -> Repeats | None:
         """He is about to begin a move, maybe for more than one time, and maybe the first ones are done already."""
-        more = [int(s.partition(" ")[2] or 1) for s in itertools.takewhile(lambda s: s.partition(" ")[0] == move, then)]
+        more = [int(s.partition(" ")[2] or 1) for s in itertools.takewhile(lambda s: move_of(s) == move, then)]
         again = self.repeats
         if not (again and again.move == move and 0 < again.done < again.n):
             n = count + sum(more)
@@ -1108,17 +1352,21 @@ class Talk:
             self._counts(again, done + n)
 
     def how_often(self, ev: bus.Event) -> str:
-        """For what he is told of a move that is over."""
+        """For what he is told of a move that is over. "I may fall over", he had said of a kick that he is still learning, and
+        when it was done: "I fell over, but only a little", 1 of 6 times (2026-12-25)."""
         again, went_well = self.repeats, ev.data.get("result") == "done"
+        stood = went_well and not ev.data.get("recoveries") and spelled(str(ev.data.get("move")), self.learns)
+        stood = ", without a fall" * bool(stood)
         if not again or ev.data.get("job") != again.job:
-            return ""
+            return stood
         if not went_well or again.done >= again.n:
             self.repeats = None
         if again.done < again.n:
             if not went_well and again.said:
                 self.brain.on_said(" ".join(again.said))
             return f" ({again.done} of {again.n} done)"
-        return f", {again.done} {'steps' if again.steps else 'times'}" + ", and you have counted them aloud" * bool(again.said)
+        aloud = ", and you have counted them aloud" * bool(again.said)
+        return f", {again.done} {'steps' if again.steps else 'times'}{stood}{aloud}"
 
     def _gives_up(self, job: int | None, goals: tuple | None) -> str:
         """His body says yes before it has asked every joint how hot it is. If it gives up before his motors begin, this says
@@ -1166,9 +1414,9 @@ class Talk:
         beside, began = self.row[1] and not then and doing in HEAD_ALONE, time.monotonic()
         job = None if beside else self._whole(doing, then)
         going = asyncio.run_coroutine_threadsafe(asyncio.to_thread(turns), self.loop)
-        if wait([going], REFUSED_S).done and not (got := going.result())[0] and self.hub.last_stop_t < began:
+        if wait([going], REFUSED_S).done and not (got := going.result())[0]:
             self.row = self.row if beside else (None, "", [])
-            return {"ok": False, "why": got[1]}
+            return STOPPED if self._stopped_since(began) else {"ok": False, "why": got[1]}
         self.later(self._turned(job, going, began))
         return begun(doing, then=then, **more)
 
@@ -1205,7 +1453,9 @@ class Talk:
         text = f"You have turned {abs(went):.0f} degrees to the {'left' if went > 0 else 'right'}"
         if not why or abs(went) > 0.8 * abs(deg):  # told that his cable ended a few degrees short of it, he turned back
             return True, text + "."
-        return False, f"{text if abs(went) > 3 else 'You have not turned'}: {why}"
+        if abs(went) <= 3:
+            return False, f"You have not turned: {why}"
+        return False, f"{text}: {why.removesuffix('. I can turn the other way')}"  # it leads nowhere near there, and he tried
 
     def _look_to(self, way: str, more: int, then: list[str]) -> dict:
         """His head goes there, or `more` degrees further than now, and he is told how far that is: told only "ok", he went on
@@ -1272,11 +1522,11 @@ class Talk:
 
     def _test_neck(self) -> tuple[bool, str]:
         """To each side in small steps that the camera checks, and never further than 40 degrees (motion/neck.py)."""
-        row, goes = self.row, []
+        job, goes = self.row[0], []
         for side in ("left", "right"):
             if goes:
                 time.sleep(NECK_REST_S)
-                if self.row is not row:
+                if self.row[0] != job:
                     return False, ""  # he was stopped, or does something else by now
             with self._keeping_still(), bus.subscribe("looked") as ends:
                 self.body.explore_neck(side)
@@ -1299,9 +1549,11 @@ class Talk:
             return False, "" if "stop" in why else f"You have tried your neck, and it is still locked: {why}"
         return True, "You have tried your neck, and it is free again."
 
-    def _head_swings(self, move: str) -> tuple[bool, str]:
-        if why := self.body.act(move, wait=True)["look"]["why"]:
-            raise BodyError(why)
+    def _head_swings(self, move: str, count: int) -> tuple[bool, str]:
+        began = time.monotonic()
+        for _ in range(max(1, min(AT_ONCE, count))):
+            if self.hub.last_stop_t < began and (why := self.body.act(move, wait=True)["look"]["why"]):
+                raise BodyError(why)
         return True, ""
 
     def _at_human(self) -> tuple[bool, str]:
@@ -1346,8 +1598,9 @@ class Talk:
         return not why, f"You still look aside: {why}" if why else "You look ahead again."
 
     def _glance(self, side: str, question: str, keep: bool) -> tuple[bool, str]:
-        """To that side, for a picture. Somebody with eyes looks at it while he turns back."""
-        row = self.row
+        """To that side, for a picture. Somebody with eyes looks at it while he turns back. Meanwhile he may have been asked
+        for something to do after it."""
+        job = self.row[0]
         if "pan" in self.body.tonyd.state()["head"]["locked"]:
             if why := self.body.turn(self._aside(side))["why"]:
                 return False, f"You could not look to your {side}: {why}"
@@ -1358,7 +1611,7 @@ class Talk:
                 got = {"ok": True, "eye": "head", "age_s": 0.0, "jpeg": self._from_the_side(side)}
             except (BodyError, Ended) as e:
                 return False, f"You could not look to your {side}: {e}"
-        if self.row is not row:
+        if self.row[0] != job:
             return False, ""  # he does something else by now
         self.later(self._look({}, question, keep, got, side))
         return True, ""
@@ -1383,7 +1636,7 @@ class Talk:
         # "I'm here." comes too early if he then walks there. Asked to look at somebody and to tell a joke, he told it while
         # he looked for them, and once more when he had found them (6 of 6 times, 2026-12-24)
         told = self.n_said >= LONG
-        found = not then and (doing in (TESTING, COMING, GOING) or doing in (FACING, HEAD["human"]) and not told)
+        found = not self.row[1] and (doing in (TESTING, COMING, GOING) or doing in (FACING, HEAD["human"]) and not told)
         if not left and (doing == TURNS[BACK] or there and not found):
             await self.tell(f"<senses>{text}</senses>", answer=False)
         elif wrong:
@@ -1407,32 +1660,39 @@ class Talk:
         the wrong place: asked about that he walked, 4 of 4 times, and told that he has left it out he began it by himself 3
         of 8 times, so it is refused until somebody says something (2026-12-24). And nothing after a stop, or while he lies
         on the floor and cannot get up."""
-        steps = list(itertools.dropwhile(lambda s: s.partition(" ")[0] == wrong, steps))  # once more it goes no better
+        names = {wrong, *(name for name, doing in ALL_OF_HIM.items() if doing == wrong)}
+        self.by_itself, self.gestures = self.by_itself - names, self.gestures - names  # he may try it once more
+        steps = list(itertools.dropwhile(lambda s: move_of(s) == wrong, steps))  # by itself it goes no better
         lost = [s for s in steps if wrong in ASTRAY and spelled(s, LEADS)]
         rest, said = [s for s in steps if s not in lost], ""
         if lost:
             self.astray = True
             said = f" So you have left out {', '.join(lost)}: from here it would lead somewhere else."
         if rest and (self.hub.last_stop_t > time.monotonic() - 1 or (s := self.body.now()) and s.lying):
-            said, rest = f"{said} What was to come after that you have not done: {', '.join(rest)}.", []
-        self.by_itself |= {s.partition(" ")[0] for s in rest}
+            said, rest = f"{said} What was to come after that you have not done: {', '.join(together(rest))}.", []
+        if now := list(itertools.takewhile(lambda s: not move_of(s), rest)):
+            said, rest = f"{said} Then do the rest of what they asked you for: {', '.join(now)}.", rest[len(now):]
+        self.by_itself |= {move_of(s) for s in rest} - {""}
         return said, rest
 
     async def _go_on(self, began: float) -> None:
-        """The next move may be refused as well: he hears of all that at once, and not in the middle of a sentence."""
-        known = 0
+        """The next move may be refused as well: he hears of all that at once, and not in the middle of a sentence. Asked how
+        his turn went before he had seen anything he made up what he saw, 1 of 6 times: with a look to come he just knows
+        (2026-12-25)."""
+        known, looks = 0, False
         try:
             while known < len(self.wrong):
-                known = len(self.wrong)
+                known, looks = len(self.wrong), looks_next(self.goes_on)
                 if self.goes_on:
                     await self._next()
-                await self.hub.pause(unless=lambda: len(self.wrong) > known)
+                if not looks:
+                    await self.hub.pause(unless=lambda: len(self.wrong) > known)
         finally:
             news, rest, self.wrong, self.goes_on = self.wrong, self.goes_on, [], []
         if rest:
             news.append(f"You have gone on with: {', '.join(together(rest))}.")
         if self.hub.last_stop_t < began:
-            await self.tell(f"<senses>{' '.join(news)}</senses>")
+            await self.tell(f"<senses>{' '.join(news)}</senses>", answer=not looks)
 
     def moved(self, job: int | None, move: str, result: str) -> tuple[str, list[str]]:
         """A move is over. The next one of the row begins, unless this one was cut short. Returns what went wrong and what was
@@ -1440,6 +1700,11 @@ class Talk:
         mine, name, then = self.row
         if not (job == mine if mine else move == name):  # the lab does not tell the number of the job
             return "", []
+        self.went = result
+        if result == "cancelled":
+            self.gestures.clear()
+        if not then and result != "cancelled":
+            then = self._forgotten()
         if self.turning:
             self.whole_t = time.monotonic()
         self.row = None, "", []
@@ -1471,12 +1736,24 @@ class Talk:
         if not move:
             return  # he was stopped just now
         self.row = (None, "", [])  # else a look would take itself for one beside something, and never end
+        if not move_of(move):  # "Take five steps, and say something nice when you are there" he had said at the first step
+            if looks_next(then):  # what he sees he will be told, and this with it
+                await self.tell(f"<senses>{REST_OF_IT.format(move)}</senses>", answer=False)
+                self.row = (None, then[0], then[1:])
+                return await self._next()
+            self.row = (None, SAYING, then) if then else self.row
+            await self.news(REST_OF_IT.format(move))
+            if then:
+                await self._when_said(0)
+            return
         name, _, count = move.partition(" ")
         if name == "get_up" and on_his_feet(self.body.now()):  # "wave, and get up": there it is as good as done
             self.row = (None, then[0], then[1:]) if then else self.row
             return await self._next()
+        self.by_itself.add(name)  # told what he saw he bowed once more, and he was just bowing, 1 of 5 times (2026-12-25)
         got = await asyncio.to_thread(self._begin, name, int(count or 0), then)
         if not got["ok"]:
+            self.by_itself.discard(name)
             self.went_wrong(f"{name.replace('_', ' ')}: did not begin. {got['why']}", ALL_OF_HIM.get(name, name), then)
 
     async def _open_camera(self) -> None:
@@ -1544,19 +1821,17 @@ class Talk:
                 return f"The picture{' of the desk camera' * (here['eye'] == 'desk')} is {PAGE}. On it: {seen}"
             return f"You have looked{f' to your {side}' if side else ''}. {seen}"
 
-        while not got and args.get("eye") != "desk" and self.turning:
-            await asyncio.sleep(0.05)
         try:
             news = await asyncio.to_thread(look)
         except Exception as e:
             log.exception("a look")
             news = f"You could not look: {e}"
-        await self.news(news, AND_THEN)
+        await self.news(news, TELL)
         self.of_desk = args.get("eye") == "desk"
 
     async def _look_around(self, job: int, question: str, keep: bool) -> None:
         """His head goes to both sides and back, and somebody with eyes tells him what is on the wide picture."""
-        def look(got: dict) -> str:
+        def look() -> str:
             try:
                 seen = models.ask(WIDE.format(shows=got["shows"], question=question or "What is there?"), [got["jpeg"]],
                                   job="look", timeout=LOOK_S)
@@ -1576,11 +1851,11 @@ class Talk:
         if self.row[0] != job:
             return  # he does something else by now
         stopped = (s := self.body.now()) and s.latched
-        self.moved(job, "", "done" if got and not stopped else "failed")
+        wrong, left = self.moved(job, "", "done" if got and not stopped else "failed")
         if stopped:
             return
         if got:
-            text = f"You have looked around. {await asyncio.to_thread(look, got)}"
-            await self.news(text + (f" What kept you from seeing more: {why}" if why else ""), AND_THEN)
+            text = f"You have looked around. {await asyncio.to_thread(look)}"
+            await self.news(text + (f" What kept you from seeing more: {why}" if why else ""), TELL)
         else:
-            await self.news(f"You could not look around, so you have not seen anything: {why}")
+            self.went_wrong(f"You could not look around, so you have not seen anything: {why}", wrong, left)
