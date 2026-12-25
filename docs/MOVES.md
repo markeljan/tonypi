@@ -470,5 +470,5 @@ need a real camera. Then he himself, in this order, the gentlest first:
 
 All three tools keep the whole course of every move (`tools/tape.py`: joints told and measured, balance, what the
 simulator beside him expected) in `~/.local/share/tonypi/trials/<time>/`, so the simulator can be compared with him
-afterwards. In its `moves.jsonl`, steps and turns also have how far they took him: as reckoned from the simulator
+afterwards. In its `moves.jsonl`, steps and turns also have how far they took him: as his legs tell
 (`went_cm`), as he sees it on the carpet (`placed`), and as the desk camera sees it (`before`, `after`).
