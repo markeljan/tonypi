@@ -1,6 +1,7 @@
 {
  "name": "dance",
  "description": "a little dance: side to side, knee bends with flapping arms, arms swinging, then up",
+ "balance": "both",
  "keyframes": [
   {
    "ease": "smooth",
@@ -454,10 +455,10 @@
   "fun"
  ],
  "verified": {
-  "digest": "b7c0a56ba09960215aa0",
+  "digest": "ed5573df12022fa459ea",
   "worlds": 64,
   "passed": 64,
-  "tilt_deg": 12.8,
+  "tilt_deg": 11.9,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"
  }

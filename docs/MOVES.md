@@ -117,7 +117,8 @@ So the moves do three things:
 
 - **Weight in the middle.** 28 gestures were bent anew: whatever the arms do, the hips take the weight back over the
   middle of both soles.
-- **The ankles balance**, in every walk, in whatever stands on one leg and at the end of a get-up (next sections).
+- **The ankles balance**, in every walk, in whatever stands on one leg, at the end of a get-up, and in what bends his
+  knees or his hips a lot (next sections).
 - **Slower steps back and shorter ones forward**, 37 and 50 mm/s instead of 45 and 60.
 
 ## Where his weight is
@@ -188,11 +189,19 @@ touches the one he stands on, or he ends more than 3 cm from where he stood. The
 other one; with 61 mm the servos at his ankles scraped along each other.
 
 On one leg it is his weight that counts: with 14 mm more of it in front he falls in 11 to 17 of 192, with 14 mm more
-behind in 22 to 26.
+behind in 22 to 26. In worlds twice as uncertain as his own, on softer carpets and with later servos, he nearly always
+falls outwards over the foot he stands on, and in `pose_hip` on his back. So since 25 December his weight is 3 mm further
+in (`one_leg_left`, `one_leg_right`, `pose_crane`) or 7 mm further forward (`pose_hip`, the beginning of `model`): there he
+now falls in 264 of 2791 tries instead of 330 of 2796. The kicks stay at one in seven there, wherever his weight is.
 
-**With both feet on the floor** (`"balance": "both"`: the end of a get-up, `dance_disco`) the ankles answer half as
-strongly. His sensor knows how fast he tips forward only in steps of 15.6 degrees/s, so with all of it both ankles jerked
-by 3 degrees at a time, his soles crept, and in the disco dance he slowly turned away from whoever was watching.
+**With both feet on the floor** (`"balance": "both"`) the ankles answer half as strongly. His sensor knows how fast he
+tips forward only in steps of 15.6 degrees/s, so with all of it both ankles jerked by 3 degrees at a time, his soles
+crept, and in the disco dance he slowly turned away from whoever was watching. It began with the end of a get-up and
+with `dance_disco`. Since 25 December `dance`, `stretch`, `sway`, `twist`, `squat`, `crouch`, `bow` and `pose_fly` have it
+too, the moves on both feet that threw him most often in the uncertain worlds, nearly always on his back: 78 falls in
+1363 tries there, now 6 in 1371. In his usual worlds they fall only where he cannot even stand. The other gestures would
+gain as much (303 falls, then 113, in some 10,700 tries), those of the arms alone nothing. They get it once these eight
+have held on his real carpet.
 
 A stop freezes him in the middle of it like in any other move, and the twin beside him balances the same way, so that it
 still knows how the move will end.
@@ -540,9 +549,11 @@ the gentlest first:
    once on his right side, and got up again every time. In front of him his own look counts, if he can look.
 4. `tools/measure_body.py`, one minute: does he stay up with the motors off, standing and resting? How stiff do the
    servos hold? (`knee_bends`: joint error against load at three depths.)
-5. What he has not done of the gestures and poses: the ten `talk_*`, `sway`, `reach_down_left` and `reach_down_right`,
-   `rest`, `pose_fly`, `pose_bolt`, `pose_dab`, `pose_heart`, `push_ups`; `dance_disco` plays its tune aloud, so not at
-   night. Then `tools/look_around.py --watch` and `tools/neck_range.py`.
+5. `crouch`, `sway`, `squat`, `twist`, `stretch`, `bow`, `pose_fly` and `dance`, in which both ankles balance since
+   25 December. If he does not rock more than on the 24th, the other gestures that move his legs get it too. Then what he
+   has not done of the gestures and poses: the ten `talk_*`, `reach_down_left`, `reach_down_right`, `rest`, `pose_bolt`,
+   `pose_dab`, `pose_heart`, `push_ups`; `dance_disco` plays its tune aloud, so not at night. Then `tools/look_around.py
+   --watch` and `tools/neck_range.py`.
 6. The kicks, `pose_disco`, `pose_hip` and `model`, and last of all the crane, `one_leg_left` and `one_leg_right`.
 7. The original moves that end on his feet in simulation.
 

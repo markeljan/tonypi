@@ -1,6 +1,7 @@
 {
  "name": "stretch",
  "description": "a long slow stretch: both arms up, over to the left, over to the right, and down",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 1500,
@@ -138,10 +139,10 @@
   "feeling"
  ],
  "verified": {
-  "digest": "b665ca09bfaab176b194",
+  "digest": "57fb29eeb05a5ed1cca5",
   "worlds": 64,
   "passed": 63,
-  "tilt_deg": 13.5,
+  "tilt_deg": 11.9,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"
  }

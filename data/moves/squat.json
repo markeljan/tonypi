@@ -1,6 +1,7 @@
 {
  "name": "squat",
  "description": "squat down low with the arms out in front, and up again",
+ "balance": "both",
  "keyframes": [
   {
    "ease": "smooth",
@@ -52,10 +53,10 @@
   "legs"
  ],
  "verified": {
-  "digest": "c8c62d9d69e641ffb118",
+  "digest": "ebac31abd2d7b6c1d69f",
   "worlds": 64,
   "passed": 64,
-  "tilt_deg": 12.2,
+  "tilt_deg": 11.9,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"
  }
