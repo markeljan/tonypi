@@ -109,6 +109,7 @@ UPRIGHT_DEG = 20  # he stands when he leans less than that
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
 LOOK_GAP_S = {"gemini": 8, "anthropic": 8}  # between two looks by a model; a subscription's route gets a minute
 HEARD_S = 60  # whoever is noticed this shortly before or after a reminder has heard it
+SET_S = 10  # what is said this soon after an alarm was set belongs to that: "One more minute. Thanks.", and they sleep on
 UP_S, DAY = 900, range(7, 22)  # at any other hour whoever was noticed this long ago is still up
 CALLED_S = 1800  # so long after an alarm or a reminder "ten more minutes" may mean that one
 LATE_S = 60  # whom he wakes later than this he tells the time anew
@@ -505,15 +506,16 @@ class Hub:
         Nobody to be noticed: they are asleep or next door, and he calls again after 1, 3, 7, 15 and 31 minutes, as long as
         the mind asks him to. What comes again within the day he says once, and at night only to somebody who is up. Whom he
         is to wake he calls three times as often, and louder, until they do something: seeing them is no sign of that."""
-        text, wake = promise["say"] or promise["text"], promise["wake"]
+        text, wake, which = promise["say"] or promise["text"], promise["wake"], promise["id"]
         if 0 < when.step(promise["every"]) < 86400:
             return time.localtime().tm_hour not in DAY and not self.engine.someone_near(UP_S) or self._call(text)
-        now, (calls, said_t) = time.monotonic(), self.calls.get(text, (0, NEVER))
+        now, (calls, said_t) = time.monotonic(), self.calls.get(which, (0, NEVER))
         if now - said_t > 3600:  # that was yesterday's
             calls = 0
-        here = self.engine.stirred(max(HEARD_S, now - said_t if calls else 0)) if wake else self.engine.someone_near(HEARD_S)
+        awake_s = min(max(HEARD_S, now - said_t if calls else 0), time.time() - promise["t"] - SET_S)
+        here = self.engine.stirred(awake_s) if wake else self.engine.someone_near(HEARD_S)
         if here and calls and (wake or now - said_t < HEARD_S):
-            del self.calls[text]
+            del self.calls[which]
             return True
         if wake and self.asleep:  # whoever answers need not call him by his name
             self._loop.call_soon_threadsafe(self.wake_up, "he is to wake somebody")
@@ -522,9 +524,9 @@ class Hub:
                 or not self._call(late or text, min(LOUDEST, NORMAL + LOUDER * calls) if wake else 0, late and text)):
             return False
         if here:
-            self.calls.pop(text, None)
+            self.calls.pop(which, None)
         else:
-            self.calls[text] = calls + 1, time.monotonic()
+            self.calls[which] = calls + 1, time.monotonic()
         self.rang = time.monotonic(), has_rung(text, wake)
         if self.live.talk:
             self._loop.call_soon_threadsafe(self.notice, self.rang[1], True)

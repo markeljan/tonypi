@@ -55,8 +55,12 @@ def remember(text: str = "", about: str = "human", remind_at: str = "", say: str
             return "Not noted: give the first time as remind_at too."
         remind_at = f"{when.step(every):.0f} seconds"
     if was and was["due"] and remind_at:  # "two more minutes" often comes with nothing else: that stays as it was
-        text = text or when.timeless(was["text"])
-        say = say or (was["say"] if (was["wake"] if wake is None else wake) else when.timeless(was["say"]))
+        wake = was["wake"] if wake is None and (old or not text) else wake
+        text, say = text or when.timeless(was["text"]), say or when.timeless(was["say"])
+    if wake and remind_at:
+        say = say or "Time to get up."
+    if say and remind_at and not text:  # that says it as well: with "Your eggs are done." he left it out, 2 of 12 times
+        text = f'{"Alarm" if wake else "Timer" if when.length(remind_at) else "Reminder"}: "{say}"'
     if left_out := [what for what, given in (("`text`, what it is about", text),
                                              ("`say`, the one short sentence you will say then", say or not remind_at))
                     if not given]:  # without `say` he would read out the note
@@ -65,12 +69,13 @@ def remember(text: str = "", about: str = "human", remind_at: str = "", say: str
     if remind_at:
         timer = when.length(remind_at) or when.more(remind_at)
         if timer and old and old["due"] and not old["every"]:  # one of every morning, just heard, is due tomorrow
-            due = when.moved(remind_at, old["t"], old["due"], now)
-            since = old["t"] if when.is_timer(old["due"]) else None  # it has been running since then
+            began = now if old["wake"] and old["due"] <= now else old["t"]  # he has called, and they sleep on
+            due = when.moved(remind_at, began, old["due"], now)
+            since = began if when.is_timer(old["due"]) else None  # it has been running since then
             asked = [e["text"] for e in heard if e["t"] > now - ASKED_S and e["data"].get("to_me", True)
                      and int(e["id"][1:]) not in old["evidence"]]  # else that is done already
             if asked and (on_top := when.more(asked[-1])):  # he added "two more minutes" to what was left, not to the whole
-                due = old["due"] + on_top
+                due = max(old["due"], now) + on_top
         if (due := due or when.moment(remind_at, now)) is None:
             return (f"Not noted: {remind_at!r} is neither a time like 18:30, tomorrow 08:00 or 2026-12-31T18:00 nor a length "
                     "like 10 minutes.")
@@ -82,14 +87,13 @@ def remember(text: str = "", about: str = "human", remind_at: str = "", say: str
         return (f"Nothing has changed yet: {tell(old, now)} If its time is another now, call `remember` again with remind_at." +
                 (f" To leave out one day of it: `forget` with what=\"{old['id']}\" and that day." if old["every"] else "") +
                 " For anything else leave `changes` out.")
-    wake = bool(fits and old["wake"] if wake is None else wake)
     if wake and not 0 < when.step(every) < 86400:
         say = when.with_time(say, due)
     stays = fits and due and old["every"] and not every  # "five more minutes", said to the alarm of every morning
     if stays and not timer and when.step(old["every"]) >= 86400 and when.comes_on(due, old["due"], old["every"]):
         old = m.leave_out(old, due)  # "tomorrow at eight": and not at half past six as well
     n = m.note(text, "promise" if due else "fact", about, weight=4, source="owner", t=since, due=due, say=say, every=every,
-               wake=wake, replaces=[int(old["id"][1:])] if fits and not stays else [],
+               wake=bool(wake), replaces=[int(old["id"][1:])] if fits and not stays else [],
                evidence=[int(e["id"][1:]) for e in heard])
     if not due:
         return f"Noted. [n{n}]" + ("" if fits or not changes else f" But {changes} is " + (
@@ -98,6 +102,9 @@ def remember(text: str = "", about: str = "human", remind_at: str = "", say: str
     got = [f"Noted as n{n}{in_all}. You will {'wake' if wake else 'remind'} them {when.spoken(due, now)}, " + (
         f"and every {every} from then on" + (", at night only if they are up" if when.step(every) < 43200 else "")
         if every else "once") + (": you call, louder each time, until they answer." if wake else ".")]
+    # said at half past twelve at night: he repeated "noon tomorrow", and had first thought of the day after
+    if "tomorrow" in remind_at.lower() and when.date(due) == when.date(now):
+        got.append("It is past midnight, so that is today: say today, or they may think of another day.")
     if stays:
         got.append(f"What they have every {old['every']} stays: {tell(old, now)}")
     if wake and not fits and not timer:  # "tomorrow you can wake me at eight": and not at half past six as well

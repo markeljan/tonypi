@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import subprocess
 import time
 from datetime import datetime, timedelta
@@ -241,6 +242,47 @@ def test_two_more_minutes_need_no_other_word():
     got = ask(remind_at="06:45", every="day", changes="n6")
     assert "You will wake them" in got
     assert memory().notes()[-1]["say"] == "It is a quarter to seven in the morning. Time to get up."
+
+
+@pytest.mark.parametrize("heard", ["", "Mmh. Five more minutes."])
+@pytest.mark.parametrize("wake, rung_s, remind_at, then", [
+    (True, 270, "5 more minutes", "wake them in 5 minutes, once"),  # they slept on for a while. It had called after 30 s
+    (True, 400, "5 minutes", "wake them in 5 minutes, once"),  # ... and this was in the past
+    (True, 20, "5 minutes", "wake them in 5 minutes, once"),
+    (False, 60, "5 more minutes", "remind them in 5 minutes, once")])
+def test_five_more_minutes_begin_when_they_are_asked_for(heard, wake, rung_s, remind_at, then):
+    m, now = memory(), time.time()
+    m.note("Sam's nap.", "promise", due=now - rung_s, say="Time is up.", wake=wake, now=now - rung_s - 120)
+    if heard:
+        m.event("heard", heard, t=now)
+    got = tools.call("remember", {"remind_at": remind_at, "changes": "n1"})
+    assert f"You will {then}" in got and (" in all." in got) == (not wake)
+    assert [n["id"] for n in m.notes()] == ["n2"]
+
+
+def test_what_goes_without_saying_he_may_leave_out():
+    def ask(**args):
+        return re.search(r"You will (.*?)[,.:]", tools.call("remember", args))[1], memory().notes()[-1]
+
+    did, eggs = ask(say="Your eggs are done.", remind_at="6 minutes")
+    assert did == "remind them in 6 minutes" and eggs["text"] == 'Timer: "Your eggs are done."'
+    did, nap = ask(text="Sam lies down for half an hour.", say="Half an hour is up, Sam.", remind_at="30 minutes", wake=True)
+    did, nap = ask(remind_at="45 minutes", changes=nap["id"])
+    assert did == "wake them in 45 minutes" and nap["say"].endswith(". Time to get up.") and "hour" not in nap["text"]
+    assert tools.call("forget", {"what": f"{nap['id']} alarm"}).startswith("Called off: Alarm")  # it has rung
+    assert ask(remind_at="5 minutes", changes=nap["id"])[0] == "wake them in 5 minutes"
+    did, bank = ask(text="Sam calls the bank at noon.", say="It is noon. Time to call the bank.", remind_at="Monday 12:00")
+    did, bank = ask(remind_at="Monday 13:00", changes=bank["id"])
+    assert did.endswith("at one in the afternoon") and bank["say"] == "Time to call the bank."
+
+
+def test_after_midnight_tomorrow_is_today(monkeypatch):
+    monkeypatch.setattr(time, "time", datetime(2026, 12, 25, 0, 30).timestamp)
+    bank = {"text": "Call the bank.", "say": "The bank."}
+    got = tools.call("remember", {**bank, "remind_at": "tomorrow 12:00"})
+    assert "You will remind them today at noon, once. It is past midnight, so that is today" in got
+    got = tools.call("remember", {**bank, "remind_at": "26 December 12:00"})
+    assert "You will remind them tomorrow at noon, once. To" in got
 
 
 def test_a_reminder_does_not_end_because_something_is_noted_about_it():

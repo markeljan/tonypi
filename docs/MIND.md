@@ -96,11 +96,13 @@ place of the one before (`context_id`).
 
 A tool call that lacks something `required` never gets here: ElevenLabs refuses it, and the model behind his own answers
 instead, 2 s later. "Two more minutes" for the eggs came like that 3 of 3 times, without what the reminder is about. So what
-goes without saying is not `required`, and the code knows it: the rest of the reminder, the side he looked to last, what is
-to come after the move that he is doing (2026-12-25). In ElevenLabs' record of a conversation such an answer has two models.
+goes without saying is not `required`, and the code knows it: the rest of the reminder, what a timer is about when he has
+written down what he will say, the side he looked to last, what is to come after the move that he is doing (2026-12-25). None
+of the next 120 answers was refused. In ElevenLabs' record of a conversation such an answer has two models.
 
 The desk camera is not his head. Told that they were cut off in a photo of the two of them, he moved his neck five times
-to put that right (1 of 4 times). `look` refuses that until somebody says something (2026-12-25).
+to put that right (1 of 4 times), and when `look` refused it he took `act`. Now neither does it until somebody says something
+(2026-12-25).
 
 What he is still learning his body tells: it counts how often it has done each move, in the version that he has, and how
 often it fell (`went`, docs/CORE.md). Turns, walks, kicks and whatever stands on one leg (`LEARNING` in `voice/talk.py`) it
@@ -332,21 +334,23 @@ told along with the clock whenever somebody begins to talk (`talk.timers`). He h
 6 minutes you will say" he took off once more what was gone, 8 of 14 times. Of "left until you say it: 5 minutes and 50 seconds"
 39 of 42 answers were right, of "almost six minutes" 26 of 39 (`when.left`, 2026-12-25). A change without the new
 time is sent back: noted as a sentence ("the timer is six minutes now") it had ended the reminder, in 5 of 19 talks, and he
-said that it was set. The new time alone is enough, and the rest of the reminder stays as it was. It may come again every day,
-weekday or week, or every two hours. "On Monday at eight instead" (`remember` with its id) and "not on Monday" (`forget` with
-that day) leave out one day of such a one, and "five more minutes" changes nothing about it. Whoever has an alarm for that day
-already is not woken twice: he is told of the other one when he sets the new one. Called off (`forget` with its id), a
-reminder ends, and what was said around it stays.
+said that it was set. The new time alone is enough, and the rest of the reminder stays as it was, but for the sentences that
+told the old one (`when.timeless`). After midnight "tomorrow at noon" is today, and he is told to say so. It may
+come again every day, weekday or week, or every two hours. "On Monday at eight instead" (`remember` with its id) and "not on
+Monday" (`forget` with that day) leave out one day of such a one, and "five more minutes" changes nothing about it. Whoever has
+an alarm for that day already is not woken twice: he is told of the other one when he sets the new one. Called off (`forget`
+with its id), a reminder ends, and what was said around it stays.
 
 When its time has come he says it, and somebody noticed within a minute has heard it; otherwise they may be asleep or next
 door, and he says it again after 1, 3, 7, 15 and 31 minutes (`Hub.remind`). After an hour he keeps it for the next
 conversation. What comes every few hours he says once each time, and at night only to somebody who is up. An alarm that is to
 wake somebody (`wake`) he calls three times as often and louder each time, until they say something, touch him or wave: that
-his camera sees them is no sign that they are awake. He begins with what time it is (`when.with_time`), also at the fifth call:
-in his own sentence stood the time of the alarm before. Whoever then says "ten more minutes" gets them: he is told what has
-just rung and that a new one has to be set (`talk.has_rung`). Without that he said "Go on, then" and set nothing, or sent them
-out of bed, 4 of 4 times. What he is to say within a week he records as soon as the conversation is over (`eleven.recorded`),
-so no reminder needs the internet when its time comes.
+his camera sees them is no sign that they are awake, nor is the "one more minute" with which they have just set it. He begins
+with what time it is (`when.with_time`), also at the fifth call: in his own sentence stood the time of the alarm before.
+Whoever then says "ten more minutes" gets them, counted from now and not from when it rang: he is told what has just rung and
+that a new one has to be set (`talk.has_rung`). Without that he said "Go on, then" and set nothing, or sent them out of bed, 4
+of 4 times. What he is to say within a week he records as soon as the conversation is over (`eleven.recorded`), so no reminder
+needs the internet when its time comes.
 
 **Nothing goes for good at the first call.** Asked what he knew, the model tidied up among his notes, unasked, twice in 75
 answers. So `forget` first shows what would go, and deletes it when it is called again, but not at once: a model that makes

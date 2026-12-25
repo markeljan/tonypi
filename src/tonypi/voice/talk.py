@@ -97,7 +97,7 @@ AND_THEN = " If they asked you for something else besides, do that now, too."
 # fall, he thought a moment later that he had, 1 of 3 times (2026-12-24)
 STILL_LEARNING = "You are still learning {}: say so in a few words." + AND_THEN
 AT_IT = "<senses>You are in the middle of a move{}: {}. It goes on while you talk.</senses>"
-CLOCK_S, SOON_S = 60, 5  # the time that he was told last may be so old, and when he is to remind them within the hour
+SOON_S = 5  # what he was told of the time may be so old when he is to remind them within the hour
 REST_S = 1.5  # nobody has said a word for so long: whoever talked over him has his answer
 REST = ("<senses>When they talked over you, this was still to come, and nobody has heard it: \"{}\" Go on with it only if they "
         "ask you to.</senses>")
@@ -207,6 +207,11 @@ def clock() -> str:
     """With the words for it: of 21:32 he made "nearly half past nine" and "twenty thirty-two", 2 of 2 times (2026-12-24)."""
     now = time.time()
     return f"It is {time.strftime('%A %d %B %Y, %H:%M')}: {when.clock(now, now).removeprefix('at ')}."
+
+
+def minute_s() -> float:
+    """So many seconds ago the clock has changed."""
+    return time.time() % 60
 
 
 def timers(now: float) -> str:
@@ -496,7 +501,7 @@ class Talk:
         """A conversation lasts for up to two hours, and he would go on giving the time at which it began. How long a timer
         still has he guessed or read wrong from the clock, 3 of 4 times (2026-12-24): that is counted for him as well."""
         soon, t = timers(time.time()), time.monotonic()
-        if t - self.clock_t > (SOON_S if soon else CLOCK_S):
+        if t - self.clock_t > min(minute_s(), SOON_S if soon else 60):
             self.clock_t = t
             await self._tell(f"<senses>{clock()}{soon}</senses>", False, "clock")
 
@@ -727,8 +732,6 @@ class Talk:
             if len(named := [k for k in kinds if f"_{k}_" in words]) == 1:  # "a new dance" is about "dance"
                 args["about"] = named[0]
         if name == "look" and (way := str(args.get("to") or args.get("further") and self.looked or "")) in HEAD:
-            if self.of_desk and not self.their_word and way not in ("human", "ahead"):
-                return {"ok": False, "why": NOT_HIS_HEAD, "now": SAID}
             self.hub.wait_unlatched()
             more, self.looked = int(args.get("further") or 0), way
             if self.began and self.row[1] in HEAD_ALONE:
@@ -925,6 +928,8 @@ class Talk:
         """His head goes there, or `more` degrees further than now, and he is told how far that is: told only "ok", he went on
         saying that he turned it while it was at its limit (2026-12-23). While his neck may not turn to the side, all of
         him does."""
+        if self.of_desk and not self.their_word and way not in ("human", "ahead"):
+            return {"ok": False, "why": NOT_HIS_HEAD, "now": SAID}
         head = self.body.tonyd.state()["head"]
         if way == "human":
             return self._turn(FACE, 0, then) if "pan" in head["locked"] else self._turns(HEAD[way], then, self._at_human)

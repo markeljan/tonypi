@@ -102,9 +102,11 @@ def test_a_time_to_come_as_models_write_it():
                      "in half an hour": "24 21:00", "18:30": "25 18:30", "21:15": "24 21:15", "today 08:00": "24 08:00",
                      "tomorrow 08:00": "25 08:00", "Monday at 8:15 pm": "28 20:15", "08:00 on Sunday": "27 08:00",
                      "Thursday 21:00": "24 21:00", "next Thursday 21:00": "31 21:00", "tonight 00:30": "25 00:30",
-                     "12 am": "25 00:00", "2026-12-31T18:00Z": "31 18:00", "2026-12-31": "31 09:00"}.items():
+                     "12 am": "25 00:00", "2026-12-31T18:00Z": "31 18:00", "2026-12-31": "31 09:00",
+                     "26 December 12:00": "26 12:00", "Saturday, Dec 26, 2 pm": "26 14:00",
+                     "3rd of January at noon": "03 12:00", "tomorrow at noon": "25 12:00"}.items():
         assert _at(text) == at, text
-    for text in ("soon", "10", "tomorrow at 8", "8:00 in the evening", "1 month", "next week", "25:00"):
+    for text in ("soon", "10", "tomorrow at 8", "8:00 in the evening", "1 month", "next week", "25:00", "31 November 10:00"):
         assert _at(text) is None, text
     late = datetime(2026, 12, 25, 0, 30)  # nobody has slept yet: tomorrow is when it gets light
     assert _at("tomorrow 07:00", late) == "25 07:00" and _at("tomorrow 02:00", late) == "26 02:00"
@@ -140,6 +142,10 @@ def test_the_time_is_what_a_clock_shows():
     t = datetime(2026, 12, 24, 23, 18, 50).timestamp()
     assert when.clock(t, t) == "at eleven eighteen at night"
     assert when.with_time("Up.", t) == "It is eleven eighteen at night. Up."
+    assert when.spoken(when.moment("tomorrow 12:00", t), t) == "tomorrow at noon"
+    t += H  # whoever has not slept yet says "tomorrow" again
+    assert when.spoken(when.moment("tomorrow 12:00", t), t) == "today at noon"
+    assert when.spoken(t + 7200, t) == "at two eighteen in the morning"
 
 
 def test_how_long_is_left():

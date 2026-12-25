@@ -43,6 +43,8 @@ _N = r"(\d{1,3}|" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")"
 _U = r"(minute|min|hour|day|week|month|year)s?"
 _D = r"(" + "|".join(_DAYS) + r")"
 _M = r"(" + "|".join(_MONTHS) + r"|" + "|".join(m[:3] for m in _MONTHS if m != "may") + r")"
+_TH = r"(\d{1,2})(?:st|nd|rd|th)?"
+_ON = re.compile(rf"\b(?:on )?(?:the )?(?:{_TH}(?: of)? {_M}|{_M}\.? {_TH})\b(?:,? (20\d\d))?,?", re.I)  # "26 December"
 
 
 def _n(s: str) -> int:
@@ -261,11 +263,17 @@ def moment(text: str, now: float) -> float | None:
         return (d if ":" in text else d.replace(hour=9)).timestamp()  # a day alone does not mean midnight
     if s := length(text):
         return now + s
+    text, on = _ON.sub("", re.sub(r"\bnoon\b", "12:00", text, flags=re.I), count=1), _ON.search(text)
     day, clock = _WHICH.search(text), _CLOCK.fullmatch(_WHICH.sub("", text, count=1).strip())
     if not clock or not clock[2] and not clock[3]:  # "at 8": in the morning?
         return None
     hour = int(clock[1]) % 12 + 12 * (clock[3] in "pP") if clock[3] else int(clock[1])
     d, which = at.replace(hour=hour, minute=int(clock[2] or 0), second=0, microsecond=0), day[2].lower() if day else ""
+    if on:
+        with suppress(ValueError):
+            d = d.replace(int(on[5] or at.year), _month(on[2] or on[3]), int(on[1] or on[4]))
+            return (d if d > at or on[5] else d.replace(at.year + 1)).timestamp()
+        return None  # 31 November
     if which in _DAYS:
         d += timedelta(days=(_DAYS.index(which) - d.weekday()) % 7)
         d += timedelta(days=7 * (d <= at or bool(day[1]) and d.date() == at.date()))
@@ -288,10 +296,11 @@ def is_timer(due: float) -> bool:
 
 
 def moved(text: str, since: float, due: float, now: float) -> float | None:
-    """The new time of a reminder that is still to come, noted at `since`, when somebody gives it as a length. "Five more
-    minutes" come on top of it. "Make it five minutes" is the whole length of a timer, however long that has been running."""
+    """The new time of a reminder, noted at `since`, when somebody gives it as a length. "Five more minutes" come on top of
+    it, and once it has rung they begin now. "Make it five minutes" is the whole length of a timer, however long that has been
+    running."""
     if on_top := more(text):
-        return due + on_top
+        return max(due, now) + on_top
     if (s := length(text)) is None:
         return None
     return since + s if is_timer(due) and since + s > now else now + s
@@ -403,8 +412,8 @@ def clock(t: float, now: float) -> str:
         words = f"{hour} {'oh ' * (m < 10)}{_WORDS[m]} {part}"
     else:
         words = f"{ {15: 'a quarter', 30: 'half'}.get(n) or _WORDS[n]} {'past' if m <= 30 else 'to'} {near} {part}"
-    if not days or t - now < 12 * 3600 and h < 5:
-        return f"at {words}"
+    if not days or t - now < 12 * 3600 and h < 5:  # after midnight "tomorrow at noon" is today, and he says so
+        return f"{'today ' * (at.hour < 5 <= h)}at {words}"
     date = f"{d:%A} {d.day} {d:%B}" + (f" {d.year}" if days > 300 else "")
     return f"{'tomorrow' if days == 1 else f'on {d:%A}' if days < 7 else f'on {date}'} at {words}"
 
@@ -421,9 +430,10 @@ def with_time(say: str, t: float) -> str:
 
 
 def timeless(text: str) -> str:
-    """The same words when they hold at any other time, too, else none: "Your bread is done.", but not "Your ten minutes are
-    over."."""
-    return "" if re.search(r"\d", text) or _DATED & set(re.findall(r"[a-z]+", text.lower())) else text
+    """Of these sentences the ones that hold at any other time, too: "Call the bank.", but not "It is noon." or "Your ten
+    minutes are over."."""
+    return " ".join(s for s in re.split(r"(?<=[.!?])\s+", text.strip())
+                    if not (re.search(r"\d", s) or _DATED & set(re.findall(r"[a-z]+", s.lower()))))
 
 
 def calendar(now: float | None = None) -> str:

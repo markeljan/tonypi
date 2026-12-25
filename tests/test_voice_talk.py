@@ -70,7 +70,8 @@ async def soon(cond, timeout: float = 3.0):
 
 
 def promise(say: str, every: str = "", wake: bool = False, late: float = 0) -> dict:
-    return {"text": "", "say": say, "every": every, "wake": wake, "due": time.time() - late}
+    return {"id": say, "text": "", "say": say, "every": every, "wake": wake, "due": time.time() - late,
+            "t": time.time() - 3600}
 
 
 # ---- what he is told --------------------------------------------------------------------------------------------------
@@ -440,6 +441,7 @@ def house(tony, monkeypatch):
     monkeypatch.setattr("tonypi.voice.audio.Speaker.open", staticmethod(
         lambda: subprocess.Popen([sys.executable, "-c", SOUND_CARD], stdin=subprocess.PIPE)))
     monkeypatch.setattr("tonypi.voice.echo.Filter.KNOWS", 0)  # he has heard himself before
+    monkeypatch.setattr("tonypi.voice.talk.minute_s", lambda: 60)  # the clock does not change in the middle of a test
 
     class House:
         def __init__(self) -> None:
@@ -690,8 +692,9 @@ def test_through_his_camera_on_the_desk_he_sees_which_way_it_has_to_turn(house, 
                 assert question in asked[-1] and (AIM in asked[-1]) == (eye == "desk")
             await looks("Can your other camera see all of you?", "desk", "", AND_THEN)
             await looks("Is it better now, and how old are you?", "desk", "Let me see.", AND_THEN)
-            tried = await h.eleven.calls("look", to="up")  # with his own head
-            assert not tried["result"]["ok"] and tried["result"]["why"] == NOT_HIS_HEAD
+            for tried in {"look": {"to": "up"}, "act": {"move": "look_up"}}.items():  # with his own head
+                got = (await h.eleven.calls(tried[0], **tried[1]))["result"]
+                assert not got["ok"] and got["why"] == NOT_HIS_HEAD
             await looks("What is there, and tell me a joke.", "head", "A robot goes to the doctor. " * 3, NOT_TWICE)
             await looks("What is there, and tell me a story.", "head", "On a rock in the sea there was a light, and...", FINISH)
     asyncio.run(run())
@@ -1396,7 +1399,7 @@ def test_in_the_middle_of_a_move_he_is_reminded_of_it(house):
     asyncio.run(run())
 
 
-def test_he_knows_what_time_it_is_an_hour_later(house):
+def test_he_knows_what_time_it_is_an_hour_later(house, monkeypatch):
     async def run():
         async with house() as h:
             def told():
@@ -1405,7 +1408,8 @@ def test_he_knows_what_time_it_is_an_hour_later(house):
             assert not told()  # his instructions have just said it
             h.hub.live.talk.clock_t -= 3600
             await ask(h, "What time is it?", lambda e: e.speaks("Late."))
-            assert re.fullmatch(r"<senses>It is \w+ \d+ \w+ \d{4}, \d\d:\d\d: [a-z -]+\.</senses>", *told())  # before he answered, once
+            # before he answered, once
+            assert re.fullmatch(r"<senses>It is \w+ \d+ \w+ \d{4}, \d\d:\d\d: [a-z -]+\.</senses>", *told())
             memory().note("The eggs.", "promise", due=time.time() + 130, say="Your eggs are done.")
             memory().note("The bins.", "promise", due=time.time() + 7200)
             await ask(h, "How long do my eggs need?", lambda e: e.speaks("Not long."))
@@ -1419,6 +1423,9 @@ def test_he_knows_what_time_it_is_an_hour_later(house):
             assert "in 4 minutes, once" in changed["result"]["result"] and len(told()) == 2
             await ask(h, "When is that?", lambda e: e.speaks("Soon."))  # at once
             assert len(told()) == 3 and re.search(r"\[n3\] at .*: (4 minutes|3 minutes and 50 seconds)\.<", told()[2])
+            monkeypatch.setattr("tonypi.voice.talk.minute_s", lambda: 0)  # another minute has just begun
+            await ask(h, "And now?", lambda e: e.speaks("Soon."))
+            assert len(told()) == 4
     asyncio.run(run())
 
 
@@ -2486,6 +2493,8 @@ def test_he_wakes_somebody(house, monkeypatch):
             hub.engine.social.typed_t = hub.engine.clock()  # they do something
             assert await asyncio.to_thread(hub.remind, p) and len(loud) == 4 and not hub.calls
             assert await asyncio.to_thread(hub.remind, promise("Half past.", wake=True)) and len(loud) == 5  # up already: once
+            again = promise("One more minute is up.", wake=True) | {"t": time.time() - 5}
+            assert not await asyncio.to_thread(hub.remind, again) and len(loud) == 6  # that they asked for it is no sign of it
             await asyncio.to_thread(hub.remind, promise("It is seven. Up you get.", wake=True, late=600))
             assert h.eleven.read_out[-1] == when.with_time("Up you get.", time.time())  # not seven any more
     asyncio.run(run())
