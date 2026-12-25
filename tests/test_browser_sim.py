@@ -87,6 +87,21 @@ def test_the_page_steps_as_he_does():
             assert page == pytest.approx(here, abs=1e-6), f"{asked}, frame {i}"
 
 
+@pytest.mark.parametrize("faces, tries", [
+    (lambda t: 2.0 * min(t, 3), 0),  # a floor on which he does not get on
+    (lambda t: min(30.0, 10 * t) - 9 * (4.5 < t < 7), 1),  # the pile turns him back while he puts his feet together
+])
+def test_the_page_ends_a_turn_as_he_does(faces, tries):
+    times = [i * gait.FRAME_S for i in range(round(14 / gait.FRAME_S))]
+    senses = [{"up": [-1.0, 0.0, 0.0], "gyro": [0.0, 0.0, 0.0], "heading": faces(t)} for t in times]
+    walk = gait.Walk(heading=30)
+    mine = [walk.start(senses[0])] + [walk.step(s, gait.FRAME_S) for s in senses[1:]]
+    assert walk.done and gait.TURN_TRIES - walk._tries == tries
+    there, = _in_the_page(WALKS, {"numbers": _build().walking(), "played": [({"heading": 30}, senses)]})
+    for i, (here, page) in enumerate(zip(mine, there, strict=True)):
+        assert page == pytest.approx(here, abs=1e-6), f"frame {i}"
+
+
 def test_the_page_tells_his_servos_whole_counts():
     cal, rng = Calibration(), random.Random(2)
     poses = [[rng.uniform(-90, 90) for _ in SIDS] for _ in range(50)]

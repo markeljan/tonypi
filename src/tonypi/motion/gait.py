@@ -133,15 +133,16 @@ STAND = Gait(height=213.0, ahead=12.5, out=50.0, lean=0.0)
 
 STAND_ARMS = {"left_shoulder_pitch": 4.0, "right_shoulder_pitch": 4.0, "left_shoulder_roll": 10.0,
               "right_shoulder_roll": -10.0, "left_elbow": -8.0, "right_elbow": 8.0}
-HEADING_GAIN = 1.2  # degrees/s of turning per degree off course, on the spot
+HEADING_GAIN = 2.4  # degrees/s per degree off course, on the spot: slow steps would only twist his feet in the pile
 # While he walks he only holds his direction. His feet twist in the carpet and turn him 10 degrees to and fro with every
 # step, so the mean of a whole cycle counts. When he answered every twist at once, his feet slid apart in the middle of
 # walking, and that threw him (2026-12-24, 4:20 pm).
 STRAIGHT_GAIN, STRAIGHT_DPS = 1.2, 6.0
 HEADING_OK = 4.0  # end a turn on the spot this close: the last step still turns him
+STUCK_DEG, STUCK_S = 8.0, 4.0  # or when he has not come this much closer in this time: a slippery floor, a weak battery
 LEVEL_MAX, SIDE_MAX, SIDE_S, ANKLE_MAX = 7.0, 12.0, 2.0, 36.0  # degrees, mm, seconds, degrees
 STILL_DPS, STILL_S, SETTLE_S = 12.0, 0.15, 0.8  # he feels how he leans once he stood still this long; at most 0.8 s
-TURN_TRIES = 3  # steps again when he ends up further off than that (the body swings a few degrees within a step)
+TURN_AGAIN, TURN_TRIES = 7.0, 3  # so many degrees off at the end are worth 3 s of stepping again, and so often
 
 
 def _smooth(x: float) -> float:
@@ -154,8 +155,8 @@ def _clip(x: float, limit: float) -> float:
 
 class Walk:
     """`heading` (degrees from where he faces at the start, + = left) is held against drift; None: `turn` is a plain
-    turning speed. `seconds` ends the walk by itself. A turn on the spot ends when he stands and faces the heading, or
-    after `TURN_TRIES` corrections."""
+    turning speed. `seconds` ends the walk by itself. A turn on the spot ends when he stands and faces the heading, when
+    he does not get on, or after `TURN_TRIES` corrections."""
 
     def __init__(self, forward: float = 0.0, side: float = 0.0, turn: float | None = None, heading: float | None = None,
                  seconds: float | None = None, gait: Gait | None = None, spin: Gait | None = None) -> None:
@@ -172,6 +173,7 @@ class Walk:
         self.now, self.time = [0.0, 0.0, 0.0], 0.0
         self.ending = self.done = self._arrived = False
         self._tries, self._rest = TURN_TRIES, 0.0
+        self._closest: tuple[float, float] | None = None  # degrees still to turn when he last got on, and when that was
         self.roll = self.pitch = self.droll = self.dpitch = 0.0
         self.off_level = self.off_side = 0.0  # degrees the ankles have to make up for, mm the body
         self._settling, self._still, self._lean, self._side = SETTLE_S, 0.0, 0.0, 0.0
@@ -211,7 +213,7 @@ class Walk:
         if turn is not None:
             self.heading = None
         if heading is not None:
-            self.heading = float(heading)
+            self.heading, self._closest = float(heading), None
         for i, (v, limit) in enumerate(zip((forward, side, turn), self._limits())):
             if v is not None:
                 self.want[i] = _clip(float(v), limit)
@@ -275,9 +277,9 @@ class Walk:
         self.done = self.phase >= self.last + g.rock - 1e-6
         if self.done:
             self.size = 0.0
-            if self._arrived and self._tries and abs(self._off()) > HEADING_OK:
+            if self._arrived and self._tries and abs(self._off()) > TURN_AGAIN:
                 self.ending = self.done = self._arrived = False  # stand still for a moment and turn the rest of the way
-                self._tries, self._rest = self._tries - 1, 0.4
+                self._tries, self._rest, self._closest = self._tries - 1, 0.4, None
                 self._rock()
         return self.pose()
 
@@ -307,9 +309,11 @@ class Walk:
         self.want[2] = self._turn() if self.turned is not None else 0.0
         if self.ending or not self._on_the_spot():
             return
-        if self.turned is None or abs(self._off()) < HEADING_OK:
+        if self.turned is None or (off := abs(self._off())) < HEADING_OK:
             self.ending = self._arrived = True
-        elif self.time > 5 + abs(self.heading) / 3:  # he does not get there: slippery floor, weak battery
+        elif self._closest is None or off <= self._closest[0] - min(STUCK_DEG, self._closest[0] / 2):
+            self._closest = off, self.time
+        elif self.time > self._closest[1] + STUCK_S:
             self.finish()
 
     def _feel(self, state) -> None:

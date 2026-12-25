@@ -260,13 +260,38 @@ def test_a_turn_to_the_left_is_the_mirror_image_of_one_to_the_right():
         assert mirrored(left) == pytest.approx(right)
 
 
-def test_a_turn_that_does_not_work_ends_anyway():
-    walk = gait.Walk(heading=30)
-    for _ in range(round(20 / gait.FRAME_S)):
-        walk.step({"heading": 0.0}, gait.FRAME_S)
-        if walk.done:
-            break
-    assert walk.done and 13 < walk.time < 17
+def turn(walk, faces, seconds=30):
+    """The walk, told that he faces `faces(time)`, until it is done."""
+    while not walk.done and walk.time < seconds:
+        walk.step({"heading": faces(walk.time)}, gait.FRAME_S)
+    return walk
+
+
+def test_a_turn_that_does_not_get_on_ends_soon():
+    """On a slippery floor he once turned for 27 s and only slid downhill."""
+    stuck = turn(gait.Walk(heading=60), lambda t: 0.0)
+    assert stuck.done and gait.STUCK_S < stuck.time < gait.STUCK_S + 3
+    swings = turn(gait.Walk(heading=60), lambda t: 6 * np.sin(8 * t))  # his feet twist in the pile and spring back
+    assert swings.done and swings.time < gait.STUCK_S + 5
+    slow = turn(gait.Walk(heading=60), lambda t: 3 * t)  # a slow carpet: he gets on, so he goes on
+    assert slow.done and slow.turned == pytest.approx(60, abs=gait.TURN_AGAIN)
+
+
+def test_a_new_heading_gives_him_new_time():
+    walk = gait.Walk(heading=20)
+    turn(walk, lambda t: 0.0, seconds=gait.STUCK_S - 0.5)
+    walk.steer(heading=-90)
+    turn(walk, lambda t: 0.0, seconds=2 * gait.STUCK_S - 1)
+    assert not walk.ending
+    assert turn(walk, lambda t: 0.0).done
+
+
+@pytest.mark.parametrize("off, again", [(gait.TURN_AGAIN - 1, False), (gait.TURN_AGAIN + 1, True)])
+def test_he_corrects_only_what_is_worth_it(off, again):
+    """He gets there, and while he puts his feet together the pile turns him back by `off` degrees."""
+    walk = gait.Walk(heading=45)
+    turn(walk, lambda t: min(45.0, 12 * t) - off * walk.ending)
+    assert walk.done and walk._arrived and (walk._tries < gait.TURN_TRIES) == again
 
 
 def test_heading_wraps_around():

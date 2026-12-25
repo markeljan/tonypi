@@ -236,7 +236,14 @@ still knows how the move will end.
   hard floor.
 - He has no joint that turns the leg, so he turns by sliding both soles while both are on the floor, and only while they
   carry about the same weight. The foot that then swings back has to be in the air. A turn to a heading measures itself
-  with the gyro and corrects up to three times.
+  with the gyro and ends 4 degrees before it, because the last step still turns him.
+- **He corrects a turn only from 7 degrees on, three times at most, and gives up when he does not get on:** when four
+  seconds bring him less than 8 degrees closer. Until 25 December he corrected from 4 degrees on. Every time that costs
+  3 seconds of swaying and stepping for something nobody sees, and near the goal he took slow steps, which only twist
+  his feet in the pile. In 512 worlds 45 degrees take 6 s now instead of 8.5, on one carpet in ten 11 instead of 18, and
+  he falls as often as before. The price: in 4 of 100 worlds he stops before he is round far enough, before in 2.5. On a
+  slippery floor that slopes by 4 degrees he once turned for 27 s and slid 29 cm downhill meanwhile. There it is 18 s
+  now, but in the worst of 32 tries still 29, because he does get on there, slowly.
 - A carpet takes back a part of every step. His feet only twist in the pile at first, and as soon as one of them comes up,
   the other springs back and turns him the wrong way. What they slide beyond that stays. With the numbers from before,
   which had been found on feet that do not twist, he hardly got on: 13 to 17 s for 60 degrees, and in some worlds never.
@@ -248,17 +255,17 @@ still knows how the move will end.
   by chance and by the carpet.
 
 `tonypi-lab check` lets every random world steer its own walk, three counts each, and it counts only if he went the way
-he should: 62 to 64 of 64 for each of the seven. In 384 other worlds each (the middle one, and what two of three stay
-within; in three of these worlds he cannot even stand):
+he should: 62 to 64 of 64 for each of the seven. In 384 other worlds, the same ones for each (the middle one, and what
+two of three stay within; in two of these worlds he cannot even stand):
 
 | | fell | went | turned | in |
 |---|---|---|---|---|
-| `walk_forward`, five counts | 3 | 24 cm | 2 ± 8 degrees | 8 s |
-| `walk_backward`, five counts | 3 | 19 cm | 1 ± 7 degrees | 8 s |
-| `step_left`, `step_right`, five counts | 3, 3 | 10 cm | 1 ± 9 degrees | 8 s |
-| `step_in_place`, five counts | 3 | 1 cm | 0 ± 5 degrees | 8 s |
-| `turn_left`, `turn_right`, three counts | 4, 3 | 2 cm | 42 ± 3 degrees | 9 s |
-| `turn_left`, `turn_right`, six counts | 4, 3 | 3 cm | 86 ± 4 degrees | 12 s |
+| `walk_forward`, five counts | 3 | 24 cm | 3 ± 8 degrees | 8 s |
+| `walk_backward`, five counts | 2 | 19 cm | 1 ± 7 degrees | 8 s |
+| `step_left`, `step_right`, five counts | 2, 2 | 10 cm | 1 ± 10 degrees | 8 s |
+| `step_in_place`, five counts | 2 | 1 cm | 0 ± 5 degrees | 8 s |
+| `turn_left`, `turn_right`, three counts | 2, 2 | 2 cm | 42 ± 4 degrees | 6 s |
+| `turn_left`, `turn_right`, six counts | 2, 2 | 3 cm | 87 ± 5 degrees | 9 s |
 
 Before the carpet, the twisting feet and the late servos were in the simulator he fell in one of ten.
 
@@ -415,7 +422,7 @@ head really turned he knows from the pictures themselves.
 
 `look_around(BodyClient(), STOPS)` does it with his whole body, and so does the plain one while his neck may not turn
 (the servo is switched off, or the neck has locked it): ready, ahead, 40 degrees to the left, 40 to the right with the
-everyday turns, and back, 170 degrees in 26 seconds. He goes by his gyro and corrects until he is within 9 degrees; in
+everyday turns, and back, 170 degrees in 24 to 28 seconds. He goes by his gyro and corrects until he is within 9 degrees; in
 the simulator he then stood within 4 degrees of where he had begun. Everything that watches over a turn does here too.
 
 A stop, a fall or another wish for his head or his body ends either. When his cable does not allow a side, or his neck

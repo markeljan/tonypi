@@ -2,7 +2,7 @@
  "gait": "step_left",
  "description": "Side-steps to the left, about 2 cm per count.",
  "verified": {
-  "digest": "c7ee75d8e7d892878306",
+  "digest": "d26d1eac63a61278c5db",
   "worlds": 64,
   "passed": 64,
   "tilt_deg": 11.9,

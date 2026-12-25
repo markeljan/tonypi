@@ -166,6 +166,7 @@ export class Walk {
     this.now = [0, 0, 0]; this.time = 0;
     this.ending = this.done = this.arrived = false;
     this.tries = this.g.TURN_TRIES; this.rest = 0;
+    this.closest = null;  // degrees still to turn when he last got on, and when that was
     this.roll = this.pitch = this.droll = this.dpitch = 0;
     this.offLevel = this.offSide = 0;  // degrees the ankles have to make up for, mm the body
     this.settling = this.g.SETTLE_S; this.still = this.lean = this.leanSide = 0;
@@ -192,7 +193,7 @@ export class Walk {
 
   steer({ forward = null, side = null, turn = null, heading = null }) {
     if (turn !== null) this.heading = null;
-    if (heading !== null) this.heading = heading;
+    if (heading !== null) { this.heading = heading; this.closest = null; }
     [forward, side, turn].forEach((v, i) => { if (v !== null) this.want[i] = clip(v, this.limits[i]); });
   }
 
@@ -233,9 +234,9 @@ export class Walk {
     this.done = this.phase >= this.last + g.rock - 1e-6;
     if (this.done) {
       this.size = 0;
-      if (this.arrived && this.tries && Math.abs(this.off) > this.g.HEADING_OK) {
+      if (this.arrived && this.tries && Math.abs(this.off) > this.g.TURN_AGAIN) {
         this.ending = this.done = this.arrived = false;  // stand still for a moment and turn the rest of the way
-        this.tries--; this.rest = 0.4;
+        this.tries--; this.rest = 0.4; this.closest = null;
         this.rock();
       }
     }
@@ -264,8 +265,11 @@ export class Walk {
     if (this.heading === null) return;
     this.want[2] = this.turned === null ? 0 : this.turning;
     if (this.ending || !this.onTheSpot) return;
-    if (this.turned === null || Math.abs(this.off) < this.g.HEADING_OK) this.ending = this.arrived = true;
-    else if (this.time > 5 + Math.abs(this.heading) / 3) this.finish();
+    const off = Math.abs(this.off), { HEADING_OK, STUCK_DEG, STUCK_S } = this.g;
+    if (this.turned === null || off < HEADING_OK) this.ending = this.arrived = true;
+    else if (this.closest === null || off <= this.closest[0] - Math.min(STUCK_DEG, this.closest[0] / 2)) {
+      this.closest = [off, this.time];
+    } else if (this.time > this.closest[1] + STUCK_S) this.finish();
   }
 
   feel(senses) {
