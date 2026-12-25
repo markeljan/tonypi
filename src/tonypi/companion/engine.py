@@ -160,6 +160,11 @@ class CompanionEngine:
         s = self.social
         return max(s.addressed_t, s.person_t, s.facing_t, s.gesture_t, s.handled_t, s.typed_t) > self.clock() - within_s
 
+    def stirred(self, within_s: float) -> bool:
+        """Did anybody do something this recently? Somebody asleep in front of his camera is only seen."""
+        s = self.social
+        return max(s.addressed_t, s.gesture_t, s.handled_t, s.typed_t) > self.clock() - within_s
+
     def handled(self) -> bool:
         """Has somebody just had their hands on him? Then he moves only when he is asked to: they may be putting him into a
         pose, and a gesture beside his answer undoes it."""

@@ -293,7 +293,8 @@ def test_forgetting_too_much_asks_first(m):
 
 def test_a_file_from_before_reminders_came_again(m):
     m.note("Call the dentist", kind="promise", due=NOW + H, now=NOW)
-    m.db.execute("ALTER TABLE notes DROP COLUMN every")
+    for column in ("every", "wake"):
+        m.db.execute(f"ALTER TABLE notes DROP COLUMN {column}")
     m.db.execute("PRAGMA user_version = 1")
     m.close()
     assert [(n["text"], n["every"]) for n in m.notes()] == [("Call the dentist", "")]

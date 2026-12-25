@@ -69,6 +69,10 @@ async def soon(cond, timeout: float = 3.0):
     raise AssertionError("it did not happen in time")
 
 
+def promise(say: str, every: str = "", wake: bool = False) -> dict:
+    return {"text": "", "say": say, "every": every, "wake": wake}
+
+
 # ---- what he is told --------------------------------------------------------------------------------------------------
 
 def test_he_knows_his_moves_by_name_and_not_how_they_were_made(tony):
@@ -2316,9 +2320,9 @@ def test_he_only_claims_to_have_said_what_he_said(house, monkeypatch):
             monkeypatch.setattr(hub.engine, "someone_near", lambda s: True)
             with pytest.raises(RuntimeError, match="no voice works"):
                 await asyncio.to_thread(c.say, "Offline.")
-            assert not await asyncio.to_thread(hub.remind, "Your tea.")  # the mind keeps it ...
+            assert not await asyncio.to_thread(hub.remind, promise("Your tea."))  # the mind keeps it ...
             h.eleven.down, hub.no_voice_until = False, NEVER
-            assert await asyncio.to_thread(hub.remind, "Your tea.")  # ... until he could say it
+            assert await asyncio.to_thread(hub.remind, promise("Your tea."))  # ... until he could say it
             said = ["Good morning.", "Breakfast.", "Your tea."]
             await soon(lambda: [e["text"] for e in memory().events(("said",))] == said)
     asyncio.run(run())
@@ -2332,10 +2336,10 @@ def test_a_reminder_that_nobody_seems_to_hear(house, monkeypatch):
             hub, noticed = h.hub, [False]
             monkeypatch.setattr(hub.engine, "someone_near", lambda s: noticed[0])
 
-            async def asked(seconds):  # the mind asks him again and again
+            async def asked(seconds, every=""):  # the mind asks him again and again
                 end = time.monotonic() + seconds
                 while time.monotonic() < end:
-                    if await asyncio.to_thread(hub.remind, "It is seven."):
+                    if await asyncio.to_thread(hub.remind, promise("It is seven.", every)):
                         return True
                     await asyncio.sleep(0.02)
                 return False
@@ -2345,13 +2349,32 @@ def test_a_reminder_that_nobody_seems_to_hear(house, monkeypatch):
             noticed[0] = True  # somebody stirs right after the call: they have heard it
             assert await asked(0.2) and len(h.eleven.read_out) == 3
             assert await asked(0.2) and len(h.eleven.read_out) == 4 and not hub.calls  # and whoever is there hears it once
-            noticed[0] = False
-            for day, said in (range(24), 5), ((), 5):  # one that comes every hour is said once, and at night to nobody
-                monkeypatch.setattr("tonypi.voice.service.DAY", day)
-                assert await asyncio.to_thread(hub.remind, "Water.", True) and len(h.eleven.read_out) == said
-            noticed[0] = True
-            assert await asyncio.to_thread(hub.remind, "Water.", True) and h.eleven.read_out[-1] == "Water."
-            assert len(h.eleven.read_out) == 6 and not hub.calls
+            for day, up, said in (range(24), False, 5), ((), False, 5), ((), True, 6):  # that one is said once, and at night
+                monkeypatch.setattr("tonypi.voice.service.DAY", day)  # only to somebody who is up
+                noticed[0] = up
+                assert await asked(0.2, "2 hours") and len(h.eleven.read_out) == said and not hub.calls
+
+
+def test_he_wakes_somebody(house, monkeypatch):
+    monkeypatch.setattr("tonypi.voice.service.WAKE_S", 0.2)
+
+    async def run():
+        async with house() as h:
+            hub, loud = h.hub, []
+            monkeypatch.setattr(hub.engine, "someone_near", lambda s: True)  # he sees them lie there
+            say = hub.live.say
+            monkeypatch.setattr(hub.live, "say", lambda text: loud.append(hub.audio.speaker.percent) or say(text))
+            hub.volume("whisper")
+            hub.asleep = time.time()
+            p, t0 = promise("It is seven.", "day", wake=True), time.monotonic()
+            while len(loud) < 4:
+                assert not await asyncio.to_thread(hub.remind, p) and time.monotonic() - t0 < 5
+                await asyncio.sleep(0.02)
+            assert loud == [50, 65, 80, 95] and time.monotonic() - t0 > 1.4 and hub.audio.speaker.percent == 10
+            assert not hub.asleep  # nor need they call him by his name
+            hub.engine.social.typed_t = hub.engine.clock()  # they do something
+            assert await asyncio.to_thread(hub.remind, p) and len(loud) == 4 and not hub.calls
+            assert await asyncio.to_thread(hub.remind, promise("Half past.", wake=True)) and len(loud) == 5  # up already: once
     asyncio.run(run())
 
 

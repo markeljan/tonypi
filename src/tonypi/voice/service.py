@@ -53,7 +53,7 @@ from tonypi.core.client import LabClient
 from tonypi.core.feed import BodyFeed, BodyState, Eye
 from tonypi.core.files import keep, kept
 from tonypi.core.paths import user_dir
-from tonypi.mind import models
+from tonypi.mind import models, when
 from tonypi.mind.loop import Mind
 from tonypi.motion.tunes import Tunes
 from tonypi.tonyd.client import TonydClient, TonydError
@@ -109,6 +109,7 @@ SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion 
 LOOK_GAP_S = {"gemini": 8, "anthropic": 8}  # between two looks by a model; a subscription's route gets a minute
 HEARD_S = 60  # whoever is noticed this shortly before or after a reminder has heard it
 UP_S, DAY = 900, range(7, 22)  # at any other hour whoever was noticed this long ago is still up
+WAKE_S, LOUDER = 20, 15  # to wake somebody: the second call comes after this long, and each is this many percent louder
 HERE_S = 150  # whoever he saw, heard or felt this long ago is still here: after 120 s without any motion he looks again
 SWITCH_LABEL = {"local": "the local agent", "live": "live mode"}
 
@@ -494,19 +495,25 @@ class Hub:
         self.audio.speaker.say(await asyncio.to_thread(self.piper.synth, text), self.piper.rate)
         return True
 
-    def remind(self, text: str, often: bool = False) -> bool:
-        """For the mind (its own thread): say this. True when somebody has heard it. Nobody to be noticed: they are asleep or
-        next door, and he calls again after 1, 3, 7, 15 and 31 minutes, as long as the mind asks him to. often: it comes
-        again within the day, so once is enough, and nobody is to be woken by it."""
-        if often:
+    def remind(self, promise: dict) -> bool:
+        """For the mind (its own thread): say what he has promised to say. True when that is done: somebody has heard it.
+        Nobody to be noticed: they are asleep or next door, and he calls again after 1, 3, 7, 15 and 31 minutes, as long as
+        the mind asks him to. What comes again within the day he says once, and at night only to somebody who is up. Whom he
+        is to wake he calls three times as often, and louder, until they do something: seeing them is no sign of that."""
+        text, wake = promise["say"] or promise["text"], promise["wake"]
+        if 0 < when.step(promise["every"]) < 86400:
             return time.localtime().tm_hour not in DAY and not self.engine.someone_near(UP_S) or self._call(text)
-        now, here, (calls, said_t) = time.monotonic(), self.engine.someone_near(HEARD_S), self.calls.get(text, (0, NEVER))
-        if here and now - said_t < HEARD_S:
-            del self.calls[text]
-            return True
+        now, (calls, said_t) = time.monotonic(), self.calls.get(text, (0, NEVER))
         if now - said_t > 3600:  # that was yesterday's
             calls = 0
-        if calls and not here and now - said_t < HEARD_S * 2 ** (calls - 1) or not self._call(text):
+        here = self.engine.stirred(max(HEARD_S, now - said_t if calls else 0)) if wake else self.engine.someone_near(HEARD_S)
+        if here and calls and (wake or now - said_t < HEARD_S):
+            del self.calls[text]
+            return True
+        if wake and self.asleep:  # whoever answers need not call him by his name
+            self._loop.call_soon_threadsafe(self.wake_up, "he is to wake somebody")
+        if (calls and not here and now - said_t < (WAKE_S if wake else HEARD_S) * 2 ** (calls - 1)
+                or not self._call(text, min(LOUDEST, NORMAL + LOUDER * calls) if wake else 0)):
             return False
         if here:
             self.calls.pop(text, None)
@@ -514,12 +521,16 @@ class Hub:
             self.calls[text] = calls + 1, time.monotonic()
         return here
 
-    def _call(self, text: str) -> bool:
-        """Say it, from another thread. Without a voice not every two seconds anew."""
+    def _call(self, text: str, percent: float = 0) -> bool:
+        """Say it, from another thread, and at least this loud. Without a voice not every two seconds anew."""
         if time.monotonic() < self.no_voice_until:
             return False
+        speaker, was = self.audio.speaker, self.audio.speaker.percent
+        speaker.percent = loud = max(was, percent)
         if not (said := asyncio.run_coroutine_threadsafe(self.live.say(text), self._loop).result()):
             self.no_voice_until = time.monotonic() + 60
+        if speaker.percent == loud:
+            speaker.percent = was
         return bool(said)
 
     # ---- the live voice: somebody talks and it is there, nobody does and it goes -------------------------------------

@@ -70,9 +70,9 @@ def describe(topic: str, d: dict) -> str:
 
 
 class Mind(threading.Thread):
-    """say(text, often) speaks and returns whether that is done. often: it comes again within the day."""
+    """say(promise) says what he has promised to say, and returns whether that is done."""
 
-    def __init__(self, say: Callable[[str, bool], bool], mem: Memory | None = None, asker=ask) -> None:
+    def __init__(self, say: Callable[[dict], bool], mem: Memory | None = None, asker=ask) -> None:
         super().__init__(name="mind", daemon=True)
         self.say, self.mem, self.asker = say, mem or memory(), asker
         self.done = threading.Event()
@@ -117,11 +117,10 @@ class Mind(threading.Thread):
 
     def remind(self, now: float) -> None:
         for p in self.mem.due(now):
-            often = 0 < when.step(p["every"]) < 86400
-            if not self.say(p["say"] or p["text"], often):
+            if not self.say(p):
                 if now - p["due"] < 3600:
                     continue  # nobody there: again in a moment
-                if not often:
+                if not 0 < when.step(p["every"]) < 86400:
                     store.inbox_add(f"Reminder from {time.strftime('%H:%M', time.localtime(p['due']))}: {p['text']}")
             self.mem.kept(p, now)
 

@@ -111,7 +111,7 @@ def test_sleeps_at_night_when_it_is_quiet():
 
 def test_reminders_wait_for_someone_to_hear_them():
     said, there = [], [False]
-    mind = Mind(lambda text, often: said.append(text) or there[0])
+    mind = Mind(lambda p: said.append(p["say"] or p["text"]) or there[0])
     now = time.time()
     memory().note("Take the bread out of the oven.", "promise", due=now - 1, say="The bread. Now.")
     memory().note("Call the dentist.", "promise", due=now + 500)
@@ -129,7 +129,7 @@ def test_reminders_wait_for_someone_to_hear_them():
 
 def test_a_reminder_that_comes_again():
     said = []
-    mind = Mind(lambda text, often: said.append(text) or True)
+    mind = Mind(lambda p: said.append(p["text"]) or True)
     fri = datetime(2026, 12, 25, 8).timestamp()  # a Friday
     memory().note("Take the vitamins.", "promise", due=fri, every="day", now=fri - 60)
     memory().note("Put the bins out.", "promise", due=fri, every="weekday", now=fri - 60)
@@ -144,16 +144,16 @@ def test_a_reminder_that_comes_again():
 
 def test_a_reminder_every_two_hours_is_said_once_each_time():
     calls = []
-    mind = Mind(lambda text, often: calls.append((text, often)))  # no voice can be reached
+    mind = Mind(lambda p: calls.append(p["every"]))  # no voice can be reached
     ten = datetime(2026, 12, 25, 10).timestamp()
     memory().note("Drink some water.", "promise", due=ten, every="two hours", now=ten - 60)
     mind.remind(ten + 3)
-    assert calls == [("Drink some water.", True)] and memory().notes()[0]["due"] == ten
+    assert calls == ["2 hours"] and memory().notes()[0]["due"] == ten
     mind.remind(ten + 3601)
     assert memory().notes()[0]["due"] == ten + 7200 and not store.inbox_list()  # too late for that one, and no matter
-    mind.say = lambda text, often: True
+    mind.say = lambda p: True
     mind.remind(ten + 5 * 3600)
-    assert memory().notes()[0]["due"] == ten + 6 * 3600 and memory().notes()[0]["every"] == "2 hours"
+    assert memory().notes()[0]["due"] == ten + 6 * 3600
 
 
 # ---- tools ----------------------------------------------------------------------------------------------------------
@@ -174,6 +174,8 @@ def test_timers_are_set_changed_and_called_off():
     assert "every day" in ask(remind_at="2099-01-01T08:00", every="day")
     ask(remind_at="2098-12-27T08:00", every="weekday", changes="n3")  # a Saturday
     assert memory().notes()[0]["due"] == datetime(2098, 12, 29, 8).timestamp()
+    assert "You will wake them" in (got := ask(remind_at="7:00", wake=True)) and "louder each time, until they answer" in got
+    assert memory().notes()[-1]["wake"] and ", to wake them)" in memory().working()
     assert ask(every="day").startswith("Not noted") and ask(every="Monday", remind_at="8:00").startswith("Not noted")
     assert "and every 2 hours from then on, at night only if they are up." in ask(every="two hours")
     assert 7190 < memory().notes()[-1]["due"] - time.time() <= 7200

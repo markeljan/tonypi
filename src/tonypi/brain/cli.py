@@ -2,7 +2,7 @@
 
   tony memory                                   the snapshot a new thread gets
   tony recall QUESTION [--limit N]              search everything he remembers; times work too ("the rug last Tuesday")
-  tony remember [--kind K] [--about WHO] [--replaces nID] [--at TIME --say WORDS [--every day]] TEXT
+  tony remember [--kind K] [--about WHO] [--replaces nID] [--at TIME --say WORDS [--every day] [--wake]] TEXT
                                                 K: owner (default), home, body, lesson; --at makes it a reminder
   tony forget WORDS [--sure]                    delete for good
   tony journal [--kind K] TEXT                  something I did: task goal learn code note
@@ -176,7 +176,7 @@ def cmd_remember(args) -> int:
     text = " ".join(args.text)
     if args.at:
         said = tools.call("remember", {"text": text, "about": args.about or "human", "remind_at": args.at, "say": args.say,
-                                       "every": args.every})
+                                       "every": args.every, "wake": args.wake})
         print(said)
         return int(not said.startswith("Noted"))
     kind, about, source = KINDS[args.kind]
@@ -233,6 +233,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--every", default="", help="a reminder that comes again: day, weekday, week or \"2 hours\"")
     r.add_argument("--say", default="", help="reminder: the sentence to say then")
     r.add_argument("text", nargs="+")
+    r.add_argument("--wake", action="store_true", help="an alarm: he calls until somebody answers")
     f = sub.add_parser("forget", help="delete memories for good")
     f.add_argument("--sure", action="store_true", help="also when many match")
     f.add_argument("text", nargs="+")

@@ -39,8 +39,8 @@ def recall(query: str, **_) -> str:
     return "\n".join(tell(h) for h in hits) or "Nothing more in your notes. What your instructions say still holds."
 
 
-def remember(text: str, about: str = "human", remind_at: str = "", say: str = "", every: str = "", changes: str = "",
-             **_) -> str:
+def remember(text: str, about: str = "human", remind_at: str = "", say: str = "", every: str = "", wake: bool = False,
+             changes: str = "", **_) -> str:
     m, now = memory(), time.time()
     due = None
     if every and not (every := when.often(every)):
@@ -59,14 +59,14 @@ def remember(text: str, about: str = "human", remind_at: str = "", say: str = ""
     old = next((n for n in m.notes() if n["id"] == changes.strip(" []")), None)
     fits = old and (due and old["kind"] == "promise" or related(text, old["text"]))  # else he has guessed the id
     heard = [int(e["id"][1:]) for e in m.events(("heard",), since=now - 300, n=2)]
-    n = m.note(text, "promise" if due else "fact", about, weight=4, source="owner", due=due, say=say, every=every,
+    n = m.note(text, "promise" if due else "fact", about, weight=4, source="owner", due=due, say=say, every=every, wake=wake,
                replaces=[int(old["id"][1:])] if fits else [], evidence=heard)
     if not due:
         return f"Noted. [n{n}]" + ("" if fits or not changes else f" But {changes} is " + (
             f"about something else: {old['text']}" if old else "none of your memories") + " Nothing else has changed.")
-    return (f"Noted as n{n}. You will remind them {when.spoken(due, now)}, " +
+    return (f"Noted as n{n}. You will {'wake' if wake else 'remind'} them {when.spoken(due, now)}, " +
             (f"and every {every} from then on" + (", at night only if they are up" if when.step(every) < 43200 else "")
-             if every else "once") +
+             if every else "once") + (": you call, louder each time, until they answer" if wake else "") +
             f". To change it: `remember` with changes=\"n{n}\". To call it off: `forget` with what=\"n{n}\".")
 
 
@@ -140,6 +140,8 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
           "say": {**_S, "description": "Only for a reminder: the one short sentence you will say then."},
           "every": {**_S, "description": "Only for a reminder that is to come again and again: \"day\", \"weekday\", "
                                          "\"week\", or a length like \"2 hours\"."},
+          "wake": {"type": "boolean", "description": "true only for an alarm that is to wake them: then you call until they "
+                                                     "answer."},
           "changes": {**_S, "description": "The id (n12) of a memory this corrects, if you saw one."}}, ("text",), remember),
     Tool("forget", "Delete memories for good, and the pictures and videos that belong to them, or call off a reminder by its "
          "id. Only when your human asks for exactly that: never for \"forget it\" or \"never mind\", and never to tidy up "
@@ -167,9 +169,10 @@ def register(mcp) -> tuple[str, ...]:
     def _recall(query: str) -> str:
         return call("recall", {"query": query})
 
-    def _remember(text: str, about: str = "human", remind_at: str = "", say: str = "", every: str = "",
+    def _remember(text: str, about: str = "human", remind_at: str = "", say: str = "", every: str = "", wake: bool = False,
                   changes: str = "") -> str:
-        return call("remember", dict(text=text, about=about, remind_at=remind_at, say=say, every=every, changes=changes))
+        return call("remember", dict(text=text, about=about, remind_at=remind_at, say=say, every=every, wake=wake,
+                                     changes=changes))
 
     def _forget(what: str, sure: bool = False) -> str:
         return call("forget", {"what": what, "sure": sure})
