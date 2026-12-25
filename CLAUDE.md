@@ -144,7 +144,7 @@ before `tools/bench.py`** or anything else that opens the board.
   op `job {id}` reads one (last 200 in memory); `trace: true` writes an IMU trace to `~/.local/share/tonypi/traces/`.
 - MCP: `tonypi-mcp.service` → `http://127.0.0.1:8765/mcp` (Streamable HTTP, localhost by default).
   Everyday surface: `move, turn, go, posture, get_up, gesture, look, look_around, perceive, say, stop, status, run_skill`, the
-  lab's `lab_*` and the home's tools. It is thin: the simulator runs in the lab's process only.
+  lab's `lab_*`, the home's tools and `update_myself`. It is thin: the simulator runs in the lab's process only.
   The explicit learning profile (`TONYPI_MCP_PROFILE=learning`) retains joint/frame/torque tools, calibration,
   measured trials and simulation. It is a server of its own (stdio, or `sudo systemctl start tonypi-mcp-learning` →
   :8768 for RoboHarness; it never starts by itself). Never connect that profile to the everyday brain by default.
@@ -301,7 +301,8 @@ starts and doesn't retry: if the bridge was down then, `sudo systemctl restart t
 ## Status / next steps
 See `docs/ROADMAP.md`. Provisioning: `sudo provision/provision.sh` (idempotent; runs once automatically on first boot via
 `tonypi-provision.service`, log in `/var/log/tonypi-provision.log`).
-A new version on the robot: `tools/update.sh [branch or commit]` (refuses while he moves, keeps masked units masked, says
+A new version on the robot: "Teddy, update yourself" (MCP `update_myself`; it needs neither a key to him nor his ChatGPT
+sign-in, and he says afterwards how it went) or `tools/update.sh [branch or commit]` (refuses while he moves, keeps masked units masked, says
 how to go back; from another computer `ssh pi@tonypi.local bash -s < tools/update.sh`). `tools/health.py` checks every
 part of him and only looks.
 

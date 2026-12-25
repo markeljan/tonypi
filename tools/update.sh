@@ -8,6 +8,7 @@
 # not have this file yet:  ssh pi@tonypi.local bash -s < tools/update.sh
 set -euo pipefail
 
+told= # he will say how it went
 running() { systemctl is-active -q "$1"; }
 
 main() {
@@ -16,7 +17,10 @@ main() {
   before=$(git rev-parse --short HEAD)
 
   if grep -qs tonypi-voice /proc/self/cgroup; then # his own brain runs this, and it would end with the voice below
-    exec sudo systemd-run --collect --unit=tonypi-update --uid=pi "$PWD/tools/update.sh" "$want"
+    exec sudo systemd-run --collect --unit=tonypi-update --uid=pi --setenv=TONYPI_TELL=1 "$PWD/tools/update.sh" "$want"
+  fi
+  if [[ ${TONYPI_TELL:-} ]]; then # his human asked him for it, so he says how it went
+    trap '[[ $told ]] || .venv/bin/python -m tonypi.core.bus warn "My update broke off, and I go on as I was." update' EXIT
   fi
   if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
     echo "Somebody changed files here. Commit them on a branch first:"
@@ -118,8 +122,9 @@ PY
   if [[ $voice ]]; then sudo systemctl start tonypi-voice; fi
 
   echo "$before -> $(git rev-parse --short HEAD). To go back: tools/update.sh $before"
+  told=1
   if [[ -f tools/health.py ]]; then
-    .venv/bin/python tools/health.py --wait 90 || well=1
+    .venv/bin/python tools/health.py --wait 90 ${TONYPI_TELL:+--tell} || well=1
     .venv/bin/tony models || true # which model does which job, and what each one lacks
   fi
   sync # what Python compiled when he started

@@ -1,13 +1,18 @@
 """tools/update.sh with a repository of its own: what becomes of the changes he made to his own code."""
 
+import importlib.util
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from tonypi.core import bus, version
+
 UPDATE = Path(__file__).parents[1] / "tools/update.sh"
+HEALTH = UPDATE.with_name("health.py")
 STANDINS = {"systemctl": '[ "$1" != is-active ]', "sudo": 'exec "$@"', "uv": "", "sync": ""}
 
 
@@ -113,3 +118,54 @@ def test_half_done_work_is_never_touched(tony):
     (tony.his / "talk").write_text("in the middle of a sen")
     code, said = tony.update()
     assert code == 1 and "Commit them on a branch first" in said and tony.has("walk") == "slow\n"
+
+
+def test_update_yourself_says_what_is_new_and_begins_a_moment_later(tony, monkeypatch):
+    began = tony.root / "began"
+    program(tony.root / "bin/systemd-run", f'echo "$@" >> {began}')
+    monkeypatch.setattr(version, "REPO", tony.his)
+    for name, value in tony.env.items():
+        monkeypatch.setenv(name, value)
+    assert version.update() == [] and not began.exists()
+    tony.commit(tony.source, "faster", walk="fast\n")
+    tony.commit(tony.source, "Speaks more softly", talk="hello, hello\n")
+    assert version.update() == ["Speaks more softly", "faster"]
+    *how, what = began.read_text().split()
+    assert {f"--on-active={version.IN_S}", "--unit=tonypi-update"} <= set(how) and what == str(tony.his / "tools/update.sh")
+    (tony.his / "talk").write_text("in the middle of a sen")
+    with pytest.raises(ValueError, match="at work on my code"):
+        version.update()
+    assert len(began.read_text().splitlines()) == 1
+
+
+def test_he_says_how_it_went_when_his_human_asked_him_for_it(tony, monkeypatch):
+    said = tony.root / "said"
+    program(tony.his / ".venv/bin/python", f'echo "$@" >> {said}')
+    (tony.source / "tools").mkdir()
+    tony.commit(tony.source, "he can look after himself", **{"tools/health.py": "\n"})
+    (tony.his / "talk").write_text("in the middle of a sen")
+    assert tony.update()[0] == 1 and not said.exists()  # somebody at the keyboard reads it there
+    tony.env["TONYPI_TELL"] = "1"
+    assert tony.update()[0] == 1 and "warn My update broke off" in said.read_text()
+    tony.git(tony.his, "checkout", "-q", "talk")
+    said.unlink()
+    assert tony.update()[0] == 0 and "health.py --wait 90 --tell" in said.read_text() and "broke off" not in said.read_text()
+
+    spec = importlib.util.spec_from_file_location("health", HEALTH)
+    health = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(health)
+
+    def body() -> str:
+        return "fine"
+
+    def camera() -> str:
+        raise health.Wrong("nothing comes from it")
+
+    told = []
+    monkeypatch.setattr(bus, "publish", lambda topic, data, src: told.append(data["text"]))
+    monkeypatch.setattr(sys, "argv", ["health.py", "--tell"])
+    for parts, ends, says in (((body,), 0, "every part of me works"), ((body, camera), 1, "something is wrong with my camera")):
+        monkeypatch.setattr(health, "PARTS", parts)
+        with pytest.raises(SystemExit) as end:
+            health.main()
+        assert end.value.code == ends and says in told.pop()

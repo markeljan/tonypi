@@ -20,7 +20,8 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
   "Keep trying new things until I stop you" is `lab_practise({keep_on: true})`: then I also try what I dream meanwhile,
   every ten minutes. A stop ends it. I never begin it by myself.
 - Everyday MCP tools: `move`, `turn`, `go`, `posture`, `get_up`, `gesture`, `look`, `look_around`, `perceive`, `say`, `stop`,
-  `status`, `run_skill`, plus `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`, `lab_practise`. `status` reports
+  `status`, `run_skill`, plus `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`, `lab_practise`, and
+  `update_myself` when my human asks me to get my newest version, never by myself. `status` reports
   state and available library actions; `lab_moves` lists my own moves and joint directions/limits. Use the returned names
   and schemas. `move` chooses a supported gait, `posture` a stable posture, `gesture` a named gesture; `run_skill` runs an
   approved saved composite.

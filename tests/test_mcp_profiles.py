@@ -21,7 +21,7 @@ def profile_tools(profile):
 
 def test_everyday_has_only_the_curated_lab_home_and_memory_tools_and_learning_is_separate():
     everyday = profile_tools('everyday')
-    assert everyday == server.EVERYDAY_TOOLS | server.HOME_TOOLS | server.MIND_TOOLS and len(everyday) == 28
+    assert everyday == server.EVERYDAY_TOOLS | server.HOME_TOOLS | server.MIND_TOOLS and len(everyday) == 29
     assert server.MIND_TOOLS == {'recall', 'remember', 'forget'}
     assert {'lab_moves', 'lab_try', 'lab_save', 'lab_run', 'lab_dream', 'lab_practise'} <= everyday  # sim-gated self-made moves
     assert not {'set_pose', 'play_frames', 'set_torque'} & everyday
@@ -35,6 +35,19 @@ def test_a_session_without_a_body_gets_no_tool_that_moves_it():
     from tonypi.voice.live import BODY_TOOLS
 
     assert server.EVERYDAY_TOOLS - set(BODY_TOOLS) == {'perceive', 'stop', 'status', 'lab_moves', 'lab_dream'}
+
+
+def test_he_updates_himself_when_he_stands_still(monkeypatch):
+    call = lambda: json.loads(asyncio.run(server.mcp.call_tool('update_myself', {})).content[0].text)  # noqa: E731
+    now = {'busy': False, 'torque_on': 0}
+    monkeypatch.setattr(server.tonyd, 'state', lambda fresh: now)
+    monkeypatch.setattr(server.version, 'update', lambda: ['He walks straight'])
+    assert call() == {'begins_in_s': server.version.IN_S, 'new': ['He walks straight'], 'how_many': 1}
+    monkeypatch.setattr(server.version, 'update', lambda: [])
+    assert call() == {'begins_in_s': None, 'new': [], 'how_many': 0}
+    now['torque_on'] = 16
+    with pytest.raises(ToolError, match='moving'):
+        server.update_myself()
 
 
 def test_the_whole_room_in_one_picture_for_his_mind_and_when_asked_for_his_human(monkeypatch):

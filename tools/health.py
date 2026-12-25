@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 
+from tonypi.core import bus
 from tonypi.core.client import LabClient
 from tonypi.core.feed import BodyFeed, Eye
 from tonypi.core.paths import run_dir, user_dir
@@ -139,8 +140,9 @@ PARTS = (services, body, camera, lab, tools, voice, files)
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--wait", type=float, default=0, help="seconds until everything has to work")
-    end = time.monotonic() + ap.parse_args().wait
-    bad = 0
+    ap.add_argument("--tell", action="store_true", help="he has just been updated, and says how it went")
+    args = ap.parse_args()
+    end, wrong = time.monotonic() + args.wait, []
     for part in PARTS:
         while True:
             try:
@@ -150,9 +152,13 @@ def main() -> None:
             if ok or time.monotonic() > end:
                 break
             time.sleep(1)
-        bad += not ok
+        if not ok:
+            wrong.append(part.__name__)
         print(f"{'ok   ' if ok else 'WRONG'} {part.__name__:9} {text}", flush=True)
-    sys.exit(bad > 0)
+    if args.tell:
+        how = f"but something is wrong with my {' and my '.join(wrong)}" if wrong else "and every part of me works"
+        bus.publish("warn", {"text": f"I have my newest version now, {how}.", "kind": "update"}, src="shell")
+    sys.exit(bool(wrong))
 
 
 if __name__ == "__main__":

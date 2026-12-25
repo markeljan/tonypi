@@ -119,8 +119,8 @@ memories stay off (opaque, noisy ASR input).
 
 ## Motion tools and learning
 The everyday HTTP profile exposes `move`, `turn`, `go`, `posture`, `get_up`, `gesture`, `look`, `look_around`, `perceive`, `say`,
-`stop`, `status`, `run_skill`, the Motion Lab's `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`, `lab_practise`, and the
-home tools (docs/HOME.md). Use `status` for available catalog names. The brain prefers library actions and validated composites;
+`stop`, `status`, `run_skill`, the Motion Lab's `lab_moves`, `lab_try`, `lab_save`, `lab_run`, `lab_dream`, `lab_practise`, the
+home tools (docs/HOME.md) and `update_myself`. Use `status` for available catalog names. The brain prefers library actions and validated composites;
 a move the library lacks is designed as a lab move, simulated in MuJoCo and run only if the gate passes
 (docs/MOTION_LAB.md). It never sends joint frames any other way. `docs/MOTION_LAYER.md` defines the interface,
 evidence levels and later supervised acceptance.

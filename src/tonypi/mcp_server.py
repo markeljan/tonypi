@@ -23,6 +23,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.utilities.types import Image
 
+from tonypi.core import version
 from tonypi.core.client import BodyClient
 from tonypi.core.paths import run_dir
 from tonypi.home import tools as home_tools
@@ -70,7 +71,7 @@ if PROFILE not in ("everyday", "learning"):
     raise ValueError("TONYPI_MCP_PROFILE must be everyday or learning")
 StepCount = Annotated[int, Field(strict=True, ge=1, le=5)]
 EVERYDAY_TOOLS = {"move", "turn", "go", "posture", "get_up", "gesture", "look", "look_around", "perceive", "say", "stop",
-                  "status", "run_skill",
+                  "status", "run_skill", "update_myself",
                   # Motion Lab (owner, 2026-12-10): Tony designs his own moves; MuJoCo gates every body run.
                   "lab_moves", "lab_run", "lab_try", "lab_save", "lab_dream", "lab_practise"}
 # The desk camera and the home's devices (owner, 2026-12-22; docs/HOME.md): they ask tonypi-home, none moves the body.
@@ -170,6 +171,24 @@ def status() -> dict:
         except TonydError:
             last = None
     return {"profile": PROFILE, "state": state, "last_job": last, "skills": catalog}
+
+
+@_tool()
+def update_myself() -> dict:
+    """The newest version of you, only when somebody asks for it ("update yourself"), never on your own. It begins a few
+    seconds later and restarts your body, your voice and you: say in one sentence what is new and that you are gone for a
+    minute or two, and do nothing more. new: what it brings, the latest first; empty when you have the newest already."""
+    try:
+        state = tonyd.state(fresh=True)
+    except TonydError:  # his body program does not run, so there is nothing to interrupt
+        state = {}
+    if state.get("busy") or state.get("torque_on"):
+        raise ToolError("not while I am moving. Ask again when I stand still")
+    try:
+        new = version.update()
+    except ValueError as e:
+        raise ToolError(f"no update now: {e}") from None
+    return {"begins_in_s": version.IN_S if new else None, "new": new[:12], "how_many": len(new)}
 
 
 def _in_rows(moves: list[dict]) -> dict:
