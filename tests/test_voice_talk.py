@@ -33,7 +33,7 @@ from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.dream import GIVEN
 from tonypi.lab.moves import standing
-from tonypi.mind import models, pictures
+from tonypi.mind import models, pictures, when
 from tonypi.mind.memory import memory
 from tonypi.mind.models import Route
 from tonypi.motion.neck import RANGE, Look
@@ -69,8 +69,8 @@ async def soon(cond, timeout: float = 3.0):
     raise AssertionError("it did not happen in time")
 
 
-def promise(say: str, every: str = "", wake: bool = False) -> dict:
-    return {"text": "", "say": say, "every": every, "wake": wake}
+def promise(say: str, every: str = "", wake: bool = False, late: float = 0) -> dict:
+    return {"text": "", "say": say, "every": every, "wake": wake, "due": time.time() - late}
 
 
 # ---- what he is told --------------------------------------------------------------------------------------------------
@@ -1400,14 +1400,14 @@ def test_he_knows_what_time_it_is_an_hour_later(house):
             assert not told()  # his instructions have just said it
             h.hub.live.talk.clock_t -= 3600
             await ask(h, "What time is it?", lambda e: e.speaks("Late."))
-            assert re.fullmatch(r"<senses>It is \w+ \d\d \w+ \d{4}, \d\d:\d\d\.</senses>", *told())  # before he answered, once
+            assert re.fullmatch(r"<senses>It is \w+ \d+ \w+ \d{4}, \d\d:\d\d: [a-z -]+\.</senses>", *told())  # before he answered, once
             memory().note("The eggs.", "promise", due=time.time() + 130, say="Your eggs are done.")
             memory().note("The bins.", "promise", due=time.time() + 7200)
             await ask(h, "How long do my eggs need?", lambda e: e.speaks("Not long."))
             assert len(told()) == 1
             h.hub.live.talk.clock_t -= 10
             await ask(h, "How long is left?", lambda e: e.speaks("Two minutes."))
-            assert len(told()) == 2 and " In 2 minutes and 10 seconds you will say: Your eggs are done. [n1]</" in told()[1]
+            assert len(told()) == 2 and " In about 2 minutes you will say: Your eggs are done. [n1]</" in told()[1]
     asyncio.run(run())
 
 
@@ -2420,6 +2420,8 @@ def test_he_wakes_somebody(house, monkeypatch):
             hub.engine.social.typed_t = hub.engine.clock()  # they do something
             assert await asyncio.to_thread(hub.remind, p) and len(loud) == 4 and not hub.calls
             assert await asyncio.to_thread(hub.remind, promise("Half past.", wake=True)) and len(loud) == 5  # up already: once
+            await asyncio.to_thread(hub.remind, promise("It is seven. Up you get.", wake=True, late=600))
+            assert h.eleven.read_out[-1] == when.with_time("Up you get.", time.time())  # not seven any more
     asyncio.run(run())
 
 
@@ -2459,6 +2461,9 @@ def test_an_alarm_rings_without_the_internet(house):
             models.health.failed(ROUTE, "no internet")
             assert not await asyncio.to_thread(h.hub.remind, promise("It is seven.", wake=True))  # nobody has stirred yet
             assert h.played == [sound] and not h.eleven.read_out
+            hub, hub.calls = h.hub, {}
+            assert not await asyncio.to_thread(hub.remind, promise("It is seven.", wake=True, late=600))
+            assert h.played == [sound] * 2 and not h.eleven.read_out  # better the wrong time than none
     asyncio.run(run())
 
 

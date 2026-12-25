@@ -110,6 +110,7 @@ LOOK_GAP_S = {"gemini": 8, "anthropic": 8}  # between two looks by a model; a su
 HEARD_S = 60  # whoever is noticed this shortly before or after a reminder has heard it
 UP_S, DAY = 900, range(7, 22)  # at any other hour whoever was noticed this long ago is still up
 CALLED_S = 1800  # so long after an alarm or a reminder "ten more minutes" may mean that one
+LATE_S = 60  # whom he wakes later than this he tells the time anew
 WAKE_S, LOUDER = 20, 15  # to wake somebody: the second call comes after this long, and each is this many percent louder
 HERE_S = 150  # whoever he saw, heard or felt this long ago is still here: after 120 s without any motion he looks again
 SWITCH_LABEL = {"local": "the local agent", "live": "live mode"}
@@ -514,8 +515,9 @@ class Hub:
             return True
         if wake and self.asleep:  # whoever answers need not call him by his name
             self._loop.call_soon_threadsafe(self.wake_up, "he is to wake somebody")
+        late = when.with_time(text, time.time()) if wake and time.time() - promise["due"] > LATE_S else ""
         if (calls and not here and now - said_t < (WAKE_S if wake else HEARD_S) * 2 ** (calls - 1)
-                or not self._call(text, min(LOUDEST, NORMAL + LOUDER * calls) if wake else 0)):
+                or not self._call(late or text, min(LOUDEST, NORMAL + LOUDER * calls) if wake else 0, late and text)):
             return False
         if here:
             self.calls.pop(text, None)
@@ -526,17 +528,20 @@ class Hub:
             self._loop.call_soon_threadsafe(self.notice, self.rang[1], True)
         return here
 
-    def _call(self, text: str, percent: float = 0) -> bool:
-        """Say it, from another thread, and at least this loud. Without a voice not every two seconds anew."""
+    def _call(self, text: str, percent: float = 0, or_else: str = "") -> bool:
+        """Say it, from another thread, and at least this loud, or else what he has recorded. Without a voice not every two
+        seconds anew."""
         if time.monotonic() < self.no_voice_until:
             return False
         speaker, was = self.audio.speaker, self.audio.speaker.percent
         speaker.percent = loud = max(was, percent)
-        if not (said := asyncio.run_coroutine_threadsafe(self.live.say(text), self._loop).result()):
+        said = any(asyncio.run_coroutine_threadsafe(self.live.say(line), self._loop).result()
+                   for line in (text, or_else) if line)
+        if not said:
             self.no_voice_until = time.monotonic() + 60
         if speaker.percent == loud:
             speaker.percent = was
-        return bool(said)
+        return said
 
     # ---- the live voice: somebody talks and it is there, nobody does and it goes -------------------------------------
 

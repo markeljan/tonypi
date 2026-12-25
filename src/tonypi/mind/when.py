@@ -32,6 +32,9 @@ _LONG = re.compile(r"(?:(\d+(?:\.\d+)?) ?|\b(half )?an? )(s|m|h|d|w)(?:ec(?:ond)
                    re.I)
 _WHICH = re.compile(rf"\b(?:(next) |this |on )?(today|tonight|tomorrow|{'|'.join(_DAYS)})\b,?", re.I)
 _CLOCK = re.compile(r"(?:at )?([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?: ?([ap])\.?m\.?)?", re.I)
+_HOURS = {w for n in _WORDS for w in n.split("-") if w} | {"half", "quarter", "noon", "midnight"}
+_TELLS = _HOURS | {*"a afternoon already am an and at clock evening exactly in is it just m minute minutes morning night now o "
+                   "of oh p past pm s sharp the to".split()}  # "it's a quarter past seven in the morning" has no other words
 _MORE = re.compile(r"\b(?:more|another|longer|extra|later)\b ?", re.I)
 _PART = {"morning": (5, 12), "afternoon": (12, 18), "evening": (17, 24), "night": (18, 32)}  # hours; 32 = 8 am next day
 _N = r"(\d{1,3}|" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")"
@@ -356,14 +359,16 @@ def ago(t: float, now: float | None = None) -> str:
 
 
 def until(t: float, now: float) -> str:
-    """How long it is until then, more exactly than `ago` says it: "in 90 seconds", "in 2 minutes and 50 seconds", "in 75
-    minutes"."""
+    """How long it is until then, as people say it: "in 90 seconds", "in about 4 and a half minutes", "in 75 minutes". Of "3
+    minutes and 50 seconds" a model made "about three minutes"."""
     s = t - now
     if not 1 <= s < 6000:
         return ago(t, now)
-    minutes, seconds = divmod(round(s / 10) * 10, 60)
-    return (f"in {s:.0f} seconds" if s < 120 else f"in {minutes} minutes and {seconds} seconds" if s < 600 and seconds else
-            f"in {s / 60:.0f} minutes")
+    if s < 120:
+        return f"in {s:.0f} seconds"
+    halves = round(s / 30) if s < 600 else 2 * round(s / 60)
+    about = "about " * (s < 600 and abs(s - 30 * halves) > 5)
+    return f"in {about}{halves // 2}{' and a half' * (halves % 2)} minutes"
 
 
 def spoken(t: float, now: float) -> str:
@@ -374,18 +379,33 @@ def spoken(t: float, now: float) -> str:
 
 
 def clock(t: float, now: float) -> str:
-    """The same by the clock alone: "at ten at night". A model that has to make words of 22:00 said "half past ten", and of
-    20:53 "three minutes past eight"."""
+    """The same by the clock alone: "at ten at night", "at nine forty-two in the evening". A model that has to make words of
+    22:00 said "half past ten", and of 20:53 "three minutes past eight"; of "eighteen minutes to ten" it made "ten to ten"."""
     d, at = datetime.fromtimestamp(t + 30), datetime.fromtimestamp(now)
     h, m, days = d.hour, d.minute, (_day(d) - _day(at)).days
-    n, hour = min(m, 60 - m), _WORDS[(h + (m > 30)) % 12 or 12]
-    past = {0: "", 15: "a quarter", 30: "half"}.get(n, _WORDS[n] + ("" if n % 5 == 0 else " minutes" if n > 1 else " minute"))
+    n, hour, near = min(m, 60 - m), _WORDS[h % 12 or 12], _WORDS[(h + (m > 30)) % 12 or 12]
     part = "at night" if h < 1 or h > 21 else "in the morning" if h < 12 else "in the afternoon" if h < 18 else "in the evening"
-    words = f"{past} {'past' if m <= 30 else 'to'} {hour} {part}" if m else {0: "midnight", 12: "noon"}.get(h, f"{hour} {part}")
+    if not m:
+        words = {0: "midnight", 12: "noon"}.get(h, f"{hour} {part}")
+    elif m % 5:
+        words = f"{hour} {'oh ' * (m < 10)}{_WORDS[m]} {part}"
+    else:
+        words = f"{ {15: 'a quarter', 30: 'half'}.get(n) or _WORDS[n]} {'past' if m <= 30 else 'to'} {near} {part}"
     if not days or t - now < 12 * 3600 and h < 5:
         return f"at {words}"
     date = f"{d:%A} {d.day} {d:%B}" + (f" {d.year}" if days > 300 else "")
     return f"{'tomorrow' if days == 1 else f'on {d:%A}' if days < 7 else f'on {date}'} at {words}"
+
+
+def with_time(say: str, t: float) -> str:
+    """What he says to wake somebody begins with what time it is then. Left to the model it was the time of the alarm before,
+    when they had asked for ten more minutes (3 of 3)."""
+    rest = ""
+    for part in re.findall(r"[^.,;:!?]+[.,;:!?]*\s*", re.sub(r"\b([ap])\.m\b", r"\1m", say)):
+        words = set(re.findall(r"[a-z]+", part.lower()))
+        if not words <= _TELLS or not (words & _HOURS or re.search(r"\d", part)):
+            rest += part
+    return f"It is {clock(t, t).removeprefix('at ')}. {rest[:1].upper() + rest[1:].strip() or 'Time to get up.'}"
 
 
 def calendar(now: float | None = None) -> str:

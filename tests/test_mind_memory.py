@@ -8,7 +8,7 @@ from datetime import datetime
 import pytest
 
 from tonypi.mind import when
-from tonypi.mind.memory import Memory, _forms, _stem, alike, clean, memory, remember_event, tell
+from tonypi.mind.memory import Memory, _forms, _stem, alike, clean, memory, related, remember_event, tell
 
 NOW = datetime(2026, 12, 22, 15, 30).timestamp()  # a Tuesday
 H, D = 3600, 86400
@@ -123,15 +123,26 @@ def test_how_often_something_comes_again():
 
 def test_he_need_not_make_words_of_a_time():
     now = datetime(2026, 12, 24, 20, 30).timestamp()
-    for ahead, said in ((90, "in 90 seconds"), (59 * 60, "in 59 minutes"), (1.5 * H, "in 90 minutes, at ten at night"),
+    for ahead, said in ((90, "in 90 seconds"), (230, "in about 4 minutes"), (152, "in 2 and a half minutes"),
+                        (59 * 60, "in 59 minutes"), (1.5 * H, "in 90 minutes, at ten at night"),
                         (2.5 * H, "at eleven at night"), (4 * H, "at half past twelve at night"),
                         (10 * H, "tomorrow at half past six in the morning"), (15.5 * H, "tomorrow at noon"),
                         (3 * D + 23.75 * H, "on Monday at a quarter past eight in the evening"),
-                        (7 * D - 7 / 60 * H, "on Thursday 31 December at twenty-three minutes past eight in the evening")):
+                        (7 * D - 7 / 60 * H, "on Thursday 31 December at eight twenty-three in the evening"),
+                        (24.6 * H, "tomorrow at nine oh six in the evening")):
         assert when.spoken(now + ahead, now) == said
     assert when.calendar(now).endswith(" Friday 25, Saturday 26, Sunday 27, Monday 28, Tuesday 29, Wednesday 30, "
                                        "Thursday 31 December.")
     assert "Thursday 31, Friday 1 January, " in when.calendar(now + 5 * D)
+
+
+def test_who_is_woken_hears_what_time_it_is_then():
+    t = datetime(2026, 12, 25, 7, 21).timestamp()
+    for say, rest in (("It is twenty-nine minutes to ten in the evening. Time to get up.", "Time to get up."),
+                      ("It's half past six, Sam. Up you get.", "Sam. Up you get."), ("It is 6:30 a.m.", "Time to get up."),
+                      ("Good morning. Six o'clock, time for your two pills.", "Good morning. time for your two pills."),
+                      ("Your train leaves at ten.", "Your train leaves at ten.")):
+        assert when.with_time(say, t) == f"It is seven twenty-one in the morning. {rest}"
 
 
 def test_words_in_other_forms():
@@ -139,6 +150,7 @@ def test_words_in_other_forms():
                    "meeting meetings meet meets", "glass glasses", "movie movies", "need needs needed", "ring rings"):
         assert len({_stem(w) for w in family.split()}) == 1, family
     assert set(_forms("making")) == {"making", "make", "made"} and set(_forms("mad")) == {"mad"}
+    assert related("wake", "Sam wants to be woken at six.") and not related("vitamins", "Call the dentist.")
 
 
 def test_a_repeated_event_is_one_entry(m):

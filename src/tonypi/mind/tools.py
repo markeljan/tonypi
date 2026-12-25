@@ -64,7 +64,13 @@ def remember(text: str, about: str = "human", remind_at: str = "", say: str = ""
         if due <= now:
             return f"Not noted: {when.stamp(due, now)} is in the past. It is {when.stamp(now, now)} now."
     fits = old and (due and old["kind"] == "promise" or related(text, old["text"]))  # else he has guessed the id
+    if old and old["due"] and not due:  # "Make it six", noted as a sentence, was the end of the timer, 7 times in 19 talks
+        return (f"Nothing has changed yet: {tell(old, now)} If its time is another now, call `remember` again with remind_at." +
+                (f" To leave out one day of it: `forget` with what=\"{old['id']}\" and that day." if old["every"] else "") +
+                " For anything else leave `changes` out.")
     wake = bool(fits and old["wake"] if wake is None else wake)
+    if wake and not 0 < when.step(every) < 86400:
+        say = when.with_time(say, due)
     stays = fits and due and old["every"] and not every  # "five more minutes", said to the alarm of every morning
     if stays and not timer and when.step(old["every"]) >= 86400 and when.comes_on(due, old["due"], old["every"]):
         old = m.leave_out(old, due)  # "tomorrow at eight": and not at half past six as well
@@ -74,7 +80,8 @@ def remember(text: str, about: str = "human", remind_at: str = "", say: str = ""
     if not due:
         return f"Noted. [n{n}]" + ("" if fits or not changes else f" But {changes} is " + (
             f"about something else: {old['text']}" if old else "none of your memories") + " Nothing else has changed.")
-    got = [f"Noted as n{n}. You will {'wake' if wake else 'remind'} them {when.spoken(due, now)}, " + (
+    in_all = f" ({when.until(due, since).removeprefix('in ')} in all)" if since and now - since > 5 else ""
+    got = [f"Noted as n{n}. You will {'wake' if wake else 'remind'} them {when.spoken(due, now)}{in_all}, " + (
         f"and every {every} from then on" + (", at night only if they are up" if when.step(every) < 43200 else "")
         if every else "once") + (": you call, louder each time, until they answer." if wake else ".")]
     if stays:
@@ -87,15 +94,15 @@ def remember(text: str, about: str = "human", remind_at: str = "", say: str = ""
                 and when.comes_on(due, o["due"], o["every"])]
     got.append(f"To change it: `remember` with changes=\"n{n}\"" + (
         " and its new whole length, or \"2 more minutes\"." if timer and not every else "."))
-    return " ".join([*got, f"To call it off: `forget` with what=\"n{n}\"."])
+    return " ".join([*got, f"{'When they are up before that' if wake else 'To call it off'}: `forget` with what=\"n{n}\"."])
 
 
 def _named(what: str) -> tuple[set[str], str]:
-    """The ids in it that there are and that fit the words beside them, or else the words: "n12 vitamins" is no dentist. He
-    mixed up two ids and called off the wrong reminder, 1 of 8 times (2026-12-24)."""
+    """The ids in it, or else the words. When these fit other notes and not that one, he has mixed them up: "n12 vitamins" is
+    no dentist. That way he called off the wrong reminder, 1 of 8 times (2026-12-24)."""
     ids, words = set(_ID.findall(what)), " ".join(re.findall(r"\w[\w'-]*", _ID.sub(" ", what)))
-    if ids and words:
-        ids &= {h["id"] for h in memory().forget("", ids, limit=0)["hits"] if h["id"][0] == "e" or related(words, h["text"])}
+    if ids and words and (fit := {n["id"] for n in memory().notes() if related(words, n["text"])}):
+        ids = {i for i in ids if i[0] == "e" or i in fit}
     return ids, "" if ids else words
 
 
@@ -112,13 +119,16 @@ def forget(what: str, sure: bool = False, day: str = "", **_) -> str:
         gone = " ".join(n["text"] + (f" (every {n['every']})" if n["every"] else "") for n in off)
         return (f"Called off: {gone} Tell them." +
                 (f" Still set, and you will say it then: {' '.join(like)}" if like else ""))
-    would = m.forget(what, ids, limit=0)
+    would, still = m.forget(what, ids, limit=0), f" Still set: {' '.join(tell(n, now) for n in due)}" if due else ""
+    over = [h for h in would.get("hits", ()) if h["id"] in ids]
+    if over and all(h.get("due") and h["until"] for h in over):  # "stop the timer", when there is none
+        return f"Nothing called off and nothing deleted, that is over already.{still or ' No reminder is set.'}"
     if not would["found"]:
         if _SHOT.search(what) and (last := m.events(("picture",), n=6)):  # "the picture of me": who knows what is on it
             _show(now, {p["id"] for p in last})
             return ("Nothing deleted yet, no memory has all these words. Your last pictures:\n" + "\n".join(map(tell, last)) +
                     "\nCall forget again with the id of the one that is meant.")
-        return "There was nothing about that to forget."
+        return "There was nothing about that to forget." + still * bool(day)
     t, shown, upto = m.shown
     seen = now - t < SURE_S and all(i in shown or i[0] == "e" and int(i[1:]) > upto for i in would["ids"])
     many = would["found"] > MANY
@@ -181,7 +191,8 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
                                          "Add other words it may have been said with."}}, ("query",), recall),
     Tool("remember", "Keep something for good, or set a reminder, a timer or an alarm. Use it when your human asks you to "
          "remember or remind, or tells you something that clearly matters. Everything else is remembered without you.",
-         {"text": {**_S, "description": "One fact in one plain sentence, with names and real dates."},
+         {"text": {**_S, "description": "One fact in one plain sentence, with names and real dates. For a reminder only what "
+                                        "it is for: its time belongs in remind_at alone."},
           "about": {**_S, "description": "\"human\", \"self\", \"home\" or the name of a person, place or thing."},
           "remind_at": {**_S, "description": "Only for a reminder, and without doing sums: how long from now, as \"10 "
                                              "minutes\" (or for one that is set \"5 more minutes\"), or the time, as "
@@ -192,8 +203,9 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
                                          "\"week\", or a length like \"2 hours\"."},
           "wake": {"type": "boolean", "description": "true only for an alarm that is to wake them: then you call until they "
                                                      "answer."},
-          "changes": {**_S, "description": "The id (n12) of a memory this corrects, if you saw one. One day of a reminder that "
-                                           "comes again you change like this, too, without `every`: the other days stay."}},
+          "changes": {**_S, "description": "The id (n12) of a memory this corrects, if you saw one. For a reminder give its "
+                                           "new remind_at, too. One day of a reminder that comes again you change like this "
+                                           "as well, without `every`: the other days stay."}},
          ("text",), remember),
     Tool("forget", "Delete memories for good, and the pictures and videos that belong to them, or call off a reminder by its "
          "id. Only when your human asks for exactly that: never for \"forget it\" or \"never mind\", and never to tidy up "

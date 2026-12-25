@@ -151,8 +151,8 @@ def _forms(w: str) -> dict[str, None]:
 
 
 def related(a: str, b: str) -> bool:
-    """Can one line be a correction of the other? "Ana lives in York" and "Ana moved to Leeds" can."""
-    x, y = _stems(a), _stems(b)
+    """Can one line be a correction of the other? "Ana lives in York" and "Ana moved to Leeds" can. "Woken" is "wake" here."""
+    x, y = ({_stem(_SAME.get(w, [w])[0]) for w in words(line) if w not in _STOP} for line in (a, b))
     return len(x & y) >= 0.3 * min(len(x), len(y))
 
 

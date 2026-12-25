@@ -544,7 +544,7 @@ class LiveBrain(Codex):
             log.warning("could not say %r: %s", text, e)
             if alone:
                 models.health.failed(r, str(e))
-        if not self.talk and any(not models.missing(r.via) for r in models.routes("voice")):
+        if not self.talk and not eleven.recorded(text) and any(not models.missing(r.via) for r in models.routes("voice")):
             return await self.hub.say_when_up(text)
         return await self.hub.say_local(text)
 

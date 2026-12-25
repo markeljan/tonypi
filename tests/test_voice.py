@@ -954,7 +954,7 @@ def test_when_chatgpt_shuts_him_out_he_renews_it_or_says_so_and_claude_thinks_at
         await brain.think("How far is the moon?")
         await soon(lambda: brain.spoken == ["Without Codex, away: How far is the moon? (deep)"])
         assert "turn/start" not in methods(brain)
-        knows = partial(service.Hub.lately, SimpleNamespace(live=brain, dreamed="", news=["It rained."]))
+        knows = partial(service.Hub.lately, SimpleNamespace(live=brain, dreamed="", news=["It rained."], rang=(0, "")))
         assert knows().startswith("It rained. ChatGPT does not accept your sign-in any more")
         n = len(asked)
         await soon(lambda: len(asked) > n + 3)

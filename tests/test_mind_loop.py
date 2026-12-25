@@ -189,13 +189,26 @@ def test_a_timer_that_runs_is_changed_without_sums():
 
     set_t = time.time() - 50
     memory().note("The eggs are done.", "promise", due=set_t + 180, now=set_t)
-    assert "due in 2 minutes and 10 seconds: The eggs" in tools.call("recall", {"query": "eggs"})
+    assert "due in about 2 minutes: The eggs" in tools.call("recall", {"query": "eggs"})
     got = ask(remind_at="5 minutes", changes="n1")  # in all, not from now on
-    assert "remind them in 4 minutes and 10 seconds, once" in got and "its new whole length, or \"2 more minutes\"" in got
-    assert "remind them in 6 minutes and 10 seconds, once" in ask(remind_at="2 more minutes", changes="n2")
-    assert "remind them in 3 minutes and 10 seconds, once" in ask(remind_at="4 minutes", changes="n3")  # still since the start
+    assert "remind them in about 4 minutes (5 minutes in all), once" in got and "or \"2 more minutes\"" in got
+    assert "in about 6 minutes (7 minutes in all), once" in ask(remind_at="2 more minutes", changes="n2")  # his sum: 6
+    assert "in about 3 minutes (4 minutes in all), once" in ask(remind_at="4 minutes", changes="n3")
     assert "in 5 minutes" in ask(remind_at="five more minutes")  # nothing is running any more
     assert "whole length" not in ask(remind_at="tomorrow 08:00")
+
+
+def test_a_reminder_does_not_end_because_something_is_noted_about_it():
+    def ask(text, **args):
+        return tools.call("remember", {"text": text, **args})
+
+    ask("Timer for the eggs.", say="The eggs.", remind_at="4 minutes")
+    ask("Wake Sam.", say="Up.", remind_at="06:30", every="weekday", wake=True)
+    for text in "The timer for the eggs is six minutes now.", "Six in all.":
+        got = ask(text, changes="n1")
+        assert got.startswith("Nothing has changed yet: [n1] reminder, due in 4 minutes: ") and "with remind_at" in got
+        assert "that day" not in got and [n["id"] for n in memory().notes()] == ["n1", "n2"]
+    assert "`forget` with what=\"n2\" and that day" in ask("Sam is not woken on Monday.", changes="n2")
 
 
 def test_an_alarm_stays_one_when_its_time_is_changed():
@@ -255,6 +268,22 @@ def test_not_tomorrow_leaves_the_alarm_of_every_morning_as_it_is():
     today = when.day(memory().notes()[0]["due"]) == when.day(time.time())
     tools.call("forget", {"what": "n2", "day": "today" if today else "tomorrow"})
     assert datetime.fromtimestamp(memory().notes()[0]["due"]).hour < 2  # after midnight it goes on
+
+
+def test_an_id_is_right_when_the_words_beside_it_fit_nothing_else():
+    tools.call("remember", {"text": "Sam lay down and wants to be woken.", "say": "Up.", "remind_at": "30 minutes"})
+    assert tools.call("forget", {"what": "n1 the nap", "sure": True}).startswith("Called off: Sam lay down")
+
+
+def test_what_is_over_is_neither_called_off_nor_deleted():
+    for text in "Timer for the eggs.", "Water the plants.":
+        tools.call("remember", {"text": text, "say": text, "remind_at": "4 minutes"})
+    tools.call("forget", {"what": "n1 eggs", "sure": True})
+    got = tools.call("forget", {"what": "n1 eggs", "sure": True})
+    assert got.startswith("Nothing called off and nothing deleted, that is over already. Still set: [n2] reminder, due in 4 min")
+    assert "Still set: [n2]" in tools.call("forget", {"what": "the bins", "day": "Monday"})
+    assert "[n1] reminder, over" in tools.call("recall", {"query": "eggs"})
+    assert tools.call("forget", {"what": "eggs", "sure": True}).startswith("Nothing deleted yet. This would go for good:")
 
 
 def test_the_wrong_id_calls_off_nothing():
