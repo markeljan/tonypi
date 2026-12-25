@@ -126,11 +126,11 @@ def test_getting_up_is_news_after_a_fall_but_not_on_the_way_to_a_move(mk):
         for topic, data in (("recovered", {"tries": 1}),  # asked to dance while he sat
                             ("moved", {"job": 6, "move": "squat", "result": "failed"}),  # the answer has told him
                             ("moved", {"job": 7, "move": "dance", "result": "done", "got_up_first": True}),
-                            ("fell", {"tilt": 80}), ("recovered", {"tries": 2})):
+                            ("fell", {"tilt": 80, "text": "I fell forward."}), ("recovered", {"tries": 2})):
             brain.happened(bus.Event(topic, data, "tonyd", 0.0, 0.0))
         await asyncio.sleep(0)
         assert told == [("<senses>dance: done (got up from the floor first).</senses>", False),
-                        ("<senses>Fell over.</senses>", False), ("<senses>Got up again after 2 tries.</senses>", True)]
+                        ("<senses>I fell forward.</senses>", False), ("<senses>Got up again after 2 tries.</senses>", True)]
     asyncio.run(run())
 
 
@@ -702,6 +702,7 @@ def test_voice_disconnects_when_idle_and_someone_talking_brings_it_back(monkeypa
         await asyncio.sleep(0.05)
         assert hub.voice == "on" and fake.starts == 2 and fake.activity  # an autonomy session was told
         assert hub.audio.hold is None or hub.audio.hold_released  # the words were held and replayed
+        hub.audio.speaker.until = time.monotonic()  # he has answered
         fake.on = False  # dropped while working: reconnects
         fake.is_busy = True
         await asyncio.sleep(1.2)
@@ -954,7 +955,7 @@ def test_when_chatgpt_shuts_him_out_he_renews_it_or_says_so_and_claude_thinks_at
         await brain.think("How far is the moon?")
         await soon(lambda: brain.spoken == ["Without Codex, away: How far is the moon? (deep)"])
         assert "turn/start" not in methods(brain)
-        knows = partial(service.Hub.lately, SimpleNamespace(live=brain, dreamed="", news=["It rained."]))
+        knows = partial(service.Hub.lately, SimpleNamespace(live=brain, dreamed="", news=["It rained."], rang=(0, "")))
         assert knows().startswith("It rained. ChatGPT does not accept your sign-in any more")
         n = len(asked)
         await soon(lambda: len(asked) > n + 3)

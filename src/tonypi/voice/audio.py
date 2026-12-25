@@ -65,6 +65,7 @@ ECHO_TAIL_S = float(os.environ.get("TONYPI_ECHO_TAIL_S", "0.45"))
 ECHO_GONE_S = 1.5  # this long after his last word there is nothing left to take out
 DUPLEX = os.environ.get("TONYPI_VOICE_DUPLEX", "0") == "1"  # 1: the session hears on while he talks, like open_listeners
 PREROLL_CHUNKS = 100  # 2 s from before the first word was noticed
+KEPT_CHUNKS = 800  # 16 s: what somebody said when the line to his voice broke
 HOLD_MAX_CHUNKS = 1500  # 30 s
 # In a replay, silences over 0.2 s are skipped. A chunk is silent below max(QUIET_RMS, QUIET_FACTOR x the noise floor of
 # the held audio (its 20th percentile)): the mic runs at full gain and its floor is far above digital silence.
@@ -271,7 +272,7 @@ class Audio:
         self.clipped = 0  # pieces in which he was too loud for it
         self.inject = bytearray()  # tests: takes the place of the microphone; while he talks it is added to it
         self.mic_chunks = self.sent_chunks = 0
-        self.ring: collections.deque[bytes] = collections.deque(maxlen=PREROLL_CHUNKS)  # for the next hold
+        self.ring: collections.deque[bytes] = collections.deque(maxlen=KEPT_CHUNKS)  # for the next hold
         self.open_ring: collections.deque[bytes] = collections.deque(maxlen=PREROLL_CHUNKS)
         self.words_ring: collections.deque[bool] = collections.deque(maxlen=PREROLL_CHUNKS)  # is somebody else in it?
         self.whirrs = False  # his servos are to be heard: what there is besides his voice is not somebody else
@@ -400,11 +401,11 @@ class Audio:
 
     # ---- holding it while a session starts -----------------------------------------------------------------------
 
-    def start_hold(self) -> None:
-        """Keep the last 2 s and everything from now on for the session that is starting. A hold that a session left
+    def start_hold(self, seconds: float = PREROLL_CHUNKS * CHUNK_S) -> None:
+        """Keep the last seconds and everything from now on for the session that is starting. A hold that a session left
         behind unfinished is old: start over."""
         if self.hold is None or self.hold_released:
-            self.hold = collections.deque(self.ring, maxlen=HOLD_MAX_CHUNKS)
+            self.hold = collections.deque(list(self.ring)[-max(1, round(seconds / CHUNK_S)):], maxlen=HOLD_MAX_CHUNKS)
             self.hold_released, self.hold_open, self._quiet_run = False, False, 0
 
     def let_in(self, seconds: float, speed: float = 1.5) -> None:

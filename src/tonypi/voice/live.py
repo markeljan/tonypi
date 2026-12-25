@@ -44,7 +44,7 @@ from tonypi.mind.memory import memory, remember_event, working_memory
 from tonypi.voice import eleven
 from tonypi.voice.audio import NEVER
 from tonypi.voice.codex import VOICE, Codex
-from tonypi.voice.talk import OFFER, Talk, part_of
+from tonypi.voice.talk import OFFER, Talk, clock, part_of
 
 log = logging.getLogger("tonypi.voice.live")
 
@@ -485,11 +485,12 @@ class LiveBrain(Codex):
         return self._account
 
     async def get_ready(self) -> None:
-        """Now and then while nobody talks: what makes the next start of the voice quicker. One that cannot be reached is
-        found out now, not when somebody talks to him."""
+        """Now and then while nobody talks: what makes the next start of the voice quicker, and what he is to say within a
+        week. A voice that cannot be reached is found out now, not when somebody talks to him."""
+        promised = [aloud(p["say"] or p["text"]) for p in memory().due(time.time() + 8 * 86400)]
         while (r := models.pick("voice")) and r.via == "eleven":
             try:
-                return await self.account(r).get_ready()
+                return await self.account(r).get_ready(promised)
             except Exception as e:
                 log.warning("no voice from %s: %s", r, e)
                 models.health.failed(r, str(e))
@@ -543,7 +544,7 @@ class LiveBrain(Codex):
             log.warning("could not say %r: %s", text, e)
             if alone:
                 models.health.failed(r, str(e))
-        if not self.talk and any(not models.missing(r.via) for r in models.routes("voice")):
+        if not self.talk and not eleven.recorded(text) and any(not models.missing(r.via) for r in models.routes("voice")):
             return await self.hub.say_when_up(text)
         return await self.hub.say_local(text)
 
@@ -644,7 +645,7 @@ class LiveBrain(Codex):
         models.health.failed(DEEP, why)
 
     async def _think_without_l(self, task: str) -> None:
-        now = f"It is {time.strftime('%A %d %B %Y, %H:%M')}."
+        now = clock()
         if away := models.missing(DEEP.via) or models.health.resting(DEEP):
             now += f" Your deeper half is away: {away}"
         try:

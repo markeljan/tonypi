@@ -41,7 +41,7 @@ TALK = ("heard", "said")
 MANY_MOVES = 6  # in the time asked about: then they are told as one memory
 SIGHTS = 5  # so many of the last ones are in front of a conversation
 _FALLS = "kind = 'fell' OR kind = 'felt' AND text LIKE 'Got up again%'"
-VERSION = 1
+VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE events (
@@ -55,7 +55,8 @@ CREATE TABLE notes (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, about TEXT NOT NULL, text TEXT NOT NULL, keys TEXT NOT NULL DEFAULT '',
   weight INTEGER NOT NULL DEFAULT 3, source TEXT NOT NULL DEFAULT 'self', t REAL NOT NULL, made REAL NOT NULL,
   until REAL, due REAL, say TEXT NOT NULL DEFAULT '', used REAL NOT NULL, uses INTEGER NOT NULL DEFAULT 0,
-  was TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '');
+  was TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '', every TEXT NOT NULL DEFAULT '',
+  wake INTEGER NOT NULL DEFAULT 0, skip TEXT NOT NULL DEFAULT '');
 CREATE INDEX notes_now ON notes(kind) WHERE until IS NULL;
 CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE VIRTUAL TABLE events_fts USING fts5(text, content='events', content_rowid='id',
@@ -149,6 +150,12 @@ def _forms(w: str) -> dict[str, None]:
     return dict.fromkeys([w, *(_SAME.get(w) or (_ENDS.get(s) if s != w else None) or ())])
 
 
+def related(a: str, b: str) -> bool:
+    """Can one line be a correction of the other? "Ana lives in York" and "Ana moved to Leeds" can. "Woken" is "wake" here."""
+    x, y = ({_stem(_SAME.get(w, [w])[0]) for w in words(line) if w not in _STOP} for line in (a, b))
+    return len(x & y) >= 0.3 * min(len(x), len(y))
+
+
 def _any_form(w: str) -> str:
     """An FTS5 expression for a word in any of its forms."""
     return "(" + " OR ".join(f'"{f}"' for f in _forms(w)) + ")"
@@ -191,6 +198,7 @@ class Memory:
         self.path = Path(path) if path else root() / "memory.sqlite"
         self._backup = self.path.with_suffix(".bak.sqlite")
         self._local = threading.local()
+        self.shown = 0.0, set(), 0  # what he was told would go for good (tools.forget): when, what, the newest event then
 
     @property
     def db(self) -> sqlite3.Connection:
@@ -210,14 +218,18 @@ class Memory:
     def _create(self, con: sqlite3.Connection) -> None:
         con.execute("BEGIN IMMEDIATE")
         try:
-            if con.execute("PRAGMA user_version").fetchone()[0] < VERSION:
-                statement = ""
+            version, statement = con.execute("PRAGMA user_version").fetchone()[0], ""
+            if version == 1:  # until 2026-12-24 a reminder came only once, and woke nobody
+                con.execute("ALTER TABLE notes ADD COLUMN every TEXT NOT NULL DEFAULT ''")
+                con.execute("ALTER TABLE notes ADD COLUMN wake INTEGER NOT NULL DEFAULT 0")
+                con.execute("ALTER TABLE notes ADD COLUMN skip TEXT NOT NULL DEFAULT ''")
+            elif not version:
                 for line in _SCHEMA.splitlines():
                     statement += line + "\n"
                     if sqlite3.complete_statement(statement):
                         con.execute(statement)
                         statement = ""
-                con.execute(f"PRAGMA user_version = {VERSION}")
+            con.execute(f"PRAGMA user_version = {VERSION}")
         except BaseException:
             con.execute("ROLLBACK")
             raise
@@ -313,29 +325,32 @@ class Memory:
     # ---- notes: what he knows ---------------------------------------------------------------------------------------
 
     def note(self, text: str, kind: str = "fact", about: str = "human", keys: str = "", weight: int = 3,
-             source: str = "owner", t: float | None = None, due: float | None = None, say: str = "",
-             replaces: Iterable[int] = (), evidence: Iterable[int] = (), now: float | None = None) -> int:
+             source: str = "owner", t: float | None = None, due: float | None = None, say: str = "", every: str = "",
+             wake: bool = False, replaces: Iterable[int] = (), evidence: Iterable[int] = (), now: float | None = None) -> int:
         """Keep one line. If he knows it already the old note is confirmed instead; `replaces` ends the notes that are
-        no longer true (they stay findable as the past). Returns the note's id."""
+        no longer true (they stay findable as the past). every: a promise that comes again (when.often), wake: one that is to
+        wake somebody. Returns the note's id."""
         text = clean(text, NOTE_MAX)
         if not text:
             raise ValueError("nothing to remember")
         now = time.time() if now is None else now
         kind = kind if kind in KINDS else "fact"
         about, replaces = subject(about), [int(i) for i in replaces]
+        every = when.often(every) if due else ""
         with self.writing() as db:
             for r in db.execute("SELECT id, text, evidence FROM notes WHERE until IS NULL AND kind = ? AND about = ? "
-                                "AND due IS ?", (kind, about, due)):
+                                "AND due IS ? AND every = ?", (kind, about, due, every)):
                 if r["id"] not in replaces and kind != "day" and alike(text, r["text"]) >= 0.85:
                     db.execute("UPDATE notes SET used = ?, uses = uses + 1, weight = max(weight, ?), evidence = ? "
                                "WHERE id = ?", (now, weight, _join({*_ids(r["evidence"]), *evidence}), r["id"]))
+                    self.end(replaces, now if t is None else t)
                     return r["id"]
             nid = db.execute(
-                "INSERT INTO notes (kind, about, text, keys, weight, source, t, made, due, say, used, was, evidence) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO notes (kind, about, text, keys, weight, source, t, made, due, say, used, was, evidence, every, "
+                "wake) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (kind, about, text, clean(keys, 200), min(5, max(1, int(weight))),
                  source if source in SOURCES else "self", now if t is None else t, now, due, clean(say, NOTE_MAX), now,
-                 _join(replaces), _join(evidence))).lastrowid
+                 _join(replaces), _join(evidence), every, bool(due and wake))).lastrowid
             self.end(replaces, now if t is None else t)
             return nid
 
@@ -363,6 +378,27 @@ class Memory:
         return [_note(r) for r in self.db.execute(
             "SELECT * FROM notes WHERE kind = 'promise' AND until IS NULL AND due <= ? ORDER BY due",
             (time.time() if now is None else now,))]
+
+    def kept(self, promise: dict, now: float | None = None) -> None:
+        """He has done what was promised: that ends it, or it comes again."""
+        now, nid = time.time() if now is None else now, int(promise["id"][1:])
+        if due := when.again(promise["due"], promise["every"], now):
+            while when.date(due) in promise["skip"]:
+                due = when.again(due, promise["every"], due)
+            with self.writing() as db:
+                db.execute("UPDATE notes SET due = ? WHERE id = ? AND until IS NULL", (due, nid))
+        else:
+            self.end([nid], now)
+
+    def leave_out(self, promise: dict, t: float) -> dict:
+        """What comes again and again does not come on the day of this time. Returns the promise as it is now."""
+        day, today = when.date(t), when.date(time.time())
+        promise = {**promise, "skip": " ".join(sorted({d for d in promise["skip"].split() if d >= today} | {day}))}
+        with self.writing() as db:
+            db.execute("UPDATE notes SET skip = ? WHERE id = ?", (promise["skip"], int(promise["id"][1:])))
+        if when.date(promise["due"]) == day:
+            self.kept(promise, promise["due"])
+        return next(n for n in self.notes() if n["id"] == promise["id"])
 
     # ---- recall -----------------------------------------------------------------------------------------------------
 
@@ -576,8 +612,8 @@ class Memory:
             else:
                 lines.sort(key=lambda n: (n["about"] not in ("human", "self"), n["about"], int(n["id"][1:])))
             if lines:
-                out.append(f"## {title}\n" + "\n".join("- " + (f"[{n['id']}] " if ids else "") + _line(n, now)
-                                                       for n in lines))
+                out.append(f"## {title}\n" + "\n".join(  # a promise can be changed or called off by its id
+                    "- " + (f"[{n['id']}] " if ids or n["kind"] == "promise" else "") + _line(n, now) for n in lines))
         return "\n\n".join(out + ([recent] if recent else []))
 
     def _talk(self, now: float, n: int, ids: bool) -> str:
@@ -593,8 +629,8 @@ class Memory:
                now: float | None = None) -> dict:
         """Delete memories for good: these ids ("n12", "e345") or everything that contains all the words of `what`.
         Notes take the events they rest on and their older versions with them. Asked to delete more than `limit`, or more
-        than `shots` pictures, it deletes nothing and says how many there are, and which pictures. Else "gone" has the
-        events it deleted: (text, first time, last time)."""
+        than `shots` pictures, it deletes nothing and says how many there are, and which: all "ids", the "pictures" and some
+        "hits". Else "gone" has the events it deleted: (text, first time, last time)."""
         notes, events = {int(i[1:]) for i in ids if i[:1] == "n"}, {int(i[1:]) for i in ids if i[:1] == "e"}
         span, rest = when.window(what, now) if what else (None, "")
         want = self._heard_right(terms(rest)) if rest else []
@@ -625,7 +661,11 @@ class Memory:
             pictures = [_event(r) for i in sorted(events) for r in db.execute(
                 "SELECT * FROM events WHERE id = ? AND kind = 'picture'", (i,))]
             if len(seen) + len(events) > limit or len(pictures) > shots:
-                return {"notes": 0, "events": 0, "found": len(seen) + len(events), "texts": texts[:5], "pictures": pictures}
+                return {"notes": 0, "events": 0, "found": len(seen) + len(events), "texts": texts[:5], "pictures": pictures,
+                        "ids": {*(f"n{i}" for i in seen), *(f"e{i}" for i in events)},
+                        "hits": [_note(r) for i in sorted(seen)[-6:] for r in db.execute(
+                            "SELECT * FROM notes WHERE id = ?", (i,))] + [_event(r) for i in sorted(events)[-6:]
+                            for r in db.execute("SELECT * FROM events WHERE id = ?", (i,))]}
             db.executemany("DELETE FROM notes WHERE id = ?", [(i,) for i in seen])
             gone = [tuple(r) for i in events for r in db.execute("SELECT text, t, t_last FROM events WHERE id = ?", (i,))]
             db.executemany("DELETE FROM events WHERE id = ?", [(i,) for i in events])
@@ -691,7 +731,7 @@ def _join(ids: Iterable[int]) -> str:
 
 def _note(r: sqlite3.Row) -> dict:
     return {"id": f"n{r['id']}", **{k: r[k] for k in ("kind", "about", "text", "keys", "weight", "source", "t", "until",
-                                                       "due", "say", "used", "uses")},
+                                                       "due", "say", "every", "wake", "skip", "used", "uses")},
             "was": _ids(r["was"]), "evidence": _ids(r["evidence"])}
 
 
@@ -708,12 +748,16 @@ def strength(n: dict, now: float) -> float:
     return n["weight"] / 5 * 0.5 ** (max(0.0, now - max(n["used"], n["t"])) / 86400 / half)
 
 
+def _again(promise: dict) -> str:
+    return (f", every {promise['every']}" if promise["every"] else "") + (", to wake them" if promise["wake"] else "")
+
+
 def _line(n: dict, now: float) -> str:
     text = n["text"]
     if n["about"] not in ("human", "self") and n["about"] not in text.lower():
         text = f"{n['about']}: {text}"
     if n["kind"] == "promise":
-        return f"{text} (due {when.stamp(n['due'], now)})" if n["due"] else text
+        return f"{text} (due {when.clock(n['due'], now)}{_again(n)})" if n["due"] else text
     if n["kind"] in ("event", "day"):
         return f"{when.day(n['t'], now)}: {text}"
     doubt = {"heard": " (overheard, not sure)", "self": " (your own guess)", "web": " (read online)"}
@@ -752,8 +796,8 @@ def tell(hit: dict, now: float | None = None) -> str:
     at = f"{when.stamp(hit['t'], now)} ({when.ago(hit['t'], now)})"
     if hit["id"][0] == "n":
         if hit["kind"] == "promise":
-            state = "done" if hit["until"] else f"due {when.stamp(hit['due'], now)}" if hit["due"] else "open"
-            return f"[{hit['id']}] promise, {state}: {hit['text']}"
+            state = "over" if hit["until"] else f"due {when.spoken(hit['due'], now)}{_again(hit)}" if hit["due"] else "open"
+            return f"[{hit['id']}] {'reminder' if hit['due'] else 'promise'}, {state}: {hit['text']}"
         old = f", no longer true since {when.day(hit['until'], now)}" if hit["until"] else ""
         return f"[{hit['id']}] known since {at}{old}: {_line({**hit, 'kind': 'fact'}, now)}"
     text = clean(hit["text"], 400)

@@ -130,7 +130,8 @@ def _observe(mem: Memory, asker, now: float, batch: list[dict]) -> dict:
 def apply_notes(mem: Memory, got: dict, batch: list[dict], now: float) -> dict:
     """Keep what the observer proposes, as far as its evidence carries it."""
     by_id = {int(e["id"][1:]): e for e in batch}
-    current = {int(n["id"][1:]): n for n in mem.notes()}
+    # What he reminds of again and again only his human calls off: a reader could take it for kept after the first time.
+    current = {int(n["id"][1:]): n for n in mem.notes() if not n["every"]}
     count = {"read": len(batch), "notes": 0, "ended": 0, "confirmed": 0, "dropped": 0}
     with mem.writing():
         for p in got.get("notes", []):

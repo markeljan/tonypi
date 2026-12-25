@@ -123,10 +123,12 @@ def test_what_is_forgotten_while_he_reads_stays_forgotten(m):
 def test_promises_and_confirmations(m):
     p = m.note("Remind your human to call Ana", kind="promise", due=NOW + H, now=NOW - H)
     f = m.note("Your human drinks coffee black", weight=2, now=NOW - 5 * D)
+    daily = m.note("Take the vitamins", kind="promise", due=NOW + H, every="day", now=NOW - H)
     m.event("heard", "I called Ana already. Black coffee please.", t=NOW - 60)
-    ask, _ = answers(ended=[f"n{p}", "n77", "nonsense"], confirmed=[f"n{f}"])
+    ask, _ = answers(ended=[f"n{p}", f"n{daily}", "n77", "nonsense"], confirmed=[f"n{f}"])
     assert observer.observe(m, ask, NOW)["ended"] == 1
-    assert m.due(NOW + 2 * H) == [] and m.notes()[0]["used"] == NOW
+    assert [n["id"] for n in m.due(NOW + 2 * H)] == [f"n{daily}"]  # only his human calls that off
+    assert m.notes()[0]["used"] == NOW
 
 
 def test_a_night(m):

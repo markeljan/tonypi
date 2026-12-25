@@ -55,7 +55,7 @@ class GeminiTalk(Talk):
     async def _send_audio(self, pcm: bytes) -> None:
         await self.session.send_realtime_input(audio=types.Blob(data=pcm, mime_type=f"audio/pcm;rate={MIC_RATE}"))
 
-    async def _tell(self, text: str, answer: bool) -> None:
+    async def _tell(self, text: str, answer: bool, about: str = "") -> None:
         if answer:
             await self.session.send_realtime_input(text=text)
         else:

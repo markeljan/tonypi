@@ -91,7 +91,18 @@ times he then said how he was, without a fall.
 
 Everything else that he notices waits until he has finished what he is saying, a long story too (`Hub.pause`). Asked what
 he sees and for a story, he told only what he saw, 6 of 12 times: so what comes of a look reminds him that there may be more
-to do.
+to do. Of what he is only told in passing, what time it is or that a move goes on, he sees the last line alone: it takes the
+place of the one before (`context_id`).
+
+A tool call that lacks something `required` never gets here: ElevenLabs refuses it, and the model behind his own answers
+instead, 2 s later. "Two more minutes" for the eggs came like that 3 of 3 times, without what the reminder is about. So what
+goes without saying is not `required`, and the code knows it: the rest of the reminder, what a timer is about when he has
+written down what he will say, the side he looked to last, what is to come after the move that he is doing (2026-12-25). None
+of the next 120 answers was refused. In ElevenLabs' record of a conversation such an answer has two models.
+
+The desk camera is not his head. Told that they were cut off in a photo of the two of them, he moved his neck five times
+to put that right (1 of 4 times), and when `look` refused it he took `act`. Now neither does it until somebody says something
+(2026-12-25).
 
 What he is still learning his body tells: it counts how often it has done each move, in the version that he has, and how
 often it fell (`went`, docs/CORE.md). Turns, walks, kicks and whatever stands on one leg (`LEARNING` in `voice/talk.py`) it
@@ -177,13 +188,15 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   been instead of back to the beginning (2026-12-23). The rest of the story is not in its history, though, and it went on
   for one sentence, or began anew after all. So as soon as he has answered whoever talked over him, he is told in passing
   what was still to come (`Talk._keep_the_rest`).
+- **The time.** His instructions say what time it was when the conversation began, and that may be two hours ago. When
+  somebody talks to him and he last heard it more than a minute ago, he is told it in passing (`Talk._keep_time`).
 - **What the prompt leaves out.** The factory's recordings (nobody has written down what they look like), and all but four
   of the lessons about his own servos. He can `recall` those. Moves he dreamed up that differ in one number are one entry,
   `crouch_2cm/3cm/4cm/5cm`: half the words, and "Lift your left foot three centimetres" was right 6 of 6 times.
 - **When the model is slow or gone.** If it has not begun to answer after 2 s, ElevenLabs asks the other one by itself.
   If ElevenLabs does not have it any more, the agent gets the other one and he keeps his voice.
 - **When ElevenLabs is out of reach** nobody else speaks for him (owner, 2026-12-22). Somebody who talks to him hears "I
-  can't reach my mind right now" in his own voice, at most every five minutes: he carries the sound of that sentence with
+  can't reach my mind right now" in his own voice, at most every five minutes: he has recorded that sentence and carries it with
   him. A shout still pauses him, but a spoken "stop" needs the connection. The voices of ChatGPT and Google are for a Tony
   without an ElevenLabs key, or for an owner who puts them into `TONYPI_MODEL_VOICE`.
 - **Where the words go.** To ElevenLabs. The DeepSeek model runs on
@@ -192,8 +205,10 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   `eleven:gpt-6-sol:none:fast` for OpenAI, `eleven:gemini-helium:minimal` for Google.
 - **Asleep and awake.** The conversation is open only while there is something to hear. Someone talking wakes it (what
   was said meanwhile is held and played to it, so nothing is lost), and it closes after three minutes of quiet
-  (`TONYPI_TALK_IDLE_S`; GPT-Live one minute, `TONYPI_VOICE_IDLE_S`). Told to sleep until he is called, he opens it for
-  nothing but his name (`sleep`, docs/COMPANION.md).
+  (`TONYPI_TALK_IDLE_S`; GPT-Live one minute, `TONYPI_VOICE_IDLE_S`). When the line breaks in the middle he notices it within
+  6 s and opens a new one, which hears once more what somebody said in the last 15 s and got no answer to, in words or deeds
+  (`Hub._unheard_since`). Is there no new one to be had, he tells them so ("I can't reach my mind right now", from his own
+  disk). Told to sleep until he is called, he opens it for nothing but his name (`sleep`, docs/COMPANION.md).
 - **What he did while nobody talked to him** is in the prompt of the next conversation (`Hub.lately`): what he tried out in
   his head and which moves came of it, what he found out about his body, background tasks that ended while he slept.
 - **What he says is written like a page now and then**, above all by the deep half: links, stars, `turn_left`. `aloud`
@@ -310,7 +325,38 @@ asked for that in the evening he denied it, 2 of 3 times (2026-12-24).
 index and the old log files. Nothing is asked of a model. When no memory has the words that are to name a picture ("the one
 of me"), he gets his last pictures with what is on them, and deletes the one that is meant.
 
-**Reminders** are notes with a time and the sentence to say.
+**Reminders**, timers and alarms are notes with a time and the sentence to say. The model writes the time down as it was said,
+"3 minutes" or "Monday 08:00", and the code does the sums (`when.moment`) and gives him back the words for it: "on Monday at
+eight in the morning" (`when.spoken`). With its own sums the model said "half past ten" for ten, 2 times in 5. "Make it five
+minutes" counts from when the timer was set, and "two more minutes" come on top (`when.moved`), also when he has added them to
+what is left and gives the sum: then the words that were heard decide. How long a timer still has, and when it is over, he is
+told along with the clock whenever somebody begins to talk (`talk.timers`). He had guessed that, 3 of 4 times, and of "in about
+6 minutes you will say" he took off once more what was gone, 8 of 14 times. Of "left until you say it: 5 minutes and 50 seconds"
+39 of 42 answers were right, of "almost six minutes" 26 of 39 (`when.left`, 2026-12-25). A change without the new
+time is sent back: noted as a sentence ("the timer is six minutes now") it had ended the reminder, in 5 of 19 talks, and he
+said that it was set. The new time alone is enough, and the rest of the reminder stays as it was, but for the sentences that
+told the old one (`when.timeless`). After midnight "tomorrow at noon" is today, and he is told to say so. It may
+come again every day, weekday or week, or every two hours. "On Monday at eight instead" (`remember` with its id) and "not on
+Monday" (`forget` with that day) leave out one day of such a one, and "five more minutes" changes nothing about it. Whoever has
+an alarm for that day already is not woken twice: he is told of the other one when he sets the new one. Called off (`forget`
+with its id), a reminder ends, and what was said around it stays.
+
+When its time has come he says it, and somebody noticed within a minute has heard it; otherwise they may be asleep or next
+door, and he says it again after 1, 3, 7, 15 and 31 minutes (`Hub.remind`). After an hour he keeps it for the next
+conversation. What comes every few hours he says once each time, and at night only to somebody who is up. An alarm that is to
+wake somebody (`wake`) he calls three times as often and louder each time, until they say something, touch him or wave: that
+his camera sees them is no sign that they are awake, nor is the "one more minute" with which they have just set it. He begins
+with what time it is (`when.with_time`), also at the fifth call: in his own sentence stood the time of the alarm before.
+Whoever then says "ten more minutes" gets them, counted from now and not from when it rang: he is told what has just rung and
+that a new one has to be set (`talk.has_rung`). Without that he said "Go on, then" and set nothing, or sent them out of bed, 4
+of 4 times. What he is to say within a week he records as soon as the conversation is over (`eleven.recorded`), so no reminder
+needs the internet when its time comes.
+
+**Nothing goes for good at the first call.** Asked what he knew, the model tidied up among his notes, unasked, twice in 75
+answers. So `forget` first shows what would go, and deletes it when it is called again, but not at once: a model that makes
+two calls in one breath has not read the answer to the first. More than 8 memories need somebody's word in between.
+`tony forget WORDS` deletes at once. Small models mix up ids: a correction (`changes`) ends only a note that it can be about,
+and `forget` takes an id with a word of the note ("n12 vitamins"), else he called off the dentist, 1 of 8 times.
 
 What Tony wrote down before (MEMORY.md, journal, conversation logs, the learning ledger) is read in once, at the first
 start. Those files stay where they are.

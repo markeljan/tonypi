@@ -13,7 +13,7 @@ from collections.abc import Callable
 
 from tonypi.brain import store
 from tonypi.core import bus
-from tonypi.mind import observer
+from tonypi.mind import observer, when
 from tonypi.mind.legacy import import_old
 from tonypi.mind.memory import Memory, memory
 from tonypi.mind.models import NoModel, ask
@@ -48,8 +48,6 @@ def describe(topic: str, d: dict) -> str:
         facts += ["got up from the floor first"] if d.get("got_up_first") else []
         facts += ["fell on the way and got up"] if d.get("recoveries") else []
         return f"{move}: done" + (f" ({', '.join(facts)})" if facts else "")
-    if topic == "fell":
-        return f"Fell over during {move}" if move else "Fell over"
     if topic == "recovered":
         return f"Got up again after {d['tries']} tries" if d.get("tries", 1) > 1 else "Got up again"
     if topic == "dreamed" and d.get("name"):
@@ -70,9 +68,9 @@ def describe(topic: str, d: dict) -> str:
 
 
 class Mind(threading.Thread):
-    """say(text) speaks and returns whether someone was there to hear it."""
+    """say(promise) says what he has promised to say, and returns whether that is done."""
 
-    def __init__(self, say: Callable[[str], bool], mem: Memory | None = None, asker=ask) -> None:
+    def __init__(self, say: Callable[[dict], bool], mem: Memory | None = None, asker=ask) -> None:
         super().__init__(name="mind", daemon=True)
         self.say, self.mem, self.asker = say, mem or memory(), asker
         self.done = threading.Event()
@@ -117,11 +115,12 @@ class Mind(threading.Thread):
 
     def remind(self, now: float) -> None:
         for p in self.mem.due(now):
-            if not self.say(p["say"] or p["text"]):
+            if not self.say(p):
                 if now - p["due"] < 3600:
                     continue  # nobody there: again in a moment
-                store.inbox_add(f"Reminder from {time.strftime('%H:%M', time.localtime(p['due']))}: {p['text']}")
-            self.mem.end([int(p["id"][1:])], now)
+                if not 0 < when.step(p["every"]) < 86400:
+                    store.inbox_add(f"Reminder from {time.strftime('%H:%M', time.localtime(p['due']))}: {p['text']}")
+            self.mem.kept(p, now)
 
     def curious(self, now: float) -> bool:
         n, chars, talk = self.mem.backlog()

@@ -31,7 +31,7 @@ from tonypi.core import bus
 from tonypi.core.client import LOOKS, WAYS, BodyClient, BodyError
 from tonypi.core.feed import BodyState
 from tonypi.home import desk
-from tonypi.mind import models, pictures, soul
+from tonypi.mind import models, pictures, soul, when
 from tonypi.mind import tools as memory_tools
 from tonypi.mind.memory import memory, working_memory
 from tonypi.mind.tools import Tool
@@ -97,6 +97,7 @@ AND_THEN = " If they asked you for something else besides, do that now, too."
 # fall, he thought a moment later that he had, 1 of 3 times (2026-12-24)
 STILL_LEARNING = "You are still learning {}: say so in a few words." + AND_THEN
 AT_IT = "<senses>You are in the middle of a move{}: {}. It goes on while you talk.</senses>"
+SOON_S = 5  # what he was told of the time may be so old when he is to remind them within the hour
 REST_S = 1.5  # nobody has said a word for so long: whoever talked over him has his answer
 REST = ("<senses>When they talked over you, this was still to come, and nobody has heard it: \"{}\" Go on with it only if they "
         "ask you to.</senses>")
@@ -106,7 +107,9 @@ MOVED_SINCE = ("<senses>Hands have moved your joints since you kept how you stan
 
 _S = {"type": "string"}
 # His own tools. The moves are named in the prompt, not here: they change, and some providers keep a tool as it was
-# registered. tonyd refuses what he cannot do and says why.
+# registered. tonyd refuses what he cannot do and says why. What goes without saying is not `required`: a call that lacks
+# something is refused by ElevenLabs before anybody here sees it, and another model answers 2 s later (3 of 3 "two more
+# minutes", 2026-12-25).
 TOOLS: dict[str, Tool] = {t.name: t for t in (
     Tool("act", "Do something with your body, now. It starts at once and takes over from what you were doing. It answers "
          "when the move has started, not when it is over.",
@@ -122,14 +125,14 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
                                                       "then ...\" while you still move."},
           "film": {"type": "boolean", "description": "true: when you are asked for a video of it. The desk camera opens "
                                                      "first, which takes up to half a minute, and then you begin."}},
-         ("move",), None),
+         (), None),
     Tool("stop", "Stand still at once, and do not move again until your human asks you to.", {}, (), None),
     Tool("look", "Turn your head. It answers with how far it goes, and says so when it goes no further. Turned to one "
          "side it comes back by itself after a while. Not to find out what is there: for that is `see`, which turns "
          "you by itself.",
          {"to": {**_S, "enum": list(HEAD), "description": "Which way. human: at whoever is there, wherever they are."},
           "further": {"type": "integer", "description": "For \"a little more\": how many degrees further than now, 5 or so."}},
-         ("to",), None),
+         (), None),
     Tool("see", "Look through one of your eyes. Always do this before you say what you see. It answers when you have begun "
          "to look; what is there you notice a moment later.",
          {"question": {**_S, "description": "What you want to know about the picture."},
@@ -143,14 +146,15 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
           "film": {"type": "integer", "description": "When you are asked for a video of your human, or of anything else in "
                                                      "front of you: how many seconds, 10 if nobody says. It runs from now "
                                                      "on while you go on talking, and you will notice when it is over."}},
-         ("question",), None),
+         (), None),
     Tool("feel", "How your body is right now: posture, battery, heat, what just happened to it, and whether you are on "
          "Wi-Fi or on a network cable.", {}, (), None),
     Tool("keep_stance", "Stand from now on the way you stand at this moment: for when your human has set your joints with their "
          "hands and says \"save this\", \"remember this\" or \"stand like that\". Again each time they say so: their hands may "
          "have moved you since. It moves nothing and is done at once.",
          {"undo": {"type": "boolean", "description": "true: stand the way you stood before after all."}}, (), None),
-    Tool("volume", "How loud you talk and play music, from now on and until you are told otherwise.",
+    Tool("volume", "How loud you talk and play music, from now on and until you are told otherwise. Only when they ask you to "
+         "be louder or softer, or when somebody else is asleep nearby.",
          {"to": {**_S, "enum": ["softer", "louder", "whisper", "normal"]},
           "percent": {"type": "integer", "description": "Only when they name a number. 50 is normal, 100 as loud as you can."}},
          (), None),
@@ -169,8 +173,9 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          "a while\". Not for a goodnight, and not for \"be quiet\": then you only say nothing.",
          {}, (), None),
     Tool("think", "Give something to your slower, deeper mind and go on talking: anything you are not sure of, facts, "
-         "news, weather, the web, plans, your own code, your phone, the house, learning a new move, long work. Not a story, "
-         "however long: you tell it yourself. You will hear yourself say the answer when it is ready.",
+         "news, weather, the web, plans, your own code and a newer version of you, your phone, the house, learning a new "
+         "move, long work. Not a story, however long: you tell it yourself. You will hear yourself say the answer when it "
+         "is ready.",
          {"task": {**_S, "description": "The whole task in plain words, with what your human said and wants to have at "
                                         "the end."}}, ("task",), None),
 )}
@@ -179,9 +184,11 @@ SEE = "This is what your {eye} camera shows, {age:.0f} s ago.{side} {question} A
 SIDE = " You have turned to your {side} for it: all of this is there, and its {other} edge is straight ahead of you."
 # The voice alone told them the wrong way round how to turn that camera, 3 of 3 times (2026-12-24)
 AIM = " This camera is on the desk and looks at you. When you are asked whether all of you is in its picture and an edge " \
-      "cuts you off, say at which edge, and which way the camera has to be turned a little: at the top, up; at the " \
-      "bottom, down; at the left, to its left; at the right, to its right. At two edges across from each other it has to " \
-      "stand further away."
+      "cuts you off, say at which edge, and which way somebody has to turn the desk camera a little: at the top, up; at " \
+      "the bottom, down; at the left, to its left; at the right, to its right. At two edges across from each other it has " \
+      "to stand further away."
+# Told that they were cut off in a photo of the two of them, he moved his own head up, down and to the left (2026-12-25)
+NOT_HIS_HEAD = "that was the picture of the desk camera, and your head does not move it. Leave it at that"
 FILMED = "You have just taken a video of {seconds} s with the camera in your head. These are three pictures of it, from its " \
          "beginning, middle and end. {question} Answer in one or two plain sentences. Say only what can really be seen." + MODEST
 WIDE = "You have just turned your head left and right to take this one wide picture: {shows}. The scale on top says how far " \
@@ -194,6 +201,34 @@ OFFER = ". Show it if your human has asked to see it, else only offer to"  # his
 DREAM_S = 360  # he thinks about a new move for a minute, about a dance for five at most, and then looks what holds up
 GO_ONS = 6  # so often for one story: whatever else he says is over when it is over, and more he would have to make up
 MAKERS_NOTE = re.compile(r"\s*(\((?:[^()]|\([^()]*\))*\)|;.*|\.$)")  # in a move's description, not for him
+
+
+def clock() -> str:
+    """With the words for it: of 21:32 he made "nearly half past nine" and "twenty thirty-two", 2 of 2 times (2026-12-24)."""
+    now = time.time()
+    return f"It is {time.strftime('%A %d %B %Y, %H:%M')}: {when.clock(now, now).removeprefix('at ')}."
+
+
+def minute_s() -> float:
+    """So many seconds ago the clock has changed."""
+    return time.time() % 60
+
+
+def timers(now: float) -> str:
+    """What he will say within the hour, when, and how long that still is. Of "in about 6 minutes you will say ..." he made
+    "about four minutes": he took off once more what had been taken off (8 of 14 times), and when the bread is done he worked
+    out wrong, 7 of 9 times (2026-12-25)."""
+    return "".join(f' Left until you say "{p["say"] or p["text"]}" [{p["id"]}] {when.clock(p["due"], now)}: '
+                   f'{when.left(p["due"], now)}.'
+                   for p in memory().due(now + 3600) if p["due"] > now)
+
+
+def has_rung(text: str, wake: bool) -> str:
+    """For when somebody answers an alarm or a reminder. Asked for ten more minutes he said "Go on, then" and set nothing, or
+    that it was time to get up, 4 of 4 times (2026-12-24)."""
+    done, does, how = ("woke", "wakes", " and wake=true") if wake else ("reminded", "reminds", "")
+    return (f'At {time.strftime("%H:%M")} you {done} them: "{text}" That is over now. If they want more time, give it to them: '
+            f'set a new one with `remember`{how} before you say a word, or nobody {does} them.')
 
 
 def begun(doing: str, **more) -> dict:
@@ -346,6 +381,7 @@ class Talk:
         self.came_of_it: float | None = None  # ... and how far the best move goes that has come of it, if one has
         # at the latest: he practises, or dreams, and will tell how it went. Until then the conversation is not closed for quiet
         self.practises_until = self.dreams_until = self.films_until = NEVER
+        self.clock_t = time.monotonic()  # when he was last told what time it is
         self.asked_t = NEVER  # when it last got words to answer
         self.saying = ""  # his answer, on its way through the loudspeaker
         self.gone_on = 0  # how often he was told to go on with his story
@@ -358,6 +394,8 @@ class Talk:
         self.reminded: int | None = None  # the move that he was last reminded of
         self.acted = False  # these words are what became of a move
         self.their_word = False  # somebody has said something since he last felt something, or found his neck locked
+        self.of_desk = False  # ... and that was a picture of the desk camera
+        self.looked = ""  # which way he turned his head last
         self.to_somebody = False  # what he says or does next answers what somebody said
         self.kept = False  # he has kept how he stands, and nobody has moved his joints since
         self.learns = {FACE, *LEARNING}  # what he is still learning, as far as his body has told
@@ -376,7 +414,7 @@ class Talk:
     async def _send_audio(self, pcm: bytes) -> None:
         raise NotImplementedError
 
-    async def _tell(self, text: str, answer: bool) -> None:
+    async def _tell(self, text: str, answer: bool, about: str = "") -> None:
         raise NotImplementedError
 
     async def _answer(self, call_id: str, name: str, result: dict) -> None:
@@ -431,22 +469,23 @@ class Talk:
 
     def prompt(self, why: str = "") -> str:
         """What hardly changes comes first: providers keep the beginning of a prompt in a cache."""
-        now = " ".join(filter(None, [f"It is {time.strftime('%A %d %B %Y, %H:%M')}.", self.body.context(), memory().lately(),
-                                     self.hub.lately()]))
+        self.clock_t = time.monotonic()
+        now = " ".join(filter(None, [clock(), when.calendar(), self.body.context(), memory().lately(), self.hub.lately()]))
         know = working_memory(MEMORY_CHARS, ids=True, own=LESSONS)
         with suppress(BodyError, OSError):
             self.learns = learning(self.body.moves())
         return soul.prompt("voice", self.MORE, moves_text(self.body), f"# What you know now\n\n{know}" if know else "",
                            f"# Now\n\n{now}" + (f" You are listening because: {why}." if why else ""))
 
-    async def tell(self, text: str, answer: bool = True, more: str = "") -> None:
+    async def tell(self, text: str, answer: bool = True, more: str = "", about: str = "") -> None:
         """Words that did not come through the microphone. answer: he may react to them; else he just knows. more: how to go
-        on after that, if he has said hardly anything yet."""
+        on after that, if he has said hardly anything yet. about: of what he just knows about this, only the last counts."""
         if answer:
+            await self._keep_time()
             self.asked_t = time.monotonic()
             self.to_somebody = self.to_somebody and not text.startswith("<")
             self.acted = self.acts and text.startswith("<")
-            self.their_word = not text.startswith("<senses>")
+            self.their_word, self.of_desk = not text.startswith("<senses>"), False
             self.at_it.clear()
             if not text.startswith("<senses>"):
                 self.n_said, self.unfinished, self.astray = 0, False, False
@@ -456,7 +495,15 @@ class Talk:
             more = "" if text is GO_ON else FINISH if self.unfinished else NOT_TWICE if self.n_said >= LONG else more
             if more:
                 text = f"{text.removesuffix('</senses>')}{more}</senses>"
-        await self._tell(text, answer)
+        await self._tell(text, answer, about)
+
+    async def _keep_time(self) -> None:
+        """A conversation lasts for up to two hours, and he would go on giving the time at which it began. How long a timer
+        still has he guessed or read wrong from the clock, 3 of 4 times (2026-12-24): that is counted for him as well."""
+        soon, t = timers(time.time()), time.monotonic()
+        if t - self.clock_t > min(minute_s(), SOON_S if soon else 60):
+            self.clock_t = t
+            await self._tell(f"<senses>{clock()}{soon}</senses>", False, "clock")
 
     # ---- what is said --------------------------------------------------------------------------------------------
 
@@ -465,12 +512,14 @@ class Talk:
         reminded of it before he answers: asked how he was he made up a fall, 1 of 3 times. Told here as well what `act` and
         `after` do with that move, he did it twice or broke it off, 2 of 14 times (2026-12-24)."""
         begins, self.mid_sentence, s = not self.mid_sentence, not paused, self.body.now()
+        if begins:
+            self.go(self._keep_time())
         doing = self.row[1] or (s.move if s and s.busy else "")
         which, stopped = self.row[0] or (s.job if s else 0), time.monotonic() - self.hub.engine.stop_t < 1
         if begins and doing and which != self.reminded and not stopped:
             self.reminded = which
             feet = ", on your feet" if on_his_feet(s) else ""
-            self.go(self.tell(AT_IT.format(feet, doing.replace("_", " ")), answer=False))
+            self.go(self.tell(AT_IT.format(feet, doing.replace("_", " ")), answer=False, about="move"))
 
     def doubted(self) -> None:
         """He is just being told that they are probably not for him."""
@@ -605,9 +654,11 @@ class Talk:
 
     def _do(self, name: str, args: dict) -> dict:
         if name in memory_tools.TOOLS:
+            if name != "recall":
+                self.clock_t = NEVER  # asked right after it when that is, he does not know the new time yet
             return {"ok": True, "result": memory_tools.call(name, args)}
         if name == "act":
-            move, then = str(args.get("move") or ""), [str(s) for s in args.get("then") or [] if s]
+            move, *then = [str(s) for s in (args.get("move"), *(args.get("then") or [])) if s] or [""]
             if self.astray and (lost := [s for s in (move, *then) if spelled(s, LEADS)]):
                 return {"ok": False, "why": f"you have left that out: {', '.join(lost)}. From where you are now it would lead "
                                             "somewhere else. Do it only when your human asks for it again", "now": SAID}
@@ -680,9 +731,9 @@ class Talk:
             words = f"_{re.sub(r'[^a-z]+', '_', about.lower())}_"
             if len(named := [k for k in kinds if f"_{k}_" in words]) == 1:  # "a new dance" is about "dance"
                 args["about"] = named[0]
-        if name == "look" and (way := str(args.get("to"))) in HEAD:
+        if name == "look" and (way := str(args.get("to") or args.get("further") and self.looked or "")) in HEAD:
             self.hub.wait_unlatched()
-            more = int(args.get("further") or 0)
+            more, self.looked = int(args.get("further") or 0), way
             if self.began and self.row[1] in HEAD_ALONE:
                 return self._act(f"look_{way}", more, [], after=True)
             return self._look_to(way, more, [])
@@ -877,6 +928,8 @@ class Talk:
         """His head goes there, or `more` degrees further than now, and he is told how far that is: told only "ok", he went on
         saying that he turned it while it was at its limit (2026-12-23). While his neck may not turn to the side, all of
         him does."""
+        if self.of_desk and not self.their_word and way not in ("human", "ahead"):
+            return {"ok": False, "why": NOT_HIS_HEAD, "now": SAID}
         head = self.body.tonyd.state()["head"]
         if way == "human":
             return self._turn(FACE, 0, then) if "pan" in head["locked"] else self._turns(HEAD[way], then, self._at_human)
@@ -1204,7 +1257,7 @@ class Talk:
                 seen = BLIND
             if keep:
                 pictures.keep(here["jpeg"], here["eye"], seen)
-                return f"The picture is {PAGE}. On it: {seen}"
+                return f"The picture{' of the desk camera' * (here['eye'] == 'desk')} is {PAGE}. On it: {seen}"
             return f"You have looked{f' to your {side}' if side else ''}. {seen}"
 
         while not got and args.get("eye") != "desk" and self.turning:
@@ -1215,6 +1268,7 @@ class Talk:
             log.exception("a look")
             news = f"You could not look: {e}"
         await self.news(news, AND_THEN)
+        self.of_desk = args.get("eye") == "desk"
 
     async def _look_around(self, job: int, question: str, keep: bool) -> None:
         """His head goes to both sides and back, and somebody with eyes tells him what is on the wide picture."""

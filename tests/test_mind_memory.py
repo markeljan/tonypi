@@ -8,7 +8,7 @@ from datetime import datetime
 import pytest
 
 from tonypi.mind import when
-from tonypi.mind.memory import Memory, _forms, _stem, alike, clean, memory, remember_event, tell
+from tonypi.mind.memory import Memory, _forms, _stem, alike, clean, memory, related, remember_event, tell
 
 NOW = datetime(2026, 12, 22, 15, 30).timestamp()  # a Tuesday
 H, D = 3600, 86400
@@ -92,11 +92,93 @@ def test_telling_when():
     assert when.stamp(NOW - 60, NOW) == "15:29" and when.stamp(NOW - D, NOW) == "Mon 21 Dec 15:30"
 
 
+def _at(text, now=datetime(2026, 12, 24, 20, 30)):  # a Thursday evening
+    t = when.moment(text, now.timestamp())
+    return t and f"{datetime.fromtimestamp(t):%d %H:%M}"
+
+
+def test_a_time_to_come_as_models_write_it():
+    for text, at in {"10 minutes": "24 20:40", "1h30m": "24 22:00", "an hour and a half": "24 22:00", "two hours": "24 22:30",
+                     "in half an hour": "24 21:00", "18:30": "25 18:30", "21:15": "24 21:15", "today 08:00": "24 08:00",
+                     "tomorrow 08:00": "25 08:00", "Monday at 8:15 pm": "28 20:15", "08:00 on Sunday": "27 08:00",
+                     "Thursday 21:00": "24 21:00", "next Thursday 21:00": "31 21:00", "tonight 00:30": "25 00:30",
+                     "12 am": "25 00:00", "2026-12-31T18:00Z": "31 18:00", "2026-12-31": "31 09:00",
+                     "26 December 12:00": "26 12:00", "Saturday, Dec 26, 2 pm": "26 14:00",
+                     "3rd of January at noon": "03 12:00", "tomorrow at noon": "25 12:00"}.items():
+        assert _at(text) == at, text
+    for text in ("soon", "10", "tomorrow at 8", "8:00 in the evening", "1 month", "next week", "25:00", "31 November 10:00"):
+        assert _at(text) is None, text
+    late = datetime(2026, 12, 25, 0, 30)  # nobody has slept yet: tomorrow is when it gets light
+    assert _at("tomorrow 07:00", late) == "25 07:00" and _at("tomorrow 02:00", late) == "26 02:00"
+
+
+def test_how_often_something_comes_again():
+    due = datetime(2026, 12, 25, 8).timestamp()  # a Friday
+    for every, one, then in (("days", "day", (26, 8)), ("weekday", "weekday", (28, 8)), ("7 days", "week", (32, 8)),
+                             ("two hours", "2 hours", (25, 12)), ("every hour", "hour", (25, 11)),
+                             ("14 days", "2 weeks", (39, 8)), ("half an hour", "30 minutes", (25, 11))):
+        assert when.often(every) == one
+        assert when.again(due, every, due + 2.5 * H) == datetime(2026, 12, 1, then[1]).timestamp() + (then[0] - 1) * D, every
+    assert when.again(due, "2 hours", due - 60) == due  # still to come
+    assert not any(map(when.often, ("month", "Monday", "10 seconds", ""))) and when.again(due, "", due) is None
+
+
+def test_he_need_not_make_words_of_a_time():
+    now = datetime(2026, 12, 24, 20, 30).timestamp()
+    for ahead, said in ((-600, "10 minutes ago"), (230, "in 3 minutes and 50 seconds"),
+                        (59 * 60, "in 59 minutes"), (1.5 * H, "in 90 minutes, at ten at night"),
+                        (2.5 * H, "at eleven at night"), (4 * H, "at half past twelve at night"),
+                        (10 * H, "tomorrow at half past six in the morning"), (15.5 * H, "tomorrow at noon"),
+                        (3 * D + 23.75 * H, "on Monday at a quarter past eight in the evening"),
+                        (7 * D - 7 / 60 * H, "on Thursday 31 December at eight twenty-three in the evening"),
+                        (24.6 * H, "tomorrow at nine oh six in the evening")):
+        assert when.spoken(now + ahead, now) == said
+    assert when.calendar(now).endswith(" Friday 25, Saturday 26, Sunday 27, Monday 28, Tuesday 29, Wednesday 30, "
+                                       "Thursday 31 December.")
+    assert "Thursday 31, Friday 1 January, " in when.calendar(now + 5 * D)
+
+
+def test_the_time_is_what_a_clock_shows():
+    t = datetime(2026, 12, 24, 23, 18, 50).timestamp()
+    assert when.clock(t, t) == "at eleven eighteen at night"
+    assert when.with_time("Up.", t) == "It is eleven eighteen at night. Up."
+    assert when.spoken(when.moment("tomorrow 12:00", t), t) == "tomorrow at noon"
+    t += H  # whoever has not slept yet says "tomorrow" again
+    assert when.spoken(when.moment("tomorrow 12:00", t), t) == "today at noon"
+    assert when.spoken(t + 7200, t) == "at two eighteen in the morning"
+
+
+def test_how_long_is_left():
+    for s, said in ((2, "5 seconds"), (41, "40 seconds"), (59, "1 minute"), (90, "1 minute and 30 seconds"),
+                    (152, "2 minutes and 30 seconds"), (350, "5 minutes and 50 seconds"), (596, "10 minutes"),
+                    (1380, "23 minutes"), (3600, "60 minutes")):
+        assert when.left(1000 + s, 1000) == said
+
+
+def test_what_is_to_come_on_top():
+    for text, s in {"Give them two more minutes.": 120, "Oh, they are still soft. Two more minutes.": 120,
+                    "5 more minutes": 300, "Another minute, please.": 60, "another half an hour": 1800,
+                    "ten minutes longer": 600, "Can you wake me ten minutes earlier?": -600, "Make it six.": None,
+                    "Make it five minutes in all.": None, "Not two more minutes, five more minutes.": None,
+                    "One more joke in five minutes.": None}.items():
+        assert when.more(text) == s, text
+
+
+def test_who_is_woken_hears_what_time_it_is_then():
+    t = datetime(2026, 12, 25, 7, 21).timestamp()
+    for say, rest in (("It is twenty-nine minutes to ten in the evening. Time to get up.", "Time to get up."),
+                      ("It's half past six, Sam. Up you get.", "Sam. Up you get."), ("It is 6:30 a.m.", "Time to get up."),
+                      ("Good morning. Six o'clock, time for your two pills.", "Good morning. time for your two pills."),
+                      ("Your train leaves at ten.", "Your train leaves at ten.")):
+        assert when.with_time(say, t) == f"It is seven twenty-one in the morning. {rest}"
+
+
 def test_words_in_other_forms():
     for family in ("like likes liked liking", "city cities", "try tries tried trying", "stop stopped stopping", "use used",
                    "meeting meetings meet meets", "glass glasses", "movie movies", "need needs needed", "ring rings"):
         assert len({_stem(w) for w in family.split()}) == 1, family
     assert set(_forms("making")) == {"making", "make", "made"} and set(_forms("mad")) == {"mad"}
+    assert related("wake", "Sam wants to be woken at six.") and not related("vitamins", "Call the dentist.")
 
 
 def test_a_repeated_event_is_one_entry(m):
@@ -216,8 +298,9 @@ def test_working_memory_keeps_what_matters(m):
     m.event("said", "So I see.", t=NOW - 57)
     text = m.working(now=NOW)
     order = [text.index(x) for x in ("## Your human", "walnuts", "## People", "ana: Her birthday", "## What you have learned",
-                                     "slip", "## Promises", "dentist (due 17:30)", "## Lately", "20 Dec: He had a bad day",
-                                     "## The last things said", "human: I am back", "you: So I see.")]
+                                     "slip", "## Promises", "dentist (due at half past five in", "## Lately",
+                                     "20 Dec: He had a bad day", "## The last things said", "human: I am back",
+                                     "you: So I see.")]
     assert order == sorted(order) and "toast" not in text
     assert m.recall("toast", now=NOW)  # faded, not gone
     assert "[n1]" in m.working(now=NOW, ids=True)
@@ -249,12 +332,24 @@ def test_forgetting_too_much_asks_first(m):
     assert m.forget(ids=["e3"])["events"] == 1
 
 
+def test_a_file_from_before_reminders_came_again(m):
+    m.note("Call the dentist", kind="promise", due=NOW + H, now=NOW)
+    for column in ("every", "wake", "skip"):
+        m.db.execute(f"ALTER TABLE notes DROP COLUMN {column}")
+    m.db.execute("PRAGMA user_version = 1")
+    m.close()
+    assert [(n["text"], n["every"]) for n in m.notes()] == [("Call the dentist", "")]
+    m.note("Water the plants", kind="promise", due=NOW + H, every="week", now=NOW)
+    m.kept(m.notes()[1], NOW + H + 1)
+    assert m.notes()[1]["due"] == NOW + H + 7 * 86400 and m.db.execute("PRAGMA user_version").fetchone()[0] == 2
+
+
 def test_due_promises(m):
     a = m.note("Take the pizza out", kind="promise", due=NOW + 600, say="The pizza. It is time.", now=NOW)
     assert m.due(NOW) == [] and m.due(NOW + 601)[0]["say"] == "The pizza. It is time."
     m.end([a], NOW + 601)
     assert m.due(NOW + 700) == []
-    assert "done" in tell(m.recall("pizza", now=NOW + 700)[0], NOW + 700)
+    assert "over" in tell(m.recall("pizza", now=NOW + 700)[0], NOW + 700)
 
 
 def test_text_from_outside_cannot_pose_as_a_prompt():

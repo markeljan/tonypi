@@ -53,7 +53,7 @@ from tonypi.core.client import LabClient
 from tonypi.core.feed import BodyFeed, BodyState, Eye
 from tonypi.core.files import keep, kept
 from tonypi.core.paths import user_dir
-from tonypi.mind import models
+from tonypi.mind import models, when
 from tonypi.mind.loop import Mind
 from tonypi.motion.tunes import Tunes
 from tonypi.tonyd.client import TonydClient, TonydError
@@ -72,7 +72,7 @@ from tonypi.voice.audio import (
     resample,
 )
 from tonypi.voice.live import SHUT_OUT, LiveBrain
-from tonypi.voice.talk import part_of
+from tonypi.voice.talk import has_rung, part_of
 
 log = logging.getLogger("tonypi.voice")
 
@@ -89,6 +89,7 @@ RETRY_S = 120  # the deep brain, or the cloud voice while the local ears stand i
 SOFTER, WHISPER = 0.6, 10  # one step of his loudness, and how many percent are a whisper
 WAKE_FAILS_LOCAL = 2  # failed starts in a row before the local ears take over
 CANNOT_EVERY_S = 300  # somebody who goes on talking to him hears only this often that he can't answer
+UNHEARD_S = 15  # the line to his voice broke: what was said this long ago he hears once more
 BODY_POLL_S = 0.05
 EARS_STAY_S = 10  # the second pair of ears goes this long after it was last needed
 READ_LATE_S = 0.6  # ... and has read every word this long after it was said
@@ -107,7 +108,12 @@ LOOK_UP_DEG = 20  # whoever talks to him is far above him
 UPRIGHT_DEG = 20  # he stands when he leans less than that
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
 LOOK_GAP_S = {"gemini": 8, "anthropic": 8}  # between two looks by a model; a subscription's route gets a minute
-SOMEONE_NEAR_S = 900
+HEARD_S = 60  # whoever is noticed this shortly before or after a reminder has heard it
+SET_S = 10  # what is said this soon after an alarm was set belongs to that: "One more minute. Thanks.", and they sleep on
+UP_S, DAY = 900, range(7, 22)  # at any other hour whoever was noticed this long ago is still up
+CALLED_S = 1800  # so long after an alarm or a reminder "ten more minutes" may mean that one
+LATE_S = 60  # whom he wakes later than this he tells the time anew
+WAKE_S, LOUDER = 20, 15  # to wake somebody: the second call comes after this long, and each is this many percent louder
 HERE_S = 150  # whoever he saw, heard or felt this long ago is still here: after 120 s without any motion he looks again
 SWITCH_LABEL = {"local": "the local agent", "live": "live mode"}
 
@@ -173,10 +179,12 @@ class Hub:
         self.wake_failures = self.brain_failures = 0  # in a row
         self.next_retry_t = NEVER
         self.reconnect = False  # the session dropped while he was needed: bring it back (not after a sleep)
+        self.unheard_t = math.inf  # ... and what was said since then got no answer
         self.local_fallback = False  # the local ears stand in (announced once)
         self.ears = None  # the local ones, loaded on first use
         self.piper: Piper | None = None
-        self.called_out: set[str] = set()  # reminders already said into an empty room
+        self.calls: dict[str, tuple[int, float]] = {}  # reminders nobody seems to have heard: how often said, and when last
+        self.rang: tuple[float, str] = (NEVER, "")  # when he last woke or reminded somebody, and what he has to know of it
         self.no_voice_until = NEVER  # no reminder before then
         self._parts: list[str] = []  # of an utterance, from GPT-Live
         self._pause_timer: asyncio.TimerHandle | None = None
@@ -481,8 +489,8 @@ class Hub:
         return await self.say_local(text)
 
     async def say_local(self, text: str) -> bool:
-        """Without the cloud: the one sentence he carries with him, or Piper."""
-        if text == eleven.CANNOT and (pcm := eleven.cannot()):
+        """Without the cloud: what he has recorded, or Piper."""
+        if pcm := eleven.recorded(text):
             self.audio.speaker.say(pcm, eleven.OUT_RATE)
             return True
         if not local_models.allowed():  # Piper never loads
@@ -493,17 +501,51 @@ class Hub:
         self.audio.speaker.say(await asyncio.to_thread(self.piper.synth, text), self.piper.rate)
         return True
 
-    def remind(self, text: str) -> bool:
-        """For the mind (its own thread): say this. True when he said it and somebody was near enough to hear it. Into an
-        empty room he calls only once, without a voice he waits a minute, and the mind tries again."""
-        near = self.engine.someone_near(SOMEONE_NEAR_S)
-        if time.monotonic() < self.no_voice_until or not near and text in self.called_out:
+    def remind(self, promise: dict) -> bool:
+        """For the mind (its own thread): say what he has promised to say. True when that is done: somebody has heard it.
+        Nobody to be noticed: they are asleep or next door, and he calls again after 1, 3, 7, 15 and 31 minutes, as long as
+        the mind asks him to. What comes again within the day he says once, and at night only to somebody who is up. Whom he
+        is to wake he calls three times as often, and louder, until they do something: seeing them is no sign of that."""
+        text, wake, which = promise["say"] or promise["text"], promise["wake"], promise["id"]
+        if 0 < when.step(promise["every"]) < 86400:
+            return time.localtime().tm_hour not in DAY and not self.engine.someone_near(UP_S) or self._call(text)
+        now, (calls, said_t) = time.monotonic(), self.calls.get(which, (0, NEVER))
+        if now - said_t > 3600:  # that was yesterday's
+            calls = 0
+        awake_s = min(max(HEARD_S, now - said_t if calls else 0), time.time() - promise["t"] - SET_S)
+        here = self.engine.stirred(awake_s) if wake else self.engine.someone_near(HEARD_S)
+        if here and calls and (wake or now - said_t < HEARD_S):
+            del self.calls[which]
+            return True
+        if wake and self.asleep:  # whoever answers need not call him by his name
+            self._loop.call_soon_threadsafe(self.wake_up, "he is to wake somebody")
+        late = when.with_time(text, time.time()) if wake and time.time() - promise["due"] > LATE_S else ""
+        if (calls and not here and now - said_t < (WAKE_S if wake else HEARD_S) * 2 ** (calls - 1)
+                or not self._call(late or text, min(LOUDEST, NORMAL + LOUDER * calls) if wake else 0, late and text)):
             return False
-        if not asyncio.run_coroutine_threadsafe(self.live.say(text), self._loop).result():
+        if here:
+            self.calls.pop(which, None)
+        else:
+            self.calls[which] = calls + 1, time.monotonic()
+        self.rang = time.monotonic(), has_rung(text, wake)
+        if self.live.talk:
+            self._loop.call_soon_threadsafe(self.notice, self.rang[1], True)
+        return here
+
+    def _call(self, text: str, percent: float = 0, or_else: str = "") -> bool:
+        """Say it, from another thread, and at least this loud, or else what he has recorded. Without a voice not every two
+        seconds anew."""
+        if time.monotonic() < self.no_voice_until:
+            return False
+        speaker, was = self.audio.speaker, self.audio.speaker.percent
+        speaker.percent = loud = max(was, percent)
+        said = any(asyncio.run_coroutine_threadsafe(self.live.say(line), self._loop).result()
+                   for line in (text, or_else) if line)
+        if not said:
             self.no_voice_until = time.monotonic() + 60
-            return False
-        (self.called_out.discard if near else self.called_out.add)(text)
-        return near
+        if speaker.percent == loud:
+            speaker.percent = was
+        return said
 
     # ---- the live voice: somebody talks and it is there, nobody does and it goes -------------------------------------
 
@@ -526,16 +568,16 @@ class Hub:
         elif self.voice == "off":
             asyncio.create_task(self.wake(why))
 
-    async def wake(self, why: str, hold: bool = True) -> bool:
-        """Start a live voice (no-op if one is up). hold: replay the mic from just before the speech onset into it, so
-        "Teddy, wave" arrives whole. True once it hears the mic."""
+    async def wake(self, why: str, hold: float = 2) -> bool:
+        """Start a live voice (no-op if one is up). hold: replay the mic into it from so many seconds ago on, which is just
+        before the speech onset, so "Teddy, wave" arrives whole. True once it hears the mic."""
         live = self.live
         if self.mode != "live":
             return False
         if self.voice == "on" and live.voice_on:
             return True
         if hold:
-            self.audio.start_hold()
+            self.audio.start_hold(hold)
         async with self._voice_lock:
             if self.voice == "on" and live.voice_on:
                 self.audio.release_hold(**live.replay())
@@ -555,7 +597,7 @@ class Hub:
                 self.next_retry_t = time.monotonic() + min(60.0, 5.0 * 2 ** (self.wake_failures - 1))
                 if self.wake_failures >= WAKE_FAILS_LOCAL and local_models.mode() == "fallback":
                     await self._go_local()
-                elif self.last_wake_t >= t0 - 1.0 and time.monotonic() - self.last_cannot_t > CANNOT_EVERY_S:
+                elif (hold or self.last_wake_t >= t0 - 1.0) and time.monotonic() - self.last_cannot_t > CANNOT_EVERY_S:
                     self.last_cannot_t = time.monotonic()  # someone is talking to him: say why nothing comes
                     await self.say_local(eleven.CANNOT)
                 return False
@@ -614,7 +656,8 @@ class Hub:
         """What he did and found out while nobody talked to him, for the beginning of a conversation."""
         away = self.live.shut_out and (f"{SHUT_OUT}. Claude does your deep thinking meanwhile. Wandering about and long tasks "
                                        "in the background have to wait.")
-        return " ".join(filter(None, [self.dreamed, *self.news[-5:], away]))
+        rang = time.monotonic() - self.rang[0] < CALLED_S and self.rang[1]
+        return " ".join(filter(None, [self.dreamed, *self.news[-5:], away, rang]))
 
     async def sleep_voice(self, why: str) -> None:
         async with self._voice_lock:
@@ -629,6 +672,15 @@ class Hub:
         core = self.live.last_activity()
         heard = max(self.live.heard_t(), self.engine.sound_t)
         return time.monotonic() - max(core, min(heard, core + HEARD_AWAKE_S))
+
+    def _unheard_since(self) -> float:
+        """The line to his voice has just broken. Has somebody talked since his last word, and he has not answered them, or done
+        what they asked for? Then they need not say it twice."""
+        ears, quiet_t, talk = self.engine.hearing, self.audio.voice_until, self.live.talk
+        said = ears.segment or ears.last
+        if not said or said.start < quiet_t or self.last_heard_t > said.start and not (talk and talk.to_somebody):
+            return math.inf
+        return max(quiet_t, time.monotonic() - UNHEARD_S)
 
     async def keep_voice(self) -> None:
         """Once a second: end a conversation nobody has, bring back one that dropped in the middle, prepare the next one,
@@ -648,7 +700,8 @@ class Hub:
                     continue
                 if self.voice == "on" and not live.voice_on:
                     self.voice, self.next_retry_t, self.reconnect = "off", NEVER, not self.asleep
-                    log.warning("the voice dropped")
+                    self.unheard_t = self._unheard_since()
+                    log.warning("the voice dropped%s", ", and somebody waits for an answer" * (self.unheard_t < now))
                     await live.stop_voice()
                 if self.voice == "on" or not (live.busy() or self.voice_idle_s() < 20):
                     self.reconnect = False  # back, or not needed any more
@@ -660,7 +713,8 @@ class Hub:
                     await self.sleep_voice("he sleeps until he is called")
                 if self.voice == "off":
                     if self.reconnect and now >= self.next_retry_t:
-                        await self.wake("it dropped in the middle", hold=False)
+                        ago = now - self.unheard_t
+                        await self.wake("it dropped in the middle", hold=ago if 0 < ago < UNHEARD_S else 0)
                     elif now - ready_t > READY_EVERY_S:
                         ready_t = now
                         await live.get_ready()

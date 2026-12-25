@@ -39,7 +39,7 @@ brain dir ~/.local/share/tonypi/brain (memory.sqlite, goals, learning) ← mind/
   does `say` on voice.sock: an error when he could not, `spoken: false` when he waits for a pause. A voice that drops
   while it is needed reconnects with backoff. Two failed starts in a row: with local models "fallback"
   (`tonypi-models`), the local ears (streaming ASR) send what the engine judges meant for him to L and Piper answers;
-  with "off" (the default) nothing local loads: he says that he can't reach his mind (one stored sentence, in his own
+  with "off" (the default) nothing local loads: he says that he can't reach his mind (a recorded sentence, in his own
   voice, at most every 5 min) and tries again when somebody talks to him. `status`: `session`, `voice`, `idle_s`, `busy`, `wakes`, `replay`, `local_models`, `companion`.
 - Stop is an intent in the engine, not a keyword override: a stop at the start of an utterance stops a moving body on
   the partial transcript (latched, before any model); while nothing moves, only a stop judged meant for him stops

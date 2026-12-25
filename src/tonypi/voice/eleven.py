@@ -20,8 +20,9 @@ import math
 import os
 import re
 import time
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from contextvars import ContextVar
+from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx2
@@ -49,7 +50,7 @@ ADDRESS_S = 600  # the address of a conversation can be used for 15 minutes
 HUSH_S = 3  # so long after he was interrupted the rest of what he wanted to say may still be coming in
 QUIET_S = 7  # so long the agent waits at most for more after a single word
 HELD_S = 1.5  # ... and mostly after a whole sentence
-CANNOT = "I can't reach my mind right now."  # he carries the sound of it with him, for when nothing can be reached
+CANNOT = "I can't reach my mind right now."  # one of the sentences that he has recorded, for when nothing can be reached
 SILENT = "Stay silent. Use it whenever nothing needs saying: the words were not meant for you (a television, people talking " \
          "to each other), or silence is the better answer."
 UNSAID = re.compile(r"\W*skip(_|\s?turn\b|\W*$)", re.I)  # now and then he writes that tool's name and does not call it
@@ -70,10 +71,16 @@ class Gone(RuntimeError):
     """What we remember of the workspace is not there any more."""
 
 
-def cannot() -> bytes:
-    """CANNOT in his voice, or nothing when it was never fetched."""
+def recording(text: str) -> Path:
+    """Where the sound of a sentence is, once he has recorded it with the voice he has now."""
+    voice = os.environ.get("ELEVENLABS_VOICE_ID") or kept(live_dir() / "eleven.json", {}).get("voice")
+    return live_dir() / f"{hashlib.sha256(f'{voice} {text}'.encode()).hexdigest()[:16]}.pcm"
+
+
+def recorded(text: str) -> bytes:
+    """A sentence in his voice, without any network, or nothing when he has not recorded it."""
     try:
-        return (live_dir() / "cannot.pcm").read_bytes()
+        return recording(text).read_bytes()
     except OSError:
         return b""
 
@@ -117,7 +124,7 @@ class Account:
         self.route = route  # the model that thinks for the voice
         self.http = http or httpx2.AsyncClient(base_url=API, timeout=10, limits=httpx2.Limits(keepalive_expiry=120),
                                                headers={"xi-api-key": os.environ.get("ELEVENLABS_API_KEY", "")})
-        self.file = live_dir() / "eleven.json"  # what was made: {"voice", "agent", "tools": ids, "want", "cannot"}
+        self.file = live_dir() / "eleven.json"  # what was made: {"voice", "agent", "tools": ids, "want"}
         self._busy = asyncio.Lock()
         self._refused = ""  # a "want" that ElevenLabs did not accept
         self._next: tuple[str, float] = ("", 0.0)  # an address kept ready, and until when it is good
@@ -207,13 +214,22 @@ class Account:
         (url, until), self._next = self._next, ("", 0.0)
         return url if time.monotonic() < until else await self._sign()
 
-    async def get_ready(self) -> None:
-        """Called now and then: keep a fresh address, and the sentence for when there is none."""
+    async def get_ready(self, promised: Iterable[str] = ()) -> None:
+        """Called now and then: keep a fresh address, and the sound of what he has to be able to say without any network: that
+        there is none, and what he has promised to say. An alarm that needs the internet is none."""
         if time.monotonic() > self._next[1]:
             self._next = await self._sign(), time.monotonic() + ADDRESS_S
-        if not (self._made().get("cannot") and cannot()):  # nor after a change of his voice, which writes the file anew
-            (live_dir() / "cannot.pcm").write_bytes(b"".join([pcm async for pcm in self._speech(CANNOT)]))
-            keep(self.file, {**self._made(), "cannot": True})
+        files = {recording(text): text for text in (CANNOT, *promised)}
+        for file, text in files.items():
+            if not recorded(text):  # an empty one: he was switched off before it was on his card
+                part = file.with_suffix(".part")
+                with open(part, "wb") as f:
+                    f.write(b"".join([pcm async for pcm in self._speech(text)]))
+                    f.flush()
+                    os.fsync(f.fileno())
+                part.replace(file)
+        for old in set(live_dir().glob("*.pcm")) - set(files):
+            old.unlink()
 
     async def _sign(self) -> str:
         ask = "/v1/convai/conversation/get-signed-url"
@@ -225,6 +241,8 @@ class Account:
 
     async def speak(self, text: str, speaker: Speaker) -> None:
         """Exactly these words, in his voice, with or without a conversation."""
+        if pcm := recorded(text):
+            return speaker.say(pcm, OUT_RATE)
         cuts = speaker.cuts
         async for pcm in self._speech(text):
             if speaker.cuts != cuts:  # somebody talked over him
@@ -265,8 +283,8 @@ class ElevenTalk(Talk):
 
     async def _open(self, prompt: str) -> None:
         self.go(self.whom.open())
-        self.ws = await connect(await self.account.address(), open_timeout=5, ping_interval=10, ping_timeout=10,
-                                max_size=None, compression=None)
+        self.ws = await connect(await self.account.address(), open_timeout=5, ping_interval=2, ping_timeout=4,
+                                max_size=None, compression=None)  # a dead line is noticed while they still wait for him
         await self._send(type="conversation_initiation_client_data",
                          conversation_config_override={"agent": {"prompt": {"prompt": prompt}}})
         while (m := json.loads(await self.ws.recv())).get("type") != "conversation_initiation_metadata":
@@ -285,12 +303,13 @@ class ElevenTalk(Talk):
     async def _send_audio(self, pcm: bytes) -> None:
         await self._send(user_audio_chunk=base64.b64encode(pcm).decode())
 
-    async def _tell(self, text: str, answer: bool) -> None:
+    async def _tell(self, text: str, answer: bool, about: str = "") -> None:
         if answer:  # when it had nothing more to say, it tells of no interruption
             self.fresh = self.last + 1
             if text != self.whom.turn_text:
                 self.whom.leave()
-        await self._send(type="user_message" if answer else "contextual_update", text=text)
+        await self._send(type="user_message" if answer else "contextual_update", text=text,
+                         **({"context_id": about} if about else {}))  # the line before it with that name is gone for the model
 
     async def _answer(self, call_id: str, name: str, result: dict) -> None:
         await self._send(type="client_tool_result", tool_call_id=call_id, result=json.dumps(result, ensure_ascii=False),
@@ -443,7 +462,7 @@ class ElevenTalk(Talk):
         (17 of 17 times, 2026-12-23). False: he does not hear those words at all."""
         hears = bool(self.hub.over) or not self.audio.sounds
         if hears:
-            self.go(self.tell(DOUBT if yes else TRUST, answer=False))
+            self.go(self.tell(DOUBT if yes else TRUST, answer=False, about="whom"))
         return hears
 
     def whose(self, mine: bool) -> None:
