@@ -173,8 +173,9 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          "a while\". Not for a goodnight, and not for \"be quiet\": then you only say nothing.",
          {}, (), None),
     Tool("think", "Give something to your slower, deeper mind and go on talking: anything you are not sure of, facts, "
-         "news, weather, the web, plans, your own code, your phone, the house, learning a new move, long work. Not a story, "
-         "however long: you tell it yourself. You will hear yourself say the answer when it is ready.",
+         "news, weather, the web, plans, your own code and a newer version of you, your phone, the house, learning a new "
+         "move, long work. Not a story, however long: you tell it yourself. You will hear yourself say the answer when it "
+         "is ready.",
          {"task": {**_S, "description": "The whole task in plain words, with what your human said and wants to have at "
                                         "the end."}}, ("task",), None),
 )}
@@ -183,9 +184,11 @@ SEE = "This is what your {eye} camera shows, {age:.0f} s ago.{side} {question} A
 SIDE = " You have turned to your {side} for it: all of this is there, and its {other} edge is straight ahead of you."
 # The voice alone told them the wrong way round how to turn that camera, 3 of 3 times (2026-12-24)
 AIM = " This camera is on the desk and looks at you. When you are asked whether all of you is in its picture and an edge " \
-      "cuts you off, say at which edge, and which way the camera has to be turned a little: at the top, up; at the " \
-      "bottom, down; at the left, to its left; at the right, to its right. At two edges across from each other it has to " \
-      "stand further away."
+      "cuts you off, say at which edge, and which way somebody has to turn the desk camera a little: at the top, up; at " \
+      "the bottom, down; at the left, to its left; at the right, to its right. At two edges across from each other it has " \
+      "to stand further away."
+# Told that they were cut off in a photo of the two of them, he moved his own head up, down and to the left (2026-12-25)
+NOT_HIS_HEAD = "that was the picture of the desk camera, and your head does not move it. Leave it at that"
 FILMED = "You have just taken a video of {seconds} s with the camera in your head. These are three pictures of it, from its " \
          "beginning, middle and end. {question} Answer in one or two plain sentences. Say only what can really be seen." + MODEST
 WIDE = "You have just turned your head left and right to take this one wide picture: {shows}. The scale on top says how far " \
@@ -386,6 +389,7 @@ class Talk:
         self.reminded: int | None = None  # the move that he was last reminded of
         self.acted = False  # these words are what became of a move
         self.their_word = False  # somebody has said something since he last felt something, or found his neck locked
+        self.of_desk = False  # ... and that was a picture of the desk camera
         self.looked = ""  # which way he turned his head last
         self.to_somebody = False  # what he says or does next answers what somebody said
         self.kept = False  # he has kept how he stands, and nobody has moved his joints since
@@ -476,7 +480,7 @@ class Talk:
             self.asked_t = time.monotonic()
             self.to_somebody = self.to_somebody and not text.startswith("<")
             self.acted = self.acts and text.startswith("<")
-            self.their_word = not text.startswith("<senses>")
+            self.their_word, self.of_desk = not text.startswith("<senses>"), False
             self.at_it.clear()
             if not text.startswith("<senses>"):
                 self.n_said, self.unfinished, self.astray = 0, False, False
@@ -723,6 +727,8 @@ class Talk:
             if len(named := [k for k in kinds if f"_{k}_" in words]) == 1:  # "a new dance" is about "dance"
                 args["about"] = named[0]
         if name == "look" and (way := str(args.get("to") or args.get("further") and self.looked or "")) in HEAD:
+            if self.of_desk and not self.their_word and way not in ("human", "ahead"):
+                return {"ok": False, "why": NOT_HIS_HEAD, "now": SAID}
             self.hub.wait_unlatched()
             more, self.looked = int(args.get("further") or 0), way
             if self.began and self.row[1] in HEAD_ALONE:
@@ -1246,7 +1252,7 @@ class Talk:
                 seen = BLIND
             if keep:
                 pictures.keep(here["jpeg"], here["eye"], seen)
-                return f"The picture is {PAGE}. On it: {seen}"
+                return f"The picture{' of the desk camera' * (here['eye'] == 'desk')} is {PAGE}. On it: {seen}"
             return f"You have looked{f' to your {side}' if side else ''}. {seen}"
 
         while not got and args.get("eye") != "desk" and self.turning:
@@ -1257,6 +1263,7 @@ class Talk:
             log.exception("a look")
             news = f"You could not look: {e}"
         await self.news(news, AND_THEN)
+        self.of_desk = args.get("eye") == "desk"
 
     async def _look_around(self, job: int, question: str, keep: bool) -> None:
         """His head goes to both sides and back, and somebody with eyes tells him what is on the wide picture."""

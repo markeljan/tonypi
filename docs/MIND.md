@@ -99,6 +99,9 @@ instead, 2 s later. "Two more minutes" for the eggs came like that 3 of 3 times,
 goes without saying is not `required`, and the code knows it: the rest of the reminder, the side he looked to last, what is
 to come after the move that he is doing (2026-12-25). In ElevenLabs' record of a conversation such an answer has two models.
 
+The desk camera is not his head. Told that they were cut off in a photo of the two of them, he moved his neck five times
+to put that right (1 of 4 times). `look` refuses that until somebody says something (2026-12-25).
+
 What he is still learning his body tells: it counts how often it has done each move, in the version that he has, and how
 often it fell (`went`, docs/CORE.md). Turns, walks, kicks and whatever stands on one leg (`LEARNING` in `voice/talk.py`) it
 has to have done three times, a move he dreamed up once, and none may throw him over more than once in ten times. So a move

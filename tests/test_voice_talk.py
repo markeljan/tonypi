@@ -45,8 +45,8 @@ from tonypi.voice.gemini_live import GeminiTalk
 from tonypi.voice.live import LiveBrain, aloud
 from tonypi.voice.echo import SILENCE
 from tonypi.voice.talk import (
-    AIM, AND_THEN, AT_IT, FINISH, GO_ON, LEARNING, NOT_TWICE, SAID, STILL_LEARNING, TOOLS, Talk, in_rows, learning,
-    moves_text, spelled)
+    AIM, AND_THEN, AT_IT, FINISH, GO_ON, LEARNING, NOT_HIS_HEAD, NOT_TWICE, SAID, STILL_LEARNING, TOOLS, Talk, in_rows,
+    learning, moves_text, spelled)
 
 ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
 PCM = base64.b64encode(pcm(0.2)).decode()
@@ -690,6 +690,8 @@ def test_through_his_camera_on_the_desk_he_sees_which_way_it_has_to_turn(house, 
                 assert question in asked[-1] and (AIM in asked[-1]) == (eye == "desk")
             await looks("Can your other camera see all of you?", "desk", "", AND_THEN)
             await looks("Is it better now, and how old are you?", "desk", "Let me see.", AND_THEN)
+            tried = await h.eleven.calls("look", to="up")  # with his own head
+            assert not tried["result"]["ok"] and tried["result"]["why"] == NOT_HIS_HEAD
             await looks("What is there, and tell me a joke.", "head", "A robot goes to the doctor. " * 3, NOT_TWICE)
             await looks("What is there, and tell me a story.", "head", "On a rock in the sea there was a light, and...", FINISH)
     asyncio.run(run())
