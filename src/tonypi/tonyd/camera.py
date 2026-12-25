@@ -18,6 +18,7 @@ from tonypi.core.feed import EyeWriter
 
 log = logging.getLogger(__name__)
 SET_CONTROL, POWER_LINE = 0xC008561C, 0x00980918  # VIDIOC_S_CTRL, V4L2_CID_POWER_LINE_FREQUENCY
+HEARD_S = 60  # after the start his voice listens too: a camera that is missing from the beginning is told only then
 
 
 def find_device() -> str | None:
@@ -58,7 +59,7 @@ class Camera:
         self._running = False
         self._missing_logged = False
         self.frames = 0
-        self.connected: bool | None = None  # None until the first open attempt
+        self.connected: bool | None = None  # None until it opens for the first time, or does not for HEARD_S
         self.on_change: Callable[[bool], None] | None = None  # called when the camera is lost / found again
 
     def _set_connected(self, ok: bool) -> None:
@@ -102,12 +103,13 @@ class Camera:
         except ImportError:
             log.error("opencv not installed (uv sync --extra vision): camera disabled")
             return
-        cap, failures = None, 0
+        cap, failures, began = None, 0, time.monotonic()
         while self._running:
             if cap is None:
                 cap = self._open()
                 if cap is None:
-                    self._set_connected(False)  # the device is gone (a reopen that works at once is not a loss)
+                    if self.connected or time.monotonic() - began > HEARD_S:
+                        self._set_connected(False)  # the device is gone (a reopen that works at once is not a loss)
                     if not self._missing_logged:
                         log.warning("no camera found (is the USB cable seated?); retrying every 3 s")
                         self._missing_logged = True

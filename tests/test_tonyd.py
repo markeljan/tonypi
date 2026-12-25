@@ -576,23 +576,38 @@ def test_state_and_no_camera(tony):
         tony.c.snapshot()
 
 
-@pytest.mark.parametrize("seen,told", [((True, True, False, False, True), ["Camera disconnected.", "Camera reconnected."]),
-                                       ((False,), ["Camera disconnected."])])
+@pytest.mark.parametrize("seen,told", [((True, True, False, False, True), [False, True]), ((False,), [False])])
 def test_camera_lost_and_back_are_announced(seen, told):
     from tonypi.tonyd.camera import Camera
 
     said, cam = [], Camera()
-    cam.on_change = lambda ok: said.append("Camera reconnected." if ok else "Camera disconnected.")
+    cam.on_change = said.append
     for ok in seen:  # opened fine at startup is no news, and a loss is told once
         cam._set_connected(ok)
     assert said == told
+
+
+def test_a_camera_missing_from_the_start_is_told_once_somebody_hears_it(monkeypatch):
+    from tonypi.tonyd import camera
+
+    now, said, cam = [0.0], [], camera.Camera()
+    monkeypatch.setattr(camera, "time", NS(monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s)))
+    cam._open, cam._running = lambda: None, True
+
+    def told(ok):
+        said.append((ok, now[0]))
+        cam._running = False
+
+    cam.on_change = told
+    cam._loop()
+    assert said == [(False, pytest.approx(camera.HEARD_S, abs=4))]
 
 
 def test_camera_changes_reach_subscribers(tony):
     with bus.subscribe("warn") as warn:
         tony.d._camera_changed(False)
         ev = warn.get(1)
-    assert ev.data == {"text": "Camera disconnected.", "kind": "camera"}
+    assert ev.data["kind"] == "camera" and "can't see" in ev.data["text"]
 
 
 # ---- brains writing their own moves ---------------------------------------------------------------------------------

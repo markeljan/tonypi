@@ -890,7 +890,8 @@ class Tonyd:
         return Now(self.body.board.battery_mv, hot and hot[2], not self._busy() and not self.torque_maybe_on, self.leash.set["on"])
 
     def _camera_changed(self, ok: bool) -> None:
-        text = "Camera reconnected." if ok else "Camera disconnected."
+        text = "I can see again, my camera is back." if ok else (
+            "I can't see anything, my camera is not there. Maybe its plug has come loose.")
         (log.info if ok else log.warning)(text)
         self.emit("warn", text=text, kind="camera")
 
