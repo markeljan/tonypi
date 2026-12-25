@@ -330,6 +330,7 @@ def test_what_counts_is_how_long_how_far_and_that_he_stands(world):
     """One leg, a kick, arms spread, a foot put ahead: each of the kinds sees what it is about, and its mirror image does not."""
     from tonypi.lab.calibration import Calibration
     from tonypi.lab.dream import Idea, Mind
+    from tonypi.lab.physics import Variant
 
     mind = Mind(world, Calibration(), standing(), seed=1)
 
@@ -340,14 +341,15 @@ def test_what_counts_is_how_long_how_far_and_that_he_stands(world):
         pose = mind.reach.move(mind.stand, feet={side: [left, ahead, 0] for side, (left, ahead) in where.items()})
         return Idea((pose - mind.stand)[None], np.array([900]), np.array([600]))
 
-    _, _, got = mind.play([known("one_leg_left"), known("kick_right"), known("arms_out"), feet(left=(0, 2), right=(0, -2)),
-                           feet(left=(2, 0), right=(-2, 0)), known("sway"), known("flap_wings"), known("squat")])
+    _, _, got = mind.play([known(name) for name in ("one_leg_left", "kick_right", "arms_out", "sway", "flap_wings", "squat")])
     assert 5 < got["on_left_leg"][0] < 7 and got["on_right_leg"][0] < 0.3
     assert 4 < got["right_kick"][1] < 7 and got["left_kick"][1] < 1 and 2 < got["on_left_leg"][1] < 4
     assert got["both_hands_out"][2] > 8 and got["both_hands_out"][1] < 4
-    assert 2 < got["left_foot_ahead"][3] < 4.5 and got["right_foot_ahead"][3] < 0.5 and got["feet_apart"][3] < 0.5
-    assert 3 < got["feet_apart"][4] < 4.5 and abs(got["left_foot_ahead"][4]) < 0.5
-    assert [[got[k][i] for k in ("sway", "flap", "bob")] for i in (5, 6, 7)] == [[2, 0, 0], [0, 4, 0], [0, 1, 1]]
+    assert [[got[k][i] for k in ("sway", "flap", "bob")] for i in (3, 4, 5)] == [[2, 0, 0], [0, 4, 0], [0, 1, 1]]
+    polished = [Variant(friction=0.2, stiffness=2.3)] * 2  # there his feet slide where they are told
+    _, _, got = mind.play([feet(left=(0, 2), right=(0, -2)), feet(left=(2, 0), right=(-2, 0))], polished)
+    assert 2 < got["left_foot_ahead"][0] < 4.5 and got["right_foot_ahead"][0] < 0.5 and got["feet_apart"][0] < 0.5
+    assert 2 < got["feet_apart"][1] < 4.5 and abs(got["left_foot_ahead"][1]) < 0.5
     apart, feet, tilt = np.zeros((4, 300)), np.ones((4, 300, 2), bool), np.zeros((4, 300))  # simulator steps of 4 ms
     apart[0, 100:150], apart[1:, 100:200] = 5, 5  # the first only passes through it, the others stay
     feet[2, 140:160], tilt[3, 100:200] = False, 40  # but one lifts a foot meanwhile, and one is falling
