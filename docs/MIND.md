@@ -177,7 +177,9 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
 - **Hearing.** Transcription is `scribe_v3_live`, with the names Teddy and Tony as hints, and the model starts thinking
   before it is sure that a sentence is over. The agent keeps the words to itself until the turn is over, so a second
   transcription reads along for "stop", for words that are not for him, and for whoever talks over him
-  (docs/COMPANION.md).
+  (docs/COMPANION.md). News that comes before he has said a word waits until he has, 0.7 s at most
+  (`Talk._answers_first`): else ElevenLabs puts what they asked in front of their next words once more, "Go home. Wait.",
+  2 of 707 times (2026-12-25).
 - **Patience.** Turn taking is set to normal. Tried on 2026-12-23 with 12 sentences that have a pause of half a second in
   the middle: eager took 4 of the pauses for the end, normal 1, patient none. After whole sentences all three are equally
   quick, within 0.1 s. Patient is out because a lone "Stop." then took 5 s in 2 of 8 tries.
@@ -244,6 +246,8 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   stands still "when they have heard what I say now". The move waits for the last word (`Talk.says_first`), and a stop
   meanwhile ends it: 23 of the last 24 times all of the words came first, and once he had not said `after`. Without it the
   move waits only for a long text or three short sentences that are still to be heard. The rest he says while he moves.
+  Whoever talks to him while the move still waits has him told that it is about to begin (`ABOUT_TO`): asked how he was,
+  he had said that his three steps went fine.
 - **"Let me look."** Asked about the weather he said "A moment. I am looking at tomorrow", and nobody was looking, 2 of 27
   times (2026-12-25). When his answer ends with such a promise, he has used no tool and nothing else is under way, he is
   told so half a second later and does it (`Talk._only_promises`).
@@ -257,13 +261,15 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   the end of this one, 5 of 15 times, and he did not take up the walk that "wait" had ended: so he is not told.
 - **Told to stop in a story** he is told in the same line that he is quiet now, and what they last heard of him
   (`Talk.stopped`). With the word alone he called the `stop` tool, too, 8 of 30 times; told first that his body is still,
-  he talked on or began the story anew, 8 of 60. Like this he did neither in 30, and "go on" took him to where he had
-  been instead of back to the beginning (2026-12-23). The rest of the story is not in its history, though, and it went on
-  for one sentence, or began anew after all. So as soon as he has answered whoever talked over him, he is told in passing
-  the next sentences, about 30 words (`Talk._keep_the_rest`): told all of the rest, 200 to 400 words, he jumped somewhere
-  into it, 3 of 18 times. What was left of an older story he is not told any more once a newer one has been cut off. And once
-  in six times he said "Waiting." and told on for 40 s, all in one answer (2026-12-25): of such an answer only the first
-  sentence is heard, and the rest is kept for "go on" (`ElevenTalk._a_word`).
+  he talked on or began the story anew, 8 of 60. Like this he did neither in 30, and "go on" took him to where he had been
+  instead of back to the beginning (2026-12-23). The rest of the story is not in its history, though, and it went on for
+  one sentence, or began anew after all. So as soon as he has answered whoever talked over him, he is told in passing the
+  next sentences, about 30 words (`Talk._keep_the_rest`): told all of the rest, 200 to 400 words, he jumped somewhere into
+  it, 3 of 18 times. When a "wait" has ended a move, too, the same line names what his body had not done yet, "squat 4"
+  (`UNDONE`): asked to go on he had gone on with his story, and left his squats (2026-12-25). What was left of an older
+  story he is not told any more once a newer one has been cut off. And once in six times he said "Waiting." and told on
+  for 40 s, all in one answer (2026-12-25): of such an answer only the first sentence is heard, and the rest is kept for
+  "go on" (`ElevenTalk._a_word`).
 - **The time.** His instructions say what time it was when the conversation began, and that may be two hours ago. When
   somebody talks to him and he last heard it more than a minute ago, he is told it in passing (`Talk._keep_time`), as a
   `<clock>` that is only for when he is asked: as one of the `<senses>`, which he may remark on, "it is three in the morning"

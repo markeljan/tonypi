@@ -3141,7 +3141,8 @@ def test_of_a_long_story_he_is_told_the_next_sentences_and_of_an_older_one_nothi
     monkeypatch.setattr("tonypi.voice.talk.REST_S", 0.1)
     line, told, quiet = "The old lighthouse stood on a rock, far out in the grey sea.", [], True
     audio = SimpleNamespace(speaker=SimpleNamespace(cut=lambda: None))
-    hub = SimpleNamespace(audio=audio, talks=lambda: not quiet, engine=SimpleNamespace(on_tony_spoke=lambda text: None))
+    hub = SimpleNamespace(audio=audio, talks=lambda: not quiet, engine=SimpleNamespace(on_tony_spoke=lambda text: None),
+                          last_stop_t=0.0)
 
     async def run():
         nonlocal quiet
@@ -3158,11 +3159,13 @@ def test_of_a_long_story_he_is_told_the_next_sentences_and_of_an_older_one_nothi
         await soon(lambda: told)
         rest = " ".join(line.split()[3:]) + f" {line} {line}"
         assert told == [(REST.format(rest, "", ""), False, "rest")]
-        told.clear()
-        talk.undone = time.monotonic(), ["squat 4", "bow"]
-        tells(" ".join([line] * 9), 3)
-        await soon(lambda: told)  # and with the story his body goes on
-        assert told == [(REST.format(rest, UNDONE[0].format("squat 4, bow"), UNDONE[1]), False, "rest")]
+        for hub.last_stop_t, body in ((time.monotonic() - 9, ("", "")),  # he has begun another move instead
+                                      (time.monotonic(), (UNDONE[0].format("squat 4, bow"), UNDONE[1]))):
+            told.clear()
+            talk.undone = time.monotonic(), ["squat 4", "bow"]
+            tells(" ".join([line] * 9), 3)
+            await soon(lambda: told)
+            assert told == [(REST.format(rest, *body), False, "rest")]
         quiet = False
         tells(" ".join([line] * 9), 3)
         tells("Waiting.", 1)  # that is no story

@@ -908,8 +908,8 @@ class Talk:
         if self.rest is rest:  # else more of it is known by now
             ends = (m.end() for m in re.finditer(r"[.!?][\"”’']?(?= )", rest))
             next_ = next((rest[:end] for end in ends if len(rest[:end].split()) >= REST_WORDS), rest)
-            stopped_t, undone = self.undone
-            what, how = UNDONE if undone and stopped_t > began - 1 else ("", "")
+            t, undone = self.undone  # not when another move took its place
+            what, how = UNDONE if undone and t > began - 1 and self._stopped_since(t - 2) else ("", "")
             await self.tell(REST.format(next_[:MEMORY_CHARS // 4], what.format(", ".join(together(undone))), how),
                             answer=False, about="rest")
 
