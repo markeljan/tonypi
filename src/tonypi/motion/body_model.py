@@ -35,9 +35,8 @@ lab/calibration.py; that was the largest error of all.
    firmly as the others, because that kept the feet apart in its own walk; Tony's do not. And his servos rub inside:
    told the same angle he stands 2 to 3 degrees apart, depending on the side he comes from (`RUBS`). The ankles give way
    more than the rest (`ANKLES`), or it is the foot plates that bend. Before, he leaned 2 to 4 times as far in his steps
-   as in here. Found by playing his recordings of 2026-12-24 again: rocking, steps, poses, a dance, and the walk in
-   which he fell. Given what the real servos were told there, these put the joints within 1 degree of where they were
-   and make him lean like the real one within 1.3 degrees, for 1.3 seconds (docs/MOVES.md).
+   as in here. Found by playing his recordings of 2026-12-24 again, all of them at once with the carpet that goes with
+   them: turns, tries on one leg, the walk in which he fell, and getting up (docs/MOVES.md).
 """
 
 from __future__ import annotations
@@ -65,13 +64,13 @@ FLOOR_ONLY = 2  # contact bit shared by the floor and what only touches the floo
 NOT_THE_FLOOR = 4  # ... and by all parts of the body, so that a foot plate still bumps into the other leg
 PAD, PAD_KG = 0.003, 0.0005  # m, radius of the pads; and a weight, because MuJoCo moves nothing that has none
 TWIST_BOARD = 15.0  # N m/rad between his foot and a board: the rubber of the sole. A carpet: `TWIST` in lab/physics.py
-TWIST_DAMPED, TWIST_RUBS = 0.07, 0.01  # N m s/rad, N m
+TWIST_DAMPED, TWIST_RUBS = 0.11, 0.012  # N m s/rad, N m
 STAYS = 100.0  # MuJoCo's impratio: so much firmer is friction than the floor is soft
 SIDE = 0.6  # the two pads beside the middle of a sole sit so far out, as a share of half its width
 OUTLINE_FRICTION = (0.7, 0.005, 0.0001)  # painted aluminium and plastic, less grip than the rubber soles
 RUBS = 0.15  # N m inside a servo: at rest it is 0.3 to 0.4, on the move 0.1
 HOLDS = 12.0  # N m/rad, before a world makes all of them firmer (lab/worlds.py)
-ANKLES = {"ankle_pitch": 0.65, "ankle_roll": 0.5}  # so much of it do the ankles
+ANKLES = {"ankle_pitch": 0.7, "ankle_roll": 0.55}  # so much of it do the ankles
 DAMPED = 0.33  # MuJoCo's dampratio, on top of what the speed limit of the motors does
 
 

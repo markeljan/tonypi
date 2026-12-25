@@ -21,7 +21,7 @@ from tonypi.lab.moves import compile_move, read_file, standing
 from tonypi.lab.robot import RobotLink
 from tonypi.lab.service import Lab
 from tonypi.lab.sim import World, model_path
-from tonypi.lab.worlds import FIELDS, sample
+from tonypi.lab.worlds import FIELDS, sample, variant
 from tonypi.motion.library import REPO_DATA_DIR
 from tonypi.tonyd import server
 
@@ -341,7 +341,9 @@ def test_what_counts_is_how_long_how_far_and_that_he_stands(world):
         pose = mind.reach.move(mind.stand, feet={side: [left, ahead, 0] for side, (left, ahead) in where.items()})
         return Idea((pose - mind.stand)[None], np.array([900]), np.array([600]))
 
-    _, _, got = mind.play([known(name) for name in ("one_leg_left", "kick_right", "arms_out", "sway", "flap_wings", "squat")])
+    names = ("one_leg_left", "kick_right", "arms_out", "sway", "flap_wings", "squat")
+    like_his = variant([typical for typical, _ in FIELDS.values()])
+    _, _, got = mind.play([known(name) for name in names], [like_his] * len(names))
     assert 5 < got["on_left_leg"][0] < 7 and got["on_right_leg"][0] < 0.3
     assert 4 < got["right_kick"][1] < 7 and got["left_kick"][1] < 1 and 2 < got["on_left_leg"][1] < 4
     assert got["both_hands_out"][2] > 8 and got["both_hands_out"][1] < 4
@@ -434,16 +436,16 @@ def test_an_idea_keeps_the_leg_that_carries_him(world):
     from tonypi.lab.dream import Elite, Mind
 
     mind, again = (Mind(world, Calibration(), standing(), seed=1) for _ in range(2))
-    kick = mind.idea_of(read_file(REPO_DATA_DIR / "moves" / "kick_left.json")["move"])
-    assert kick.leg == "right" == mind.move_of(kick)["balance"] and "balance" not in mind.move_of(kick.copy(leg=""))
-    worlds = [w for w in sample(64, 3) if w.soft > 0.9][:8]
-    _, rows, _ = mind.play([kick, kick.copy(leg="")] * 8, [w for w in worlds for _ in range(2)])
+    crane = mind.idea_of(read_file(REPO_DATA_DIR / "moves" / "pose_crane.json")["move"])
+    assert crane.leg == "left" == mind.move_of(crane)["balance"] and "balance" not in mind.move_of(crane.copy(leg=""))
+    worlds = [w for w in sample(64, 3) if w.soft > 0.6][:8]
+    _, rows, _ = mind.play([crane, crane.copy(leg="")] * 8, [w for w in worlds for _ in range(2)])
     fell = [r["max_tilt_deg"] > 40 for r in rows]
     assert sum(fell[::2]) <= 1 < 3 <= sum(fell[1::2])
-    mind.elites["left_foot_up", 3] = Elite(kick, 3.2, -9.0, 0.95)
+    mind.elites["right_foot_up", 3] = Elite(crane, 3.2, -9.0, 0.95)
     again.recall(json.loads(json.dumps(mind.to_json())))
-    assert again.elites["left_foot_up", 3].idea.leg == "right"
-    assert {mind.vary(kick, kick.copy(leg="")).leg for _ in range(300)} >= {"", "left", "right"}
+    assert again.elites["right_foot_up", 3].idea.leg == "left"
+    assert {mind.vary(crane, crane.copy(leg="")).leg for _ in range(300)} >= {"", "left", "right"}
 
 
 def test_he_does_not_dream_his_battery_away(monkeypatch):

@@ -84,8 +84,8 @@
   "digest": "e01336b27ab76e0d8a5b",
   "worlds": 64,
   "passed": 64,
-  "tilt_deg": 63.7,
+  "tilt_deg": 63.1,
   "t": "2026-12-25",
-  "simulator": "c894c10deb"
+  "simulator": "a40d6ff121"
  }
 }

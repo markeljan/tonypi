@@ -2,18 +2,18 @@
  "gait": "turn_right",
  "description": "Turn right on the spot, 15 degrees per count, and correct until the heading is right.",
  "verified": {
-  "digest": "2b092f2f55ec5eb57c5f",
+  "digest": "25180a00a2bf06dd4a51",
   "worlds": 64,
-  "passed": 60,
-  "tilt_deg": 12.5,
+  "passed": 62,
+  "tilt_deg": 13.8,
   "travel": {
    "steps": 3,
    "forward_m": 0.01,
-   "left_m": -0.009,
-   "turn_deg": -42.09
+   "left_m": -0.017,
+   "turn_deg": -42.205
   },
-  "seconds": 5.5,
+  "seconds": 7.1,
   "t": "2026-12-25",
-  "simulator": "c894c10deb"
+  "simulator": "a40d6ff121"
  }
 }

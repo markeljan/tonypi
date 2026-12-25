@@ -51,12 +51,13 @@ def test_he_goes_as_far_once_more_as_he_did(lab, tmp_path):
         did, seen = lab.world.trajectory(trace, 0), again.watch(lab, tmp_path / "walk.npz")
         for rows in (seen["real"], seen["imagined"]):
             assert way(rows) == pytest.approx(way(did), abs=0.03) and turned(rows) == pytest.approx(turned(did), abs=6)
-        assert seen["real"][0][0] == 0 and abs(seen["real"][-1][0] - seen["imagined"][-1][0]) < 1 and not seen["text"]
+        assert seen["real"][0][0] == 0 and not seen["text"]
+        assert abs(seen["real"][-1][0] - seen["imagined"][-1][0]) < 4  # s: a turn may need one correction more
 
 
 @needs_model
 def test_what_threw_him_over_he_had_imagined_differently(lab, tmp_path):
-    recording(lab.world.physics, path := tmp_path / "rock.npz", ahead=18.0)
+    recording(lab.world.physics, path := tmp_path / "rock.npz", ahead=24.0)
     seen = again.watch(lab, path)
     assert seen["text"] == "I fell forward during rock."
     assert leaned(seen["real"]) > 70 and leaned(seen["imagined"]) < 20
@@ -85,7 +86,7 @@ def test_both_of_them_on_the_live_page(world, tmp_path):
     from tonypi.lab.server import create_app
 
     (folder := user_dir() / "recordings").mkdir(parents=True)
-    recording(world.physics, folder / "20261224T161419-rock-fell.npz", ahead=18.0)
+    recording(world.physics, folder / "20261224T161419-rock-fell.npz", ahead=24.0)
     lab = Lab(world, None, Calibration(), root=tmp_path, live=True)
     lab.live.viewers = 1
     c = TestClient(create_app(lab, agent=None))

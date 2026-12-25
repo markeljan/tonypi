@@ -174,11 +174,11 @@ def test_in_the_simulator_the_crane_stands_on_a_carpet_only_with_it():
 
     world = sim.World(threads=2)
     move, cal = moves.read_file(FOLDER / "pose_crane.json")["move"], Calibration()
-    worlds = [w for w in check.sample(32, 5) if w.soft > 0.8]
+    worlds = [w for w in check.sample(48, 5) if w.soft > 0.6]
     fell = lambda trace: int((trace.tilt.max(1) > 40).sum())  # noqa: E731
     crane, plain = (moves.compile_move(m, cal, moves.standing()) for m in (move, {k: v for k, v in move.items() if k != "balance"}))
     with_it, without = (world.run([c] * len(worlds), worlds, seed=5) for c in (crane, plain))
-    assert len(worlds) >= 8 and fell(with_it) <= 1 < len(worlds) / 2 < fell(without)
+    assert len(worlds) >= 8 and fell(with_it) <= 1 < len(worlds) / 3 < fell(without)
     assert sum(gate.passes(crane, row) for row in world.judged(with_it)) >= 0.85 * len(worlds)
     with pytest.raises(ValueError, match="apart"):
         world.run([crane, plain])

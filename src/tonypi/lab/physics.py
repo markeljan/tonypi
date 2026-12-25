@@ -38,7 +38,7 @@ LYING = {"face_down": (0, 1, 0), "on_back": (0, -1, 0), "on_side": (1, 0, 0)}  #
 SPRINGY = 0.55  # MuJoCo's impedance of a soft floor: low, so that it is a spring, and constant, or it lets go when raised
 SPRING = 870.0  # mm/s^2: with this stiffness times 1 / Variant.soft he sinks in by Variant.soft (tests/test_physics.py)
 MIDDLE = 4  # so much stiffer are the first two pads of a sole, beside its middle, than the four at its corners
-TWIST = 0.5  # N m/rad times mm: a foot twists in the pile, and the softer the carpet, the further (`Variant.soft`)
+TWIST = 0.25  # N m/rad times mm: a foot twists in the pile, and the softer the carpet, the further (`Variant.soft`)
 BOARD_MM = 0.02  # a floor that gives way less than this is a board: springs that stiff blow up in steps of 4 ms
 LIMP_FRICTION = 0.5  # N m a servo resists with torque off. Estimate: enough to stand limp in `stand`, which Tony does
 
@@ -51,7 +51,7 @@ class Variant:
     mass: float = 1.0
     strength: float = 1.0  # servo torque limit (battery voltage, heat)
     stiffness: float = 1.0  # servo position gain
-    soft: float = 0.0  # how deep the soles sink into the floor when he stands, mm. Tony's carpet: 0.4 to 0.9
+    soft: float = 0.0  # how deep the soles sink into the floor when he stands, mm. Tony's carpet: 0.35 to 0.6
     damping: float = 1.0  # of a soft floor: 1 = it only gives way, less = it swings back, as a carpet does
     slope: tuple[float, float] = (0.0, 0.0)  # floor slope in degrees, to the left and backward
     offsets: tuple[float, ...] = (0.0,) * 16  # true joint angle minus what we think it is, degrees (servo id order)
