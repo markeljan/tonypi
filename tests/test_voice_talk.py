@@ -185,13 +185,13 @@ def test_an_address_is_kept_ready_for_the_next_conversation_and_used_once():
             assert e.requests.count(sign) == 1
             one, two = await a.address(), await a.address()
             assert one != two and e.requests.count(sign) == 2
-            assert e.read_out == [eleven.CANNOT] and eleven.recorded(eleven.CANNOT)  # fetched once
+            assert e.read_out == [*eleven.ALWAYS] and all(eleven.recorded(t) for t in eleven.ALWAYS)  # fetched once
     asyncio.run(run())
 
 
 def test_what_he_has_promised_to_say_he_records_before(monkeypatch):
     def sounds():
-        return {t for t in (eleven.CANNOT, "The tea.", "The bins.") if eleven.recorded(t)}
+        return {t for t in (*eleven.ALWAYS, "The tea.", "The bins.") if eleven.recorded(t)}
 
     async def run():
         async with FakeEleven() as e:
@@ -199,10 +199,10 @@ def test_what_he_has_promised_to_say_he_records_before(monkeypatch):
             await a.get_ready(["The tea.", "The bins."])
             (eleven.live_dir() / "cannot.pcm").write_bytes(b"from an older version")
             await a.get_ready(["The tea.", "The bins."])
-            assert e.read_out == [eleven.CANNOT, "The tea.", "The bins."] and len(sounds()) == 3
+            assert e.read_out == [*eleven.ALWAYS, "The tea.", "The bins."] and len(sounds()) == 5
             eleven.recording("The tea.").write_bytes(b"")  # he was switched off before it was on his card
             await a.get_ready(["The tea."])
-            assert sounds() == {eleven.CANNOT, "The tea."} and len(list(eleven.live_dir().glob("*.p*"))) == 2
+            assert sounds() == {*eleven.ALWAYS, "The tea."} and len(list(eleven.live_dir().glob("*.p*"))) == 4
             e.down = True
             await a.speak("The tea.", speaker)
             assert len(speaker.queue) == 2 * len(eleven.recorded("The tea."))  # at twice the rate

@@ -225,8 +225,9 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   If ElevenLabs does not have it any more, the agent gets the other one and he keeps his voice.
 - **When ElevenLabs is out of reach** nobody else speaks for him (owner, 2026-12-22). Somebody who talks to him hears "I
   can't reach my mind right now" in his own voice, at most every five minutes: he has recorded that sentence and carries it with
-  him. A shout still pauses him, but a spoken "stop" needs the connection. The voices of ChatGPT and Google are for a Tony
-  without an ElevenLabs key, or for an owner who puts them into `TONYPI_MODEL_VOICE`.
+  him. When it is his own network cable, he asks them to push it back in (`tonyd/pulse.cut_off`). A shout still pauses him,
+  but a spoken "stop" needs the connection. The voices of ChatGPT and Google are for a Tony without an ElevenLabs key, or for
+  an owner who puts them into `TONYPI_MODEL_VOICE`.
 - **Where the words go.** To ElevenLabs. The DeepSeek model runs on
   [ElevenLabs' own computers in the United States](https://elevenlabs.io/docs/eleven-agents/customization/llm); its maker
   gets neither the words nor the answers. `TONYPI_MODEL_VOICE` chooses another head, and its maker then gets both:

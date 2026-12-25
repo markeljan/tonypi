@@ -25,7 +25,7 @@ them (then `tony autonomy pause` first). What was heard and said, with times: `t
 | 13 | Identity | asked "who are you", he answers as Teddy; never "I'm ChatGPT", "as an AI" or "I can't move"; no offers of help, no exclamation marks | `said` lines |
 | 14 | The deep half stays fast | median L turn < 6 s, context compacts before 80k tokens | L rollout in `~/.config/tonypi/codex-live/sessions/` |
 | 15 | Not for him | a television at talking volume for 10 minutes: he says nothing | `said` lines |
-| 16 | No connection | without the network somebody who talks to him hears "I can't reach my mind right now" in his own voice, once; with it he answers again | `journalctl -u tonypi-voice` |
+| 16 | No connection | without the network somebody who talks to him hears "I can't reach my mind right now" in his own voice, once, or that his cable has come out, when it has; with it he answers again | `journalctl -u tonypi-voice` |
 | 17 | He can be interrupted | "Teddy, wait." said over him in a raised voice: he is quiet within a second and answers that | `journalctl -u tonypi-voice`: "somebody talks over him" |
 
 Offline unit tests (no robot): `uv run pytest -q tests/test_mind_*.py tests/test_voice*.py tests/test_companion.py

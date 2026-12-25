@@ -58,6 +58,7 @@ from tonypi.mind import models, when
 from tonypi.mind.loop import Mind
 from tonypi.motion.tunes import TUNES, Tunes
 from tonypi.tonyd.client import TonydClient, TonydError
+from tonypi.tonyd.pulse import cut_off
 from tonypi.voice import eleven, sock, songs
 from tonypi.voice.audio import (
     CHUNK_S,
@@ -605,7 +606,9 @@ class Hub:
                     await self._go_local()
                 elif (hold or self.last_wake_t >= t0 - 1.0) and time.monotonic() - self.last_cannot_t > CANNOT_EVERY_S:
                     self.last_cannot_t = time.monotonic()  # someone is talking to him: say why nothing comes
-                    await self.say_local(eleven.CANNOT)
+                    mend = await asyncio.to_thread(cut_off)  # it may be his own cable, and then they can help him
+                    if not (mend and await self.say_local(mend)):
+                        await self.say_local(eleven.CANNOT)
                 return False
             self.voice, self.wake_failures = "on", 0
             self.news.clear()  # he knows it now

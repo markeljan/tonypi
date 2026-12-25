@@ -19,6 +19,7 @@ from tonypi.companion.hearing import Segment
 from tonypi.core import bus
 from tonypi.mind import models
 from tonypi.mind.memory import memory
+from tonypi.tonyd.pulse import LOOSE
 from tonypi.voice import codex, eleven, live, service
 from tonypi.voice.audio import MIC_CHUNK, NEVER, Audio
 
@@ -122,7 +123,8 @@ def test_getting_up_is_news_after_a_fall_but_not_on_the_way_to_a_move(mk):
         async def tell(text, answer):
             told.append((text, answer))
         brain.tell_voice = tell
-        brain.talk = SimpleNamespace(asking=[], turning=False, whole_t=NEVER, jobs={7}, refused={6}, moved=lambda *_: ("", []))
+        brain.talk = SimpleNamespace(asking=[], turning=False, whole_t=NEVER, jobs={7}, refused={6}, moved=lambda *_: ("", []),
+                                     how_often=lambda ev: "")
         for topic, data in (("recovered", {"tries": 1}),  # asked to dance while he sat
                             ("moved", {"job": 6, "move": "squat", "result": "failed"}),  # the answer has told him
                             ("moved", {"job": 7, "move": "dance", "result": "done", "got_up_first": True}),
@@ -678,6 +680,7 @@ def _voice_hub(monkeypatch, idle=0.3):
 
     async def say_local(text):
         hub.said.append(text)
+        return True
     hub.say_local = say_local
     hub.live = FakeVoiceLive(hub)
     return hub
@@ -1262,7 +1265,10 @@ def test_the_fallback_is_announced_once_however_many_retries_fail(monkeypatch):
     asyncio.run(run())
 
 
-def test_a_failed_start_tells_someone_talking_that_joined_it(monkeypatch):
+@pytest.mark.parametrize("cable", ["", LOOSE])  # out: whoever talks to him can help
+def test_a_failed_start_tells_someone_talking_that_joined_it(monkeypatch, cable):
+    monkeypatch.setattr(service, "cut_off", lambda: cable)
+
     async def run():
         hub = _voice_hub(monkeypatch)
         fake = hub.live
@@ -1278,7 +1284,7 @@ def test_a_failed_start_tells_someone_talking_that_joined_it(monkeypatch):
         hub.wake_voice("someone started talking")  # joins the typed request's start
         gate.set()
         assert not await t
-        assert eleven.CANNOT in hub.said
+        assert hub.said == [cable or eleven.CANNOT]
     asyncio.run(run())
 
 

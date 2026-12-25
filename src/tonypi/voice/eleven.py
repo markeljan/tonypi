@@ -33,6 +33,7 @@ from tonypi.brain import live_dir
 from tonypi.core.files import keep, kept
 from tonypi.mind import soul
 from tonypi.mind.models import Route
+from tonypi.tonyd.pulse import LOOSE, STUCK
 from tonypi.voice.audio import MIC_RATE, NEVER, Audio, Speaker
 from tonypi.voice.hands import SIGNS, about_signs
 from tonypi.voice.talk import LONG, TOOLS, Talk
@@ -50,7 +51,8 @@ ADDRESS_S = 600  # the address of a conversation can be used for 15 minutes
 HUSH_S = 3  # so long after he was interrupted the rest of what he wanted to say may still be coming in
 QUIET_S = 7  # so long the agent waits at most for more after a single word
 HELD_S = 1.5  # ... and mostly after a whole sentence
-CANNOT = "I can't reach my mind right now."  # one of the sentences that he has recorded, for when nothing can be reached
+CANNOT = "I can't reach my mind right now."
+ALWAYS = CANNOT, LOOSE, STUCK  # sentences that he has recorded, for when nothing can be reached
 SILENT = "Stay silent. Use it whenever nothing needs saying: the words were not meant for you (a television, people talking " \
          "to each other), or silence is the better answer."
 UNSAID = re.compile(r"\W*skip(_|\s?turn\b|\W*$)", re.I)  # now and then he writes that tool's name and does not call it
@@ -218,10 +220,10 @@ class Account:
 
     async def get_ready(self, promised: Iterable[str] = ()) -> None:
         """Called now and then: keep a fresh address, and the sound of what he has to be able to say without any network: that
-        there is none, and what he has promised to say. An alarm that needs the internet is none."""
+        there is none, how they can help, and what he has promised to say. An alarm that needs the internet is none."""
         if time.monotonic() > self._next[1]:
             self._next = await self._sign(), time.monotonic() + ADDRESS_S
-        files = {recording(text): text for text in (CANNOT, *promised)}
+        files = {recording(text): text for text in (*ALWAYS, *promised)}
         for file, text in files.items():
             if not recorded(text):  # an empty one: he was switched off before it was on his card
                 part = file.with_suffix(".part")
