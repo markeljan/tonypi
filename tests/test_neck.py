@@ -116,8 +116,22 @@ def test_a_runaway_is_locked_and_the_lock_survives_a_restart(tmp_path):
     assert "locked" in got.why and got.turn_body_deg == pytest.approx(20)
     assert all(neck.CHANNEL["pan"] not in s[3] for s in head.sent[sent:])
     assert got.tilt == pytest.approx(-8, abs=1.2)  # tilt still works
-    again.clear("pan")
-    assert not make(head, tmp_path).locked
+
+
+def test_only_his_human_frees_a_neck_that_did_not_follow(tmp_path):
+    """Told that it is free he tries it in small steps. What still does not follow is locked again, and while he sees nothing
+    he leaves it as it is."""
+    head = Head(end=0.0)  # its pan servo holds fast
+    n = make(head, tmp_path)
+    assert "stuck" in n.aim(12, 0).why and "stuck" in n.free().why and "pan" in n.locked
+    head.end, head.world = 90.0, np.zeros_like(ROOM)  # nothing is caught any more, but it is dark
+    sent = len(head.sent)
+    got = n.free()
+    assert not got.ok and got.why == neck.TOO_LITTLE and "pan" in make(head, tmp_path).locked and len(head.sent) == sent
+    head.world = ROOM
+    got = n.free()
+    assert got.ok and got.seen and max(abs(s[0]) for s in head.sent[sent:]) == pytest.approx(neck.STEP_DEG, abs=0.1)
+    assert not make(head, tmp_path).locked and n.aim(12, 0).ok
 
 
 def test_someone_stepping_in_front_is_not_a_runaway(tmp_path):

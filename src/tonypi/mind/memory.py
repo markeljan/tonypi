@@ -82,7 +82,7 @@ INSERT INTO notes_fts(notes_fts, rank) VALUES ('secure-delete', 1);
 _STOP = frozenset("""a about after again ago all also am an and any anything are as at be because been before but by can
 could did do does doing done ever every everything for from get go going got had happen happened happening happens has
 have having he her here hers him his how i if in into is it its just know let like ll make me mine more most much my
-no not now of off ok okay on once one or our out over please really remember right s said say she should so some
+no not now of off ok okay on once one or our out over please really remember right s said say she should since so some
 something still t teddy tell than that the their them then there these they thing things think this those to told tony
 too up us used usually ve very want was we well went were what when where which while who whom whose why will with
 would yes you your yours""".split())
@@ -370,7 +370,8 @@ class Memory:
         touch keeps the notes found from fading."""
         now, kinds = time.time() if now is None else now, tuple(kinds)
         away = _AWAY.search(query)
-        span, rest = (self._alone(now), query[:away.start()] + query[away.end():]) if away else when.window(query, now)
+        span, rest = (self._alone(now), query[:away.start()] + query[away.end():]) if away else when.window(
+            query, now, loosely=True)
         want = terms(rest)
         if not want:  # "what happened yesterday?", "what do you know about me?"
             hits = self._during(span, k, kinds, now) if span else sorted(
@@ -449,6 +450,21 @@ class Memory:
 
     def _did(self, span: tuple[float, float]) -> list[dict]:
         """What his body did in that time as one memory, when it was a lot: a night of practice, not a hundred moves."""
+        n, text, first = self._moves(span)
+        return [{**_event(first), "id": "e0", "kind": "moved", "text": text, "n": 1}] if n >= MANY_MOVES else []
+
+    def lately(self, now: float | None = None) -> str:
+        """What his body did last night and since then, for the beginning of a conversation. Asked what he had done last night,
+        he said without looking it up that he had been still, and he had practised for five hours (2026-12-24)."""
+        now = time.time() if now is None else now
+        (night, morning), _ = when.window("last night", now)
+        last, since = (self._moves(span)[1] or "nothing that you remember" for span in ((night, morning), (morning, now)))
+        begun, over = when.stamp(night, night), when.stamp(morning, morning)
+        return (f"Since {begun} your body has done {last}." if now < morning else
+                f"Last night, from {begun} to {over}, your body did {last}. Since then it has done {since}.")
+
+    def _moves(self, span: tuple[float, float]) -> tuple[int, str, sqlite3.Row | None]:
+        """How many moves his body did in that time, all of them in one line, and the first thing that happened to it."""
         rows = self.db.execute(f"SELECT * FROM events WHERE t >= ? AND t < ? AND (kind = 'moved' OR {_FALLS}) ORDER BY t",
                                span).fetchall()
         moves, broken_off, falls = collections.Counter(), 0, 0
@@ -459,13 +475,13 @@ class Memory:
             elif r["kind"] == "moved" and name not in ("stand", "rest"):
                 moves[name] += r["n"]
                 broken_off += 0 if how.startswith("done") else r["n"]
-        if moves.total() < MANY_MOVES:
-            return []
+        if not (n := moves.total()) and not falls:
+            return 0, "", None
         minutes = (rows[-1]["t"] - rows[0]["t"]) / 60
+        many = f"{n} moves within {f'{minutes / 60:.0f} hours' if minutes > 100 else f'{minutes:.0f} minutes'}: "
         most = ", ".join(f"{name} {n}" for name, n in moves.most_common(7)) + (", and others" if len(moves) > 7 else "")
-        text = (f"{moves.total()} moves within {f'{minutes / 60:.0f} hours' if minutes > 100 else f'{minutes:.0f} minutes'}: "
-                f"{most}. Broken off: {broken_off or 'none'}. Falls: {falls or 'none'}")
-        return [{**_event(rows[0]), "id": "e0", "kind": "moved", "text": text, "n": 1}]
+        return n, (f"{many if n >= MANY_MOVES else ''}{most or 'no moves'}. Broken off: {broken_off or 'none'}. "
+                   f"Falls: {falls or 'none'}"), rows[0]
 
     def _alone(self, now: float) -> tuple[float, float]:
         """The last time that nobody said a word to him for an hour or more."""

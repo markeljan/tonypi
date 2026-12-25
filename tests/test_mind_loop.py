@@ -166,6 +166,16 @@ def test_he_forgets_the_picture_that_is_meant_and_not_its_twin(monkeypatch):
     assert "1 of them with a picture" in tools.call("forget", {"what": "e2"}) and not list(pictures.folder().iterdir())
 
 
+def test_the_picture_of_somebody_is_one_of_the_last():
+    """What is on it he has put into other words."""
+    assert tools.call("forget", {"what": "the picture of me"}) == "There was nothing about that to forget."
+    paths = [pictures.keep(b"jpeg", "head", seen) for seen in ("Somebody at a desk.", "A door.")]
+    said = tools.call("forget", {"what": "picture of me at my desk with the mug"})
+    assert said.startswith("Nothing deleted yet") and "[e1]" in said and "Somebody at a desk." in said and "[e2]" in said
+    assert all(p.exists() for p in paths) and "of them with a picture" in tools.call("forget", {"what": "[e1]"})
+    assert [p.exists() for p in paths] == [False, True]
+
+
 def test_tools_on_the_mcp_server():
     MCPServer = pytest.importorskip("mcp.server.mcpserver").MCPServer
     mcp = MCPServer("t")

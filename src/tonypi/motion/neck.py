@@ -11,13 +11,15 @@ above all after a lot of travel in one direction (owner, 2026-12-22; one servo d
 - a step that goes nowhere is tried once more, but not a small one at the end of a look: turning back, the play in the
   gears swallows up to 2 degrees, and then he is near enough. After one that looks like it went the wrong way, much too
   far or to another place, the head goes back to the last good position and shows whether it still follows (`_judge`).
-  If not, or if the same happens again, that axis is locked until the owner clears it (`neck.json` survives a restart);
+  If not, or if the same happens again, that axis is locked until the owner has looked at it and says that it is free
+  (`free`; `neck.json` survives a restart);
 - the head may travel only so far one way before it has to rest, and it does not stay turned far to one side;
 - how far it goes to the side he finds out himself (`reach`), when somebody asks him to. Until then 20 degrees hold.
 
     neck = Neck(send, eye, pan=False)        # pan=False: the pan servo is out of order and never gets a pulse
     look = neck.aim(pan_deg, tilt_deg)       # blocks; look.ok, look.why, look.turn_body_deg
     neck.reach(1)                            # blocks: how far does it go to the left? Then neck.range is that
+    neck.free()                              # blocks: the owner says that a locked neck may move again
     neck.state()                             # commanded and seen angles, range, moving, stuck
 
 `where` finds the head again without any memory of commands: it compares the picture with a reference picture taken
@@ -58,6 +60,7 @@ STILL_S, STILL_DEG, CALM_S = 0.15, 1.0, 3.0  # a view that turns less meanwhile 
 PROBE_DEG, PROBES = 3.0, 3  # the small step that shows whether the head still follows, and how often to try it
 MIN_POINTS = 12
 RESTLESS = "I can't watch my neck now: somebody moves me, or something moves in front of me"
+TOO_LITTLE = "I see too little to watch my neck, so I keep it still"
 CALIBRATION = Path(__file__).resolve().parents[3] / "data" / "camera_calibration.npz"
 
 
@@ -239,7 +242,7 @@ class Glance:
     body: np.ndarray | None  # the torso's `attitude` when it was taken
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Look:
     """How a look went. `ok` means the head arrived; `seen` that the camera confirmed it."""
 
@@ -294,11 +297,20 @@ class Neck:
         self.locked[axis] = why
         self._save()
 
-    def clear(self, axis: str) -> None:
-        """Only the owner clears a lock, after looking at the servo."""
-        self.locked.pop(axis, None)
-        self.one_way[axis] = 0.0
+    def free(self, cancelled: Callable[[], bool] = lambda: False) -> Look:
+        """Nobody but the owner takes a lock off, after looking at the servo. Then each axis that was locked goes a step
+        beyond the middle, and he looks ahead: what still does not follow is locked again. While the camera sees too little
+        to watch that, everything stays as it is."""
+        if (now := self._calm(cancelled)) is None or plain(now.image) or cancelled():
+            return Look(pan=self.angle["pan"], tilt=self.angle["tilt"], why="stopped" if cancelled() else TOO_LITTLE)
+        was, self.locked = self.locked, {}
+        self.one_way |= dict.fromkeys(was, 0.0)
         self._save()
+        for axis in was:
+            look = self.aim(**(self.angle | {axis: -math.copysign(STEP_DEG, self.angle[axis])}), cancelled=cancelled)
+            if not look.ok:
+                return look
+        return self.aim(0.0, 0.0, cancelled=cancelled)
 
     def _save(self) -> None:
         if self.state_file:

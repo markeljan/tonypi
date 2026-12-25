@@ -32,7 +32,10 @@ The head servos have no sensor, and the pan servo ran to one side and stuck ther
 - Somebody who carries him, or stands up in front of him, changes the view like a servo that shoots off. That is probably
   how his sound tilt servo came to be locked on 2026-12-23. So he starts only while the view holds still. After a step that
   looks wrong the head goes back; when the old view does not return, a small step the other way shows whether the head
-  still follows. If not, or if it shoots off twice, that axis is locked until the owner clears it.
+  still follows. If not, or if it shoots off twice, that axis is locked, also after a restart. He says so (`warn`).
+- Only his human takes a lock off, after looking at the neck, by telling him that it is free: `BodyClient.free_neck()`.
+  He goes a step beyond the middle and back with every axis that was locked, and what still does not follow is locked
+  again. While the camera sees nothing he leaves the lock on. Then `looked` has `freed`.
 - A new look, a stop or the latch overrules a look at once. `looked` on the bus tells how it went.
 - Startup does not move the head; its pose is unknown until the first look.
 

@@ -31,7 +31,8 @@ body samples, camera frames and events are in shared memory (docs/CORE.md). Acti
   a `play` job.
 - `stance.py` how he stands around: `stand` is the pose somebody gave him with their hands and told him to keep.
 - The head: the pan servo is off unless `TONYPI_PAN=1` (it broke). Every look goes in small steps that the camera checks
-  (`motion/neck.py`); a neck that does not follow is left alone. A stop or a newer look overrules at once.
+  (`motion/neck.py`); a neck that does not follow is locked until his human says that it is free. A stop or a newer look
+  overrules at once.
 - Nothing slow in the control loop: log files, events and replies are written by the postman thread.
 - Never open the board or camera from another process. `tools/bench.py` needs `sudo systemctl stop tonypi-tonyd` first.
 

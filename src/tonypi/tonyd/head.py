@@ -172,6 +172,11 @@ class Head:
         self._start(lambda cancelled: self.neck.reach(1 if side == "left" else -1, cancelled), done=done)
         self.goal = self.goal | {"pan": 0.0}
 
+    def free(self, done: Callable[[Look], None] | None = None) -> None:
+        """His human has looked at the neck and says that it may move again (`Neck.free`)."""
+        self._start(self.neck.free, done=done)
+        self.goal = {"pan": 0.0, "tilt": 0.0}
+
     def gesture(self, name: str, asked_at: int | None = None, done: Callable[[Look], None] | None = None) -> str | None:
         """look_left, nod, ... Returns at once: None, or what whoever asked should know."""
         what, note = GESTURES[name], None
