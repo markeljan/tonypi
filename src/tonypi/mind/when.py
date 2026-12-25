@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import time
+from collections.abc import Iterator
 from contextlib import suppress
 from datetime import datetime, timedelta
 
@@ -37,6 +38,8 @@ _TELLS = _HOURS | {*"a afternoon already am an and at clock evening exactly in i
                    "of oh p past pm s sharp the to".split()}  # "it's a quarter past seven in the morning" has no other words
 _MORE = re.compile(r"\b(?:more|another|longer|extra|later)\b ?", re.I)
 _LESS = re.compile(r"\b(?:less|fewer|shorter|sooner|earlier)\b ?", re.I)
+_CLAUSE = re.compile(r"[.,;:!?]+(?:\s|$)")
+_ALL = re.compile(r"\b(?:in all|in total|altogether|make (?:it|that|them))\b", re.I)
 _PART = {"morning": (5, 12), "afternoon": (12, 18), "evening": (17, 24), "night": (18, 32)}  # hours; 32 = 8 am next day
 _DATED = _HOURS | {w + s for w in (*_UNIT, *_DAYS, *_PART, "second", "today", "tonight", "tomorrow") for s in ("", "s")}
 _N = r"(\d{1,3}|" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")"
@@ -236,22 +239,33 @@ def length(text: str) -> float | None:
     text = re.sub(r"[a-z]+(-[a-z]+)?", lambda m: _DIGITS.get(m[0], m[0]), _MORE.sub("", text))
     text = re.sub(r"\bhours? and a half\b", "hour 30 minutes", re.sub(r"(\d) and a half\b", r"\1.5", text))
     parts = _LONG.findall(text)
-    if not parts or re.sub(r"\b(?:in|and|from now)\b|[\s,]", "", _LONG.sub("", text)):
+    if not parts or re.sub(r"\b(?:in(?: all| total)?|altogether|and|from now)\b|[\s,]", "", _LONG.sub("", text)):
         return None
     return sum((float(n) if n else 0.5 if half else 1) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 7 * 86400}[u]
                for n, half, u in parts)
+
+
+def _runs(clause: str) -> Iterator[str]:
+    """Its words, one after the other, and all runs of them: the longest first."""
+    said = clause.split()
+    return (" ".join(said[i:i + n]) for n in range(len(said), 1, -1) for i in range(len(said) - n + 1))
 
 
 def more(text: str) -> float | None:
     """The seconds that are to come on top, when a sentence says one such length: 120 in "Give them two more minutes.", and
     -600 in "ten minutes earlier"."""
     found = set()
-    for clause in re.split(r"[.,;:!?]+(?:\s|$)", text):
-        said = clause.split()
-        parts = (" ".join(said[i:i + n]) for n in range(len(said), 1, -1) for i in range(len(said) - n + 1))
-        if part := next((p for p in parts if (_MORE.search(p) or _LESS.search(p)) and length(_LESS.sub("", p))), ""):
+    for clause in _CLAUSE.split(text):
+        if part := next((p for p in _runs(clause) if (_MORE.search(p) or _LESS.search(p)) and length(_LESS.sub("", p))), ""):
             found.add(length(_LESS.sub("", part)) * (-1 if _LESS.search(part) else 1))
     return found.pop() if len(found) == 1 else None
+
+
+def whole(text: str) -> float | None:
+    """The seconds that a sentence says are to be all of it: 240 in "Make it four minutes in all."."""
+    found = {s for clause in _CLAUSE.split(text)
+             if _ALL.search(clause) and (s := next(filter(None, map(length, _runs(clause))), None))}
+    return found.pop() if len(found) == 1 and not more(text) else None
 
 
 def moment(text: str, now: float) -> float | None:
@@ -282,6 +296,16 @@ def moment(text: str, now: float) -> float | None:
     elif which != "today":
         d += timedelta(days=d <= at)
     return d.timestamp()
+
+
+def this_morning(due: float, said: str, now: float) -> float | None:
+    """The same time today, when somebody has said "tomorrow" after midnight, and not which day of the week. "Tomorrow you
+    can wake me at eight instead" was a day late: the model had worked out the weekday by itself (2026-12-25)."""
+    d, at = datetime.fromtimestamp(due), datetime.fromtimestamp(now)
+    if (at.hour < 5 <= d.hour and d.date() == at.date() + timedelta(days=1)
+            and re.search(r"\b(?<!after )tomorrow\b", said, re.I) and f"{d:%A}".lower() not in said.lower()):
+        return (d - timedelta(days=1)).timestamp()
+    return None
 
 
 def that_day(day: str, t: float, now: float) -> float | None:

@@ -164,6 +164,14 @@ def test_what_is_to_come_on_top():
         assert when.more(text) == s, text
 
 
+def test_what_is_to_be_all_of_it():
+    for text, s in {"Make it four minutes in all.": 240, "Make that ten minutes, the eggs are big.": 600,
+                    "No, four and a half minutes in total, please.": 270, "Half an hour altogether.": 1800,
+                    "Make it two more minutes.": None, "Make it six.": None, "They have had two minutes.": None,
+                    "Two minutes are gone, so make it four.": None}.items():
+        assert when.whole(text) == s, text
+
+
 def test_who_is_woken_hears_what_time_it_is_then():
     t = datetime(2026, 12, 25, 7, 21).timestamp()
     for say, rest in (("It is twenty-nine minutes to ten in the evening. Time to get up.", "Time to get up."),

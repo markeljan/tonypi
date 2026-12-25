@@ -325,21 +325,24 @@ asked for that in the evening he denied it, 2 of 3 times (2026-12-24).
 index and the old log files. Nothing is asked of a model. When no memory has the words that are to name a picture ("the one
 of me"), he gets his last pictures with what is on them, and deletes the one that is meant.
 
-**Reminders**, timers and alarms are notes with a time and the sentence to say. The model writes the time down as it was said,
-"3 minutes" or "Monday 08:00", and the code does the sums (`when.moment`) and gives him back the words for it: "on Monday at
-eight in the morning" (`when.spoken`). With its own sums the model said "half past ten" for ten, 2 times in 5. "Make it five
-minutes" counts from when the timer was set, and "two more minutes" come on top (`when.moved`), also when he has added them to
-what is left and gives the sum: then the words that were heard decide. How long a timer still has, and when it is over, he is
-told along with the clock whenever somebody begins to talk (`talk.timers`). He had guessed that, 3 of 4 times, and of "in about
-6 minutes you will say" he took off once more what was gone, 8 of 14 times. Of "left until you say it: 5 minutes and 50 seconds"
-39 of 42 answers were right, of "almost six minutes" 26 of 39 (`when.left`, 2026-12-25). A change without the new
-time is sent back: noted as a sentence ("the timer is six minutes now") it had ended the reminder, in 5 of 19 talks, and he
-said that it was set. The new time alone is enough, and the rest of the reminder stays as it was, but for the sentences that
-told the old one (`when.timeless`). After midnight "tomorrow at noon" is today, and he is told to say so. It may
-come again every day, weekday or week, or every two hours. "On Monday at eight instead" (`remember` with its id) and "not on
-Monday" (`forget` with that day) leave out one day of such a one, and "five more minutes" changes nothing about it. Whoever has
-an alarm for that day already is not woken twice: he is told of the other one when he sets the new one. Called off (`forget`
-with its id), a reminder ends, and what was said around it stays.
+**Reminders**, timers and alarms are notes with a time and the sentence to say. The model writes the time down as it was
+said, "3 minutes" or "Monday 08:00", and the code does the sums (`when.moment`) and gives him back the words for it: "on
+Monday at eight in the morning" (`when.spoken`). With its own sums the model said "half past ten" for ten, 2 times in 5.
+"Make it five minutes" counts from when the timer was set, and "two more minutes" come on top (`when.moved`), also when he
+has added them to what is left and gives the sum: then the words that were heard decide, as they do for "four minutes in
+all". How long a timer still has, and when it is over, he is told along with the clock whenever somebody begins to talk
+(`talk.timers`). He had guessed that, 3 of 4 times, and of "in about 6 minutes you will say" he took off once more what
+was gone, 8 of 14 times. Of "left until you say it: 5 minutes and 50 seconds" 39 of 42 answers were right, of "almost six
+minutes" 26 of 39 (`when.left`, 2026-12-25). A change without the new time is sent back: noted as a sentence ("the timer
+is six minutes now") it had ended the reminder, in 5 of 19 talks, and he said that it was set. The new time alone is
+enough, and the rest of the reminder stays as it was, but for the sentences that told the old one (`when.timeless`). After
+midnight "tomorrow at noon" is today, and he is told to say so; also when he has made a Saturday of it himself
+(`when.this_morning`). It may come again every day, weekday or week, or every two hours. "On Monday at eight instead"
+(`remember` with its id) and "not on Monday" (`forget` with that day) leave out one day of such a one, and "five more
+minutes" changes nothing about it. Whoever has an alarm for that day already is not woken twice: he is told of the other
+one when he sets the new one. Called off (`forget` with its id), a reminder ends, and what was said around it stays. "Stop
+the egg timer" without its id is found by its words. When it is off already, nothing is deleted: of all that he knew about
+eggs the tool had deleted seven entries for good (2026-12-25).
 
 When its time has come he says it, and somebody noticed within a minute has heard it; otherwise they may be asleep or next
 door, and he says it again after 1, 3, 7, 15 and 31 minutes (`Hub.remind`). After an hour he keeps it for the next

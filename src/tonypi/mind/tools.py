@@ -21,6 +21,7 @@ SURE_S = 600  # so long he may go on with a deletion after he has been shown wha
 READ_S = 0.2  # ... and not before he can have read that: he makes several calls at once
 ASKED_S = 30  # what was heard so long ago may be what he is asked to do now
 _ID = re.compile(r"\b[ne]\d+\b")
+_RINGS = re.compile(r"\b(timers?|alarms?|reminders?)\b", re.I)
 _SHOT = re.compile(r"\b(pictures?|photos?|photographs?|videos?|films?|clips?|shots?|snapshots?)\b", re.I)
 
 
@@ -66,19 +67,23 @@ def remember(text: str = "", about: str = "human", remind_at: str = "", say: str
                     if not given]:  # without `say` he would read out the note
         return f"Not noted yet, you have left out {' and '.join(left_out)}. Call `remember` again with it."
     heard = m.events(("heard",), since=now - 300, n=2)
+    lately = [e for e in heard if e["t"] > now - ASKED_S and e["data"].get("to_me", True)]
     if remind_at:
         timer = when.length(remind_at) or when.more(remind_at)
         if timer and old and old["due"] and not old["every"]:  # one of every morning, just heard, is due tomorrow
             began = now if old["wake"] and old["due"] <= now else old["t"]  # he has called, and they sleep on
             due = when.moved(remind_at, began, old["due"], now)
             since = began if when.is_timer(old["due"]) else None  # it has been running since then
-            asked = [e["text"] for e in heard if e["t"] > now - ASKED_S and e["data"].get("to_me", True)
-                     and int(e["id"][1:]) not in old["evidence"]]  # else that is done already
+            asked = [e["text"] for e in lately if int(e["id"][1:]) not in old["evidence"]]  # else that is done already
             if asked and (on_top := when.more(asked[-1])):  # he added "two more minutes" to what was left, not to the whole
                 due = max(old["due"], now) + on_top
+            elif asked and (whole := when.whole(asked[-1])):  # and of "four minutes in all" he made three
+                due = when.moved(f"{whole:.0f} seconds", began, old["due"], now)
         if (due := due or when.moment(remind_at, now)) is None:
             return (f"Not noted: {remind_at!r} is neither a time like 18:30, tomorrow 08:00 or 2026-12-31T18:00 nor a length "
                     "like 10 minutes.")
+        if lately and not timer and (today := when.this_morning(due, lately[-1]["text"], now)):
+            due, remind_at = today, "tomorrow"
         due = when.again(due, every, now) or due  # "every weekday", first on a Saturday, or at eight when it is nine
         if due <= now:
             return f"Not noted: {when.stamp(due, now)} is in the past. It is {when.stamp(now, now)} now."
@@ -135,6 +140,16 @@ def forget(what: str, sure: bool = False, day: str = "", **_) -> str:
     seen what that would be: asked what he knew, he tidied up among his notes, unasked, 2 times in 75."""
     m, now, (ids, what) = memory(), time.time(), _named(what)
     due = [n for n in m.notes(("promise",)) if n["due"]]
+    still = f" Still set: {' '.join(tell(n, now) for n in due)}" if due else ""
+    over = f"Nothing called off and nothing deleted, that is over already.{still or ' No reminder is set.'}"
+    if _RINGS.search(what) and (hits := m.forget(what, limit=0)).get("ids"):  # "stop the egg timer", without its id
+        if len(named := [n for n in due if n["id"] in hits["ids"]]) > 1:
+            return (f"Nothing called off yet, there are {len(named)}: {' '.join(tell(n, now) for n in named)} Call it again "
+                    "with the id and a word of the one that is meant.")
+        if named:
+            ids, what = {named[0]["id"]}, ""
+        elif (notes := [h for h in hits["hits"] if h["id"][0] == "n"]) and all(h["due"] for h in notes):
+            return over  # it had been called off just before, and everything about eggs was deleted for good (2026-12-25)
     if ids and len(off := [n for n in due if n["id"] in ids]) == len(ids):
         if day and len(off) == 1 and off[0]["every"]:
             return _leave_out(off[0], day, now)
@@ -143,10 +158,9 @@ def forget(what: str, sure: bool = False, day: str = "", **_) -> str:
         gone = " ".join(n["text"] + (f" (every {n['every']})" if n["every"] else "") for n in off)
         return (f"Called off: {gone} Tell them." +
                 (f" Still set, and you will say it then: {' '.join(like)}" if like else ""))
-    would, still = m.forget(what, ids, limit=0), f" Still set: {' '.join(tell(n, now) for n in due)}" if due else ""
-    over = [h for h in would.get("hits", ()) if h["id"] in ids]
-    if over and all(h.get("due") and h["until"] for h in over):  # "stop the timer", when there is none
-        return f"Nothing called off and nothing deleted, that is over already.{still or ' No reminder is set.'}"
+    would = m.forget(what, ids, limit=0)
+    if (old := [h for h in would.get("hits", ()) if h["id"] in ids]) and all(h.get("due") and h["until"] for h in old):
+        return over
     if not would["found"]:
         if _SHOT.search(what) and (last := m.events(("picture",), n=6)):  # "the picture of me": who knows what is on it
             _show(now, {p["id"] for p in last})

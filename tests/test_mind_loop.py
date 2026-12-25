@@ -195,7 +195,7 @@ def test_a_timer_that_runs_is_changed_without_sums():
     got = ask(remind_at="5 minutes", changes="n1")  # in all, not from now on
     assert ", 5 minutes in all. You will remind them in 4 minutes and 10 seconds, once" in got and '"2 more minutes"' in got
     assert "n3, 7 minutes in all. You will" in ask(remind_at="2 more minutes", changes="n2")  # his sum: 6
-    assert "n4, 4 minutes in all. You will" in ask(remind_at="4 minutes", changes="n3")
+    assert "n4, 4 minutes in all. You will" in ask(remind_at="4 minutes in all", changes="n3")
     assert "n5, 3 minutes in all. You will" in ask(remind_at="1 minute less", changes="[n4]")
     assert "n6, 5 minutes in all. You will" in ask(remind_at="2 more minutes", changes="n5 2 more minutes")
     assert "Nothing else has changed: n5 is not set." in (got := ask(remind_at="five more minutes", changes="n5"))
@@ -218,6 +218,8 @@ def test_two_more_minutes_come_on_top_whatever_he_makes_of_them():
     assert ", 5 minutes in all." in ask("5 minutes", "n3")
     m.event("heard", "Ten more minutes and I am done with this book.", t=now - 60)
     assert ", 6 minutes in all." in ask("6 minutes", "n4")  # that was not said just now
+    m.event("heard", "Make it four minutes in all.", t=now + 0.05)
+    assert ", 4 minutes in all." in ask("3 minutes", "n5")  # what will be left by then
     m.event("heard", "Half a minute more.", t=now + 0.1)
     assert "in 9 minutes, once" in ask("9 minutes")  # one more timer
 
@@ -283,6 +285,11 @@ def test_after_midnight_tomorrow_is_today(monkeypatch):
     assert "You will remind them today at noon, once. It is past midnight, so that is today" in got
     got = tools.call("remember", {**bank, "remind_at": "26 December 12:00"})
     assert "You will remind them tomorrow at noon, once. To" in got
+    for said, day in (("Tomorrow you can wake me at eight instead.", "today"), ("Wake me tomorrow, on Saturday.", "tomorrow"),
+                      ("Wake me the day after tomorrow at eight.", "tomorrow"), ("Wake me at eight.", "tomorrow")):
+        memory().event("heard", said)
+        got = tools.call("remember", {"text": "Wake Sam.", "wake": True, "remind_at": "Saturday 08:00"})
+        assert f"You will wake them {day} at eight in the morning" in got and ("past midnight" in got) == (day == "today")
 
 
 def test_a_reminder_does_not_end_because_something_is_noted_about_it():
@@ -376,6 +383,19 @@ def test_what_is_over_is_neither_called_off_nor_deleted(monkeypatch):
         assert got.startswith("Nothing deleted yet. This would go for good:")
     tools.call("remember", {"text": "Timer for the rice.", "say": "The rice.", "remind_at": "9 minutes"})
     assert "nothing deleted, that is over" in tools.call("forget", {"what": "n1 timer", "sure": True})
+
+    # and without its id: "Stop the egg timer."
+    monkeypatch.setattr(tools, "READ_S", 0)
+    assert tools.call("forget", {"what": "rice timer", "sure": True}).startswith("Called off: Timer for the rice.")
+    for _ in range(2):
+        assert "nothing deleted, that is over" in tools.call("forget", {"what": "the timer for the eggs", "sure": True})
+    for text in "Timer for the bread.", "Timer for the tea.":
+        tools.call("remember", {"text": text, "say": text, "remind_at": "9 minutes"})
+    got = tools.call("forget", {"what": "timer", "sure": True})
+    assert got.startswith("Nothing called off yet, there are 2: [n4] reminder") and "the tea." in got
+    tools.call("remember", {"text": "The alarm system beeps on Sundays."})  # that is something else
+    assert tools.call("forget", {"what": "alarm system"}).startswith("Nothing deleted yet. This would go for good:")
+    assert len(memory().notes(current=False)) == 6
 
 
 def test_the_wrong_id_calls_off_nothing():
