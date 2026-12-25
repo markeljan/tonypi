@@ -48,8 +48,6 @@ def describe(topic: str, d: dict) -> str:
         facts += ["got up from the floor first"] if d.get("got_up_first") else []
         facts += ["fell on the way and got up"] if d.get("recoveries") else []
         return f"{move}: done" + (f" ({', '.join(facts)})" if facts else "")
-    if topic == "fell":
-        return f"Fell over during {move}" if move else "Fell over"
     if topic == "recovered":
         return f"Got up again after {d['tries']} tries" if d.get("tries", 1) > 1 else "Got up again"
     if topic == "dreamed" and d.get("name"):

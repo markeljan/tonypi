@@ -40,7 +40,7 @@ def test_body_events_become_sentences():
                               "max_tilt_deg": 8.4, "turn_deg": -12}) == (
         "walk forward: done (4.2 s, leaned up to 8 degrees, turned -12 degrees)")
     assert describe("moved", {"move": "wave", "result": "failed", "error": "too hot"}) == "wave: failed. too hot"
-    assert describe("fell", {"move": "walk_forward", "tilt_deg": 70}) == "Fell over during walk forward"
+    assert describe("fell", {"move": "bow", "text": "I fell forward during bow."}) == "I fell forward during bow."
     assert describe("recovered", {"tries": 2}) == "Got up again after 2 tries"
     assert describe("felt.lifted", {"text": "Somebody picked me up."}) == "Somebody picked me up."
     assert describe("home.motion", {"device": "x"}) == ""
