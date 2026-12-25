@@ -35,7 +35,7 @@ from tonypi.mind import soul
 from tonypi.mind.models import Route
 from tonypi.voice.audio import MIC_RATE, NEVER, Audio, Speaker
 from tonypi.voice.hands import SIGNS, about_signs
-from tonypi.voice.talk import TOOLS, Talk
+from tonypi.voice.talk import LONG, TOOLS, Talk
 from tonypi.voice.whom import LATE_S, Line, Whom, meant
 
 log = logging.getLogger("tonypi.voice.eleven")
@@ -54,6 +54,8 @@ CANNOT = "I can't reach my mind right now."  # one of the sentences that he has 
 SILENT = "Stay silent. Use it whenever nothing needs saying: the words were not meant for you (a television, people talking " \
          "to each other), or silence is the better answer."
 UNSAID = re.compile(r"\W*skip(_|\s?turn\b|\W*$)", re.I)  # now and then he writes that tool's name and does not call it
+TAG = "<"  # what he is told in passing stands in his history between tags, and once he copied one into an answer (2026-12-25)
+FIRST = re.compile(r"\s*(.*?(?:[.!?…](?=\s)|$))\s*(.*)", re.S)  # a sentence, and what comes after it
 EMOJI = re.compile("[\u2600-\u27bf\u2b00-\u2bff\u200d\ufe0f\U0001f000-\U0001faff]+\\s*")  # the voice leaves them out by itself
 DOUBT = "<senses>The words you hear now are not for you: people talk to each other. Then call `skip_turn`.</senses>"
 TRUST = "<senses>The words you hear now are for you after all. Answer them.</senses>"
@@ -273,7 +275,13 @@ class ElevenTalk(Talk):
         self.last = -1  # the number of the newest answer that he has begun to say
         self.dead = -1  # what was made before this event was talked over
         self.unsaid = -1  # ... and this one is no answer: he wanted to stay silent
-        self.begins = NEVER  # when the newest answer is to be heard
+        self.begins = NEVER  # when the newest answer is to be heard ...
+        self.written = -1  # the newest one that has come as a text, which may be long after its first sound
+        self.newest = -1  # ... or that has come as either. Of that one:
+        self.words: list[list] = []  # each word and its time, as far as its sound has come
+        self.spaced = True  # the next letter begins a word
+        self.enough = math.inf  # nobody is to hear more words of it
+        self.broken = -1, 0  # somebody talked over this answer before that, and has heard so many words of it
         self.hush_t = NEVER  # he was interrupted, and the agent does not know it yet ...
         self.fresh = math.inf  # ... but from this number on it answers what he has been told since then
         self.turn_t = NEVER  # when the agent last took somebody's words as finished
@@ -317,7 +325,7 @@ class ElevenTalk(Talk):
 
     async def say(self, text: str) -> None:
         self._was_said()
-        self.saying = text  # known before it is heard, or he might take it for somebody else's words
+        self.saying, self.words = text, []  # known before it is heard, or he might take it for somebody else's words
         try:
             await self.account.speak(text, self.audio.speaker)
         except BaseException:
@@ -374,44 +382,102 @@ class ElevenTalk(Talk):
     def _makes(self, kind: str, ev: dict) -> None:
         """What he says and does. Nobody hears it when he was not meant, and as long as that is not known it waits. "Stop" is
         never held back."""
-        if kind == "audio":
-            if (number := int(ev["event_id"])) > self.last:
-                self.last, self.begins = number, self.audio.voice_until
-            if number < self.dead or number < self.fresh and time.monotonic() - self.hush_t <= HUSH_S:
-                return  # somebody has talked over it
+        number, text = int(ev.get("event_id", self.last)), EMOJI.sub("", ev.get("agent_response", "")).partition(TAG)[0]
+        if kind == "audio" and number > self.last:
+            self.last, self.begins = number, self.audio.voice_until
+        over = number < self.dead or number < self.fresh and time.monotonic() - self.hush_t <= HUSH_S
+        if kind == "audio" and over:  # somebody has talked over it
+            if self.broken[0] < number:
+                self.broken = number, 0
+            return
+        if kind == "agent_response" and (over or number <= self.broken[0]):
+            self._is_left(text.split(), self.broken[1] if number == self.broken[0] else 0)
+            return
         self.came = True
         if self.whom.mine is None and ev.get("tool_name") != "stop":
             self.held.append((kind, ev))
         elif kind == "client_tool_call":
+            self.words, self.spaced = [], True  # what he says after it can have the same number
             if self.whom.mine or ev["tool_name"] == "stop":
                 self.go(self.call(ev["tool_call_id"], ev["tool_name"], ev.get("parameters")))
             else:
                 self.go(self._answer(ev["tool_call_id"], ev["tool_name"], NOT_FOR_HIM))
         elif not self.whom.mine:
             if kind == "audio":
-                self.unsaid = self.last
+                self.unsaid = number
             else:
                 self.go(self.tell(UNHEARD, answer=False))
-        elif kind == "agent_response":
-            text = EMOJI.sub("", ev["agent_response"])
-            if UNSAID.match(text):
-                log.info("he stays silent")  # the sound began 0.2 s before the words: an s of it can be heard
-                self.unsaid = self.last
-                self.audio.speaker.cut(self.begins)
-            else:
-                self.says(text)
-        elif number != self.unsaid:
-            self._signs(ev.get("alignment"))
-            self.audio.speaker.say(base64.b64decode(ev["audio_base_64"]), self.rate)
+        else:
+            if number > self.newest:  # after a call the words come before their sound, else after it
+                self._was_said()
+                self.newest, self.words, self.spaced, self.enough = number, [], True, math.inf
+            if kind == "agent_response":
+                self._writes(number, text)
+            elif number != self.unsaid:
+                self._spells(ev.get("alignment"))
+                self.audio.speaker.say(base64.b64decode(ev["audio_base_64"]), self.rate)
+                self._no_further()
 
-    def _signs(self, letters: dict | None) -> None:
+    def _writes(self, number: int, text: str) -> None:
+        if self.written < number:
+            self.saying = ""  # as far as it had come
+        self.written = number
+        if UNSAID.match(text):
+            log.info("he stays silent")  # when the sound came first, an s of it can be heard
+            self.unsaid = number
+            if number == self.last:
+                self.audio.speaker.cut(self.begins)
+        else:
+            self.says(self._a_word(text) if self.only_a_word else text)
+
+    def _a_word(self, text: str) -> str:
+        """Told to wait in the middle of a story he said "Waiting." and told the rest of it, 40 s long, 1 of 6 times
+        (2026-12-25). That is not to be heard, but he is told where he has stopped."""
+        first, rest = FIRST.match(text).groups()
+        if self.n_said or len(first.split()) >= LONG:
+            first, rest = "", text
+        if len(rest.split()) < LONG:
+            return text
+        self.enough = len(first.split())
+        self._no_further()
+        self._is_left(rest.split(), 0)
+        return first
+
+    def _no_further(self) -> None:
+        if len(self.words) > self.enough:
+            self.audio.speaker.cut(self.words[self.enough][1] - 0.05)
+            self.unsaid = self.newest  # and whatever is still to come of it
+
+    def _spells(self, letters: dict | None) -> None:
         """A piece of his voice tells the time of each letter, also of the signs, which it does not say. Beside a move that he
         was asked for a sign is one thing too many, and after it, too: "Nodding. 👍" were two nods, and "👋 The wave is done."
-        another wave (2026-12-24)."""
-        from_now = max(0.0, self.audio.voice_until - time.monotonic())
+        another wave (2026-12-24). The text of a long story comes only when the model has written all of it, up to 4 s after
+        its first sound: until then what he is saying is what has been spelled."""
+        now = time.monotonic()
+        from_now = max(0.0, self.audio.voice_until - now)
         for c, ms in zip(letters["chars"], letters["char_start_times_ms"]) if letters else ():
             if c in SIGNS and not self.acts:
                 self.hands.show(c, from_now + ms / 1000)
+            if c == TAG:
+                self.spaced, self.enough = True, min(self.enough, len(self.words))
+            if c.isspace() or EMOJI.match(c):
+                self.spaced = True
+            elif self.spaced:
+                self.words.append([c, now + from_now + ms / 1000])
+                self.spaced = False
+            else:
+                self.words[-1][0] += c
+        if self.written < self.newest:
+            self.saying = " ".join(word for word, _ in self.words)
+
+    def _n_heard(self) -> int:
+        """The word that he is saying just now does not count."""
+        return max(0, sum(t < time.monotonic() for _, t in self.words) - 1) if self.words else super()._n_heard()
+
+    def cut_off(self, text: str | None = None) -> None:
+        if self.written < self.last != self.broken[0]:
+            self.broken = self.last, self._n_heard() if self.newest == self.last else 0
+        super().cut_off(text)
 
     # ---- was he meant? ---------------------------------------------------------------------------------------------
 

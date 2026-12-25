@@ -365,7 +365,8 @@ class Hub:
             talk.hush()
             talk.heard(text)
             self.unanswered = False  # nobody can tell when it was said
-            stop = len(text.split()) < 5 and (STOP_WORDS.match(text) or WAIT_WORDS.match(text))
+            asks = "?" in text and " " in text  # "Wait, why?" wants an answer
+            stop = not asks and len(text.split()) < 5 and (STOP_WORDS.match(text) or WAIT_WORDS.match(text))
             talk.go(talk.stopped(text) if stop else talk.tell(text))
         self.over = []
 

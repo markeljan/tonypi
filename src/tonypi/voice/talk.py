@@ -104,8 +104,9 @@ STILL_LEARNING = "You are still learning {}: say so in a few words." + AND_THEN
 AT_IT = "<senses>You are in the middle of a move{}: {}. It goes on while you talk.</senses>"
 SOON_S = 5  # what he was told of the time may be so old when he is to remind them within the hour
 REST_S = 1.5  # nobody has said a word for so long: whoever talked over him has his answer
-REST = ("<senses>When they talked over you, this was still to come, and nobody has heard it: \"{}\" Go on with it only if they "
-        "ask you to.</senses>")
+REST = ("<senses>When they talked over you, you were about to say this, and nobody has heard it: \"{}\" Only when they ask you "
+        "to go on: go on with exactly that, and tell all the rest.</senses>")
+REST_WORDS = 30  # hardly more of it: with 200 to 400 words he jumped somewhere into them, 3 of 18 times (2026-12-25)
 ENOUGH = "A word, or none. What you were telling is over, too, until your human asks you to go on."
 MOVED_SINCE = ("<senses>Hands have moved your joints since you kept how you stand. This is another pose, and it is not "
                "saved.</senses>")
@@ -201,7 +202,11 @@ WIDE = "You have just turned your head left and right to take this one wide pict
        "sentences and say where things are, like \"about 30 degrees to your left\". Say only what can really be seen, and " \
        "say so when it cannot be told." + MODEST
 BLIND = "nobody could tell you what is on it"
-GO_ON = "<senses>You have stopped in the middle, and nobody talked over you. Go on from there, without a word about it.</senses>"
+LAST = " The last they heard of you was \"{}\"."
+GO_ON = "<senses>You have stopped in the middle, and nobody talked over you."
+# "Go on from there" brought another piece that ended in dots, six times in a row once, or began the sentence anew. With his
+# last words the whole rest came at once, 13 of 13 times (2026-12-25)
+FROM_THERE = GO_ON + LAST + " Go on right after that, and tell all the rest in one go, to its last sentence.</senses>"
 OFFER = ". Show it if your human has asked to see it, else only offer to"  # his body has never done it
 DREAM_S = 360  # he thinks about a new move for a minute, about a dance for five at most, and then looks what holds up
 GO_ONS = 6  # so often for one story: whatever else he says is over when it is over, and more he would have to make up
@@ -392,10 +397,13 @@ class Talk:
         self.asked_t = NEVER  # when it last got words to answer
         self.saying = ""  # his answer, on its way through the loudspeaker
         self.gone_on = 0  # how often he was told to go on with his story
+        self.called = False  # he has used a tool since somebody said something: "Let me look..." is no story
         self.n_said = 0  # words of his, since somebody last said something to him
         self.unfinished = False  # his last sentence has no end, and nobody has talked over him
         self.last_heard = ""  # the last words of the answer that somebody talked over
         self.was_cut = False  # somebody has talked over him in this conversation
+        self.rest = ""  # ... and that was still to come
+        self.only_a_word = False  # ... and it was to stop him: more than a word nobody is to hear
         self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
         self.mid_sentence = False  # the second pair of ears is in the middle of what somebody says
         self.reminded: int | None = None  # the move that he was last reminded of
@@ -489,7 +497,7 @@ class Talk:
         on after that, if he has said hardly anything yet. about: of what he just knows about this, only the last counts."""
         if answer:
             await self._keep_time()
-            self.asked_t = time.monotonic()
+            self.asked_t, self.only_a_word = time.monotonic(), False
             self.to_somebody = self.to_somebody and not text.startswith("<")
             self.acted = self.acts and text.startswith("<")
             self.their_word, self.of_desk = not text.startswith("<senses>"), False
@@ -497,9 +505,10 @@ class Talk:
             if not text.startswith("<senses>"):
                 self.n_said, self.unfinished, self.astray = 0, False, False
                 self.by_itself.clear()
-            self.gone_on = self.gone_on + 1 if text is GO_ON else GO_ONS if text.startswith("<senses>") else 0
+            goes_on = text.startswith(GO_ON)
+            self.gone_on = self.gone_on + 1 if goes_on else GO_ONS if text.startswith("<senses>") else 0
             # asked for a look and a joke, he told the joke while he looked, and once more with what he had seen
-            more = "" if text is GO_ON else FINISH if self.unfinished else NOT_TWICE if self.n_said >= LONG else more
+            more = "" if goes_on else FINISH if self.unfinished else NOT_TWICE if self.n_said >= LONG else more
             if more:
                 text = f"{text.removesuffix('</senses>')}{more}</senses>"
         await self._tell(text, answer, about)
@@ -510,7 +519,8 @@ class Talk:
         soon, t = timers(time.time()), time.monotonic()
         if t - self.clock_t > min(minute_s(), SOON_S if soon else 60):
             self.clock_t = t
-            await self._tell(f"<senses>{clock()}{soon}</senses>", False, "clock")
+            # told as something that he notices, "it is three in the morning" was in every fifth answer (2026-12-25)
+            await self._tell(f"<clock>{clock()}{soon}</clock>", False, "clock")
 
     # ---- what is said --------------------------------------------------------------------------------------------
 
@@ -539,6 +549,7 @@ class Talk:
     def heard(self, text: str) -> None:
         self._was_said()  # whoever answers has heard him
         self.gone_on, self.n_said, self.astray, self.unfinished, self.acted = 0, 0, False, False, False
+        self.only_a_word = self.called = False
         self.at_it.clear()
         self.by_itself.clear()
         if text := text.strip():
@@ -562,11 +573,15 @@ class Talk:
             self.unfinished = text.endswith(("...", "…"))
             self.go(self._until_heard(text))
 
+    def _n_heard(self) -> int:
+        """So many words of it have been heard, as far as the clock can tell."""
+        began, end = self.audio.voice_t, self.audio.voice_until
+        return int(len(self.saying.split()) * (time.monotonic() - began) / max(0.1, end - began))
+
     def near(self) -> str:
         """The words that he is saying just now, and a few before and after them."""
-        words, began, end = self.saying.split(), self.audio.voice_t, self.audio.voice_until
-        at = round(len(words) * (time.monotonic() - began) / max(1.0, end - began))
-        return " ".join(words[max(0, at - 10):at + 4])
+        words, at = self.saying.split(), self._n_heard()
+        return " ".join(words[max(0, at - 9):at + 5])
 
     def no_more(self, since: float, words: str) -> None:
         """Somebody has said a word or a whole sentence, and nothing else since then. A voice that still waits need not."""
@@ -580,28 +595,35 @@ class Talk:
         self.hands.end()
         self.was_cut = self.was_cut or bool(self.saying)
         if text is not None:
-            rest = self.saying.split()[len(text.split()) - text.endswith("..."):]
-            self.saying = text.strip()
+            words, self.saying = self.saying.split(), text.strip()
             self._was_said()
-            if len(rest) >= LONG:
-                self.go(self._keep_the_rest(" ".join(rest)))
+            self._is_left(words, len(text.split()) - text.endswith("..."))
+
+    def _is_left(self, words: list[str], heard: int) -> None:
+        """Only so many words of what he was telling have been heard."""
+        if len(words) >= LONG:
+            self.rest = ""  # of an older story, which he may just be about to be told
+        if len(rest := words[heard:]) >= LONG:
+            self.go(self._keep_the_rest(" ".join(rest)))
 
     async def _keep_the_rest(self, rest: str) -> None:
         """His voice forgets what nobody has heard. Asked to go on after a "wait", it added one sentence to its story, or began
         it anew (2026-12-24)."""
-        talked_t = time.monotonic()
+        self.rest, talked_t = rest, time.monotonic()
         while time.monotonic() - talked_t < REST_S:
             await asyncio.sleep(0.05)
             if self.hub.talks():
                 talked_t = time.monotonic()
-        await self.tell(REST.format(rest[:MEMORY_CHARS // 4]), answer=False)
+        if self.rest is rest:  # else more of it is known by now
+            ends = (m.end() for m in re.finditer(r"[.!?][\"”’']?(?= )", rest))
+            next_ = next((rest[:end] for end in ends if len(rest[:end].split()) >= REST_WORDS), rest)
+            await self.tell(REST.format(next_[:MEMORY_CHARS // 4]), answer=False, about="rest")
 
     def interrupted(self) -> None:
-        """The second pair of ears noticed that somebody talks over him: he stops. The clock says how far he got."""
-        now, began, end = time.monotonic(), self.audio.voice_t, self.audio.voice_until
+        """The second pair of ears noticed that somebody talks over him: he stops."""
         words = self.saying.split()
-        if now < end:
-            words = words[:int(len(words) * (now - began) / (end - began))]
+        if time.monotonic() < self.audio.voice_until:
+            words = words[:self._n_heard()]
             self.last_heard = " ".join(words[-8:])
             words += ["..."] * bool(words)
         self.cut_off(" ".join(words))
@@ -611,23 +633,27 @@ class Talk:
         """He was told to stop while he talked. With the word alone he called `stop` 8 of 30 times and began the story anew
         when he was asked to go on; told first that his body is still, he talked on, 8 of 60 times. Like this he did
         neither (0 of 30), and "go on" took him to where he had been (2026-12-23)."""
-        heard = f' The last they heard of you was "{self.last_heard}".' if self.last_heard else ""
+        heard = LAST.format(self.last_heard) if self.last_heard else ""
         await self.tell(f"{word} <senses>You are quiet now: a word, or none.{heard}</senses>")
+        self.only_a_word = True
 
     async def _until_heard(self, text: str) -> None:
         """What he was talked over with ends in "..." in its history, and after a few of those the model leaves its own
-        stories like that, some after three words. No instruction kept it from it."""
+        stories like that, some after three words. No instruction kept it from it. Asked to go on with one of these, it only
+        ends the sentence: "...by its sound, before it came into view." (2026-12-25)."""
         self.hands.begin(text)
         await asyncio.sleep(0.3)  # the sound may come a moment after the words
         while self.audio.talking:
             await asyncio.sleep(0.05)
         if self.saying is text:
             self._was_said()
-            enough = 0 if self.gone_on else 2 if self.was_cut else 10
-            if text.endswith(("...", "…")) and len(text.split()) > enough and self.gone_on < GO_ONS:
+            enough = 0 if self.gone_on else 20 if self.called else 1 if self.was_cut else 10
+            dots, n = ("...", "…"), len(text.split())
+            unfinished = text.endswith(dots) or text.startswith(dots) and self.was_cut and not self.gone_on and n < 2 * LONG
+            if unfinished and n > enough and self.gone_on < GO_ONS and not self.only_a_word:
                 await asyncio.sleep(0.2)
                 if not (self.saying or self.hub.talks()):  # nobody asks him what happened then
-                    await self.tell(GO_ON)
+                    await self.tell(FROM_THERE.format(" ".join(text.rstrip(". …").split()[-8:])))
 
     def _was_said(self) -> None:
         text, self.saying = self.saying, ""
@@ -642,7 +668,7 @@ class Talk:
         t0, args = time.monotonic(), dict(args or {})
         same = f"{name} {json.dumps(args, sort_keys=True)}"
         self.calls += 1
-        self.gone_on = GO_ONS  # no story
+        self.called = True
         try:
             if same in self.at_it and (self.row[1] or self.calls > 1):  # some models ask for it again while he is at it
                 result = self.at_it[same]

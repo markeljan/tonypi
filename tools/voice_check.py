@@ -62,8 +62,8 @@ class StopWatch:
         self.first = self.first or now
         self.until = max(now, self.until) + len(pcm) / 2 / rate
 
-    def cut(self) -> None:
-        self.until = min(self.until, time.monotonic())
+    def cut(self, after: float = -1e9) -> None:
+        self.until = min(self.until, max(after, time.monotonic()))
 
 
 class Body:

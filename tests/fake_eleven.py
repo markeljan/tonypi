@@ -35,6 +35,7 @@ class FakeEleven:
         self.saying = ""  # the words that are being said while the microphone is loud, for the second pair of ears
         self.told = ""  # ... that reached him in words: he answers those, too, and nobody tells what he heard
         self.number = 0  # of his newest answer
+        self.words_first = False  # they come before the sound
         self.ears: list = []  # their connections
         self.reads_after_s = 0.0  # ... and so much later than they could they tell what was said
         self.ws = None
@@ -143,18 +144,25 @@ class FakeEleven:
         if text != self.told:
             await self.send("user_transcript", user_transcript=text)
 
-    async def speaks(self, text: str, seconds: float = 0.2, event_id: int = 0, rest_s: float = 0) -> None:
+    async def speaks(self, text: str, seconds: float = 0.2, event_id: int = 0, rest_s: float = 0, written_s: float = 0) -> None:
         """Every answer has a number of its own, higher than the one before. The words come after the first piece of the
-        sound, and then there is more of it."""
+        sound, and then there is more of it; or before all of it (`words_first`), which is usual after a call. Each piece
+        tells the times of its own letters. written_s: so long the model goes on writing after that first piece."""
         event_id = self.number = event_id or self.number + 1
-        ms = seconds * 1000 / len(text)
-        await self.send("audio", audio_base_64=base64.b64encode(pcm(seconds)).decode(), event_id=event_id,
-                        alignment=None if rest_s else {
-                            "chars": list(text), "char_start_times_ms": [i * ms for i in range(len(text))],
-                            "char_durations_ms": [ms] * len(text)})
+        ms, n = (seconds + rest_s) * 1000 / len(text), round(len(text) * seconds / (seconds + rest_s))
+
+        async def sounds(letters: str, seconds: float) -> None:
+            await self.send("audio", audio_base_64=base64.b64encode(pcm(seconds)).decode(), event_id=event_id, alignment={
+                "chars": list(letters), "char_start_times_ms": [i * ms for i in range(len(letters))],
+                "char_durations_ms": [ms] * len(letters)})
+        if not self.words_first:
+            await sounds(text[:n], seconds)
+            await asyncio.sleep(written_s)
         await self.send("agent_response", agent_response=text, event_id=event_id)
+        if self.words_first:
+            await sounds(text[:n], seconds)
         if rest_s:
-            await self.send("audio", audio_base_64=base64.b64encode(pcm(rest_s)).decode(), event_id=event_id)
+            await sounds(text[n:], rest_s)
 
     async def calls(self, name: str, timeout: float = 5, **args) -> dict:
         """Use one of his tools and wait for its answer."""

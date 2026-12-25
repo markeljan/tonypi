@@ -182,18 +182,26 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
 - **Several moves in one breath.** "Wave, then bow, then turn left" is one `act` with the rest in `then`. The next one
   starts when tonyd reports the one before it as done; a stop, a failure or another `act` ends the row.
 - **Stories to their end.** Whatever he could not say because somebody talked over him is "..." in the conversation's
-  history. The model takes that for a way to talk: after three such interruptions it left 10 of 12 stories of its own
-  without an end, whatever its instructions said (2026-12-23). So the robot tells it to go on when a story stops like that
-  and nobody is talking. Once somebody has talked over him, that goes for a story of three words, too: 5 of 8 later ones
-  broke off, were told to go on 0.7 s after the last sound, and all came to a real end.
+  history. The model takes that for a way to talk: once two stories had been cut off it left 2 of 3 later ones without an
+  end, whatever its instructions said (2026-12-25). So the robot tells it to go on when a story stops like that and nobody
+  is talking, also after three words, and also when he has only ended the sentence after "go on", "...by its sound, before
+  it came into view." Told "go on from there" he brought another piece and stopped again, six times in a row once; told the
+  last words that were heard of him (`FROM_THERE`) he told all the rest at once, 13 of 13 times. Told in passing, right
+  before their next words, what the dots mean, he broke off none of 29, but then "go on" led him to another story, or to
+  the end of this one, 5 of 15 times, and he did not take up the walk that "wait" had ended: so he is not told.
 - **Told to stop in a story** he is told in the same line that he is quiet now, and what they last heard of him
   (`Talk.stopped`). With the word alone he called the `stop` tool, too, 8 of 30 times; told first that his body is still,
   he talked on or began the story anew, 8 of 60. Like this he did neither in 30, and "go on" took him to where he had
   been instead of back to the beginning (2026-12-23). The rest of the story is not in its history, though, and it went on
   for one sentence, or began anew after all. So as soon as he has answered whoever talked over him, he is told in passing
-  what was still to come (`Talk._keep_the_rest`).
+  the next sentences, about 30 words (`Talk._keep_the_rest`): told all of the rest, 200 to 400 words, he jumped somewhere
+  into it, 3 of 18 times. What was left of an older story he is not told any more once a newer one has been cut off. And once
+  in six times he said "Waiting." and told on for 40 s, all in one answer (2026-12-25): of such an answer only the first
+  sentence is heard, and the rest is kept for "go on" (`ElevenTalk._a_word`).
 - **The time.** His instructions say what time it was when the conversation began, and that may be two hours ago. When
-  somebody talks to him and he last heard it more than a minute ago, he is told it in passing (`Talk._keep_time`).
+  somebody talks to him and he last heard it more than a minute ago, he is told it in passing (`Talk._keep_time`), as a
+  `<clock>` that is only for when he is asked: as one of the `<senses>`, which he may remark on, "it is three in the morning"
+  was in every fifth of his answers, now it is in every twentieth (2026-12-25).
 - **What the prompt leaves out.** The factory's recordings (nobody has written down what they look like), and all but four
   of the lessons about his own servos. He can `recall` those. Moves he dreamed up that differ in one number are one entry,
   `crouch_2cm/3cm/4cm/5cm`: half the words, and "Lift your left foot three centimetres" was right 6 of 6 times.

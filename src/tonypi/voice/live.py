@@ -600,9 +600,13 @@ class LiveBrain(Codex):
             return any(STOP_WORDS.match(line) for line in lines)
         words, texts = text.split(), {text}
         if len(words) < 3:
-            if time.monotonic() > self.audio.voice_until:
-                # "No." or "And then?" is somewhere in every tenth of his sentences, but now he can only hear the end of the
-                # last. "Where?" is not his "were"
+            # "No.", "Wait." or "And then?" is somewhere in every tenth of his sentences, but he can only hear what he says
+            # just now, or the end of the last. "Where?" is not his "were"
+            if says := time.monotonic() <= self.audio.voice_until and self.talk and self.talk.saying:
+                if part_of(text, self.talk.near()):
+                    return True
+                lines.pop()
+            if says or time.monotonic() > self.audio.voice_until:
                 return any(part_of(text, " ".join(line.split()[-6:]), close=1) for line in lines[-1:])
         elif not whole and not re.search(r"\w[.!?]$", text):  # the last may be half a word
             texts.add(" ".join(words[:-1]))

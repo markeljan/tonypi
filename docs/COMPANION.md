@@ -122,8 +122,9 @@ measured: docs/MIND.md). Below 20 the line was for somebody else.
   single word ("yes") waits until he has finished. If a television was heard in the last ten minutes, or people
   talked to each other in the last half minute, only his name, a stop or a command interrupts him.
 - **His own words**, should his ears make them out, are recognised by comparing them with what he is saying
-  (`LiveBrain.own_words`). One or two words are his when exactly these are among the last six that he said. Three and more
-  may be misheard, and those at the place where he is in his sentence more than others (`Talk.near`).
+  (`LiveBrain.own_words`). One or two words are his when he is just saying them, or when exactly these are among the last six
+  of the line before. (Compared with his whole story, somebody's "Wait." was his own "waits", and he talked on.) Three and
+  more may be misheard, and those at the place where he is in his sentence more than others (`Talk.near`).
 - **A quick answer.** The microphone stays closed until 0.45 s after his last word, because the room still rings with it.
   Whoever begins to talk in that time, or just before it, the second pair of ears hears all the same, and the conversation
   is told in words what they said. As sound it brought back the end of his own last sentence, twice in his first long

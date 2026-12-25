@@ -45,8 +45,8 @@ from tonypi.voice.gemini_live import GeminiTalk
 from tonypi.voice.live import LiveBrain, aloud
 from tonypi.voice.echo import SILENCE
 from tonypi.voice.talk import (
-    AIM, AND_THEN, AT_IT, FINISH, GO_ON, LEARNING, NOT_HIS_HEAD, NOT_TWICE, SAID, STILL_LEARNING, TOOLS, Talk, in_rows,
-    learning, moves_text, spelled)
+    AIM, AND_THEN, AT_IT, FINISH, GO_ON, LEARNING, NOT_HIS_HEAD, NOT_TWICE, REST, SAID, STILL_LEARNING, TOOLS, Talk,
+    in_rows, learning, moves_text, spelled)
 
 ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
 PCM = base64.b64encode(pcm(0.2)).decode()
@@ -1484,7 +1484,7 @@ def test_he_knows_what_time_it_is_an_hour_later(house, monkeypatch):
             h.hub.live.talk.clock_t -= 3600
             await ask(h, "What time is it?", lambda e: e.speaks("Late."))
             # before he answered, once
-            assert re.fullmatch(r"<senses>It is \w+ \d+ \w+ \d{4}, \d\d:\d\d: [a-z -]+\.</senses>", *told())
+            assert re.fullmatch(r"<clock>It is \w+ \d+ \w+ \d{4}, \d\d:\d\d: [a-z -]+\.</clock>", *told())
             memory().note("The eggs.", "promise", due=time.time() + 130, say="Your eggs are done.")
             memory().note("The bins.", "promise", due=time.time() + 7200)
             await ask(h, "How long do my eggs need?", lambda e: e.speaks("Not long."))
@@ -1874,15 +1874,17 @@ def test_he_looks_up_at_whoever_talks_to_him(house):
         async with house() as h:
             def tilt() -> float:
                 return h.hub.body_now().head[1]
+
+            async def looks_up():
+                await soon(lambda: tilt() > 8 and not h.tony.d.head.neck.moving, 6)  # without a camera he dares three steps
+                await asyncio.sleep(0.2)
             await h.somebody_says("Teddy, hello.")
-            await soon(lambda: tilt() > 8, 5)  # without a camera he dares three steps
-            await asyncio.sleep(0.5)
+            await looks_up()
             await h.hub.sleep_voice("a test")
             await soon(lambda: abs(tilt()) < 1, 8)
 
             await h.somebody_says("Teddy, hello.")
-            await soon(lambda: tilt() > 8, 5)
-            await asyncio.sleep(0.5)
+            await looks_up()
             h.tony.d.head.neck.angle["tilt"] = -30.0  # he was asked to look down
             await h.somebody_says("Teddy, what is there?")
             await h.hub.sleep_voice("a test")
@@ -1965,12 +1967,13 @@ def test_a_story_without_an_end_goes_on(house):
     async def run():
         async with house() as h:
             def told():
-                return sum(m.get("text") == GO_ON for m in h.eleven.got)
+                return sum(m.get("text", "").startswith(GO_ON) for m in h.eleven.got)
             await h.somebody_says("Teddy, tell me a story.", lambda e: e.speaks(
                 "There was a bear who lived on a hill, and every morning he walked down to...", 1.0))
             await soon(lambda: h.hub.live.talk and h.hub.live.talk.saying)
             assert not told()  # not before he has said it
             await soon(told)
+            assert 'The last they heard of you was "hill, and every morning he walked down to".' in h.eleven.got[-1]["text"]
             await h.eleven.speaks("the river, and there...", 0.5)
             await soon(lambda: told() == 2)
             await h.eleven.speaks("he fished. That is all.", 0.5)
@@ -1993,6 +1996,12 @@ def test_a_story_without_an_end_goes_on(house):
             await soon(lambda: said()[-1] == seen)
             await asyncio.sleep(0.5)
             assert told() == 2  # more he would have to make up
+
+            async def nods(e):
+                await e.calls("act", move="nod")
+                await e.speaks(f"{seen[:-4]} one day the shelf fell over, and everybody in the house woke up and...", 0.5)
+            await h.somebody_says("Nod, and tell me about it.", nods)
+            await soon(lambda: told() == 3)  # that is a story, whatever he does beside it
     asyncio.run(run())
 
 
@@ -2017,9 +2026,11 @@ def test_somebody_talks_over_him_and_he_listens(house):
     asyncio.run(run())
 
 
-def test_told_to_stop_in_a_story_he_knows_how_far_he_got(house):
+@pytest.mark.parametrize("words_first", [False, True])
+def test_told_to_stop_in_a_story_he_knows_how_far_he_got(house, words_first):
     async def run():
         async with house() as h:
+            h.eleven.words_first = words_first
             story = await tells_a_story(h)
             await h.somebody_says("Teddy, stop.", lambda e: e.speaks("Stopped."))
             await soon(lambda: said()[1:] == ["Stopped."])
@@ -2032,7 +2043,161 @@ def test_told_to_stop_in_a_story_he_knows_how_far_he_got(house):
             await soon(lambda: f'nobody has heard it: "{rest}"' in h.eleven.got[-1].get("text", ""))
             assert h.eleven.got[-1]["type"] == "contextual_update"  # and he does not begin with it by himself
             await h.somebody_says("Go on.", lambda e: e.speaks("The kettle was..."))
-            await soon(lambda: "Go on from there" in h.eleven.got[-1].get("text", ""))  # such a short piece is no story
+            await soon(lambda: GO_ON in h.eleven.got[-1].get("text", ""))  # such a short piece is no story
+    asyncio.run(run())
+
+
+def test_of_a_long_story_he_is_told_the_next_sentences_and_of_an_older_one_nothing(monkeypatch):
+    monkeypatch.setattr("tonypi.voice.talk.REST_S", 0.1)
+    line, told, quiet = "The old lighthouse stood on a rock, far out in the grey sea.", [], True
+    audio = SimpleNamespace(speaker=SimpleNamespace(cut=lambda: None))
+    hub = SimpleNamespace(audio=audio, talks=lambda: not quiet, engine=SimpleNamespace(on_tony_spoke=lambda text: None))
+
+    async def run():
+        nonlocal quiet
+        talk = Talk(LiveBrain(hub), ROUTE)
+
+        async def tell(text, answer=True, about=""):
+            told.append((text, answer, about))
+        talk.tell = tell
+
+        def tells(text, heard):
+            talk.saying = text
+            talk.cut_off(" ".join([*text.split()[:heard], "..."]))
+        tells(" ".join([line] * 9), 3)
+        await soon(lambda: told)
+        assert told == [(REST.format(" ".join(line.split()[3:]) + f" {line} {line}"), False, "rest")]
+        quiet = False
+        tells(" ".join([line] * 9), 3)
+        tells("Waiting.", 1)  # that is no story
+        await asyncio.sleep(0)
+        assert talk.rest
+        tells(f"{line} {line}", 20)
+        quiet = True
+        await asyncio.sleep(0.4)
+        assert len(told) == 1
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("first, words_first", [
+    ("", False), ("", True), ("Waiting.", False), ("Waiting.", True), ("I am waiting right here, until you ask me.", False)])
+def test_told_to_wait_he_does_not_tell_on(house, first, words_first):
+    rest = "Its keeper was a quiet man who painted the tower white every spring, and he kept the lamp turning all winter."
+
+    async def run():
+        async with house() as h:
+            await tells_a_story(h)
+            h.eleven.words_first = words_first
+            await h.somebody_says("Hold on.", lambda e: e.speaks(f"{first}\n{rest}".strip(), 0.8, rest_s=6))
+            await soon(lambda: h.eleven.number > 1)
+            t0 = time.monotonic()
+            await soon(lambda: not h.hub.audio.talking, 4)  # and not for 7 s
+            assert (len(first) > 20) == (1.5 < time.monotonic() - t0 < 3)  # a longer sentence is not cut off
+            await h.eleven.send("audio", audio_base_64=PCM, event_id=h.eleven.number)  # more of it
+            await soon(lambda: any(f'nobody has heard it: "{rest}"' in m.get("text", "") for m in h.eleven.got))
+            assert not h.hub.audio.talking and said()[1:] == [first] * bool(first)
+            story = f"{rest} That is all."
+            await h.somebody_says("Okay, go on.", lambda e: e.speaks(story, 0.5))
+            await soon(lambda: said()[-1] == story)  # now they want to hear it
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("words_first", [False, True])
+def test_what_he_says_after_a_call_is_counted_by_itself(house, words_first):
+    seen = "There is a shelf with ten books on it, and a cactus, and beside them stands a photo of somebody with a hat."
+
+    async def looks(e):
+        await e.speaks("Let me have a look at it.", 0.3, event_id=7)
+        await e.calls("feel")
+        await e.speaks(seen, 7, event_id=7)
+
+    async def run():
+        async with house() as h:
+            h.eleven.words_first = words_first
+            await h.somebody_says("Teddy, what is there?", looks)
+            talk = h.hub.live.talk
+            await soon(lambda: talk.saying == seen and talk._n_heard() == 4, 4)
+            await h.somebody_says("Wait.", lambda e: e.speaks("Waiting."))
+            await soon(lambda: said()[2:] == ["Waiting."], 4)
+            n = len(said()[1].split()) - 1
+            assert 4 <= n < 8 and seen.startswith(said()[1][:-4])
+            rest = " ".join(seen.split()[n:])
+            await soon(lambda: any(f'nobody has heard it: "{rest}"' in m.get("text", "") for m in h.eleven.got))
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("words_first", [False, True])
+def test_what_he_is_told_in_passing_he_does_not_read_out(house, words_first):
+    told = "<contextual_update>\n<context_id>clock</context_id>\n</contextual_update>"
+
+    async def run():
+        async with house() as h:
+            h.eleven.words_first = words_first
+            await h.somebody_says("Teddy, hello.", lambda e: e.speaks(f"Hello there.\n\n{told}\n\nIt is late.", 1.0, rest_s=7))
+            await soon(lambda: h.hub.audio.talking)
+            t0 = time.monotonic()
+            await soon(lambda: said() == ["Hello there."])
+            assert not h.hub.audio.talking and time.monotonic() - t0 < 2
+    asyncio.run(run())
+
+
+def test_told_to_wait_he_may_say_a_little_more_than_a_word(house):
+    async def run():
+        async with house() as h:
+            await tells_a_story(h)
+            await h.somebody_says("Wait.", lambda e: e.speaks("I stopped. Go on when you're ready.", 0.4))
+            await soon(lambda: said()[1:] == ["I stopped. Go on when you're ready."])
+    asyncio.run(run())
+
+
+def test_a_question_that_begins_with_wait_gets_an_answer(house):
+    async def run():
+        async with house() as h:
+            await tells_a_story(h)
+            await h.somebody_says("Wait, why?", lambda e: e.speaks("The sea was too loud."))
+            await soon(lambda: said()[1:] == ["The sea was too loud."])
+            assert {"type": "user_message", "text": "Wait, why?"} in h.eleven.got
+    asyncio.run(run())
+
+
+def test_asked_to_go_on_he_does_not_only_end_the_sentence(house):
+    async def run():
+        async with house() as h:
+            def told():
+                return sum(m.get("text", "").startswith(GO_ON) for m in h.eleven.got)
+            await tells_a_story(h)
+            await h.somebody_says("Wait.", lambda e: e.speaks("Waiting."))
+            await soon(lambda: said()[1:] == ["Waiting."])
+            await h.somebody_says("Go on, please.", lambda e: e.speaks("...by its sound, before it came into view.", 0.4))
+            await soon(told)
+            await h.eleven.speaks("...One night it did not come at all.", 0.4)
+            await soon(lambda: said()[-1].endswith("at all."))
+            await asyncio.sleep(0.5)
+            assert told() == 1
+    asyncio.run(run())
+
+
+def test_talked_over_before_his_story_is_written_he_knows_how_far_he_got(house):
+    story = "The kettle had been on the stove since the morning, and the bear waited for it to boil, because the whole house " \
+            "was cold and he had promised everybody some tea. Nobody came."
+
+    async def run():
+        async with house() as h:
+            await h.somebody_says("Teddy, a story.", lambda e: e.speaks(story, 7.0, rest_s=2, written_s=2.5))
+            await soon(lambda: h.hub.audio.talking)
+            talk = h.hub.live.talk
+            await soon(lambda: talk._n_heard() == 5, 3)
+            begun = talk.saying
+            assert story.startswith(begun) and begun.endswith("he had pro") and talk.near().startswith("The kettle")
+            await h.somebody_says("Wait.", lambda e: e.speaks("Waiting."))
+            await soon(lambda: said()[1:] == ["Waiting."], 4)  # and not all of the story, when its words come
+            n = len(said()[0].split()) - 1
+            assert 5 <= n < 9 and story.startswith(said()[0][:-4])
+            assert any(f'The last they heard of you was "{" ".join(story.split()[:n][-8:])}"' in m.get("text", "")
+                       for m in h.eleven.got)
+            rest = " ".join(story.split()[n:])
+            await soon(lambda: [m["text"].split('"')[1] for m in h.eleven.got if "nobody has heard it" in m.get("text", "")]
+                       == [rest], 4)
     asyncio.run(run())
 
 
@@ -2239,6 +2404,10 @@ def test_what_he_is_saying_just_now_is_recognised_when_his_ears_make_something_e
     assert brain.own_words("the kept in produce the win", True) and not brain.own_words("can you sit down please", True)
     audio.voice_t, audio.voice_until = now - 1, now + 19  # he comes to that only later
     assert not brain.own_words("the kept in produce the win", True)
+    brain.talk.saying = f"{story} And on the hill the bear still waits."
+    assert not brain.own_words("Wait.")
+    audio.voice_t, audio.voice_until = now - 19, now + 1
+    assert brain.own_words("Wait.") and not brain.own_words("Hold on.")
 
 
 @pytest.mark.parametrize("written, said", [
