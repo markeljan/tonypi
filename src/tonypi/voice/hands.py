@@ -65,10 +65,11 @@ not the same one twice in a row, and none for a plain fact. A move that you are 
 
 
 class Hands:
-    def __init__(self, body: BodyClient, left: Callable[[], float], posed: Callable[[], bool] = lambda: False) -> None:
-        """left: how many seconds of speech are still to come, as far as anybody knows. posed: somebody has just had their
-        hands on him, and a gesture would undo what they did."""
-        self.body, self.left, self.posed = body, left, posed
+    def __init__(self, body: BodyClient, left: Callable[[], float], still: Callable[[], bool] = lambda: False) -> None:
+        """left: how many seconds of speech are still to come, as far as anybody knows. still: his arms have to be, and his
+        head. Somebody has just had their hands on him, and a gesture would undo what they did; or he looks for his way, and a
+        nod is something else to look at, a hand in the picture something in his way."""
+        self.body, self.left, self.has_to_be_still = body, left, still
         self.still = False  # he films: whatever his arms do shakes the picture
         self._quiet = 0  # replies since the last gesture
         self._last = ""
@@ -133,7 +134,7 @@ class Hands:
 
     async def _gesture(self, name: str = "") -> float:
         """Seconds that it takes; 0 = not now."""
-        if self.still or self.posed():
+        if self.still or self.has_to_be_still():
             return 0.0
         before, self._until = self._until, time.monotonic() + 3  # until tonyd says: he may be interrupted right now
         try:

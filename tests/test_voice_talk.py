@@ -112,13 +112,17 @@ def test_what_his_body_has_done_he_offers():
     rows = [row("bow"), row("wave", 3, 1), row("squat", 8, 2), row("turn_left", 3), row("turn_right", 2),
             row("kick_left", 9, 1), row("kick_right", 8, 1), row("crouch_2cm", 1, 0, dream), row("crouch_3cm", 2, 0, dream),
             row("crouch_4cm", 0, 0, dream), row("salute", 1, 1, dream)]
-    assert learning(rows) == {"squat", "turn_right", "face_human", "kick_right", "crouch_4cm", "salute"}
+    goes = {"face_human", "walk_to_human", "go_back"}
+    assert learning(rows) == {"squat", "turn_right", *goes, "kick_right", "crouch_4cm", "salute"}
+    walks = [row("turn_left", 3), row("walk_forward", 4), row("walk_backward", 1)]
+    assert learning(walks) == {"walk_backward", "go_back"}  # and so he comes when he is called, and may say that he can
     assert not learning([row("turn_left", 3), row("turn_right", 12, 1)])  # and so he turns to whoever is there, too
     can, own, not_yet, dreams, _ = moves_text(SimpleNamespace(moves=lambda: rows, tools=dict)).splitlines()[2:]
     assert "bow, wave, turn_left" in can and "kick_left" in can and "crouch" not in can and "squat" not in can
     assert own.endswith("done them: crouch_2cm/3cm.") and dreams.endswith("first: crouch_4cm, salute.")
-    assert not_yet.endswith("face_human (turn to whoever is there), squat, turn_right (turn right on the spot by `count` "
-                            "degrees), kick_right.")
+    assert not_yet.endswith("face_human (turn to whoever is there), walk_to_human (walk up to whoever is there and stop in "
+                            "front of them), go_back (walk back to your place, where your cables are laid out), squat, "
+                            "turn_right (turn right on the spot by `count` degrees), kick_right.")
 
 
 # ---- the agent in the owner's workspace -------------------------------------------------------------------------------
@@ -880,6 +884,77 @@ def test_he_turns_to_whoever_asks_and_by_degrees(house, monkeypatch):
             assert not told("40 degrees", "contextual_update") and not told("45 degrees", "contextual_update")  # overtaken
 
             sees.cancel()
+    asyncio.run(run())
+
+
+def test_he_comes_when_he_is_called_and_goes_back(house, monkeypatch):
+    def walks(there, cm, why=None, seconds=1.0):
+        def walk(body):
+            time.sleep(seconds)
+            return {"there": there, "walked_cm": cm, "person": None, "why": why}
+        return walk
+
+    async def run():
+        async with house() as h:
+            def told(text, kind="user_message"):
+                return [m for m in h.eleven.got if text in m.get("text", "") and m["type"] == kind]
+
+            async def asked(words, move, body, **more):
+                monkeypatch.setattr(BodyClient, "come" if move == "walk_to_human" else "go_back", body)
+                return (await ask(h, words, lambda e: e.calls("act", move=move, **more)))["result"]
+            got = await asked("Teddy, come here.", "walk_to_human", walks(True, 42.0))
+            assert got == {"ok": True, "doing": "walking to your human", "finished": False,
+                           "now": STILL_LEARNING.format("walk to human")}
+            h.hub.looks_up = False
+            h.hub.look_up()  # somebody talks to him, but he looks at the floor before his feet
+            assert not h.hub.looks_up and not told("You stand")
+            await soon(lambda: told("You stand in front of your human now."), 5)
+
+            far = "a black cable is right in front of me"
+            await asked("Closer, and then bow.", "walk_to_human", walks(True, 0.0, seconds=0.5), then=["bow"])
+            await soon(lambda: told("Your human is right in front of you already", "contextual_update"))
+            await soon(lambda: h.hub.body_now().move == "bow")
+            assert await asked("Come here.", "walk_to_human", walks(False, 0.0, far, 0)) == {
+                "ok": False, "why": f"You have not walked to your human: {far}"}
+            assert (await asked("Come here.", "walk_to_human", walks(False, 15.4, far, 0.5)))["ok"]
+            await soon(lambda: told(f"You have walked 15 cm to your human and are not there yet: {far}."))
+
+            assert (await asked("Go home.", "go_back", walks(True, 30.0)))["doing"] == "walking back to your place"
+            await soon(lambda: told("You are back at your place."), 5)
+            await asked("Go home.", "go_back", walks(True, 0.0, seconds=0.5))
+            await soon(lambda: told("You are at your place already. From here you can walk again as far as your cable goes."))
+            await asked("Go home.", "go_back", walks(False, 5.0, "I was given something else to do", 1.5))
+            await ask(h, "Wave.", lambda e: e.calls("act", move="wave"))
+            await soon(lambda: h.hub.body_now().move == "wave_right")
+            await asyncio.sleep(1.5)
+            assert not told("something else to do")  # he knows that
+    asyncio.run(run())
+
+
+def test_on_his_way_to_somebody_his_arms_and_his_head_are_still(house, monkeypatch):
+    """Between two short walks he looks at the floor. A nod beside "Coming." had ended that."""
+    monkeypatch.setattr("tonypi.voice.hands.CHANCE", (1.0,))  # small gestures whenever he says something
+    played = []
+    monkeypatch.setattr("tonypi.voice.hands.Hands._play", lambda self, name: played.append(name) or 0.3)
+    monkeypatch.setattr(BodyClient, "come", lambda self: time.sleep(2.5) or {
+        "there": True, "walked_cm": 30.0, "person": None, "why": None})
+
+    async def run():
+        async with house() as h:
+            monkeypatch.setattr(h.tony.d.touch, "feed", lambda *a: [])
+            h.tony.d.touch.held = False
+
+            async def comes(e):
+                await e.calls("act", move="walk_to_human")
+                await e.speaks("👍 I am on my way to you, slowly and with great care.", 2.0)
+            await h.somebody_says("Teddy, come here.", comes)
+            await soon(lambda: h.hub.audio.talking)
+            assert h.hub.live.talk.turning
+            await asyncio.sleep(1.5)
+            assert h.hub.audio.talking and h.hub.live.talk.turning and not played
+            await soon(lambda: not h.hub.live.talk.turning, 3)
+            await h.somebody_says("Thank you.", lambda e: e.speaks("👍 You are welcome. It was not very far to go.", 2.0))
+            await soon(lambda: "nod" in played)
     asyncio.run(run())
 
 

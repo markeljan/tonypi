@@ -59,15 +59,19 @@ The answer says `finished: false`, or some models describe the room before they 
 meanwhile, he told another one with the news, half of the time and more. Now he hears with the news that everything else
 has been told (`NOT_TWICE` in `voice/talk.py`): 16 of 16 answers were the news alone.
 
-Asked to look around or to find something, he turns his head to both sides, or all of himself where his neck may not (`see`
-with the eye `around`, `motion/around.py`, 10 or 33 s). He goes on talking meanwhile, and says where things are once a model
-with eyes has seen the wide picture. "Look at me" is for his head, too (`look` with `human`): a picture ahead, one to each
-side, and it stays with whoever a model sees there, best somebody who looks at him. "Turn to me" is a move of all of him,
-`face_human`: he looks, turns by the angle at which he sees somebody and looks again, up to half a circle. Turns go by
-degrees, as many steps as it takes ("turn left by 90 degrees"). For what is on his left or right his head turns there, 16
-degrees are enough for a lens that sees 45 to each side, takes a picture and turns back while the model looks at it (the
-eyes `left` and `right`). While his neck may not turn, all of him does all of this, by 40 degrees; asked for the other side
-before he is back, he still reckons from where he looked at first.
+Asked to look around or to find something, he turns his head to both sides, or all of himself where his neck may not
+(`see` with the eye `around`, `motion/around.py`, 10 or 33 s). He goes on talking meanwhile, and says where things are
+once a model with eyes has seen the wide picture. "Look at me" is for his head, too (`look` with `human`): a picture
+ahead, one to each side, and it stays with whoever a model sees there, best somebody who looks at him. "Turn to me" is a
+move of all of him, `face_human`: he looks, turns by the angle at which he sees somebody and looks again, up to half a
+circle. "Come here" and "back to your place" are two more, `walk_to_human` and `go_back` (`BodyClient.come`,
+docs/MOVES.md), which the quick half begins at once and talks meanwhile. He tells how far he got when he is not there, and
+what kept him. Back at his place he is told that he can walk again as far as his cable goes: it had stopped him once, and
+he went on saying that it did, 5 of 7 times (2026-12-25). Turns go by degrees, as many steps as it takes ("turn left by 90
+degrees"). For what is on his left or right his head turns there, 16 degrees are enough for a lens that sees 45 to each
+side, takes a picture and turns back while the model looks at it (the eyes `left` and `right`). While his neck may not
+turn, all of him does all of this, by 40 degrees; asked for the other side before he is back, he still reckons from where
+he looked at first.
 
 His head goes 20 degrees to each side, 25 up and 40 down, as long as he has not found out more: asked to test it
 (`test_neck`), he tries both sides in small steps that the camera checks, for a minute and never beyond 40 degrees, and says

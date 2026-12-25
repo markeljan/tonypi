@@ -49,6 +49,8 @@ LOOK_S = 15  # a look may take this long
 CAMERA = "opening the desk camera"  # what he does before a film, in the place of a move
 AROUND = "looking around"  # his head goes to both sides and back
 FACE, FACING = "face_human", "turning to your human"  # a move for `act`: he turns until he looks at whoever is there
+COME, COMING = "walk_to_human", "walking to your human"  # another one, up to 70 cm in front of them
+HOME, GOING = "go_back", "walking back to your place"
 ARMS_DOWN = "arms_down"  # one more: back into the pose he is in. Asked to stand he would get up from his knees
 LOOK_AT = "look_human"  # another one: his head alone finds them
 NECK, TESTING = "test_neck", "finding out how far your head goes"
@@ -56,7 +58,7 @@ NECK_S, NECK_REST_S = 60, 15  # one side may take so long, and then his neck res
 FREE_NECK, FREEING = "free_neck", "trying your neck, one small step"  # after it has locked itself
 LOCKED = ("your neck has locked itself and goes neither up nor down ({}). Only your human can take that off: they have to "
           "look at your neck, and then tell you that it is free. Ask them for that")
-MADE_HERE = {FACE, LOOK_AT, ARMS_DOWN, NECK, FREE_NECK, "get_up"}  # names that the body's own list does not have
+MADE_HERE = {FACE, COME, HOME, LOOK_AT, ARMS_DOWN, NECK, FREE_NECK, "get_up"}  # names that the body's own list does not have
 TO_THE_FLOOR = ("lie_down", "sit_down", "kneel", "push_ups", "get_up")  # out of these he may want to get up at once
 LEANING_DEG = 20  # from there on he does not stand any more
 # Asked how he was while he walked, he once made up a fall, and getting up broke off his walk (2026-12-24)
@@ -64,12 +66,13 @@ ON_FEET, GOES_ON = "you are on your feet, there is nothing to get up from", ". W
 BACK = "turn_back"  # and what comes after a look aside
 TURNS = {"turn_left": "turning left", "turn_right": "turning right", BACK: "turning back"}  # by degrees, not by steps
 TURN_DEG, LOOK_DEG, STEP_DEG = 45, 40, 15  # if nobody says how far; to look aside; of one step
-ALL_OF_HIM = {FACE: FACING} | TURNS
+ALL_OF_HIM = {FACE: FACING, COME: COMING, HOME: GOING} | TURNS
 ASTRAY = {*ALL_OF_HIM.values(), *WAYS}  # when one of these goes wrong, he is not where the next way was to begin
 LEADS = {*WAYS, *TURNS} - {BACK}  # the next way: one of these
 # With these his feet slip, or his carpet gives way (2026-12-24): his body has to do them so often before he offers them
 LEARNING = {"turn_left", "turn_right", "walk_forward", "walk_backward", "kick_left", "kick_right", "one_leg_left",
             "one_leg_right", "pose_crane", "pose_disco", "dance_disco", "model"}
+TAKES = {FACE: TURNS.keys(), COME: {*TURNS, "walk_forward"}, HOME: {*TURNS, *WAYS}}  # and what these are made of
 OFTEN, SELDOM = 3, 10  # ... and whatever throws him over more than once in so many times he is still learning
 HEAD = {"left": "turning your head to the left", "right": "turning your head to the right", "up": "looking up",
         "down": "looking down", "ahead": "looking ahead", "human": "looking for your human, not found yet"}
@@ -89,7 +92,9 @@ GOODNIGHT = "Say a word of goodnight, if you have not said it yet. Then you are 
 LONG = 15  # words: a joke, and not "Looking."
 # When he has told a story or a joke meanwhile. "What you have said already, do not say again" did not keep him from telling
 # another one. Of two more ways to put it 12 of 32 answers were the news alone, of this one 16 of 16 (2026-12-24).
-NOT_TWICE = " Tell this and nothing else. Whatever else they wanted to hear, they have heard from you."
+# "I will save the joke for when I am standing in front of you" (2026-12-25)
+NOT_TWICE = (" Tell this and nothing else. Whatever else they wanted to hear, they have heard from you, unless you have put it "
+             "off until now.")
 FINISH = " Then finish what you had begun to say."  # "Let me look. The lighthouse was built by a man who..."
 # After a look, when he has said hardly anything yet: asked what he saw and for a story, 6 of 12 times he told no story
 AND_THEN = " If they asked you for something else besides, do that now, too."
@@ -284,7 +289,7 @@ def learning(rows: list[dict]) -> set[str]:
         first = 1 if m.get("source") == "self-made" else OFTEN if m["name"] in LEARNING else 0
         if done < first or fell * SELDOM > done + fell and (first or fell > 1):
             names.add(m["name"])
-    return names | {FACE} if names & TURNS.keys() else names
+    return names | {go for go, takes in TAKES.items() if names & takes}
 
 
 def in_rows(rows: list[dict]) -> list[dict]:
@@ -312,8 +317,10 @@ def moves_text(body: BodyClient) -> str:
           "ok": any(m.get("ok") for m in rows if m["name"].startswith("get_up"))}
     learns = learning(rows)
     rows = [m | {"learns": m["name"] in learns} for m in rows]
-    to_you = {"name": FACE, "description": "turn to whoever is there", "learns": FACE in learns,
-              "ok": all(m.get("ok") for m in rows if m["name"] in TURNS)}
+    goes = [{"name": go, "description": text, "learns": go in learns,
+             "ok": all(m.get("ok") for m in rows if m["name"] in TAKES[go])} for go, text in (
+                 (FACE, "turn to whoever is there"), (COME, "walk up to whoever is there and stop in front of them"),
+                 (HOME, "walk back to your place, where your cables are laid out"))]
     at_you = {"name": LOOK_AT, "description": "look at whoever is there", "ok": True}
     neck = {"name": NECK, "description": "find out how far your head goes to each side, for a minute, only when you are "
                                          "asked to", "ok": True}
@@ -322,7 +329,7 @@ def moves_text(body: BodyClient) -> str:
                                               "for that first when you are to fix it", "ok": True}
     down = {"name": ARMS_DOWN, "description": "let both arms hang",
             "ok": any(m.get("ok") for m in rows if m["name"] == "stand")}
-    rows = [up, to_you, at_you, neck, free, down, *(m for m in in_rows(rows) if not m["name"].startswith("get_up"))]
+    rows = [up, *goes, at_you, neck, free, down, *(m for m in in_rows(rows) if not m["name"].startswith("get_up"))]
     lists = can, not_yet, own, dreams = [], [], [], []
     told: dict[tuple[int, str], str] = {}
     for m in (m for m in rows if m.get("ok")):
@@ -364,7 +371,7 @@ class Talk:
         self.brain, self.hub, self.audio, self.route = brain, brain.hub, brain.audio, route
         self.body = BodyClient()
         self.hands = Hands(self.body, lambda: self.audio.voice_until - time.monotonic(),
-                           lambda: self.hub.engine.handled())
+                           lambda: self.turning or self.hub.engine.handled())
         self.over = asyncio.Event()  # it ended, whoever ended it
         self.calls = 0  # tools at work: so long the conversation is not closed for quiet
         self.jobs: set[int] = set()  # moves this conversation started
@@ -398,7 +405,7 @@ class Talk:
         self.looked = ""  # which way he turned his head last
         self.to_somebody = False  # what he says or does next answers what somebody said
         self.kept = False  # he has kept how he stands, and nobody has moved his joints since
-        self.learns = {FACE, *LEARNING}  # what he is still learning, as far as his body has told
+        self.learns = {*TAKES, *LEARNING}  # what he is still learning, as far as his body has told
         self.owned_up: set[str] = set()  # ... and what he has said so of: turning, walking ...
         self.astray = False  # he has left out a walk or a turn, and nobody has said anything to him since
         self._tasks: set[asyncio.Task] = set()
@@ -815,9 +822,9 @@ class Talk:
         return got
 
     def _begin(self, move: str, count: int, then: list[str]) -> dict:
-        if move != BACK and move in {FACE, *TURNS, *WAYS}:
+        if move != BACK and move in {*ALL_OF_HIM, *WAYS}:
             self.ahead = NEVER, 0.0
-        if move == FACE or move in TURNS:
+        if move in ALL_OF_HIM:
             return self._turn(move, count, then)
         if move in HEAD_MOVES:
             return self._look_to(HEAD_MOVES[move], count, then)
@@ -880,11 +887,9 @@ class Talk:
         return (self.row[0] or 0) < 0 or self.row[1] == BACK
 
     def _turn(self, move: str, count: int, then: list[str]) -> dict:
-        """To somebody, or by so many degrees."""
-        if move == FACE:
-            return self._turns(FACING, then, self._to_human)
-        if move == BACK:
-            return self._turns(TURNS[move], then, self._back)
+        """To somebody, to his place, or by so many degrees."""
+        if go := {FACE: self._to_human, COME: self._up_to_human, HOME: self._to_his_place, BACK: self._back}.get(move):
+            return self._turns(ALL_OF_HIM[move], then, go)
         deg = (count * STEP_DEG if count <= 5 else count) or TURN_DEG
         if deg == 180 and (cable := self.body.tonyd.state()["tether"])["on"]:  # the same on both sides, but for his cable
             move = "turn_right" if cable["turned_deg"] > 0 else "turn_left"
@@ -915,6 +920,24 @@ class Talk:
                 False, f"You have seen where your human is, but you do not look at them: {got['why']}")
         return False, f"You have not found your human: {got['why']}" if got["why"] else (
             "You looked ahead, left and right for your human, and nobody is there. You are back where you began.")
+
+    def _up_to_human(self) -> tuple[bool, str]:
+        got = self.body.come()
+        if got["there"]:
+            return True, "You stand in front of your human now." if got["walked_cm"] else (
+                "Your human is right in front of you already, so you have not walked.")
+        return False, (f"You have walked {got['walked_cm']:.0f} cm to your human and are not there yet" if got["walked_cm"] else
+                       "You have not walked to your human") + f": {got['why']}"
+
+    def _to_his_place(self) -> tuple[bool, str]:
+        got = self.body.go_back()
+        went = round(got["walked_cm"])
+        if got["there"]:
+            text = "You are back at your place." if went else "You are at your place already."
+            if self.body.tonyd.state()["tether"]["on"]:  # it had stopped him, and he went on saying that it did (2026-12-25)
+                text += " From here you can walk again as far as your cable goes."
+            return True, text
+        return False, f"You {f'have walked {went} cm and ' if went else ''}are not back at your place: {got['why']}"
 
     def _by_degrees(self, deg: float) -> tuple[bool, str]:
         got = self.body.turn(deg)
@@ -1100,13 +1123,13 @@ class Talk:
         # "I'm here." comes too early if he then walks there. Asked to look at somebody and to tell a joke, he told it while
         # he looked for them, and once more when he had found them (6 of 6 times, 2026-12-24)
         told = self.n_said >= LONG
-        found = not then and (doing == TESTING or doing in (FACING, HEAD["human"]) and not told)
+        found = not then and (doing in (TESTING, COMING, GOING) or doing in (FACING, HEAD["human"]) and not told)
         if not left and (doing == TURNS[BACK] or there and not found):
             await self.tell(f"<senses>{text}</senses>", answer=False)
         elif wrong:
             self.went_wrong(text, wrong, left)
         else:
-            await self.news(text)
+            await self.news(text, AND_THEN if doing in (COMING, GOING) else "")
 
     def went_wrong(self, news: str, wrong: str = "", steps: Iterable[str] = ()) -> None:
         """A move has failed. He is told, and does what was to come after it."""

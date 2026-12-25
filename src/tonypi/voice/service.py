@@ -232,6 +232,8 @@ class Hub:
         s = self.body_now()
         if up == self.looks_up or s is None or s.busy or s.latched or s.lying or s.asleep or self.engine.handled():
             return
+        if self.live.talk and self.live.talk.turning:
+            return  # he looks at the floor where he walks, or for somebody
         self.looks_up = up
         if abs(s.head[1]) < 8 if up else s.head[1] > 4:
             self._tonyd("looking up" if up else "looking ahead",
