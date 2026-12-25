@@ -93,8 +93,13 @@ NOT_TWICE = " Tell this and nothing else. Whatever else they wanted to hear, the
 FINISH = " Then finish what you had begun to say."  # "Let me look. The lighthouse was built by a man who..."
 # After a look, when he has said hardly anything yet: asked what he saw and for a story, 6 of 12 times he told no story
 AND_THEN = " If they asked you for something else besides, do that now, too."
-# Told so in his instructions he said it of waving and bowing, 4 of 9 times, and of walking never (2026-12-24)
-STILL_LEARNING = "You are still learning {}, and may fall: say so in a few words." + AND_THEN
+# Told so in his instructions he said it of waving and bowing, 4 of 9 times, and of walking never. Told as well that he may
+# fall, he thought a moment later that he had, 1 of 3 times (2026-12-24)
+STILL_LEARNING = "You are still learning {}: say so in a few words." + AND_THEN
+AT_IT = "<senses>You are in the middle of a move{}: {}. It goes on while you talk.</senses>"
+REST_S = 1.5  # nobody has said a word for so long: whoever talked over him has his answer
+REST = ("<senses>When they talked over you, this was still to come, and nobody has heard it: \"{}\" Go on with it only if they "
+        "ask you to.</senses>")
 ENOUGH = "A word, or none. What you were telling is over, too, until your human asks you to go on."
 MOVED_SINCE = ("<senses>Hands have moved your joints since you kept how you stand. This is another pose, and it is not "
                "saved.</senses>")
@@ -340,7 +345,7 @@ class Talk:
         self.dreaming = ""  # the kind of move he was asked to think about, until he is through with it
         self.came_of_it: float | None = None  # ... and how far the best move goes that has come of it, if one has
         # at the latest: he practises, or dreams, and will tell how it went. Until then the conversation is not closed for quiet
-        self.practises_until = self.dreams_until = NEVER
+        self.practises_until = self.dreams_until = self.films_until = NEVER
         self.asked_t = NEVER  # when it last got words to answer
         self.saying = ""  # his answer, on its way through the loudspeaker
         self.gone_on = 0  # how often he was told to go on with his story
@@ -349,6 +354,8 @@ class Talk:
         self.last_heard = ""  # the last words of the answer that somebody talked over
         self.was_cut = False  # somebody has talked over him in this conversation
         self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
+        self.mid_sentence = False  # the second pair of ears is in the middle of what somebody says
+        self.reminded: int | None = None  # the move that he was last reminded of
         self.acted = False  # these words are what became of a move
         self.their_word = False  # somebody has said something since he last felt something, or found his neck locked
         self.to_somebody = False  # what he says or does next answers what somebody said
@@ -454,7 +461,16 @@ class Talk:
     # ---- what is said --------------------------------------------------------------------------------------------
 
     def reads(self, text: str, paused: bool) -> None:
-        """The words so far, from the second pair of ears."""
+        """The words so far, from the second pair of ears. When somebody begins to talk to him in the middle of a move, he is
+        reminded of it before he answers: asked how he was he made up a fall, 1 of 3 times. Told here as well what `act` and
+        `after` do with that move, he did it twice or broke it off, 2 of 14 times (2026-12-24)."""
+        begins, self.mid_sentence, s = not self.mid_sentence, not paused, self.body.now()
+        doing = self.row[1] or (s.move if s and s.busy else "")
+        which, stopped = self.row[0] or (s.job if s else 0), time.monotonic() - self.hub.engine.stop_t < 1
+        if begins and doing and which != self.reminded and not stopped:
+            self.reminded = which
+            feet = ", on your feet" if on_his_feet(s) else ""
+            self.go(self.tell(AT_IT.format(feet, doing.replace("_", " ")), answer=False))
 
     def doubted(self) -> None:
         """He is just being told that they are probably not for him."""
@@ -508,8 +524,21 @@ class Talk:
         self.hands.end()
         self.was_cut = self.was_cut or bool(self.saying)
         if text is not None:
+            rest = self.saying.split()[len(text.split()) - text.endswith("..."):]
             self.saying = text.strip()
             self._was_said()
+            if len(rest) >= LONG:
+                self.go(self._keep_the_rest(" ".join(rest)))
+
+    async def _keep_the_rest(self, rest: str) -> None:
+        """His voice forgets what nobody has heard. Asked to go on after a "wait", it added one sentence to its story, or began
+        it anew (2026-12-24)."""
+        talked_t = time.monotonic()
+        while time.monotonic() - talked_t < REST_S:
+            await asyncio.sleep(0.05)
+            if self.hub.talks():
+                talked_t = time.monotonic()
+        await self.tell(REST.format(rest[:MEMORY_CHARS // 4]), answer=False)
 
     def interrupted(self) -> None:
         """The second pair of ears noticed that somebody talks over him: he stops. The clock says how far he got."""
@@ -601,7 +630,11 @@ class Talk:
             if args.get("eye") == "desk":
                 return {"ok": False, "why": "the desk camera films you when you move: that is `act` with `film`"}
             seconds = max(VIDEO_S[0], min(VIDEO_S[1], int(film)))
-            self.later(self._film(seconds, question))
+            if (left := self.films_until - time.monotonic()) > 0:  # asked for the time meanwhile, he began the same film anew
+                seconds = max(1, round(left))
+            else:
+                self.films_until = time.monotonic() + seconds
+                self.later(self._film(seconds, question))
             return begun(f"filming the next {seconds} seconds", the_video_will_be=PAGE)
         if name == "see" and args.get("eye") == "around":
             self.hub.wait_unlatched()
@@ -1082,6 +1115,8 @@ class Talk:
         """A move has come of what he tries out in his head, or he is through with it. Is that worth a word? None: not even
         worth knowing. He dreams all night, and only what he was asked for is news: the first move that comes of it, one that
         goes further, or that there is none. Of the others he just knows."""
+        if ev.topic == "dreamed":
+            self.learns.add(str(ev.data.get("name")))  # his body has never done it
         if not self.dreaming or self.dreaming not in (ev.data.get("effect"), ev.data.get("about")):
             return None
         if ev.topic == "dreamed":
@@ -1144,6 +1179,7 @@ class Talk:
             news = f"Your video is finished. It is {PAGE}. On it: {await asyncio.to_thread(film)}"
         except Exception as e:
             log.exception("a video")
+            self.films_until = NEVER
             news = f"There is no video: {e}"
         finally:
             self.hands.still = False
