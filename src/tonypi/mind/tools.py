@@ -10,6 +10,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 
 from tonypi.mind import pictures, when
 from tonypi.mind.memory import memory, related, tell
@@ -88,15 +89,18 @@ def _named(what: str) -> tuple[set[str], str]:
     return ids, "" if ids else words
 
 
-def forget(what: str, sure: bool = False, **_) -> str:
+def forget(what: str, sure: bool = False, day: str = "", **_) -> str:
     """For a model. A reminder is called off at once. Anything else goes for good only when he asks a second time, having
     seen what that would be: asked what he knew, he tidied up among his notes, unasked, 2 times in 75."""
     m, now, (ids, what) = memory(), time.time(), _named(what)
     due = [n for n in m.notes(("promise",)) if n["due"]]
     if ids and len(off := [n for n in due if n["id"] in ids]) == len(ids):
+        if day and len(off) == 1 and off[0]["every"]:
+            return _leave_out(off[0], day, now)
         m.end(int(i[1:]) for i in ids)  # what was said around it stays
         like = [tell(n, now) for n in due if n["id"] not in ids and any(related(n["text"], o["text"]) for o in off)]
-        return (f"Called off: {' '.join(n['text'] for n in off)} Tell them." +
+        gone = " ".join(n["text"] + (f" (every {n['every']})" if n["every"] else "") for n in off)
+        return (f"Called off: {gone} Tell them." +
                 (f" Still set, and you will say it then: {' '.join(like)}" if like else ""))
     would = m.forget(what, ids, limit=0)
     if not would["found"]:
@@ -121,6 +125,16 @@ def forget(what: str, sure: bool = False, **_) -> str:
              "If they have asked for exactly that, call forget again with sure=true now, before you say a word. If not, leave "
              "it, and say nothing about it.") +
             (f" To call off just one reminder, give its id and a word of it (\"{one} ...\")." if one else ""))
+
+
+def _leave_out(promise: dict, day: str, now: float) -> str:
+    """"Do not wake me tomorrow": the alarm of every morning goes on after that."""
+    m, due = memory(), promise["due"]
+    if not when.that_day(day, due, now):
+        return f"Nothing changed. You can leave out only the next day it comes, and that is {when.spoken(due, now)}."
+    m.kept(promise, datetime.fromtimestamp(due).replace(hour=23, minute=59, second=59).timestamp())
+    n = next(n for n in m.notes() if n["id"] == promise["id"])
+    return f"Left out that day. It comes again {when.spoken(n['due'], now)}, every {n['every']}: {n['text']} Tell them."
 
 
 def _show(now: float, ids: set[str]) -> None:
@@ -172,6 +186,8 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          "what is there twice.",
          {"what": {**_S, "description": "The words that name it, as few as possible (\"Wilhelmina\"). For one single thing, "
                                         "like a picture or a reminder: the id you saw with it and a word of it (\"n12 tea\")."},
+          "day": {**_S, "description": "Only to leave out one day of a reminder that comes again and again, which goes on "
+                                       "after that: \"tomorrow\", \"Friday\"."},
           "sure": {"type": "boolean", "description": "true only after you were told what would go, and that is what they "
                                                      "asked for."}},
          ("what",), forget),
@@ -198,8 +214,8 @@ def register(mcp) -> tuple[str, ...]:
         return call("remember", dict(text=text, about=about, remind_at=remind_at, say=say, every=every, wake=wake,
                                      changes=changes))
 
-    def _forget(what: str, sure: bool = False) -> str:
-        return call("forget", {"what": what, "sure": sure})
+    def _forget(what: str, sure: bool = False, day: str = "") -> str:
+        return call("forget", {"what": what, "sure": sure, "day": day})
 
     for name, fn in (("recall", _recall), ("remember", _remember), ("forget", _forget)):
         mcp.tool(name=name, description=TOOLS[name].description)(fn)

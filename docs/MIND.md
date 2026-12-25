@@ -317,8 +317,8 @@ of me"), he gets his last pictures with what is on them, and deletes the one tha
 eight in the morning" (`when.spoken`). With its own sums the model said "half past ten" for ten, 2 times in 5. "Make it five
 minutes" counts from when the timer was set, "two more minutes" come on top (`when.moved`), and how long one still has he is
 told along with the clock whenever somebody begins to talk: he guessed that, 3 of 4 times. A reminder may come again every day,
-weekday or week, or every two hours, and "tomorrow at eight" or "five more minutes" does not end such a one. Called off
-(`forget` with its id), it ends, and what was said around it stays.
+weekday or week, or every two hours, and "tomorrow at eight", "five more minutes" or "not tomorrow" does not end such a one.
+Called off (`forget` with its id), it ends, and what was said around it stays.
 
 When its time has come he says it, and somebody noticed within a minute has heard it; otherwise they may be asleep or next
 door, and he says it again after 1, 3, 7, 15 and 31 minutes (`Hub.remind`). After an hour he keeps it for the next conversation.

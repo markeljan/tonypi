@@ -258,6 +258,13 @@ def moment(text: str, now: float) -> float | None:
     return d.timestamp()
 
 
+def that_day(day: str, t: float, now: float) -> bool:
+    """Is this time on that day: "tomorrow", "Friday", "2026-12-31"?"""
+    at, name = datetime.fromtimestamp(t), _WHICH.search(day)
+    then = moment(f"{name[0] if name else day} {at:%H:%M}", now)
+    return then is not None and datetime.fromtimestamp(then).date() == at.date()
+
+
 def moved(text: str, since: float, due: float, now: float) -> float | None:
     """The new time of a reminder that is still to come, noted at `since`, when somebody gives it as a length. "Five more
     minutes" come on top of it. "Make it five minutes" is the whole length of a timer, however long that has been running."""

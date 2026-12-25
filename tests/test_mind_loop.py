@@ -4,7 +4,7 @@ import asyncio
 import json
 import subprocess
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -211,6 +211,22 @@ def test_five_more_minutes_do_not_end_the_alarm_of_every_morning():
     assert [n["id"] for n in memory().notes()] == ["n2", "n4"]
 
 
+def test_not_tomorrow_leaves_the_alarm_of_every_morning_as_it_is():
+    tools.call("remember", {"text": "Wake Sam.", "remind_at": "tomorrow 06:30", "every": "day", "wake": True})
+    first = datetime.fromtimestamp(memory().notes()[0]["due"])
+    then = first + timedelta(days=1)
+    assert "only the next day it comes, and that is " in tools.call("forget", {"what": "n1", "day": f"{then:%A}"})
+    assert memory().notes()[0]["due"] == first.timestamp()
+    got = tools.call("forget", {"what": "n1 wake", "day": f"{first:%A} {first.day}"})
+    assert got.startswith("Left out that day. It comes again ") and got.endswith(", every day: Wake Sam. Tell them.")
+    assert memory().notes()[0]["due"] == then.timestamp()
+    assert tools.call("forget", {"what": "n1"}) == "Called off: Wake Sam. (every day) Tell them."
+    tools.call("remember", {"text": "Drink some water.", "every": "2 hours"})
+    today = when.day(memory().notes()[0]["due"]) == when.day(time.time())
+    tools.call("forget", {"what": "n2", "day": "today" if today else "tomorrow"})
+    assert datetime.fromtimestamp(memory().notes()[0]["due"]).hour < 2  # after midnight it goes on
+
+
 def test_the_wrong_id_calls_off_nothing():
     for text in ("Remind Sam of the vitamins.", "Take the vitamins.", "Call the dentist."):
         tools.call("remember", {"text": text, "remind_at": "tomorrow 08:00", "every": "day"})
@@ -218,7 +234,8 @@ def test_the_wrong_id_calls_off_nothing():
     assert got.startswith("Nothing deleted yet") and "[n1]" in got and "[n2]" in got and "dentist" not in got
     assert "just one reminder, give its id and a word of it (\"n1 ...\")" in got and len(memory().notes()) == 3
     got = tools.call("forget", {"what": "n2 vitamins", "sure": True})
-    assert got.startswith("Called off: Take the vitamins. Tell them. Still set, and you will say it then: [n1] reminder, due")
+    assert got.startswith("Called off: Take the vitamins. (every day) Tell them. Still set, and you will say it then: "
+                          "[n1] reminder, due")
     assert "dentist" not in got and [n["id"] for n in memory().notes()] == ["n1", "n3"]
     assert "dentist" in tools.call("forget", {"what": "Call the dentist (n3)"})
     assert tools.call("forget", {"what": "n9"}) == "There was nothing about that to forget."
