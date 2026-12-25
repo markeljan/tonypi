@@ -96,6 +96,8 @@ class Turning:
         self._began, self._job, self._since = _now(body).heading, _now(body).job, time.monotonic()
         self.neck_turns = "pan" not in body.tonyd.state()["head"]["locked"]  # what is switched off counts as locked
         self._head: dict | None = None  # where he was last told to look, by this
+        self.level = max(0.0, _now(body).head[1])  # so high he holds his head to see people, degrees, + = up
+        self._bent = 0.0  # until then he keeps his knees bent
 
     @property
     def heading(self) -> float:
@@ -106,19 +108,29 @@ class Turning:
         """So far his head is turned, degrees, + = left. A neck that may not turn hangs straight."""
         return _now(self.body).head[0] if self.neck_turns else 0.0
 
+    @property
+    def tilt(self) -> float:
+        return _now(self.body).head[1]
+
     def _still_mine(self) -> None:
         others = bus.recent("moved", n=1, max_age_s=time.monotonic() - self._since)
         if _now(self.body).job not in (0, self._job) or any(e.data["job"] != self._job for e in others):
             raise Ended("I was given something else to do")
 
-    def act(self, move: str, count: int = 1) -> dict:
+    def act(self, move: str, count: int = 1, hold_s: float = NEXT_S) -> dict:
         """What the job says when it is done."""
         self._still_mine()
-        job = self.body.act(move, count, wait=True, hold_s=NEXT_S)
+        job = self.body.act(move, count, wait=True, hold_s=hold_s)
         self._job, self._since = job["id"], time.monotonic()
         if job["state"] != "done":
             raise Ended(job.get("error") or f"{move} was {job['state']}")
+        self._bent = self._since + hold_s
         return job
+
+    def bend(self, hold_s: float = NEXT_S) -> None:
+        """He stands with his knees bent, as after every step, and for a while: every picture from the same height."""
+        if self._bent - time.monotonic() < NEXT_S / 2:
+            self.act("ready", hold_s=hold_s)
 
     def to(self, goal: float) -> None:
         """BodyError when he may not turn there (his cable, no room, told to stop), Ended when somebody ended it."""
@@ -137,29 +149,33 @@ class Turning:
         time.sleep(QUIET_S)
         return self._seen()
 
-    def glance(self, pan: float) -> View:
-        """What he sees with his head turned so far, + = left; the body does nothing for it. BodyError when his neck
-        cannot get there, Ended when somebody else wants his head or his body meanwhile, or stops him."""
+    def glance(self, pan: float | None = None, tilt: float | None = None) -> View:
+        """What he sees with his head turned so far, + = left, or held so high, + = up; the body does nothing for it.
+        BodyError when his neck cannot get there, Ended when somebody else wants his head or his body meanwhile, or stops
+        him."""
         self._still_mine()
+        asked = {axis: deg for axis, deg in (("pan", pan), ("tilt", tilt)) if deg is not None}
         if self._head not in (None, self.body.tonyd.state()["head"]["goal_deg"]):
             raise Ended("I was told to look somewhere else")
         self._seen()  # whoever moves his head just now ends first, and without a camera his neck stays still
         with bus.subscribe("looked") as ends:
-            self._head = {axis: round(deg, 1) for axis, deg in self.body.look(pan=pan).items()}
+            self._head = {axis: round(deg, 1) for axis, deg in self.body.look(**asked).items()}
             end = ends.get(LOOK_S)
         if end is None:
             raise BodyError("my neck does not answer")
         if "stop" in (why := end.data["why"]):  # "stopped", or "overruled by a stop or a newer head command"
             raise Ended("I was told to stop, or to look somewhere else")
-        if abs(end.data["pan"] - pan) > THERE_DEG:
+        if any(abs(end.data[axis] - deg) > THERE_DEG for axis, deg in asked.items()):
             raise BodyError(why)
         return self._seen()
 
     def straighten(self) -> None:
-        """Somebody asked him to look aside a moment ago: who turns with his body looks ahead."""
-        if abs(self.pan) > THERE_DEG:
+        """Somebody asked him to look aside a moment ago, or he has looked at the floor: who turns with his body looks
+        ahead, and as high as before."""
+        aside, low = abs(self.pan) > THERE_DEG, abs(self.tilt - self.level) > THERE_DEG
+        if aside or low:
             with suppress(BodyError):
-                self.glance(0.0)
+                self.glance(0.0 if aside else None, self.level if low else None)
 
     def _seen(self) -> View:
         eye, since = Eye("head"), time.monotonic()
@@ -181,7 +197,7 @@ def look_around(body: BodyClient, stops: Sequence[float] = (), may_turn: Callabl
     try:
         try:
             turning.straighten()
-            turning.act("ready")  # every picture from the same height
+            turning.bend()
             for stop in stops or STOPS:
                 turning.to(stop)
                 out.views.append(turning.view())
@@ -300,11 +316,17 @@ def bearing(x: float, view: View | None = None, y: float = 0.5) -> float:
     """How far to the left (degrees, to the right is negative) of where he looks something is that he sees there in his
     picture: x from 0, left, to 1, right, y from 0, top, to 1, bottom. view: with his lean and his head's tilt; without
     it both are level."""
+    return sight(x, y, view or LEVEL)[0]
+
+
+def sight(x: float, y: float, view: View) -> tuple[float, float]:
+    """In which direction he sees that: `bearing`, and how many degrees above the horizon."""
     import cv2
 
-    ahead, aside, _ = _axes(view or LEVEL)
+    ahead, aside, up = _axes(view)
     ray = np.append(cv2.undistortPoints(np.array([[[x * 640, y * 480]]], np.float64), *_lens()).ravel(), 1.0)
-    return -math.degrees(math.atan2(ray @ aside, ray @ ahead))
+    level = math.hypot(ray @ ahead, ray @ aside)
+    return -math.degrees(math.atan2(ray @ aside, ray @ ahead)), math.degrees(math.atan2(ray @ up, level))
 
 
 def pixels(view: View, left_deg: np.ndarray, up_deg: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

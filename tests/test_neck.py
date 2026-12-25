@@ -95,7 +95,7 @@ def test_a_look_is_many_small_steps():
     got = make(head).aim(17, -10)
     assert got.ok and got.seen and (got.pan, got.tilt) == pytest.approx((17, -10), abs=1.2)
     path = np.array([(0, 0), *[s[:2] for s in head.sent]])
-    assert np.abs(np.diff(path, axis=0)).max() <= neck.STEP_DEG + 0.1  # whole microseconds
+    assert (np.abs(np.diff(path, axis=0)).max(0) <= (neck.STEP_DEG + 0.1, neck.NOD_DEG + 0.1)).all()  # whole microseconds
     assert (np.abs(np.diff(path, axis=0)) > 1e-9).sum(1).max() == 1  # one axis at a time
 
 
@@ -221,6 +221,15 @@ def test_a_small_step_back_that_gets_lost_in_the_gears_is_no_broken_servo(tmp_pa
     got = n.aim(0, n.angle["tilt"] + 1.8)  # so it was on 2026-12-24 at the end of a look, and he locked his neck
     assert got.ok and got.seen and got.tilt == pytest.approx(head.tilt, abs=0.5) and not n.locked
     assert n.aim(0, 0).ok and head.tilt == pytest.approx(0, abs=1.3)
+
+
+def test_down_to_the_floor_and_up_again_he_looks_without_a_rest():
+    head = Head()
+    n = make(head)
+    for tilt in (-35, 0):
+        began = head.t
+        got = n.aim(0, tilt)
+        assert got.ok and got.seen and head.tilt == pytest.approx(tilt, abs=1.2) and head.t - began < 3.5
 
 
 def test_the_head_rests_after_travelling_one_way():

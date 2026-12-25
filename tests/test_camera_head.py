@@ -381,7 +381,7 @@ def test_only_the_asked_axis_moves_in_small_steps(watching):
     until(lambda: done, 8)
     assert done[0].ok and done[0].seen and done[0].tilt == pytest.approx(-32, abs=1.5)
     sent = [CENTRE_US["tilt"], *(ch.pop(1) for ch in heads(watching))]
-    assert max(abs(np.diff(sent))) <= 4.1 * US_PER_DEG and not any(heads(watching)[-1].keys() - {1})
+    assert max(abs(np.diff(sent))) <= 6.1 * US_PER_DEG and not any(heads(watching)[-1].keys() - {1})
 
 
 def test_asked_to_look_further_he_says_where_his_neck_ends(watching):

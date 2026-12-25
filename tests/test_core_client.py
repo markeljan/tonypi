@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import math
 import sys
 import time
 from types import ModuleType
@@ -18,7 +19,7 @@ from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import file_digest, full_pose, move_digest, read_file, standing
 from tonypi.mind.models import NoModel
-from tonypi.motion import around, going
+from tonypi.motion import around, going, way
 from tonypi.motion.library import REPO_DATA_DIR, Frame
 from tonypi.motion.neck import Look
 
@@ -88,14 +89,12 @@ def test_every_brain_can_turn_him_call_him_and_send_him_back(client, monkeypatch
     somebody = {"facing": True, "x": 0.4, "distance_m": 1.3, "gesture": "beckoning"}
     monkeypatch.setattr(around, "turn_by", lambda body, deg: (deg + 4.0, None))
     monkeypatch.setattr(around, "face", lambda body, look, x: around.Faced(True, 38.4, None, somebody))
-    monkeypatch.setattr(going, "come", lambda body, look, x, may_go: going.Went(False, 17.6, "my cables", somebody))
+    monkeypatch.setattr(going, "come", lambda body, look, x, turn, ahead: going.Went(False, 17.6, "my cables", somebody))
     monkeypatch.setattr(going, "go_back", lambda body: going.Went(True, 13.2))
-    with bus.subscribe("home.watch") as told:
-        assert client.turn(-90) == {"turned_deg": -86.0, "why": None}
-        assert client.face() == {"found": True, "turned_deg": 38, "why": None, "person": somebody}
-        assert client.come() == {"there": False, "walked_cm": 18, "why": "my cables", "person": somebody}
-        assert client.go_back() == {"there": True, "walked_cm": 13, "why": None, "person": None}
-        assert told.get(1).data["seconds"] == 90 and told.get(0.1) is None  # the desk camera opens when he comes
+    assert client.turn(-90) == {"turned_deg": -86.0, "why": None}
+    assert client.face() == {"found": True, "turned_deg": 38, "why": None, "person": somebody}
+    assert client.come() == {"there": False, "walked_cm": 18, "why": "my cables", "person": somebody}
+    assert client.go_back() == {"there": True, "walked_cm": 13, "why": None, "person": None}
 
 
 def test_without_a_model_his_eyes_know_nobody(client, tony, monkeypatch):
@@ -145,6 +144,25 @@ def test_on_his_cables_he_walks_only_where_somebody_sees_free_floor(client, tony
     assert eye.asked == ["old"] * 5  # none of these looks was an old one
     client.tonyd.call("tether", on=False)
     client._may_go("walk_forward")
+
+
+def test_he_looks_at_the_floor_himself_and_asks_the_desk_only_when_he_cannot(client, tony, monkeypatch):
+    eye, sees = Desk(monkeypatch, None, {}), [way.Free(42.0, "a black cable")]
+
+    def ahead(turning):
+        if isinstance(got := sees[0], str):
+            raise BodyError(got)
+        return got
+
+    monkeypatch.setattr(way, "ahead", ahead)
+    assert client._ahead(None) == way.Free(42.0, "a black cable") and not eye.asked
+    sees[0] = "it is too dark for me to see the floor"
+    assert client._ahead(None) == way.Free(35.0) and eye.asked == ["old"]
+    eye.new = {"may_walk": False, "why_not": "his feet are not in the picture"}
+    with pytest.raises(BodyError, match="too dark .*, and I may not walk forward now: his feet are not in the picture"):
+        client._ahead(None)
+    client.tonyd.call("tether", on=False)
+    assert client._ahead(None).cm == math.inf  # without cables nobody holds him back
 
 
 def test_an_old_yes_is_enough_to_walk_but_an_old_no_is_worth_a_new_look(client, tony, monkeypatch):

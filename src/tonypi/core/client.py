@@ -36,6 +36,7 @@ from tonypi.tonyd.client import TonydClient, TonydError
 BodyError = TonydError
 EYE_AGE_S = {"head": 2.0}  # other eyes come over the network, seconds late
 MOVES_S = 30.0  # the list of moves is asked again after this long, or when a move was saved
+DESK_CM = 35.0  # so far "plenty" of free floor goes at least, as the desk camera's look counts it (home/judge.py)
 LOOKS = {"ahead": (0, 0), "up": (None, 20), "down": (None, -30), "left": (30, None), "right": (-30, None)}
 WAYS = {"walk_forward": "forward", "walk_backward": "back", "step_left": "left", "step_right": "right"}
 SEEN_S = 300  # a look from the desk is good for a walk so long, and for a turn six times as long
@@ -257,12 +258,11 @@ class BodyClient:
         return _plain(face(self, _who, x))
 
     def come(self, x: float | None = None) -> dict:
-        """Up to them, and he stops 70 cm in front of them: up to two minutes. While his cables hold him, he walks only
-        where the desk camera sees floor. {"there", "walked_cm", "person", "why"}."""
-        from tonypi.motion.going import come
+        """Up to them, and he stops 70 cm in front of them: up to two minutes. While his cables hold him, he first looks at
+        the floor before his feet and walks only as far as it is free. {"there", "walked_cm", "person", "why"}."""
+        from tonypi.motion.going import TURN, come
 
-        bus.publish("home.watch", {"seconds": 90, "why": "he comes to somebody"})  # opening it takes a while
-        return _plain(come(self, _who, x, self._may_go))
+        return _plain(come(self, _who, x, lambda: self._may_go(TURN), self._ahead))
 
     def go_back(self) -> dict:
         """To where his cables were laid out or somebody set him down, looking the way he did there, as he reckons it.
@@ -270,6 +270,21 @@ class BodyClient:
         from tonypi.motion.going import go_back
 
         return _plain(go_back(self))
+
+    def _ahead(self, turning):
+        """The free floor in front of him (motion/way.py). Only where he cannot see it himself the desk camera is asked."""
+        from tonypi.motion import way
+
+        if not self.tonyd.state()["tether"]["on"]:
+            return way.Free()
+        try:
+            return way.ahead(turning)
+        except BodyError as e:
+            try:
+                self._may_go("walk_forward")
+            except BodyError as desk:
+                raise BodyError(f"{e}, and {desk}") from desk
+            return way.Free(DESK_CM)
 
     def _may_go(self, move: str) -> None:
         """BodyError when the desk camera sees no room for a walk that way, or cables that a turn would pull at

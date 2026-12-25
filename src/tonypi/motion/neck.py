@@ -13,7 +13,8 @@ above all after a lot of travel in one direction (owner, 2026-12-22; one servo d
   far or to another place, the head goes back to the last good position and shows whether it still follows (`_judge`).
   If not, or if the same happens again, that axis is locked until the owner has looked at it and says that it is free
   (`free`; `neck.json` survives a restart);
-- the head may travel only so far one way before it has to rest, and it does not stay turned far to one side;
+- the head may turn only so far one way before it has to rest, and it does not stay turned far to one side. Up and down,
+  where the servo has never made trouble, it goes without a rest and in larger steps;
 - how far it goes to the side he finds out himself (`reach`), when somebody asks him to. Until then 20 degrees hold.
 
     neck = Neck(send, eye, pan=False)        # pan=False: the pan servo is out of order and never gets a pulse
@@ -45,14 +46,14 @@ from tonypi.core.paths import user_dir
 CHANNEL = {"tilt": 1, "pan": 2}  # PWM outputs of the controller board
 CENTRE_US = {"tilt": 1500, "pan": 1466}
 US_PER_DEG = 2000 / 180
-STEP_DEG, STEP_MS, SETTLE_S = 4.0, 220, 0.18
+STEP_DEG, NOD_DEG, STEP_MS, SETTLE_S = 4.0, 6.0, 220, 0.18  # a step aside, a step up or down
 PLAY_DEG = 3.0  # a step smaller than this may get lost between the gears, so it says nothing about the servo
 RANGE = {"pan": (-20.0, 20.0), "tilt": (-40.0, 25.0)}  # as long as he has not found out more (`limits`)
 FURTHEST_DEG, TRY_DEG, SPARE_DEG = 40.0, 3.0, 4.0  # how far he tries, in such steps; he stays so far from the end
 WENT = 0.7  # of a step: less, and something was in the way
 PICTURE_S = 0.4  # wait this long for a fresh picture
 BODY_MOVED_DEG = 3.0  # the body turned more than this during a step: the step says nothing about the servo
-ONE_WAY_DEG, REST_S = 20.0, 1.5  # travel one way before a rest
+ONE_WAY_DEG, REST_S = 20.0, 1.5  # so far to one side before a rest
 FAR_DEG, FAR_HOLD_S = 12.0, 8.0  # don't stay turned further than this for longer than this
 ASKED_HOLD_S, EASY_DEG = 60.0, 10.0  # longer where somebody asked him to look, then back to where his neck may stay
 BLIND_STEPS = 2  # steps in a row the camera may fail to confirm
@@ -277,7 +278,7 @@ class Neck:
         self.angle = dict(self.command)  # where the head points, as far as the camera could tell
         self.seen = self.moving = False
         self.holds = {"pan": False, "tilt": False}  # whether the servo had a pulse since this program started
-        self.one_way = {"pan": 0.0, "tilt": 0.0}  # signed travel since the last turn back or rest
+        self.one_way = 0.0  # so far the pan servo has gone one way since it turned back or rested, + = left
         self.last_move = self.far_until = None
         self.stays = False  # it is turned far because somebody asked him to look there
         self.reference: np.ndarray | None = None
@@ -304,7 +305,7 @@ class Neck:
         if (now := self._calm(cancelled)) is None or plain(now.image) or cancelled():
             return Look(pan=self.angle["pan"], tilt=self.angle["tilt"], why="stopped" if cancelled() else TOO_LITTLE)
         was, self.locked = self.locked, {}
-        self.one_way |= dict.fromkeys(was, 0.0)
+        self.one_way = 0.0
         self._save()
         for axis in was:
             look = self.aim(**(self.angle | {axis: -math.copysign(STEP_DEG, self.angle[axis])}), cancelled=cancelled)
@@ -368,7 +369,7 @@ class Neck:
                 elif (now := self._calm(cancelled)) is None or plain(now.image) or cancelled():
                     out.why = "stopped" if cancelled() else "I see too little to try how far my neck goes"
                 else:
-                    self._breathe("pan", step)
+                    self._breathe(step)
                     got, note = self._step("pan", step, STEP_MS)
                     out.steps.append({"axis": "pan", "asked": step, "got": None if got is None else round(got, 1)}
                                      | ({"note": note} if note else {}))
@@ -423,7 +424,7 @@ class Neck:
             self._sleep(ms / 1000 + SETTLE_S)
         finally:
             self.moving = False
-        self.last_move, self.one_way[axis] = self._clock(), 0.0
+        self.last_move, self.one_way = self._clock(), 0.0
         _, went = self._between(before, self._glance(self._clock()))
         out.seen = went is not None and max(map(abs, went.values())) < STEP_DEG  # more than that is not the nod
         if out.seen:
@@ -499,8 +500,9 @@ class Neck:
             if cancelled():
                 out.why = "stopped"
                 return False
-            step = math.copysign(min(abs(left), STEP_DEG), left)
-            self._breathe(axis, step)
+            step = math.copysign(min(abs(left), STEP_DEG if axis == "pan" else NOD_DEG), left)
+            if axis == "pan":
+                self._breathe(step)
             got, note = self._step(axis, step, ms)
             out.steps.append({"axis": axis, "asked": round(step, 1), "got": None if got is None else round(got, 1)}
                              | ({"note": note} if note else {}))
@@ -537,15 +539,15 @@ class Neck:
         out.why = "did not arrive"
         return False
 
-    def _breathe(self, axis: str, step: float) -> None:
-        """Rest before the servo has gone too far one way without turning back."""
-        if step * self.one_way[axis] < 0:
-            self.one_way[axis] = 0.0
-        if abs(self.one_way[axis] + step) > ONE_WAY_DEG:
+    def _breathe(self, step: float) -> None:
+        """Rest before the pan servo has gone too far one way without turning back."""
+        if step * self.one_way < 0:
+            self.one_way = 0.0
+        if abs(self.one_way + step) > ONE_WAY_DEG:
             idle = self._clock() - self.last_move if self.last_move is not None else REST_S
             self._sleep(max(0.0, REST_S - idle))
-            self.one_way[axis] = 0.0
-        self.one_way[axis] += step
+            self.one_way = 0.0
+        self.one_way += step
 
     def _step(self, axis: str, step: float, ms: int) -> tuple[float | None, str]:
         """One small command and what the camera saw of it."""

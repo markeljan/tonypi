@@ -10,7 +10,8 @@ from tonypi.core import bus
 from tonypi.core.client import BodyError
 from tonypi.motion import around
 from tonypi.motion.around import View, pixels
-from tonypi.motion.going import AHEAD, BACK, CLOSE_CM, LEFT, NEAR_M, RIGHT, come, go_back
+from tonypi.motion.going import AHEAD, BACK, CLOSE_CM, LEFT, NEAR_M, RIGHT, SPARE_CM, UP_DEG, come, go_back
+from tonypi.motion.way import Free
 
 pytest.importorskip("cv2")
 BLANK = np.zeros((480, 640, 3), np.uint8)
@@ -22,10 +23,13 @@ class Body:
 
     def __init__(self, x=0.0, y=0.0, turned=0.0, cable_m=9.0, steps=0.9):
         self.x, self.y, self.turned, self.cable_m, self.steps, self.did, self.jobs = x, y, turned, cable_m, steps, [], 6
-        self.tonyd = self
+        self.tonyd, self.head = self, 0.0
 
     def now(self):
-        return SimpleNamespace(heading=300.0 + self.turned, up=(-1.0, 0.0, 0.0), tilt=1.0, head=(0.0, 0.0), job=0)
+        return SimpleNamespace(heading=300.0 + self.turned, up=(-1.0, 0.0, 0.0), tilt=1.0, head=(0.0, self.head), job=0)
+
+    def look(self, tilt):
+        self.head = tilt
 
     def state(self):
         return {"tether": {"ahead_cm": round(100 * self.x), "left_cm": round(100 * self.y),
@@ -74,7 +78,7 @@ def test_he_comes_and_stops_in_front_of_them(ahead, left, guess):
     body = Body()
     who = Somebody(body, ahead, left, guess)
     got = come(body, who)
-    assert got.there and got.why is None and got.person["distance_m"] <= NEAR_M
+    assert got.there and got.why is None and got.person["distance_m"] <= NEAR_M and body.head == UP_DEG
     assert NEAR_M / 1.35 - 0.05 < who.far() < NEAR_M / 0.75 + 0.01  # as good as his guess
     assert got.walked_cm > 0 and max(n for _, n in body.did) <= 5 and who.looks <= 12
     off = math.degrees(math.atan2(who.left - body.y, who.ahead - body.x)) - body.turned
@@ -96,7 +100,7 @@ def test_nobody_says_how_far_so_he_comes_half_a_metre():
 def test_his_cable_ends_it_as_near_as_he_may():
     body = Body(cable_m=0.5)
     got = come(body, Somebody(body, 2.0, 0.0))
-    assert not got.there and "cables" in got.why and 0.44 < body.x <= 0.5 and got.person["distance_m"] > 1.4
+    assert not got.there and "cables" in got.why and 0.44 < body.x <= 0.5 and got.person["distance_m"] > 1.4 and not body.head
 
 
 def test_nobody_there_or_nobody_left_and_no_room():
@@ -112,12 +116,103 @@ def test_nobody_there_or_nobody_left_and_no_room():
     got = come(body, gone)
     assert not got.there and "any more" in got.why and got.walked_cm > 0
 
-    def no_room(move):
-        if move == AHEAD:
-            raise BodyError("there is a box in front of me")
+    got = come(body := Body(), Somebody(body, 1.0, 0.6), ahead=lambda turning: Free(5.0, "a box"))
+    assert not got.there and got.why == "a box is right in front of me" and {move for move, _ in body.did} == {"turn_left"}
 
-    got = come(body := Body(), Somebody(body, 1.0, 0.6), may_go=no_room)
-    assert not got.there and "box" in got.why and {move for move, _ in body.did} == {"turn_left"}
+
+def test_he_walks_only_where_he_has_seen_free_floor():
+    body, looks = Body(), []
+
+    def ahead(turning):
+        looks.append(body.x)
+        return Free(40.0, "a black cable")
+
+    got = come(body, Somebody(body, 2.0, 0.0), ahead=ahead)
+    assert not got.there and "black cable" in got.why and looks == [0.0]  # he knows how much of it is left
+    assert 40 - SPARE_CM - 5 < got.walked_cm <= 40 - SPARE_CM and got.walked_cm == pytest.approx(100 * body.x)
+
+
+def test_he_looks_again_where_he_has_not_seen_the_end_of_the_floor_and_after_a_turn():
+    body, looks = Body(), []
+
+    def ahead(turning):
+        looks.append((round(100 * body.x), round(body.turned)))
+        return Free(80.0)
+
+    assert come(body, Somebody(body, 2.0, 0.0), ahead=ahead).there and 1.2 < body.x < 1.4
+    assert looks[0] == (0, 0) and 2 <= len(looks) <= 3 and all(50 <= b[0] - a[0] <= 72 for a, b in zip(looks, looks[1:]))
+    body, looks = Body(), []
+    who = Somebody(body, 1.6, 0.0)
+
+    def goes(jpeg):
+        if who.looks == 1:
+            who.left = 0.9  # they go to his left
+        return who(jpeg)
+
+    assert come(body, goes, ahead=ahead).there and looks[0] == (0, 0) and looks[1][0] < 25 and looks[1][1] > 20
+
+
+def test_their_feet_say_better_than_a_guess_how_near_they_are():
+    body = Body()
+    got = come(body, Somebody(body, 0.65, 0.0, lambda m: 2 * m), ahead=lambda turning: Free(60.0, "a foot", True))
+    assert got.there and got.why is None and not body.did
+
+
+def sees_their_feet(who, free=80.0):
+    """What he sees of the floor when he looks down: all free, and there they stand."""
+    def ahead(turning):
+        who.floors += 1
+        off = math.degrees(math.atan2(who.left - who.body.y, who.ahead - who.body.x)) - who.body.turned
+        return Free(free, feet=(who.far(), off) if abs(off) < 40 and not who.lifted else None)
+
+    who.floors, who.lifted = 0, False
+    return ahead
+
+
+@pytest.mark.parametrize("guess", [lambda m: 0.7 * m, lambda m: 2 * m, lambda m: None])
+def test_their_feet_lead_him_up_to_them_whatever_he_had_guessed(guess):
+    body = Body()
+    who = Somebody(body, 1.8, 0.1, guess)
+    got = come(body, who, ahead=sees_their_feet(who))
+    assert got.there and got.why is None and NEAR_M - 0.05 < who.far() <= NEAR_M and who.looks == 1
+    assert got.person["distance_m"] == pytest.approx(who.far(), abs=0.01) and got.person["facing"]
+    assert who.floors <= 7 and max(n for _, n in body.did) == 5
+
+
+def test_he_goes_after_their_feet_and_looks_up_when_he_loses_them():
+    body = Body()
+    who = Somebody(body, 1.8, 0.0)
+    ahead = sees_their_feet(who)
+
+    def goes(turning):
+        if who.floors == 1:
+            who.left = 0.8  # to his left
+        who.lifted = who.floors == 3  # onto the sofa, and down again
+        return ahead(turning)
+
+    got = come(body, who, ahead=goes)
+    assert got.there and "turn_left" in dict(body.did) and 2 <= who.looks <= 4 and NEAR_M - 0.1 < who.far() < NEAR_M + 0.05
+
+
+def test_what_lies_right_before_his_toes_he_does_not_forget():
+    body = Body()
+    who = Somebody(body, 1.8, 0.0)
+    ahead = sees_their_feet(who)
+
+    def cable(turning):
+        free, left = ahead(turning), 100 * (0.45 - body.x)
+        return Free(left, "a black cable", feet=free.feet) if left > 15 else free  # nearer than that he does not see it
+
+    got = come(body, who, ahead=cable)
+    assert not got.there and got.why == "a black cable is right in front of me" and 0.45 - SPARE_CM / 100 - 0.05 < body.x < 0.38
+
+
+def test_told_where_they_are_he_looks_down_at_once():
+    body = Body()
+    who = Somebody(body, 1.2, 0.4)
+    got = come(body, who, x=0.3, ahead=sees_their_feet(who))
+    assert got.there and who.looks == 0 and got.person == {"distance_m": pytest.approx(who.far(), abs=0.01)}
+    assert body.did[0][0] == "turn_left" and NEAR_M - 0.05 < who.far() <= NEAR_M
 
 
 def test_something_else_to_do_ends_it():
