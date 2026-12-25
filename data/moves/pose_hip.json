@@ -87,10 +87,11 @@
   "pose"
  ],
  "verified": {
-  "digest": "6c9f779646568de4d573",
+  "digest": "459dc1ce5a4682c4bd37",
   "worlds": 64,
-  "passed": 63,
-  "tilt_deg": 12.7,
-  "t": "2026-12-23"
+  "passed": 61,
+  "tilt_deg": 12.5,
+  "t": "2026-12-25",
+  "simulator": "c894c10deb"
  }
 }
