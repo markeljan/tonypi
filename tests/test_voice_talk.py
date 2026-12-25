@@ -45,10 +45,10 @@ from tonypi.voice.gemini_live import GeminiTalk
 from tonypi.voice.live import LiveBrain, aloud
 from tonypi.voice.echo import SILENCE
 from tonypi.voice.talk import (
-    AIM, AND_THEN, ANEW, AT_IT, AT_THAT, COUNTS, COUNTS_NOT, DID, FINISH, GO_ON, HEARD, IF_SILENT, IF_SO, JUST_COUNT,
+    ABOUT_TO, AIM, AND_THEN, ANEW, AT_IT, AT_THAT, COUNTS, COUNTS_NOT, DID, FINISH, GO_ON, HEARD, IF_SILENT, IF_SO, JUST_COUNT,
     LEARNING, LOOK_FIRST, NOT_HIS_HEAD, NOT_TWICE, NUMBERS, PROMISE, REST, SAID, SAID_IT, SAY_IT, SAY_NOW, SAYING, SEEN_LATER,
-    SEEN_NOW, SEES, STILL_LEARNING, STOPPED, TELL, TOOLS, UNSEEN, WAITING, YOU_COUNT, Talk, in_rows, learning, moves_text,
-    sentences, spelled)
+    SEEN_NOW, SEES, SENTENCE_S, STILL_LEARNING, STOPPED, TELL, TOOLS, UNDONE, UNSEEN, WAITING, YOU_COUNT, Talk, in_rows,
+    learning, moves_text, sentences, spelled)
 
 ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
 PCM = base64.b64encode(pcm(0.2)).decode()
@@ -629,7 +629,7 @@ def test_he_takes_a_picture_and_can_forget_it(house, monkeypatch):
 
     async def run():
         async with house() as h:
-            EyeWriter("head", 640, 480).write(np.full((480, 640, 3), 99, np.uint8))
+            sees = asyncio.create_task(camera())
 
             async def told(text):
                 """He notices it a moment after the call was answered."""
@@ -665,6 +665,7 @@ def test_he_takes_a_picture_and_can_forget_it(house, monkeypatch):
                 assert "with a picture" in (await e.calls("forget", what="red hat", sure=True))["result"]["result"]
                 assert not list(pictures.folder().iterdir())
             await ask(h, "Teddy, take a picture of me.", shoot)
+            sees.cancel()
     asyncio.run(run())
 
 
@@ -2178,7 +2179,9 @@ def test_in_the_middle_of_a_move_he_is_reminded_of_it(house):
             def told():
                 return [m["text"] for m in h.eleven.got if "in the middle of a move" in m.get("text", "")]
             assert (await ask(h, "Do some kung fu.", lambda e: e.calls("act", move="kung_fu")))["result"]["ok"]
-            await soon(lambda: h.hub.body_now().move == "kung_fu" and h.hub.reading and not h.hub.live.talk.mid_sentence)
+            def quiet():
+                return time.monotonic() - h.hub.live.talk.mid_t > SENTENCE_S
+            await soon(lambda: h.hub.body_now().move == "kung_fu" and h.hub.reading and quiet())
             await asyncio.sleep(0.2)
             assert not told()
             fights = AT_IT.format(", on your feet", "kung fu")
@@ -2192,6 +2195,57 @@ def test_in_the_middle_of_a_move_he_is_reminded_of_it(house):
             await asyncio.sleep(0.5)
             assert told() == [fights]  # that goes on no longer
             assert [m["context_id"] for m in h.eleven.got if m.get("text") == fights] == ["move"]  # the next one replaces it
+
+            async def counts(e):
+                e.words_first = True
+                await e.speaks("Five. Four. Three. Two. One.", 4.0)
+                return (await e.calls("act", move="bow"))["result"]
+            assert (await ask(h, "Count down, and then bow.", counts))["doing"] == SAYING
+            await soon(quiet)
+            assert h.hub.audio.talking
+            await ask(h, "How are you?", lambda e: e.speaks("Fine."))
+            assert ABOUT_TO.format("bow") in [m.get("text") for m in h.eleven.got]
+    asyncio.run(run())
+
+
+def test_he_answers_a_call_before_he_is_told_what_came_of_it(house, monkeypatch):
+    """Else ElevenLabs puts what they have asked in front of their next words once more."""
+    monkeypatch.setattr(BodyClient, "go_back", lambda body: {"there": True, "walked_cm": 0.0, "person": None, "why": None})
+
+    async def run():
+        async with house() as h:
+            def told():
+                return any("the rest of what they asked" in m.get("text", "") for m in h.eleven.got)
+
+            async def is_there(e):
+                await e.calls("act", move="go_back", then=["tell them a joke"])
+                await asyncio.sleep(0.3)
+                assert not told()
+                await e.speaks("I am there already.", 1.0)
+                await asyncio.sleep(0.6)
+                assert not told()  # he has not finished
+                await soon(told, 2)
+            await ask(h, "Teddy, go back to your place, and then tell me a joke.", is_there)
+
+            async def says_nothing(e):
+                h.eleven.got.clear()
+                await e.calls("act", move="go_back", then=["tell them a joke"])
+                await soon(told, 1.5)
+            await ask(h, "Go home, and then tell me a joke.", says_nothing)
+    asyncio.run(run())
+
+
+def test_asked_to_go_on_his_body_goes_on_as_well(house):
+    async def run():
+        async with house() as h:
+            async def both(e):
+                await e.calls("act", move="squat", count=3)
+                await e.speaks("The old lighthouse stood on a rock, far out in the grey sea, and nobody came. " * 3, 9.0)
+            await ask(h, "Teddy, do three squats and tell me a story meanwhile.", both)
+            await soon(lambda: h.hub.live.talk.repeats and h.hub.live.talk.repeats.done == 1, 8)
+            await h.somebody_says("Wait.", lambda e: e.speaks("Waiting."))
+            text = (await soon(lambda: [m["text"] for m in h.eleven.got if "nobody has heard it" in m.get("text", "")], 8))[0]
+            assert UNDONE[0].format("squat 2") in text and UNDONE[1] in text and not h.hub.body_now().busy
     asyncio.run(run())
 
 
@@ -2506,7 +2560,7 @@ def test_what_he_says_first_comes_before_the_move(house):
             await soon(lambda: h.hub.body_now().latched)
             await soon(lambda: not h.hub.live.talk.row[1])
             await asyncio.sleep(0.5)
-            assert not h.hub.body_now().busy
+            assert not h.hub.body_now().busy and h.hub.live.talk.undone[1] == ["shrug", "point_left"]
     asyncio.run(run())
 
 
@@ -3102,7 +3156,13 @@ def test_of_a_long_story_he_is_told_the_next_sentences_and_of_an_older_one_nothi
             talk.cut_off(" ".join([*text.split()[:heard], "..."]))
         tells(" ".join([line] * 9), 3)
         await soon(lambda: told)
-        assert told == [(REST.format(" ".join(line.split()[3:]) + f" {line} {line}"), False, "rest")]
+        rest = " ".join(line.split()[3:]) + f" {line} {line}"
+        assert told == [(REST.format(rest, "", ""), False, "rest")]
+        told.clear()
+        talk.undone = time.monotonic(), ["squat 4", "bow"]
+        tells(" ".join([line] * 9), 3)
+        await soon(lambda: told)  # and with the story his body goes on
+        assert told == [(REST.format(rest, UNDONE[0].format("squat 4, bow"), UNDONE[1]), False, "rest")]
         quiet = False
         tells(" ".join([line] * 9), 3)
         tells("Waiting.", 1)  # that is no story
