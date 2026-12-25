@@ -1,5 +1,6 @@
 """Looking and stopping never wait for each other. The board is simulated and the camera is a fake that keeps time."""
 
+import struct
 import threading
 import time
 
@@ -13,6 +14,7 @@ from tonypi.core import bus
 from tonypi.core.client import BodyClient, BodyError
 from tonypi.hal.emulator import Emulator, Puppet
 from tonypi.motion.neck import CENTRE_US, US_PER_DEG
+from tonypi.tonyd import camera as camera_module
 from tonypi.tonyd import look as look_module
 from tonypi.tonyd.body import Body
 from tonypi.tonyd.camera import Camera
@@ -178,6 +180,16 @@ def test_the_neck_turns_only_when_it_is_switched_on(tony):
     until(lambda: heads(tony))
     time.sleep(0.6)
     assert all(set(ch) == {1} for ch in heads(tony))  # channel 2 never got a pulse
+
+
+def test_the_camera_knows_which_mains_the_lamps_hang_on(tmp_path, monkeypatch):
+    device = tmp_path / "video0"
+    device.touch()
+    assert not camera_module.no_stripes(str(device), 60)  # one that cannot do it goes on without
+    assert not camera_module.no_stripes(str(tmp_path / "gone"), 60)
+    asked = []
+    monkeypatch.setattr(camera_module.fcntl, "ioctl", lambda fd, what, value: asked.append((what, *struct.unpack("Ii", value))))
+    assert camera_module.no_stripes(str(device), 60) and asked == [(0xC008561C, 0x980918, 2)]
 
 
 def test_exposure_never_blocks_head_and_a_picture_keeps_its_pose(tmp_path, monkeypatch):

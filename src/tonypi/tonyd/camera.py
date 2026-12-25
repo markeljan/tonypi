@@ -3,9 +3,11 @@ instant. Survives the camera being unplugged."""
 
 from __future__ import annotations
 
+import fcntl
 import glob
 import logging
 import os
+import struct
 import threading
 import time
 from pathlib import Path
@@ -15,6 +17,7 @@ from typing import Callable
 from tonypi.core.feed import EyeWriter
 
 log = logging.getLogger(__name__)
+SET_CONTROL, POWER_LINE = 0xC008561C, 0x00980918  # VIDIOC_S_CTRL, V4L2_CID_POWER_LINE_FREQUENCY
 
 
 def find_device() -> str | None:
@@ -25,6 +28,21 @@ def find_device() -> str | None:
     if by_id:
         return by_id[0]
     return "/dev/video0" if os.path.exists("/dev/video0") else None
+
+
+def no_stripes(device: str, mains_hz: int) -> bool:
+    """Lamps flicker with the mains, and an exposure that does not last as long as they do leaves stripes in the picture.
+    This camera takes 50 Hz for granted whenever it is plugged in."""
+    try:
+        fd = os.open(device, os.O_RDWR | os.O_NONBLOCK)
+        try:
+            fcntl.ioctl(fd, SET_CONTROL, struct.pack("Ii", POWER_LINE, {50: 1, 60: 2}[mains_hz]))
+        finally:
+            os.close(fd)
+    except (OSError, KeyError) as e:
+        log.info("the camera goes by its own idea of the mains: %r", e)
+        return False
+    return True
 
 
 class Camera:
@@ -75,6 +93,7 @@ class Camera:
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
         cap.set(cv2.CAP_PROP_FPS, self.fps)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        no_stripes(self.device, int(os.environ.get("TONYPI_MAINS_HZ", 60)))
         return cap
 
     def _loop(self) -> None:

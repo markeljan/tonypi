@@ -7,6 +7,7 @@
 The capture thread reads the USB camera (640x480, `TONYPI_CAMERA_FPS`, default 30) and writes every frame to shared memory.
 Any process reads the newest one with `core.feed.Eye("head").latest()` in about 0.1 ms, without asking tonyd. A snapshot,
 a scan or a burst through the socket gives JPEG files in `/run/tonypi` (the last 40 are kept).
+`TONYPI_MAINS_HZ` (60, in Europe 50) keeps the stripes of flickering lamps out of the pictures.
 
 Every frame carries when it was read (`captured_monotonic_s`, `captured_epoch_s`; the time it left the USB buffer, **not**
 the exposure) and where the head was told to look (`head_deg`, `head_pose_known`, `head_moving`). A frame read while the
