@@ -97,6 +97,7 @@ AND_THEN = " If they asked you for something else besides, do that now, too."
 # fall, he thought a moment later that he had, 1 of 3 times (2026-12-24)
 STILL_LEARNING = "You are still learning {}: say so in a few words." + AND_THEN
 AT_IT = "<senses>You are in the middle of a move{}: {}. It goes on while you talk.</senses>"
+CLOCK_S = 60  # the time that he was told last may be so old
 REST_S = 1.5  # nobody has said a word for so long: whoever talked over him has his answer
 REST = ("<senses>When they talked over you, this was still to come, and nobody has heard it: \"{}\" Go on with it only if they "
         "ask you to.</senses>")
@@ -194,6 +195,10 @@ OFFER = ". Show it if your human has asked to see it, else only offer to"  # his
 DREAM_S = 360  # he thinks about a new move for a minute, about a dance for five at most, and then looks what holds up
 GO_ONS = 6  # so often for one story: whatever else he says is over when it is over, and more he would have to make up
 MAKERS_NOTE = re.compile(r"\s*(\((?:[^()]|\([^()]*\))*\)|;.*|\.$)")  # in a move's description, not for him
+
+
+def clock() -> str:
+    return f"It is {time.strftime('%A %d %B %Y, %H:%M')}."
 
 
 def begun(doing: str, **more) -> dict:
@@ -346,6 +351,7 @@ class Talk:
         self.came_of_it: float | None = None  # ... and how far the best move goes that has come of it, if one has
         # at the latest: he practises, or dreams, and will tell how it went. Until then the conversation is not closed for quiet
         self.practises_until = self.dreams_until = self.films_until = NEVER
+        self.clock_t = time.monotonic()  # when he was last told what time it is
         self.asked_t = NEVER  # when it last got words to answer
         self.saying = ""  # his answer, on its way through the loudspeaker
         self.gone_on = 0  # how often he was told to go on with his story
@@ -431,8 +437,8 @@ class Talk:
 
     def prompt(self, why: str = "") -> str:
         """What hardly changes comes first: providers keep the beginning of a prompt in a cache."""
-        now = " ".join(filter(None, [f"It is {time.strftime('%A %d %B %Y, %H:%M')}.", self.body.context(), memory().lately(),
-                                     self.hub.lately()]))
+        self.clock_t = time.monotonic()
+        now = " ".join(filter(None, [clock(), self.body.context(), memory().lately(), self.hub.lately()]))
         know = working_memory(MEMORY_CHARS, ids=True, own=LESSONS)
         with suppress(BodyError, OSError):
             self.learns = learning(self.body.moves())
@@ -443,6 +449,7 @@ class Talk:
         """Words that did not come through the microphone. answer: he may react to them; else he just knows. more: how to go
         on after that, if he has said hardly anything yet."""
         if answer:
+            await self._keep_time()
             self.asked_t = time.monotonic()
             self.to_somebody = self.to_somebody and not text.startswith("<")
             self.acted = self.acts and text.startswith("<")
@@ -458,6 +465,12 @@ class Talk:
                 text = f"{text.removesuffix('</senses>')}{more}</senses>"
         await self._tell(text, answer)
 
+    async def _keep_time(self) -> None:
+        """A conversation lasts for up to two hours, and he would go on giving the time at which it began."""
+        if (now := time.monotonic()) - self.clock_t > CLOCK_S:
+            self.clock_t = now
+            await self._tell(f"<senses>{clock()}</senses>", False)
+
     # ---- what is said --------------------------------------------------------------------------------------------
 
     def reads(self, text: str, paused: bool) -> None:
@@ -465,6 +478,8 @@ class Talk:
         reminded of it before he answers: asked how he was he made up a fall, 1 of 3 times. Told here as well what `act` and
         `after` do with that move, he did it twice or broke it off, 2 of 14 times (2026-12-24)."""
         begins, self.mid_sentence, s = not self.mid_sentence, not paused, self.body.now()
+        if begins:
+            self.go(self._keep_time())
         doing = self.row[1] or (s.move if s and s.busy else "")
         which, stopped = self.row[0] or (s.job if s else 0), time.monotonic() - self.hub.engine.stop_t < 1
         if begins and doing and which != self.reminded and not stopped:

@@ -177,6 +177,8 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   been instead of back to the beginning (2026-12-23). The rest of the story is not in its history, though, and it went on
   for one sentence, or began anew after all. So as soon as he has answered whoever talked over him, he is told in passing
   what was still to come (`Talk._keep_the_rest`).
+- **The time.** His instructions say what time it was when the conversation began, and that may be two hours ago. When
+  somebody talks to him and he last heard it more than a minute ago, he is told it in passing (`Talk._keep_time`).
 - **What the prompt leaves out.** The factory's recordings (nobody has written down what they look like), and all but four
   of the lessons about his own servos. He can `recall` those. Moves he dreamed up that differ in one number are one entry,
   `crouch_2cm/3cm/4cm/5cm`: half the words, and "Lift your left foot three centimetres" was right 6 of 6 times.

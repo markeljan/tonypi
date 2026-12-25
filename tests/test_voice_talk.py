@@ -1367,6 +1367,19 @@ def test_in_the_middle_of_a_move_he_is_reminded_of_it(house):
     asyncio.run(run())
 
 
+def test_he_knows_what_time_it_is_an_hour_later(house):
+    async def run():
+        async with house() as h:
+            def told():
+                return [m["text"] for m in h.eleven.got if m["type"] == "contextual_update" and "It is " in m["text"]]
+            await ask(h, "How are you?", lambda e: e.speaks("Fine."))
+            assert not told()  # his instructions have just said it
+            h.hub.live.talk.clock_t -= 3600
+            await ask(h, "What time is it?", lambda e: e.speaks("Late."))
+            assert re.fullmatch(r"<senses>It is \w+ \d\d \w+ \d{4}, \d\d:\d\d\.</senses>", *told())  # before he answered, once
+    asyncio.run(run())
+
+
 def test_what_goes_wrong_later_does_not_end_the_conversation(house):
     async def run():
         async with house() as h:

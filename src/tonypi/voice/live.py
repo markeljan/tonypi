@@ -44,7 +44,7 @@ from tonypi.mind.memory import memory, remember_event, working_memory
 from tonypi.voice import eleven
 from tonypi.voice.audio import NEVER
 from tonypi.voice.codex import VOICE, Codex
-from tonypi.voice.talk import OFFER, Talk, part_of
+from tonypi.voice.talk import OFFER, Talk, clock, part_of
 
 log = logging.getLogger("tonypi.voice.live")
 
@@ -644,7 +644,7 @@ class LiveBrain(Codex):
         models.health.failed(DEEP, why)
 
     async def _think_without_l(self, task: str) -> None:
-        now = f"It is {time.strftime('%A %d %B %Y, %H:%M')}."
+        now = clock()
         if away := models.missing(DEEP.via) or models.health.resting(DEEP):
             now += f" Your deeper half is away: {away}"
         try:
