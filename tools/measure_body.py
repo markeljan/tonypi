@@ -29,7 +29,7 @@ from tonypi.lab.joints import JOINTS
 from tonypi.lab.physics import SIDS, Physics, Variant
 from tonypi.lab.robot import robot_lock
 from tonypi.lab.sim import model_path
-from tonypi.lab.worlds import FIELDS, variant
+from tonypi.lab.worlds import TYPICAL
 from tonypi.motion.body_model import RUBS
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.tonyd.studio import USER_DIR
@@ -128,7 +128,7 @@ def stiffness(stops: list[dict], torques: list[np.ndarray], part: str) -> dict |
 
 def usual_stiffness(physics: Physics) -> dict[str, float]:
     """What the simulator takes for granted before his own moves tell it better, to compare the measured ones with."""
-    model = physics.variant(variant([typical for typical, _ in FIELDS.values()]))
+    model = physics.variant(TYPICAL)
     gains = {JOINTS[s].name: float(model.actuator_gainprm[a, 0]) for s, a in zip(SIDS, physics.act)}
     return {part: round(gains[f"left_{part}"], 1) for part in BENDING}
 

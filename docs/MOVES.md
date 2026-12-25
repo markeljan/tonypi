@@ -529,6 +529,9 @@ the gentlest first:
    agree with his legs, and with the desk camera's numbers where it has any?
 3. `lie_down`, `stand`, `lie_down_front`, `stand`, and a few seconds of rest each time he lies: both get-ups without a
    fall, and his accelerometer measures its zero point. After that `kneel`, `wave`, `stand`, and `sit_down`, `stand`.
+   While the desk camera does not see his feet, `--by-feel --free 50` says that the floor is free for 50 cm around where
+   he begins. On 24 December he went down seven times where he stands now, four times on his back, twice on his face and
+   once on his right side, and got up again every time. In front of him his own look counts, if he can look.
 4. `tools/measure_body.py`, one minute: does he stay up with the motors off, standing and resting? How stiff do the
    servos hold? (`knee_bends`: joint error against load at three depths.)
 5. What he has not done of the gestures and poses: the ten `talk_*`, `sway`, `reach_down_left` and `reach_down_right`,

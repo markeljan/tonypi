@@ -102,8 +102,7 @@ def test_by_feel_he_stays_near_while_nobody_sees_his_feet(camera):
         with pytest.raises(ValueError, match="cm from where he began"):
             try_moves.may_go(name, count, where)
     assert try_moves.may_go("walk_backward", 4, at | {"ahead_cm": 44})  # the way back is free
-    with pytest.raises(ValueError, match="his feet are not in the picture"):
-        try_moves.may_go("kneel", 1, at)
+    assert try_moves.may_go("kneel", 1, at)  # then `known` decides
     assert try_moves.out_of_place("walk_forward", None, by_feel=True) == (None, seen)
     assert "unclear" in try_moves.out_of_place("walk_forward", None)[0]
     for what in {"somebody": "in the picture"}, {"cables": "tight"}, {"pose": "lying"}, {"visible": False}:
@@ -114,26 +113,49 @@ def test_by_feel_he_stays_near_while_nobody_sees_his_feet(camera):
 
 
 def test_by_feel_he_looks_at_the_floor_before_steps_ahead(monkeypatch, capsys):
-    monkeypatch.setattr(try_moves.way, "ahead", lambda turning: try_moves.way.Free(29.0, "a black cable"))
-    up = []
-    monkeypatch.setattr(try_moves, "Turning", lambda body: SimpleNamespace(straighten=lambda: up.append(True)))
-    try_moves.he_looks("walk_forward", 4)
-    assert "he sees 29 cm of free floor in front of him, then a black cable" in capsys.readouterr().out and up
-    with pytest.raises(ValueError, match="not enough floor in front of him: 29 of 34 cm"):
-        try_moves.he_looks("walk_forward", 6)
+    asked, up = [], []
 
-    def looks(turning):
+    def looks(turning, *what):
+        asked.append(what)
+        return try_moves.way.Free(29.0, "a black cable")
+
+    monkeypatch.setattr(try_moves.way, "ahead", looks)
+    monkeypatch.setattr(try_moves, "Turning", lambda body: SimpleNamespace(straighten=lambda: up.append(True)))
+    assert try_moves.he_looks("walk_forward", 4) == 29
+    assert "he sees 29 cm of free floor in front of him, then a black cable" in capsys.readouterr().out and up
+    for name, count, cm in ("walk_forward", 6, 34), ("kneel", 1, 37):
+        with pytest.raises(ValueError, match=f"not enough floor in front of him: 29 of {cm} cm"):
+            try_moves.he_looks(name, count)
+    assert try_moves.he_looks("lie_down", 1) == 29
+    assert asked == [(), (), ("kneel down", 0.19), ("lie down on his back", 0.32)]  # so wide has the strip to be
+
+    def looks(turning, *what):
         raise why
 
     monkeypatch.setattr(try_moves.way, "ahead", looks)
     why = try_moves.BodyError("my camera is not there")
-    try_moves.he_looks("walk_forward", 6)  # then by feel alone
+    assert try_moves.he_looks("walk_forward", 6) is None  # then by feel alone
     assert "he cannot look at the floor himself: my camera is not there" in capsys.readouterr().out
     why = try_moves.Ended("I was told to stop")
     with pytest.raises(try_moves.Over, match="told to stop"):  # and nobody goes on after that
         try_moves.he_looks("walk_forward", 6)
-    try_moves.he_looks("walk_backward", 6)
-    assert not capsys.readouterr().out
+    capsys.readouterr()
+    assert try_moves.he_looks("walk_backward", 6) is None and not capsys.readouterr().out
+
+
+def test_by_feel_down_to_the_floor_only_where_it_is_known_to_be_free():
+    """On 2026-12-24 he fell on his back four times and on his face twice where nobody sees his feet, and got up."""
+    at = {"ahead_cm": 0, "left_cm": 0, "turned_deg": 0}
+    try_moves.known("lie_down", at, 40, None)
+    try_moves.known("lie_down_front", at, 40, 70)  # he has looked in front of him
+    for name, where, free, sees, why in (
+            ("kneel", at, 0, 70, "back 0 of 12 cm, left 0 of 19 cm, right 0 of 19 cm"),
+            ("lie_down_front", at, 40, None, "forward 40 of 62 cm"),
+            ("lie_down", at | {"ahead_cm": -8}, 40, None, "back 32 of 35 cm"),
+            ("lie_down", at | {"left_cm": 9}, 40, None, "left 31 of 32 cm"),
+            ("lie_down", at | {"left_cm": 9, "turned_deg": -90}, 40, 25, "back 31 of 35 cm")):
+        with pytest.raises(ValueError, match=f"known to be free: {why}$"):
+            try_moves.known(name, where, free, sees)
 
 
 def test_by_feel_goes_by_what_his_legs_tell():

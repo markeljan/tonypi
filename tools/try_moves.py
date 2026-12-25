@@ -20,7 +20,11 @@ him off, the one thing he may do is a step or two that bring him back into it.
 --by-feel: for a desk camera that shows him but not his feet, and that nobody is to turn. Then steps and turns go by
 what his own legs tell, no further than 30 cm from where the round began. The desk camera only has to see him standing,
 with nobody else in the picture and his cables not tight. Before steps ahead he looks at the floor himself, if he can
-(motion/way.py), and goes only as far as it is free. Nothing that takes him to the floor.
+(motion/way.py), and goes only as far as it is free.
+
+--free CM: and so far the floor is free on every side of where the round begins, as you know from elsewhere: he has
+fallen there and got up again, say. By feel that is what it takes for a move that takes him to the floor, because he
+does not see what is behind him and beside him. In front of him his own look counts, where he can look.
 
 --careful: the round ends with his first fall, and tools/why_he_fell.py says at once what explains it. It looks at every
 turn too, because a turn shows most about his carpet.
@@ -65,6 +69,8 @@ SPARE_CM = 5  # of floor beyond where his steps take him
 INTO_VIEW = 2  # steps at once back into the picture, then another look (docs/HOME.md)
 NEAR_CM = 30  # by feel: so far from where the round began
 SIDE = {"forward": 0, "left": 90, "back": 180, "right": -90}  # degrees to his left
+DOWN = {"lie_down": "lie down on his back", "lie_down_front": "lie down on his front", "push_ups": "do push-ups",
+        "kneel": "kneel down", "sit_down": "sit down"}  # what he wants the floor for (motion/way.py)
 KEEP = ("id", "state", "error", "seconds", "max_tilt_deg", "end_tilt_deg", "lying_after", "yaw_deg", "hottest_after",
         "battery_mv", "t_start", "t_end", "went_cm")
 STANDS = ("place", "may_go", "free_cm", "room", "box", "seen")  # what is kept of a look from the desk
@@ -130,11 +136,11 @@ def needs(name: str, count: int = 1) -> dict[str, int]:
 def may_go(name: str, count: int = 1, feel: dict | None = None) -> dict | None:
     """ValueError when the desk camera sees no room for it. What it saw, or None when it need not be asked. feel: how
     far from the beginning of the round he is by his own reckoning (`felt`), which will do for steps while it does not
-    see his feet."""
+    see his feet; for the floor that lying down needs see `known`."""
     if not name.startswith(GOES) and name not in FLOOR:
         return None
     at = desk.where()
-    if feel is not None and _only_feet_missing(at) and name not in FLOOR:
+    if feel is not None and _only_feet_missing(at):
         far = math.hypot(feel["ahead_cm"], feel["left_cm"])
         if name in WAY and (then := _then(feel, name, count)) > max(NEAR_CM, far):
             raise ValueError(f"that would take him {then:.0f} cm from where he began, and nobody sees his feet")
@@ -174,22 +180,39 @@ def _then(feel: dict, name: str, count: int) -> float:
     return math.hypot(feel["ahead_cm"] + cm * math.cos(way), feel["left_cm"] + cm * math.sin(way))
 
 
-def he_looks(name: str, count: int) -> None:
-    """Before steps ahead he looks down at the floor, and up again. ValueError when he sees that it is not free so far."""
-    if WAY.get(name) != "forward":
-        return
+def he_looks(name: str, count: int) -> float | None:
+    """Before steps ahead and before he goes down to the floor he looks at it, and up again: so many cm are free in
+    front of him. ValueError when that is not enough. None when he need not look, or cannot."""
+    need = needs(name, count)
+    if "forward" not in need:
+        return None
     turning = Turning(BodyClient())
     try:
-        free = way.ahead(turning)
+        free = way.ahead(turning, DOWN[name], need["left"] / 100) if name in FLOOR else way.ahead(turning)
         turning.straighten()
     except BodyError as e:  # his neck is locked, his camera is gone, it is too dark: then by feel alone
         print(f"  he cannot look at the floor himself: {e}", flush=True)
-        return
+        return None
     except Ended as e:
         raise Over(str(e)) from e
-    print(f"  he sees {free.cm:.0f} cm of free floor in front of him{f', then {free.what}' if free.what else ''}", flush=True)
-    if free.cm < (cm := needs(name, count)["forward"]):
-        raise ValueError(f"not enough floor in front of him: {free.cm:.0f} of {cm} cm")
+    then = f", then {free.what}" if free.what else ""
+    print(f"  he sees {free.cm:.0f} cm of free floor in front of him{then}", flush=True)
+    if free.cm < need["forward"]:
+        raise ValueError(f"not enough floor in front of him: {free.cm:.0f} of {need['forward']} cm")
+    return free.cm
+
+
+def known(name: str, feel: dict, free_cm: float, sees_cm: float | None) -> None:
+    """By feel down to the floor: ValueError unless there is enough of it on every side. free_cm: around where the round
+    began (`--free`); sees_cm: what he sees of it in front of him himself, and that is what counts there."""
+    room = {}
+    for side, deg in SIDE.items():
+        way = math.radians(feel["turned_deg"] + deg)
+        room[side] = free_cm - feel["ahead_cm"] * math.cos(way) - feel["left_cm"] * math.sin(way)
+    if sees_cm is not None:
+        room["forward"] = sees_cm
+    if short := [f"{side} {room[side]:.0f} of {cm} cm" for side, cm in needs(name).items() if room[side] < cm]:
+        raise ValueError(f"not enough floor around him that is known to be free: {', '.join(short)}")
 
 
 def _short(at: dict, side: str, cm: int) -> str | None:
@@ -269,6 +292,7 @@ def main() -> int:
     p.add_argument("--watch", action="store_true")
     p.add_argument("--careful", action="store_true")
     p.add_argument("--by-feel", action="store_true")
+    p.add_argument("--free", type=float, default=0, metavar="CM")
     args = p.parse_args()
     tonyd = TonydClient()
     own = {m["name"]: m.get("ms", 0) for m in tonyd.call("moves")["moves"] if m["ok"] and m["source"] == "basic moves"}
@@ -290,11 +314,14 @@ def main() -> int:
             fell = False
             try:
                 ready(tonyd)
-                before = may_go(name, int(count or 1), began and felt(tonyd, began)) if args.watch else None
+                feel = began and felt(tonyd, began)
+                before = may_go(name, int(count or 1), feel) if args.watch else None
                 if before and not (began and _only_feet_missing(before)):
                     tonyd.call("tether", seen=True)  # all is well with his cables: no more doubt about where he is
-                if began:
-                    he_looks(name, int(count or 1))
+                if feel:
+                    sees = he_looks(name, int(count or 1))
+                    if name in FLOOR:
+                        known(name, feel, args.free, sees)
                 with Tape() as tape:
                     job = play(tonyd, name, int(count or 1), set() if args.original else set(own), saved)
                     seen = tape.wait("compared", 4, job=job["id"])
