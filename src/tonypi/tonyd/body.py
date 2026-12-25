@@ -224,9 +224,9 @@ class Body:
         self.stood = self.legs.at, time.monotonic()
 
     def went(self) -> At | None:
-        """Where his legs have carried him since then. None: for a while he did not feel them."""
+        """Where his legs have carried him since then. None: for a while he did not feel them, or he lies on the floor."""
         start, t = self.stood
-        return None if self.legs.lost_t > t else self.legs.at.since(start)
+        return None if self.legs.lost_t > t or self.lying() else self.legs.at.since(start)
 
     def cancel(self) -> None:
         """End the job, a newer one takes over: the servos finish the frame they are in or follow the new move. Only a

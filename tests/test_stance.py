@@ -4,6 +4,7 @@ import contextlib
 import fcntl
 import itertools
 import json
+import math
 import time
 
 import pytest
@@ -261,7 +262,14 @@ def test_with_a_body_and_weight_he_stands_in_it_and_everything_else_goes_on_from
             assert c.state(fresh=True)["in_stance"] == (move == "wave")
             until(lambda: not c.state(fresh=True)["torque_on"] and not c.state()["busy"], 8)
             assert c.state()["in_stance"] and c.state()["tilt_deg"] < 10
-        bus.publish("sim.push", {"n": 9, "deg": 180})
-        until(lambda: c.state()["lying"], 5)
-        until(lambda: c.state()["in_stance"] and not c.state(fresh=True)["torque_on"], 30)
-        assert c.job()["skill"] == "get_up" and c.job()["state"] == "done"
+        with bus.subscribe("sim.truth") as truth:
+            was = truth.get(2).data["forward_m"]
+            bus.publish("sim.push", {"n": 9, "deg": 180})
+            until(lambda: c.state()["lying"], 5)
+            until(lambda: c.state()["in_stance"] and not c.state(fresh=True)["torque_on"], 30)
+            assert c.job()["skill"] == "get_up" and c.job()["state"] == "done"
+            while (now := truth.get(2)).t < time.time() - 0.4:
+                pass
+        really, thinks = now.data, c.state()["tether"]
+        assert really["forward_m"] < was - 0.1  # that took him further back than lying down, and he knows it
+        assert math.dist((100 * really["forward_m"], 100 * really["left_m"]), (thinks["ahead_cm"], thinks["left_cm"])) < 9

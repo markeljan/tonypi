@@ -168,8 +168,8 @@ class Physical:
         self.servos.hear(self._t, self.pos)
 
     def push(self, n: float = 8.0, deg: float = 0.0, ms: float = 150) -> None:
-        a = math.radians(deg)
-        self._push = (time.monotonic() + ms / 1000, [n * math.sin(a), -n * math.cos(a), 0.0])  # he faces -y, left = +x
+        a = math.radians(deg + self.truth()["yaw_deg"])
+        self._push = (time.monotonic() + ms / 1000, [n * math.sin(a), -n * math.cos(a), 0.0])  # at 0 he faces -y, left = +x
 
     @property
     def pos(self) -> dict[int, float]:

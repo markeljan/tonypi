@@ -54,7 +54,7 @@ from tonypi.tonyd import sock_path
 from tonypi.tonyd.body import JOINT_NAMES, LOW_BATTERY_MV, LYING_DEG, PROPPED_S, RAW, UPRIGHT_DEG, Body
 from tonypi.tonyd.camera import Camera
 from tonypi.tonyd.head import GESTURES, SAYS, Head
-from tonypi.tonyd.leash import At, Leash, Step, older
+from tonypi.tonyd.leash import At, Leash, Step, older, risen
 from tonypi.tonyd.look import Look
 from tonypi.tonyd.motor import IDS
 from tonypi.tonyd.movebook import ARMS, MAX_COUNT, READY
@@ -146,6 +146,7 @@ class Tips(NamedTuple):
     alone: bool = True  # he was doing nothing and had not just done something
     pushed: bool = False
     says: str = "I fell over."
+    heading: float = 0.0
 
 
 class Tonyd:
@@ -188,6 +189,8 @@ class Tonyd:
         self.upright_t = -1e9  # last time he stood, and what happened since
         self.fall_rate = self.fall_hit = 0.0
         self.tips = Tips()  # how he left the upright the last time
+        self.fell = False  # and has not got up yet
+        self.rose: list[tuple[float, float]] = []  # how far each get-up of this job took him, and which way (`Leash.moved`)
         self.falls: collections.deque[float] = collections.deque(maxlen=5)  # when he got up by himself
         self.recent: collections.deque[dict] = collections.deque(maxlen=KEEP_JOBS)
         self.unfinished: dict[int, Job] = {}  # waiting or running
@@ -247,8 +250,12 @@ class Tonyd:
         if topic == "fell":  # no news when he lay down, somebody has laid him down, or he has told it already
             if self.upright_t < 0 or self.body.asleep or self.tips.alone and not self._hit_the_floor():
                 return
-            self.upright_t = -1e9
+            self.upright_t, self.fell = -1e9, True
             data["text"] = self.tips.says
+        if topic == "recovered":  # a fall and the get-up after it took him the way he faced when he was half way round
+            now, half = self.body.senses.heading, (self.body.senses.heading - self.tips.heading) / 2 if self.fell else 0.0
+            self.rose.append((risen(data["moves"], self.fell), self.leash.since(now) - half))
+            self.fell = False
         if topic != "moving" or self.doing:  # a gesture by the way is no news; a fall during one is
             self.publish(topic, **data)
 
@@ -515,9 +522,10 @@ class Tonyd:
             job.end_tilt_deg = None if tilt is None else round(tilt, 1)
             job.lying_after = self.body.lying()
             job.hottest_after = None if hot is None else list(hot)
-            went = self.leash.moved(job.step, job.count, job.seconds, state == "done", job.yaw_deg or 0,
-                                    self.body.report.rose if job.everyday else [], job.way)
-            self.leash.heading = self.body.senses.heading  # that is counted
+            now, got_up = self.body.senses.heading, self.leash.since(self.body.zero[0])  # ... before he took a step
+            went = self.leash.moved(job.step, job.count, job.seconds, state == "done", self.leash.since(now), self.rose,
+                                    job.way and At(turned=got_up).then(job.way))
+            self.leash.heading, self.rose = now, []  # that is counted
             job.went_cm = None if job.frames is not None else [round(100 * went.x, 1), round(100 * went.y, 1)]
         job.battery_mv = self.body.board.battery_mv
         rec = job.public()
@@ -626,7 +634,7 @@ class Tonyd:
             self.upright_t, self.fall_rate, self.fall_hit = now, 0.0, 0.0
         else:
             if not self.fall_hit and not (b.rising and b.motor.playing):  # this moment he leaves it, and not on his way up
-                self.tips = self._tips(now)
+                self.tips = self._tips(now)._replace(heading=s.heading)
             self.fall_rate = max(self.fall_rate, s.tilt_rate)
             self.fall_hit = max(self.fall_hit, sum(a * a for a in s.acc) ** 0.5)
         goals = b.motor.goals
@@ -776,6 +784,7 @@ class Tonyd:
             self.publish(f"felt.{kind}", **data)
             if kind == "set_down" and not self.body.lying():
                 self.leash.reset()  # whoever put him on his feet there saw his cables
+                self.fell = False
         if busy or felt or self.touch.held:
             self._alive()
         if not busy:

@@ -22,8 +22,9 @@ log = logging.getLogger("tonypi.tonyd")
 DEFAULT = {"on": True, "max_steps": 10}
 STEP_M = 0.05  # a step forward: `max_steps` of them are the reach
 DOUBT_M = 0.01  # how much less he knows where he is after a step, or one count of a turn
-RISES = {"get_up_back": -0.03, "get_up_front": 0.27,  # how far forward he stands afterwards (24 simulated worlds) ...
-         "get_up_kneeling": -0.10, "get_up_sitting": -0.05}  # ... of these two from before he went down
+RISES = {"get_up_back": -0.03, "get_up_front": 0.26,  # how far ahead he stands afterwards (64 simulated worlds) ...
+         "get_up_kneeling": -0.02, "get_up_sitting": -0.08}  # ... of where he stood before he went down
+FELL = {"get_up_back": -0.19, "get_up_front": 0.22}  # ... of where he fell over (43 shoves from every side)
 RISE_STEPS = 10  # give or take: as much doubt as after so many steps
 TURN_DEG = 120  # the most he may be turned to one side, all turns together
 
@@ -64,11 +65,16 @@ class At(NamedTuple):
         return At(c * x + s * y, c * y - s * x, self.turned - start.turned)
 
 
-# What `verified` does not say: push-ups, where his feet slide back into the plank (with the get-up he then stands 13 cm
+# What `verified` does not say: push-ups, where his feet slide back into the plank (with the get-up he then stands 11 cm
 # ahead), and the older skills of the learning tools, which nobody has measured.
-OLDER = {"push_ups": Step(-0.14, seconds=13),
+OLDER = {"push_ups": Step(-0.15, seconds=13),
          "walk_forward": Step(STEP_M), "walk_backward": Step(-STEP_M), "step_left": Step(0, 0.03), "step_right": Step(0, -0.03),
          "turn_left": Step(turn_deg=15), "turn_right": Step(turn_deg=-15)}
+
+
+def risen(names: Sequence[str], fell: bool) -> float:
+    """How far ahead of where he stood before he stands after these get-ups."""
+    return sum((FELL if fell else RISES).get(name, 0.0) for name in names)
 
 
 def older(name: str) -> Step:
@@ -112,9 +118,13 @@ class Leash:
         self.walked = max(0.0, self.walked - less)
         self._keep()
 
+    def since(self, heading: float) -> float:
+        """How far he has turned since that was last counted."""
+        return 0.0 if self.heading is None else heading - self.heading
+
     def facing(self, heading: float) -> None:
         """What his gyro says between two moves: hands that turn him, or a fall, wind his cables too."""
-        self.turned += 0.0 if self.heading is None else heading - self.heading
+        self.turned += self.since(heading)
         self.heading = heading
 
     def seen(self) -> None:
@@ -139,19 +149,20 @@ class Leash:
             raise ValueError(f"tethered: I'd have turned {abs(turned):.0f} degrees to the {'left' if turned > 0 else 'right'} "
                              "in all, and my cables would wind around me. I can turn the other way")
 
-    def moved(self, step: Step, count: int, seconds: float, done: bool, turn_deg: float, rose: Sequence[str] = (),
-              way: At | None = None) -> At:
-        """A move is over: it ran for so long, he turned so far, these get-ups were part of it, and his legs say that this
-        is how far his steps took him. Says where he is now, seen from where it began."""
+    def moved(self, step: Step, count: int, seconds: float, done: bool, turn_deg: float,
+              rose: Sequence[tuple[float, float]] = (), way: At | None = None) -> At:
+        """A move is over: it ran for so long, and he turned so far. rose: getting up in between took him so far ahead
+        (`risen`), turned so far by then. way: how far his steps took him, as his legs say. Says where he is now, seen from
+        where it began."""
         start = self.at
         share = 1.0 if done else min(1.0, seconds / (step.seconds * count))
         if step.walks or step.turns:  # a turn carries him off a little too, and he turns often
             self.x, self.y = self.at.then(way)[:2] if way else self._after(step, count * share, turn_deg / 2)
             self.walked += count * share
-        self.turned += turn_deg
-        for name in rose:
-            self.x, self.y = self._after(Step(RISES.get(name, 0.0)), 1)
+        for ahead, turned in rose:
+            self.x, self.y = self._after(Step(ahead), 1, turned)
             self.walked += RISE_STEPS
+        self.turned += turn_deg
         if step.walks or rose or abs(turn_deg) > 1:
             self._keep()
         return self.at.since(start)

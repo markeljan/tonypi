@@ -25,7 +25,7 @@ from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import standing
 from tonypi.tonyd import server
 from tonypi.tonyd.client import TonydClient, TonydError
-from tonypi.tonyd.leash import Leash, Step, older
+from tonypi.tonyd.leash import Leash, Step, older, risen
 from tonypi.tonyd.senses import Senses
 from tonypi.tonyd.studio import Studio, StudioError
 
@@ -363,15 +363,15 @@ def test_he_knows_less_and_less_where_he_is(tmp_path):
     leash, step = Leash(tmp_path / "tether.json", tmp_path / "leash.json"), Step(0.05)
     went = leash.moved(step, 4, 1.0, False, 0.0)  # stopped after one of four steps
     assert went == pytest.approx((0.05, 0, 0))
-    assert leash.public() | {"on": True} == {"on": True, "max_steps": 10, "walked": 1, "away_cm": 5, "ahead_cm": 5, "left_cm": 0,
-                                              "turned_deg": 0}
+    assert leash.public() == {"on": leash.set["on"], "max_steps": 10, "walked": 1, "away_cm": 5, "ahead_cm": 5, "left_cm": 0,
+                              "turned_deg": 0}
     leash.moved(Step(turn_deg=15), 5, 6.0, True, 90.0)  # a turn carries him off as much as a step may miss
     assert leash.public()["walked"] == 6
     assert leash.moved(step, 2, 2.0, True, 0.0) == pytest.approx((0.1, 0, 0))  # ahead of him, and that is to the left now
     assert (round(leash.x, 2), round(leash.y, 2)) == (0.05, 0.1)
-    leash.moved(Step(), 1, 9.0, True, 0.0, ["get_up_front"])  # he fell on his face and stands further on
+    leash.moved(Step(), 1, 9.0, True, 0.0, [(0.27, 0.0)])  # he fell on his face: further on
     assert (round(leash.x, 2), round(leash.y, 2)) == (0.05, 0.37)
-    leash.moved(Step(), 1, 9.0, True, 0.0, ["get_up_back"] * 3)
+    leash.moved(Step(), 1, 9.0, True, 0.0, [(-0.03, 0.0)] * 3)
     with pytest.raises(ValueError, match="not sure enough"):
         leash.check(step, 1)
     leash.check(Step(-0.05), 2)  # home
@@ -380,6 +380,15 @@ def test_he_knows_less_and_less_where_he_is(tmp_path):
     assert leash.public()["walked"] == 0 and leash.public()["left_cm"] == 28
     with pytest.raises(ValueError, match="too far"):
         leash.check(step, 5)
+
+
+def test_a_fall_takes_him_the_way_he_faced_half_way_round(tmp_path):
+    """Pushed over backward to the left he comes to lie turned to the right, and stands up like that."""
+    leash = Leash(tmp_path / "tether.json", tmp_path / "leash.json")
+    back = risen(["get_up_back"], fell=True)
+    assert back < risen(["get_up_back"], fell=False) < 0  # he lies down with his feet ahead of him
+    went = leash.moved(Step(), 1, 5.0, True, -60.0, [(back, -30.0)])
+    assert went == pytest.approx((back * math.cos(math.radians(30)), -back * math.sin(math.radians(30)), -60.0))
 
 
 def test_turning_often_carries_him_off(tmp_path):
@@ -393,8 +402,8 @@ def test_turning_often_carries_him_off(tmp_path):
 def test_after_push_ups_he_stands_a_little_ahead(tmp_path):
     leash = Leash(tmp_path / "tether.json", tmp_path / "leash.json")
     leash.moved(older("push_ups"), 1, 13.0, True, 0.0)  # his feet slide back into the plank
-    leash.moved(Step(), 1, 8.0, True, 0.0, ["get_up_front"])
-    assert round(leash.x, 2) == 0.13 and round(leash.y, 2) == 0
+    leash.moved(Step(), 1, 8.0, True, 0.0, [(risen(["get_up_front"], fell=False), 0.0)])
+    assert round(leash.x, 2) == 0.11 and round(leash.y, 2) == 0
 
 
 def test_put_on_his_feet_by_hand_he_may_walk_again(tony):
