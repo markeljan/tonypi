@@ -158,6 +158,12 @@ class Brain:
     def lately_said(self) -> list[str]:
         return []
 
+    def busy(self) -> bool:
+        return False
+
+    def play_music(self, name: str = "") -> tuple[float, str]:
+        return 20.0, name or "a tune"
+
     async def think(self, task: str) -> dict:
         return {"ok": True, "started": True}
 

@@ -20,6 +20,7 @@ is speech for), `docs/GPT_LIVE.md` (the ChatGPT voice).
 - `audio.py`: microphone, speaker, the replay of what was said before a voice was up or while I talked. `echo.py` takes my
   own voice out of what I hear while I talk; the soft hiss when I start is how it learns the room. `client.py`: the
   voice.sock client.
+- `songs.py`: my music box, seven old songs in notes. I do not sing.
 - `hands.py`: my arms while I talk: small gestures without a model, and the ones with a meaning, which my own voice
   writes into its words as a sign ("👋 Goodnight.") and does not say. My body plays them only when it has nothing else to
   do. `TONYPI_HANDS=0` turns them off.

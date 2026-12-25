@@ -42,6 +42,7 @@ from tonypi.motion.tunes import TUNES
 from tonypi.tonyd.pulse import ports
 from tonypi.voice.audio import LOUDEST, MIC_RATE, NEVER, NORMAL, SOFTEST
 from tonypi.voice.hands import Hands
+from tonypi.voice.songs import SONGS
 
 log = logging.getLogger("tonypi.voice.talk")
 
@@ -65,9 +66,12 @@ LOOK_AT = "look_human"  # another one: his head alone finds them
 NECK, TESTING = "test_neck", "finding out how far your head goes"
 NECK_S, NECK_REST_S = 60, 15  # one side may take so long, and then his neck rests: a servo of it broke once
 FREE_NECK, FREEING = "free_neck", "trying your neck, one small step"  # after it has locked itself
+TUNE = "play_tune"  # beside whatever else he does: any of his tunes, or one of these songs
+SONG = {f"play_{name}": name for name in SONGS}
 LOCKED = ("your neck has locked itself and goes neither up nor down ({}). Only your human can take that off: they have to "
           "look at your neck, and then tell you that it is free. Ask them for that")
-MADE_HERE = {FACE, COME, HOME, LOOK_AT, ARMS_DOWN, NECK, FREE_NECK, "get_up"}  # names that the body's own list does not have
+# Names that the body's own list does not have
+MADE_HERE = {FACE, COME, HOME, LOOK_AT, ARMS_DOWN, NECK, FREE_NECK, TUNE, *SONG, "get_up"}
 MEASURES = {"knee_bends"}  # moves for tools/. Asked for squats he took this one, 2 of 3 times, 20 s each (2026-12-25)
 TO_THE_FLOOR = ("lie_down", "sit_down", "kneel", "push_ups", "get_up")  # out of these he may want to get up at once
 LEANING_DEG = 20  # from there on he does not stand any more
@@ -385,9 +389,12 @@ def moves_text(body: BodyClient) -> str:
     free = {"name": FREE_NECK, "description": "your neck may move again after it has locked itself, only when your human has "
                                               "just told you that they have looked at it and that it is free, so ask them "
                                               "for that first when you are to fix it", "ok": True}
+    tune = {"name": TUNE, "description": "play a tune of your own, each time another one, while you go on with whatever you do",
+            "ok": True}
     down = {"name": ARMS_DOWN, "description": "let both arms hang",
             "ok": any(m.get("ok") for m in rows if m["name"] == "stand")}
-    rows = [up, *goes, at_you, neck, free, down,
+    box = [{"name": move, "description": f"{SONGS[name].says}, on your music box", "ok": True} for move, name in SONG.items()]
+    rows = [up, *goes, at_you, neck, free, tune, *box, down,
             *(m for m in in_rows(rows) if not m["name"].startswith("get_up") and m["name"] not in MEASURES)]
     lists = can, not_yet, own, dreams = [], [], [], []
     told: dict[tuple[int, str], str] = {}
@@ -965,6 +972,14 @@ class Talk:
             self.ahead = NEVER, 0.0
         if move in ALL_OF_HIM:
             return self._turn(move, count, then)
+        if move == TUNE or move in SONG:
+            seconds, what = self.hub.play_music(SONG.get(move, ""))
+            if not seconds:
+                return {"ok": False, "why": "you cannot play anything right now: nobody would hear a \"stop\" beside it"}
+            if then:
+                self.row = (None, then[0], then[1:])
+                self.later(self._next())
+            return begun(f"playing {what}", then, takes_about_s=round(seconds))
         if move in HEAD_MOVES:
             return self._look_to(HEAD_MOVES[move], count, then)
         if move == "get_up" and on_his_feet(s := self.body.now()):

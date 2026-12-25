@@ -20,6 +20,7 @@ moves.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import math
@@ -55,9 +56,9 @@ from tonypi.core.files import keep, kept
 from tonypi.core.paths import user_dir
 from tonypi.mind import models, when
 from tonypi.mind.loop import Mind
-from tonypi.motion.tunes import Tunes
+from tonypi.motion.tunes import TUNES, Tunes
 from tonypi.tonyd.client import TonydClient, TonydError
-from tonypi.voice import eleven, sock
+from tonypi.voice import eleven, sock, songs
 from tonypi.voice.audio import (
     CHUNK_S,
     ECHO_TAIL_S,
@@ -92,6 +93,7 @@ CANNOT_EVERY_S = 300  # somebody who goes on talking to him hears only this ofte
 UNHEARD_S = 15  # the line to his voice broke: what was said this long ago he hears once more
 BODY_POLL_S = 0.05
 EARS_STAY_S = 10  # the second pair of ears goes this long after it was last needed
+EARS_COME_S = 2.0  # ... and is there within this time, when a conversation begins
 READ_LATE_S = 0.6  # ... and has read every word this long after it was said
 WORD_ALONE_S = 0.6  # after "Wait." and nothing new from the second pair of ears for so long, nobody says more
 SAID_ALL_S = 0.4  # ... and so long after the pause behind a whole sentence, 0.9 s after its last word
@@ -171,6 +173,7 @@ class Hub:
         self.asleep = 0.0  # since when (epoch): nothing wakes him but his name. Lasts over a restart
         self._listens: asyncio.Task | None = None  # ... for it
         self.tunes = Tunes(user_dir() / "lab/moves")  # to his dances
+        self.played, self.for_itself = 0, False  # so many without the dance, and the last one was such a one
         self.new_dance = asyncio.Event()  # he has made one up
         self.dreamed = ""  # what he tried out in his head lately
         self.news: list[str] = []  # what he found out and what came to an end while nobody talked to him: for the next talk
@@ -792,10 +795,31 @@ class Hub:
         """Some dances have a tune, and he plays it from where he is in the move until that is over. The microphone is as
         good as closed meanwhile, so he does it only while the second pair of ears hears a "stop"."""
         notes = self.tunes.get(str(ev.data.get("move"))) if ev.topic == "moving" and self.reading else None
-        if notes is None:
-            self.audio.speaker.end_tune()
-        else:
+        if notes is not None:
+            self.for_itself = False
             self.audio.speaker.play(notes[round((time.monotonic() + SPEAKER_S - ev.mono) * OUT_RATE):])
+        elif not self.for_itself or ev.topic in ("stopped", "fell"):
+            self.audio.speaker.end_tune()
+
+    def play_music(self, name: str = "") -> tuple[float, str]:
+        """This song, or of all that he has the next one. How many seconds it takes and what it is: none if nobody would hear a
+        "stop" beside it."""
+        end = time.monotonic() + EARS_COME_S
+        while not self.reading and time.monotonic() < end:  # that may be the first thing he is asked for
+            time.sleep(0.05)
+        if not self.reading:
+            return 0.0, ""
+        if not name:
+            dances = [d for d in (*TUNES, *sorted(p.stem for p in self.tunes.folder.glob("dance_*.json")))
+                      if self.tunes.get(d) is not None]
+            names = [name for pair in itertools.zip_longest(songs.lately(), dances) for name in pair if name]
+            name = names[self.played % len(names)]
+            self.played += 1
+        notes, what = (songs.song(name), f'"{songs.SONGS[name].says}"') if name in songs.SONGS else (
+            self.tunes.get(name), "the tune of a dance of yours")
+        self.for_itself = True
+        self.audio.speaker.play(notes)
+        return len(notes) / OUT_RATE, what
 
     async def write_tunes(self) -> None:
         """One takes a second, and by then its dance would have begun: so all of them now, and whatever is missing when he has

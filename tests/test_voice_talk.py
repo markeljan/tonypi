@@ -38,7 +38,7 @@ from tonypi.mind.memory import memory
 from tonypi.mind.models import Route
 from tonypi.motion.neck import RANGE, Look
 from tonypi.motion.tunes import tune_to
-from tonypi.voice import eleven
+from tonypi.voice import eleven, songs
 from tonypi.voice.audio import MIC_CHUNK, NEVER, Audio, Speaker
 from tonypi.voice.eleven import Account, ElevenTalk
 from tonypi.voice.gemini_live import GeminiTalk
@@ -82,6 +82,7 @@ def test_he_knows_his_moves_by_name_and_not_how_they_were_made(tony):
     assert "get_up (from lying to standing)" in text and "get_up_" not in text  # the body picks the side
     assert "walk_forward (Walk forward, about 5 cm per count. Steers against leaning and pushes)" in text
     assert "squat (" in text and "knee_bends" not in text  # that one is for measuring his servos
+    assert "play_lullaby (Brahms' lullaby, on your music box)" in text
     assert "kick_left (stand on the right foot, swing" in text and "kick_right (the other side)" in text
     assert "MuJoCo" not in text and "tools/" not in text
     can, learns = text.split("Not yet: your body is still learning these")
@@ -1734,6 +1735,40 @@ def test_he_does_not_only_say_that_he_looks(house):
             await asyncio.sleep(1)
             assert len(told()) == 1
     asyncio.run(run())
+
+
+def test_he_plays_a_tune_without_the_dance(house):
+    async def run():
+        async with house() as h:
+            speaker, tunes = h.hub.audio.speaker, h.hub.tunes
+            await soon(lambda: tunes.get("dance_disco") is not None)
+            assert not h.hub.play_music()[0]  # nobody would hear a "stop"
+            await ask(h, "Teddy, hello.", lambda e: e.speaks("Good morning."))
+            await soon(lambda: h.hub.reading)
+            got = [(await asyncio.to_thread(h.hub.play_music, name))[1] for name in ("", "", "lullaby")]
+            assert got[0] in {f'"{s.says}"' for s in songs.SONGS.values()} and got[1:] == [
+                "the tune of a dance of yours", '"Brahms\' lullaby"']  # in turns, or what he is asked for
+            got = (await ask(h, "Teddy, play some music and shrug.", lambda e: e.calls(
+                "act", move="play_tune", then=["shrug"])))["result"]
+            assert got["doing"].startswith('playing "') and got["takes_about_s"] > 10 and got["then"] == ["shrug"]
+            assert len(speaker.tune)
+            await soon(lambda: h.hub.body_now().busy)
+            await soon(lambda: not h.hub.body_now().busy, 8)
+            assert len(speaker.tune)  # the music goes on
+            await h.somebody_says("Stop.", seconds=0.8)
+            await soon(lambda: not len(speaker.tune))
+    asyncio.run(run())
+
+
+def test_the_songs_of_his_music_box(monkeypatch):
+    for name, s in songs.SONGS.items():
+        beats, bars = [b for _, b in songs.notes(s.melody)], s.chords.split()
+        assert sum(beats) == s.bar * len(bars), name  # no note is missing
+        sound = songs.song(name)
+        assert sound.dtype == np.int16 and 10 < len(sound) / 48000 < 60 and np.abs(sound).max() < 20000
+    for month, first in ((12, "jingle_bells"), (7, "ode_to_joy")):
+        monkeypatch.setattr(songs.time, "localtime", lambda: SimpleNamespace(tm_mon=month))
+        assert songs.lately()[0] == first and "birthday" not in songs.lately()
 
 
 def test_a_move_that_goes_wrong_leaves_his_story_alone():

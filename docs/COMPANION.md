@@ -157,8 +157,12 @@ measured: docs/MIND.md). Below 20 the line was for somebody else.
   words what somebody says, while he dances on. Without that pair of ears he dances in silence. He plays it at a third of
   the loudness it was written with: beside noisy servos a recogniser made out 54 of 76 calls to stop through it, at full
   loudness 32, and without a tune all of them (six test voices in a simulated room, 2026-12-24). The dances that he makes
-  up himself have tunes too, and those let no fewer through (23 to 26 of 37, the disco 21). Writing one takes half a second
-  here, and he would have begun by then: so they are written when the service starts and whenever he has made up a dance.
+  up himself have tunes too, and those let no fewer through (23 to 26 of 37, the disco 21). Writing one takes half a
+  second here, and he would have begun by then: so they are written when the service starts and whenever he has made up a
+  dance. Asked for music alone he plays one of them without the dance, or a song of his music box, in turns (`play_tune`,
+  `Hub.play_music`). The music box (`voice/songs.py`) has seven old songs that belong to nobody, from Brahms' lullaby to
+  Jingle Bells, computed note by note like the tunes, and each can be asked for by name (`play_lullaby`). It is there
+  because he does not sing: asked to, he said so in his own dry way and left it at that.
 - **Idle:** a stop judged *yes* stops tonyd and latches. A doubtful one goes to the voice like any words, with the note.
 - **Startle:** a shout (≥ 48 dB over the floor, held ≥ 140 ms; servo clicks don't qualify) pauses a moving body. It
   does not latch, and he is told that a sound startled him, not that somebody told him to stop. It counts while he talks
