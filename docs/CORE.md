@@ -106,7 +106,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `felt.lifted`, `felt.tilted`, `felt.turned`, `felt.limb_moved`, `felt.set_down` | tonyd | `text` (a sentence), `deg`, `parts` |
 | `felt.slid` | tonyd | Somebody has pushed him over the carpet, 5 cm or more: `text` ("Someone moved me 12 cm back."), `cm` |
 | `moving` | tonyd | A part of a move begins: `job`, `move`, its `frames` ([ms, servo positions]), with `balance` if the ankles of that leg (or both) balance on top of them, or `gait` and `count`; `to_floor` (it takes him down to the floor or up from it, so leaning far is no fall) |
-| `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `went_cm` ([ahead, to his left] of where it began, as his legs say; none for a brain's own frames), `lying`, `recoveries` (falls on the way that he got up from), `got_up_first` (he was lying when it began; lean and turn count from his feet on), `guard` (what broke it off: tilt, hot, low_battery or no_imu), `label` |
+| `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `went_cm` ([ahead, to his left] of where it began, as his legs say; none for a brain's own frames), `lying`, `recoveries` (falls on the way that he got up from), `got_up_first` (he was lying when it began; lean and turn count from his feet on), `guard` (what broke it off: tilt, hot, low_battery, no_imu or cables), `label` |
 | `placed` | tonyd | After steps, a turn or a fall he has recognized the carpet: where he stands (`ahead_cm`, `left_cm`, `turned_deg` from where his cables were laid out), `off_cm` (so far off was what he had reckoned), `points` (places on the carpet that say so), `job` (the last one) |
 | `falling` | tonyd | He gave a move up because he falls: `tilt`, `ahead` (where the tilt is heading), `move` |
 | `fell`, `recovered` | tonyd | He lies there and did not lie down himself, told once: `text` (which way and during which move, or that somebody pushed him over), `tilt`, `up`; he stands again: `tries`, `moves` |
@@ -144,6 +144,14 @@ In 24 simulated worlds with a carpet that swings like his, and with his joints a
 
 A foot that slides they do not notice, and so it goes wrong in the end: on one and the same carpet a turn of 40 degrees
 carries him 3 cm further or less far each time.
+
+His cables end in the middle of a move, too. A turn of 60 degrees on the spot takes him off by 5 cm in most of 64 simulated
+worlds, by 10 to 13 in one of ten, and by 36 in the worst, a slippery floor that slopes by 4 degrees, where he hardly gets
+round at all. So while he walks and turns his place counts on, and where it is further out than his cables are good for he
+puts his feet together and stops: "My cables don't reach any further, so I stopped" (the job has failed, `params.guard` is
+`cables`). Near their end he has 10 cm more, or he could not turn round there to go home. Of the way his feet slide his legs
+tell about 60 %. Whoever turns him by his gyro (`motion/around.py`) gives up after a turn the wrong way or three that got him
+nowhere.
 
 So he looks. Once he stands still for 0.3 s after steps, a turn or a fall, he takes the floor out of the picture of his own
 camera, as if seen from straight above, and compares it with how it looked from places he knows (`tonyd/place.py`). The

@@ -64,8 +64,10 @@ class Legs:
         meanwhile, so where was each of them at that moment?"""
         s, was = self.senses, self._read
         self._read = {i: (s.raw_t[i], s.raw[i]) for i in SERVOS}
+        if not was:  # the first round: nothing has been missed
+            return
         attitude = s.attitude_at(began)
-        if not was or attitude is None or any(p is None or began - t > LONGEST_S for t, p in was.values()):
+        if attitude is None or any(p is None or began - t > LONGEST_S for t, p in was.values()):
             self._feet, self.lost_t = None, began
             return
         up, heading = attitude

@@ -5,11 +5,13 @@ import math
 
 import numpy as np
 import pytest
-from conftest import needs_model
+from conftest import needs_model, until
 from test_tonyd import simulated
 
 from tonypi.core import bus
+from tonypi.core.feed import BodyFeed
 from tonypi.motion.gait import SOLE_BACK, SOLE_DOWN, SOLE_OUT, leg
+from tonypi.tonyd.client import TonydError
 from tonypi.tonyd.leash import At
 from tonypi.tonyd.legs import PARTS, SERVOS, Legs, ankle, upright
 
@@ -137,3 +139,20 @@ def test_on_a_slippery_floor_he_goes_further_than_usual_and_knows_it():
             really = x * math.cos(way) + y * math.sin(way), y * math.cos(way) - x * math.sin(way)
             assert job["state"] == "done"
             assert math.dist(really, [cm / 100 for cm in job["went_cm"]]) < 0.02, (really, job["went_cm"])
+
+
+@needs_model
+def test_where_his_cables_end_he_stops_on_both_feet():
+    """Before a move begins he can only guess how far it takes him. His legs count on while he walks."""
+    with simulated() as (_, c):
+        until(lambda: c.state()["posture"] == "standing")  # he feels his legs
+        feed, walk = BodyFeed(), c.call("act", move="walk_forward", count=5)["job"]["id"]
+        until(lambda: feed.latest().place[0] > 0.05, 10)
+        c.call("tether", on=True, max_steps=1)  # laid out where he began this walk, and good for one step
+        until(lambda: c.call("job", id=walk)["job"]["state"] != "running", 10)
+        job = c.call("job", id=walk)["job"]
+        assert job["state"] == "failed" and job["params"]["guard"] == "cables" and "cables" in job["error"], job
+        assert 10 < job["went_cm"][0] < 18 and job["max_tilt_deg"] < 20 and job["params"]["recoveries"] == 0, job
+        with pytest.raises(TonydError, match="too far"):
+            c.call("act", move="walk_forward")
+        assert c.call("act", move="walk_backward", wait=True, timeout=20)["job"]["state"] == "done"  # home he may

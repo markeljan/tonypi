@@ -68,6 +68,7 @@ class Guard:
     everyday: bool
     over: int = 0
     falling: int = 0
+    tight: bool = False  # his cables end here: he is putting his feet together
 
 
 @dataclass
@@ -98,6 +99,7 @@ class Body:
         self.report = Report()
         self.notify: Callable[..., None] = lambda topic, **data: None  # tonyd puts these on the bus
         self.in_hands: Callable[[], bool] = lambda: False  # when the job was asked for; tonyd knows from touch.py
+        self.strained: Callable[[], bool] = lambda: False  # his cables reach no further; tonyd knows from leash.py
         self.asleep = False
         self.job = 0  # the number tonyd gave to what he is doing
         self._guard: Guard | None = None
@@ -268,7 +270,7 @@ class Body:
         if self.cancelled.is_set():
             self.motor.halt()
             return False
-        self._guard = Guard(ids, guard_tilt, self._everyday)
+        guard = self._guard = Guard(ids, guard_tilt, self._everyday)
         try:
             for m in motions:
                 if isinstance(m, Later):
@@ -278,8 +280,12 @@ class Body:
                 log.info("motion %s", m.name)
                 self.notify("moving", job=self.job, move=m.name, to_floor=self.book.near_the_floor(m.name),
                             **(m.plan if isinstance(m, Steered) else {"frames": [[f.ms, f.pos] for f in m.frames]}))
-                if not (self.motor.control(m.name, functools.partial(m.step, self.senses)) if isinstance(m, Steered)
+                if not (self.motor.control(m.name, functools.partial(self._steer, m, guard)) if isinstance(m, Steered)
                         else self.motor.play(m)):
+                    break
+                if guard.tight:
+                    with self._tripping:  # he may fall in this very moment
+                        self.abort_reason = self.abort_reason or "cables"
                     break
             else:
                 return not (self.cancelled.is_set() or self.abort_reason)
@@ -294,7 +300,16 @@ class Body:
             say("I lost my sense of balance, so I stopped.")
         elif self.abort_reason == "low_battery":
             say("My battery ran too low, so I stopped and switched my motors off.")
+        elif self.abort_reason == "cables":
+            say("My cables don't reach any further, so I stopped.")
         return False
+
+    def _steer(self, m: Steered, guard: Guard, dt: float) -> dict[int, int] | None:
+        """The next targets of a move that watches where he leans. A walk ends where his cables do, on both feet."""
+        if m.finish and self.strained():
+            guard.tight = True
+            m.finish()
+        return m.step(self.senses, dt)
 
     # ---- everyday: verified library moves ---------------------------------------------------------------------------
 

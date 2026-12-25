@@ -126,7 +126,8 @@ before `tools/bench.py`** or anything else that opens the board.
   Startup does not move the head. See `docs/CAMERA_HEAD.md`. Camera unplugged / back → `warn`.
 - **Tether** (charging cable): the board reports only voltage, so it's a setting (`tether.json` in the user dir, default
   on, `max_steps` 10). He goes no further than 10 steps (half a metre) from where the cable was laid out and turns at most
-  120° to one side, reckoned from his legs (`tonyd/legs.py`) and the gyro (`tonyd/leash.py`); the way back is free. Set down on
+  120° to one side, reckoned from his legs (`tonyd/legs.py`) and the gyro (`tonyd/leash.py`), also in the middle of a move,
+  which then ends with his feet together (guard `cables`); the way back is free. Set down on
   his feet by hand he starts anew. After steps, a turn or a fall he recognizes the carpet in his own camera's picture and
   puts right where he thinks he is (`tonyd/place.py`, event `placed`). Where he can't, every step makes him less sure, until
   he may not go out any more; a look from outside settles that (`seen`). `tether {on,

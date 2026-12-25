@@ -204,11 +204,13 @@ class Twin:
 
     def after(self, d: dict, ended: float) -> None:
         """The job is over. If he stands, every world holds the last pose for another second."""
-        job = self.jobs.pop(d["job"], None)
+        job, guard = self.jobs.pop(d["job"], None), d.get("guard")
         if job is None or d.get("result") not in ("done", "failed") or d.get("max_tilt_deg") is None:
             return
-        job |= {"d": d, "ended": ended, "until": ended, "still": None, "fell": not job["to_floor"] and (
-            bool(d.get("recoveries")) or d["max_tilt_deg"] > FALL_DEG or d.get("guard") == "tilt")}
+        fell = not job["to_floor"] and (bool(d.get("recoveries")) or d["max_tilt_deg"] > FALL_DEG or guard == "tilt")
+        if not fell and guard not in (None, "tilt"):  # heat, his battery or his cables cut it short: in no world did they
+            return
+        job |= {"d": d, "ended": ended, "until": ended, "still": None, "fell": fell}
         if d["result"] == "done" and not (job["fell"] or job["to_floor"] or job["down"] or job["hold"] is None):
             began = job["ends"] or ended  # nobody knows when a walk is through but he himself
             trace = self.p.run(job["state"], [Program(np.array([1]), q[None]) for q in job["hold"]], job["worlds"],

@@ -492,6 +492,12 @@ def test_the_twin_warns_of_a_fall_and_is_surprised_when_there_is_none(lab, tony)
     bus.publish("moved", {"job": 900, "move": "dive", "result": "done", "max_tilt_deg": 2.0, "turn_deg": 0.0, "recoveries": 0})
     ev = heard.get(10)
     assert ev.topic == "compared" and ev.data["surprise"] > 3 and not ev.data["real"]["fell"]
+    for guard in ("cables", "hot"):  # cut short, so he has nothing to compare it with
+        bus.publish("moving", {"job": 910, "move": "nod", "frames": [[300, held]]})
+        bus.publish("moved", {"job": 910, "move": "nod", "result": "failed", "max_tilt_deg": 2.0, "turn_deg": 0.0, "guard": guard})
+    bus.publish("moving", {"job": 911, "move": "nod", "frames": [[300, held]]})
+    bus.publish("moved", {"job": 911, "move": "nod", "result": "done", "max_tilt_deg": 2.0, "turn_deg": 0.0})
+    assert heard.get(10).data["job"] == 911
     twin.close()
 
 

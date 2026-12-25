@@ -6,6 +6,10 @@ the time, with what it measured in the simulator), a turn with what the gyro say
 so does each turn, which on some floors carries him off by centimetres. When he recognizes the carpet in front of him that
 puts it right again (`place.py`). Where he does not, he may after a while not go out again until somebody who sees him says
 that all is well (`seen`), or takes him up and puts him on his feet. The way home is always free.
+
+A move is judged before it begins (`check`). Where his feet slide, it takes him further than that, and a long turn on the
+spot takes him off as well: so his place counts while he walks and turns, too (`strained`), and there he puts his feet
+together and stops.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ RISES = {"get_up_back": -0.04, "get_up_front": 0.25,  # how far ahead he stands 
 FELL = {"get_up_back": -0.18, "get_up_front": 0.23}  # ... of where he fell over (44 shoves from every side)
 RISE_STEPS = 10  # give or take: as much doubt as after so many steps
 TURN_DEG = 120  # the most he may be turned to one side, all turns together
+SPARE_M = 0.1  # by so much a turn of 60 degrees on the spot takes him off in one of ten simulated worlds, 5 cm in most
 
 
 class Step(NamedTuple):
@@ -46,8 +51,8 @@ class Step(NamedTuple):
         return abs(self.turn_deg) > 5
 
     @property
-    def goes(self) -> bool:  # a turn carries him off a little too, and he turns often
-        return self.walks or self.turns
+    def goes(self) -> bool:  # turning and stepping on the spot carry him off a little too, and he does that often
+        return any(self[:3])
 
 
 class At(NamedTuple):
@@ -163,6 +168,11 @@ class Leash:
             raise ValueError(f"I'd have turned {abs(turned):.0f} degrees to the {'left' if turned > 0 else 'right'} in all, "
                              "and my cables would wind around me. I can turn the other way")
 
+    def strained(self, at: At) -> bool:
+        """In the middle of a move he has come to where his cables end. From near there he may go SPARE_M further, or he
+        could not turn round to walk home."""
+        return self.set["on"] and math.hypot(at.x, at.y) > max(self.reach, math.hypot(self.x, self.y) + SPARE_M)
+
     def moved(self, step: Step, count: int, seconds: float, done: bool, turn_deg: float,
               rose: Sequence[tuple[float, float]] = (), way: At | None = None) -> At:
         """A move is over: it ran for so long, and he turned so far. rose: getting up in between took him so far ahead
@@ -177,7 +187,7 @@ class Leash:
             self.x, self.y = self._after(Step(ahead), 1, turned)
             self.walked += RISE_STEPS
         self.turned += turn_deg
-        if step.walks or rose or abs(turn_deg) > 1:
+        if step.goes or rose or abs(turn_deg) > 1:
             self._keep()
         return self.at.since(start)
 

@@ -206,6 +206,7 @@ class Tonyd:
         self.running = True
         body.notify = self._body_says
         body.in_hands = lambda: self.current is not None and self.current.in_hands
+        body.strained = lambda: self.leash.strained(self.place)
         body.senses.on_sample.append(self._sample)
         if camera is not None:
             camera.on_change = self._camera_changed
@@ -455,7 +456,8 @@ class Tonyd:
                 self.hold_s, self.current, self.ended = job.hold_s, None, job
                 self.last_end = time.monotonic()
                 self.torque_maybe_on = True
-                self.unsettled = state == "done" and job.skill != "stand" and (job.everyday or job.move != job.skill)
+                on_his_feet = state == "done" or body.abort_reason == "cables"
+                self.unsettled = on_his_feet and job.skill != "stand" and (job.everyday or job.move != job.skill)
                 if job.in_stance and (body.report.recoveries or body.abort_reason == "tilt"):
                     self._tipped()
 
@@ -516,7 +518,7 @@ class Tonyd:
 
     def _finish(self, job: Job, state: str, error: str | None = None) -> None:
         """Record it and tell whoever waits. The slow part (log file, events, replies) is the postman's."""
-        job.state, job.error, job.t_end = state, error, round(time.time(), 3)
+        job.t_end = round(time.time(), 3)
         if job.started is not None:
             tilt, hot = self.body.tilt_deg(), self.body.hottest()
             job.seconds = round(time.monotonic() - job.started, 2)
@@ -529,6 +531,7 @@ class Tonyd:
             self.leash.heading, self.rose = now, []  # that is counted
             job.went_cm = None if job.frames is not None else [round(100 * went.x, 1), round(100 * went.y, 1)]
         job.battery_mv = self.body.board.battery_mv
+        job.error, job.state = error, state  # last: whoever asks at this moment finds all of it, or that it still runs
         rec = job.public()
         job.finished.set()
         if not job.aside:

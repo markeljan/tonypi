@@ -359,6 +359,15 @@ def test_his_cables_do_not_wind_around_him(tmp_path):
     again.check(left, 5)
 
 
+def test_his_cables_end_in_the_middle_of_a_move_too(tmp_path):
+    leash = Leash(tmp_path / "tether.json", tmp_path / "leash.json")
+    assert not leash.strained(At(0.3, -0.39)) and leash.strained(At(0.3, -0.41))  # half a metre from his place
+    leash.x = 0.45
+    assert not leash.strained(At(0.54)) and leash.strained(At(0.56))  # there he has some room left to turn round
+    leash.change(on=False)
+    assert not leash.strained(At(3.0))
+
+
 def test_he_knows_less_and_less_where_he_is(tmp_path):
     leash, step = Leash(tmp_path / "tether.json", tmp_path / "leash.json"), Step(0.05)
     went = leash.moved(step, 4, 1.0, False, 0.0)  # stopped after one of four steps
@@ -405,6 +414,7 @@ def test_where_he_is_in_the_middle_of_a_move_is_what_counts_when_it_is_over(tmp_
 
 def test_turning_often_carries_him_off(tmp_path):
     leash = Leash(tmp_path / "tether.json", tmp_path / "leash.json")
+    assert Step(0.003, 0.0, 0.3).goes and not Step(seconds=4).goes  # stepping on the spot does, and a wave does not
     for way in (1, -1) * 10:
         leash.moved(Step(-0.004 - 0.004 * way, 0.0, 12.0 * way, 2.1), 4, 8.4, True, 48.0 * way)
     assert leash.public() | {"on": True} == {"on": True, "max_steps": 10, "walked": 80, "away_cm": 32, "ahead_cm": -29,

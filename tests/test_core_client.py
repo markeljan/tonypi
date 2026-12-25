@@ -404,6 +404,9 @@ class Sway:
         self.done = self.left == 0
         return {"left_shoulder_pitch": -20 - 4 * self.left + state.tilt}
 
+    def finish(self):
+        self.left = 1
+
 
 def test_a_gait_is_steered_from_the_senses_while_it_runs(client, tony, monkeypatch):
     gait = ModuleType("tonypi.motion.gait")

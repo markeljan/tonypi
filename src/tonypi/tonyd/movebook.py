@@ -47,6 +47,7 @@ class Steered:
     name: str
     step: Callable[[object, float], dict[int, int] | None]  # (senses, dt) -> servo -> counts; None = done
     plan: dict  # what the `moving` event says about it, so that the twin can do the same
+    finish: Callable[[], None] | None = None  # a walk: puts his feet together with one more step, and is done
 
 
 @dataclass
@@ -268,7 +269,8 @@ class MoveBook:
     def _steered(self, name: str, count: int) -> Steered:
         from tonypi.motion import gait
 
-        return Steered(name, self._follow(gait.MOVES[name](count)), {"gait": name, "count": count})
+        walk = gait.MOVES[name](count)
+        return Steered(name, self._follow(walk), {"gait": name, "count": count}, walk.finish)
 
     def balancing(self, motion: Motion, legs: str, start: dict[int, float] | None = None) -> Steered:
         """The same, and on top of it the ankles of these legs answer the balance sensor (motion/balance.py). It goes on

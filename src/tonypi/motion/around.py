@@ -41,6 +41,7 @@ STOPS = (0, 40, -40)  # of his whole body, degrees from where he begins, + = lef
 SEARCH = (0, 60, -60)  # the same when he looks for somebody: people he sees about 40 degrees to each side
 NEAR_DEG = 9.0  # close enough: less than one count of a turn
 TRIES, MOST = 3, 4  # turns that may miss for one goal, and counts in one turn
+SLIPS_DEG = 4.0  # a count that turns him by no more than this has got him nowhere
 QUIET_S, PICTURE_S = 0.7, 3.0  # he stands still before a picture; so long he waits for one
 NEXT_S = 5.0  # he keeps his knees bent so long after a turn: somebody looks at his picture, then he turns on
 UPRIGHT_DEG = 20.0  # leaning more than this he gets up before he looks
@@ -136,16 +137,22 @@ class Turning:
             self.act("ready", hold_s=hold_s)
 
     def to(self, goal: float) -> None:
-        """BodyError when he may not turn there (his cable, no room, told to stop), Ended when somebody ended it."""
+        """BodyError when he may not turn there (his cable, no room, told to stop) or does not get round, Ended when
+        somebody ended it."""
         left = TRIES
         while left and abs(off := goal - self.heading) >= NEAR_DEG:
             way = "left" if off > 0 else "right"
             self.may_turn()
             count, was = max(1, round(abs(off) / self.per_count[way])), self.heading
-            left -= count <= MOST  # a long way takes as many turns as it takes
-            self.act(f"turn_{way}", count := min(MOST, count))
-            if (went := abs(self.heading - was) / count) > 4:  # his carpet may be another one than in the simulator
-                self.per_count[way] = went
+            self.act(f"turn_{way}", took := min(MOST, count))
+            went = (self.heading - was) / took * (1 if off > 0 else -1)
+            if went > SLIPS_DEG:
+                self.per_count[way] = went  # his carpet may be another one than in the simulator
+            left -= count <= MOST or went <= SLIPS_DEG  # a long way takes as many turns as it takes, if he gets on
+            if went < 0:  # downhill on a slippery floor
+                break
+        if abs(goal - self.heading) > 2 * NEAR_DEG:
+            raise BodyError("my feet slip on this floor, and I don't get round")
 
     def view(self) -> View:
         """What he sees now, standing still."""

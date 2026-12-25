@@ -285,6 +285,9 @@ def test_he_says_why_he_did_not_turn_all_the_way():
     assert turn_by(Body(refuse=("turn_left",)), 60) == (0, "the cable is too short")
     turned, why = turn_by(Body(stop_at=2), 90)
     assert turned == 44 and "cancelled" in why
+    slides = Body(per_count=2.0)  # his feet slide back, and he would turn for ever
+    assert turn_by(slides, 90) == (8.0 * around.TRIES, "my feet slip on this floor, and I don't get round")
+    assert turn_by(downhill := Body(per_count=-9.0), 90)[0] == -36 and len(downhill.did) == 1  # the wrong way
 
 
 class Room:
