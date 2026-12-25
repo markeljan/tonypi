@@ -345,8 +345,8 @@ class Memory:
                     self.end(replaces, now if t is None else t)
                     return r["id"]
             nid = db.execute(
-                "INSERT INTO notes (kind, about, text, keys, weight, source, t, made, due, say, used, was, evidence, every, wake) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO notes (kind, about, text, keys, weight, source, t, made, due, say, used, was, evidence, every, "
+                "wake) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (kind, about, text, clean(keys, 200), min(5, max(1, int(weight))),
                  source if source in SOURCES else "self", now if t is None else t, now, due, clean(say, NOTE_MAX), now,
                  _join(replaces), _join(evidence), every, bool(due and wake))).lastrowid

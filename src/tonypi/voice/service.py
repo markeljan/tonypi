@@ -483,8 +483,8 @@ class Hub:
         return await self.say_local(text)
 
     async def say_local(self, text: str) -> bool:
-        """Without the cloud: the one sentence he carries with him, or Piper."""
-        if text == eleven.CANNOT and (pcm := eleven.cannot()):
+        """Without the cloud: what he has recorded, or Piper."""
+        if pcm := eleven.recorded(text):
             self.audio.speaker.say(pcm, eleven.OUT_RATE)
             return True
         if not local_models.allowed():  # Piper never loads

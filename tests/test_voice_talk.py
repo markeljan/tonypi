@@ -39,7 +39,7 @@ from tonypi.mind.models import Route
 from tonypi.motion.neck import RANGE, Look
 from tonypi.motion.tunes import tune_to
 from tonypi.voice import eleven
-from tonypi.voice.audio import MIC_CHUNK, NEVER, Audio
+from tonypi.voice.audio import MIC_CHUNK, NEVER, Audio, Speaker
 from tonypi.voice.eleven import Account, ElevenTalk
 from tonypi.voice.gemini_live import GeminiTalk
 from tonypi.voice.live import LiveBrain, aloud
@@ -179,10 +179,29 @@ def test_an_address_is_kept_ready_for_the_next_conversation_and_used_once():
             assert e.requests.count(sign) == 1
             one, two = await a.address(), await a.address()
             assert one != two and e.requests.count(sign) == 2
-            assert e.read_out == [eleven.CANNOT] and eleven.cannot()  # fetched once, for when nothing can be reached
-            (eleven.live_dir() / "cannot.pcm").write_bytes(b"")  # he was switched off before it was on his card
-            await a.get_ready()
-            assert eleven.cannot()
+            assert e.read_out == [eleven.CANNOT] and eleven.recorded(eleven.CANNOT)  # fetched once
+    asyncio.run(run())
+
+
+def test_what_he_has_promised_to_say_he_records_before(monkeypatch):
+    def sounds():
+        return {t for t in (eleven.CANNOT, "The tea.", "The bins.") if eleven.recorded(t)}
+
+    async def run():
+        async with FakeEleven() as e:
+            a, speaker = Account(ROUTE, e.http), Speaker()
+            await a.get_ready(["The tea.", "The bins."])
+            (eleven.live_dir() / "cannot.pcm").write_bytes(b"from an older version")
+            await a.get_ready(["The tea.", "The bins."])
+            assert e.read_out == [eleven.CANNOT, "The tea.", "The bins."] and len(sounds()) == 3
+            eleven.recording("The tea.").write_bytes(b"")  # he was switched off before it was on his card
+            await a.get_ready(["The tea."])
+            assert sounds() == {eleven.CANNOT, "The tea."} and len(list(eleven.live_dir().glob("*.p*"))) == 2
+            e.down = True
+            await a.speak("The tea.", speaker)
+            assert len(speaker.queue) == 2 * len(eleven.recorded("The tea."))  # at twice the rate
+            monkeypatch.setenv("ELEVENLABS_VOICE_ID", "another")
+            assert not sounds()
     asyncio.run(run())
 
 
@@ -438,7 +457,7 @@ def house(tony, monkeypatch):
             self.sock = str(tony.d.run_dir / "voice.sock")
             monkeypatch.setattr(service.Hub, "serve", lambda self_, path=self.sock, serve=service.Hub.serve: serve(self_, path))
             self.tasks = [asyncio.create_task(hub.main()), asyncio.create_task(self.microphone())]
-            await soon(lambda: hub.senses and eleven.cannot())  # everything is ready before anybody talks
+            await soon(lambda: hub.senses and eleven.recorded(eleven.CANNOT))  # everything is ready before anybody talks
             self.eleven.read_out.clear()
             await asyncio.sleep(0.3)
             return self
@@ -1382,6 +1401,13 @@ def test_he_knows_what_time_it_is_an_hour_later(house):
             h.hub.live.talk.clock_t -= 3600
             await ask(h, "What time is it?", lambda e: e.speaks("Late."))
             assert re.fullmatch(r"<senses>It is \w+ \d\d \w+ \d{4}, \d\d:\d\d\.</senses>", *told())  # before he answered, once
+            memory().note("The eggs.", "promise", due=time.time() + 130, say="Your eggs are done.")
+            memory().note("The bins.", "promise", due=time.time() + 7200)
+            await ask(h, "How long do my eggs need?", lambda e: e.speaks("Not long."))
+            assert len(told()) == 1
+            h.hub.live.talk.clock_t -= 10
+            await ask(h, "How long is left?", lambda e: e.speaks("Two minutes."))
+            assert len(told()) == 2 and " In 2 minutes and 10 seconds you will say: Your eggs are done.</" in told()[1]
     asyncio.run(run())
 
 
@@ -2403,6 +2429,20 @@ def test_a_conversation_goes_on_while_his_deep_half_cannot_start(house, monkeypa
     asyncio.run(run())
 
 
+def test_an_alarm_rings_without_the_internet(house):
+    memory().note("Wake Sam at seven.", "promise", due=time.time() + 3600, say="It is seven.", wake=True)
+
+    async def run():
+        async with house() as h:
+            sound = eleven.recorded("It is seven.")
+            assert sound and not h.played
+            h.eleven.down = True
+            models.health.failed(ROUTE, "no internet")
+            assert not await asyncio.to_thread(h.hub.remind, promise("It is seven.", wake=True))  # nobody has stirred yet
+            assert h.played == [sound] and not h.eleven.read_out
+    asyncio.run(run())
+
+
 def test_without_any_voice_he_does_not_break(house):
     async def run():
         async with house() as h:
@@ -2413,7 +2453,7 @@ def test_without_any_voice_he_does_not_break(house):
                 await soon(lambda n=failed: h.hub.wake_failures == n)
                 assert h.hub.voice == "off" and not h.hub.audio.replaying
                 await asyncio.sleep(0.8)  # until these words count as over
-            assert h.played.count(eleven.cannot()) == 1  # he says so in his own voice, and does not go on about it
+            assert h.played.count(eleven.recorded(eleven.CANNOT)) == 1  # he says so, and does not go on about it
             h.eleven.down = False
             await h.somebody_says("Teddy, hello?")
             await soon(lambda: h.hub.voice == "on")

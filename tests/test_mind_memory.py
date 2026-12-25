@@ -113,8 +113,8 @@ def test_a_time_to_come_as_models_write_it():
 def test_how_often_something_comes_again():
     due = datetime(2026, 12, 25, 8).timestamp()  # a Friday
     for every, one, then in (("days", "day", (26, 8)), ("weekday", "weekday", (28, 8)), ("7 days", "week", (32, 8)),
-                             ("two hours", "2 hours", (25, 12)), ("every hour", "hour", (25, 11)), ("14 days", "2 weeks", (39, 8)),
-                             ("half an hour", "30 minutes", (25, 11))):
+                             ("two hours", "2 hours", (25, 12)), ("every hour", "hour", (25, 11)),
+                             ("14 days", "2 weeks", (39, 8)), ("half an hour", "30 minutes", (25, 11))):
         assert when.often(every) == one
         assert when.again(due, every, due + 2.5 * H) == datetime(2026, 12, 1, then[1]).timestamp() + (then[0] - 1) * D, every
     assert when.again(due, "2 hours", due - 60) == due  # still to come
@@ -258,8 +258,8 @@ def test_working_memory_keeps_what_matters(m):
     m.event("said", "So I see.", t=NOW - 57)
     text = m.working(now=NOW)
     order = [text.index(x) for x in ("## Your human", "walnuts", "## People", "ana: Her birthday", "## What you have learned",
-                                     "slip", "## Promises", "dentist (due at half past five in", "## Lately", "20 Dec: He had a bad day",
-                                     "## The last things said", "human: I am back", "you: So I see.")]
+                                     "slip", "## Promises", "dentist (due at half past five in", "## Lately",
+                                     "20 Dec: He had a bad day", "## The last things said", "human: I am back", "you: So I see.")]
     assert order == sorted(order) and "toast" not in text
     assert m.recall("toast", now=NOW)  # faded, not gone
     assert "[n1]" in m.working(now=NOW, ids=True)

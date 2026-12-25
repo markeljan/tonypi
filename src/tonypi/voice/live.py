@@ -485,11 +485,12 @@ class LiveBrain(Codex):
         return self._account
 
     async def get_ready(self) -> None:
-        """Now and then while nobody talks: what makes the next start of the voice quicker. One that cannot be reached is
-        found out now, not when somebody talks to him."""
+        """Now and then while nobody talks: what makes the next start of the voice quicker, and what he is to say within a
+        week. A voice that cannot be reached is found out now, not when somebody talks to him."""
+        promised = [aloud(p["say"] or p["text"]) for p in memory().due(time.time() + 8 * 86400)]
         while (r := models.pick("voice")) and r.via == "eleven":
             try:
-                return await self.account(r).get_ready()
+                return await self.account(r).get_ready(promised)
             except Exception as e:
                 log.warning("no voice from %s: %s", r, e)
                 models.health.failed(r, str(e))
