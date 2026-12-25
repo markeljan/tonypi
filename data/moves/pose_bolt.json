@@ -1,6 +1,7 @@
 {
  "name": "pose_bolt",
  "description": "the lightning bolt of a sprinter who has won: left arm pointing up and away, right fist drawn to the shoulder, leaning back a little",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 600,
@@ -92,10 +93,10 @@
   "pose"
  ],
  "verified": {
-  "digest": "cc4e1d1a6fda235b2cf2",
+  "digest": "8ea07504a49a675bcaea",
   "worlds": 64,
   "passed": 64,
-  "tilt_deg": 14.9,
+  "tilt_deg": 11.9,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"
  }

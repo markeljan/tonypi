@@ -1,6 +1,7 @@
 {
  "name": "kung_fu",
  "description": "low stance, two punches, both arms out, then a salute with the fists together",
+ "balance": "both",
  "keyframes": [
   {
    "ease": "smooth",
@@ -172,9 +173,9 @@
   "fun"
  ],
  "verified": {
-  "digest": "f60986583e5f30e9254f",
+  "digest": "222fa3a23d62759504b1",
   "worlds": 64,
-  "passed": 63,
+  "passed": 64,
   "tilt_deg": 11.9,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"

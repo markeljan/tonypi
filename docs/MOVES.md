@@ -199,9 +199,12 @@ tips forward only in steps of 15.6 degrees/s, so with all of it both ankles jerk
 crept, and in the disco dance he slowly turned away from whoever was watching. It began with the end of a get-up and
 with `dance_disco`. Since 25 December `dance`, `stretch`, `sway`, `twist`, `squat`, `crouch`, `bow` and `pose_fly` have it
 too, the moves on both feet that threw him most often in the uncertain worlds, nearly always on his back: 78 falls in
-1363 tries there, now 6 in 1371. In his usual worlds they fall only where he cannot even stand. The other gestures would
-gain as much (303 falls, then 113, in some 10,700 tries), those of the arms alone nothing. They get it once these eight
-have held on his real carpet.
+1363 tries there, now 6 in 1371. In his usual worlds they fall only where he cannot even stand. Then came thirteen
+more that move his legs: `air_guitar`, `kung_fu`, `reach_down_left`, `reach_down_right` and the nine poses on both feet. In
+uncertain worlds that had not been used before they fell in 106 of 1927 tries, and with it in 19 of 1939. `rest` does
+without, because a move with it begins in the stand: asked to rest while he rests he would get up first. So do the
+gestures of the arms alone. He does them out of his own stance, on his knees and while he talks, where his legs only hold
+still.
 
 A stop freezes him in the middle of it like in any other move, and the twin beside him balances the same way, so that it
 still knows how the move will end.

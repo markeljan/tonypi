@@ -1,6 +1,7 @@
 {
  "name": "pose_heart",
  "description": "a big heart for somebody: both arms rounded over the head, the hands nearly touching",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 900,
@@ -93,7 +94,7 @@
   "feeling"
  ],
  "verified": {
-  "digest": "ca5e4d495bef00c091e8",
+  "digest": "3a2458ab9de206ad048e",
   "worlds": 64,
   "passed": 64,
   "tilt_deg": 11.9,

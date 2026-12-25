@@ -131,13 +131,16 @@ def test_a_jolt_is_answered_within_limits():
 
 
 def test_the_moves_on_one_leg_the_get_ups_and_what_bends_him_a_lot_ask_for_it():
-    bends = "bow crouch dance dance_disco pose_fly squat stretch sway twist".split()
+    bends = ("air_guitar bow crouch dance dance_disco kung_fu pose_archer pose_bolt pose_dab pose_fly pose_heart "
+             "pose_hero pose_robot pose_tada pose_teapot pose_victory reach_down_left reach_down_right squat stretch sway "
+             "twist").split()
     assert BALANCED == {"kick_left": "right", "kick_right": "left", "pose_crane": "left", "pose_hip": "left",
                         "one_leg_left": "left", "one_leg_right": "right",
                         "pose_disco": "left", "model": "left", "get_up_front": "both", "get_up_back": "both",
                         "get_up_kneeling": "both", "get_up_sitting": "both"} | dict.fromkeys(bends, "both")
-    for name in BALANCED:  # what runs by the way while he talks is played without it
-        assert "talk" not in moves.read_file(FOLDER / f"{name}.json")["move"].get("tags", ())
+    for name in BALANCED:  # his own stance and his knees carry him in a gesture of the arms alone, also while he talks
+        tags = moves.read_file(FOLDER / f"{name}.json")["move"].get("tags", ())
+        assert "talk" not in tags and ("arms" not in tags or "legs" in tags)
 
 
 def test_a_move_file_says_which_leg():

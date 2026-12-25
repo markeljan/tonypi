@@ -269,7 +269,7 @@ def test_arms_that_are_far_away_come_home_first(tony):
     far = standing() | {8: cal.to_deg(8, 500) - 90, 14: -90.0}
     tony.puppet.pos.update({sid: cal.to_pulse(sid, deg) for sid, deg in far.items()})
     until(lambda: tony.body.senses.positions() == tony.puppet.pos)
-    for name in ("punch_right", "kung_fu", "stand"):
+    for name in ("punch_right", "punch_left", "stand"):
         played = book.resolve(name)[0].make().frames
         home = next(i for i, f in enumerate(played) if f.pos == STANDING)
         assert 500 < sum(f.ms for f in played[:home + 1]) < 3000 and (name == "stand" or len(played) > home + 1)

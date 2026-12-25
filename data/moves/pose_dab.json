@@ -1,6 +1,7 @@
 {
  "name": "pose_dab",
  "description": "dab: face into the bent left arm, right arm stretched up and out",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 700,
@@ -96,10 +97,10 @@
   "max_tilt_deg": 28
  },
  "verified": {
-  "digest": "c2279c10f69e3dcfd7c5",
+  "digest": "91b9e74d664284ce0ede",
   "worlds": 64,
   "passed": 64,
-  "tilt_deg": 22.4,
+  "tilt_deg": 19.0,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"
  }

@@ -1,6 +1,7 @@
 {
  "name": "pose_archer",
  "description": "draw a bow: left arm straight out, right arm bent back, low stance",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 450,
@@ -92,7 +93,7 @@
   "pose"
  ],
  "verified": {
-  "digest": "6ffdb4c08de1af59fae1",
+  "digest": "f47c2cb8298d234a0e85",
   "worlds": 64,
   "passed": 64,
   "tilt_deg": 11.9,

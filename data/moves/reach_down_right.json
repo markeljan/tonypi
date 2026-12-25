@@ -1,6 +1,7 @@
 {
  "name": "reach_down_right",
  "description": "bend the knees and reach forward and down with the right hand",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 1000,
@@ -51,7 +52,7 @@
   "max_tilt_deg": 35
  },
  "verified": {
-  "digest": "bbe7e7c2d5135bf32610",
+  "digest": "d8c3d416ab3b8168e8e1",
   "worlds": 64,
   "passed": 64,
   "tilt_deg": 11.9,

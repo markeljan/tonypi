@@ -1,6 +1,7 @@
 {
  "name": "pose_victory",
  "description": "both arms up in a big V",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 1240,
@@ -50,9 +51,9 @@
   "pose"
  ],
  "verified": {
-  "digest": "72316201cdcfba9d3dc4",
+  "digest": "84f6ead63c495045b99a",
   "worlds": 64,
-  "passed": 63,
+  "passed": 64,
   "tilt_deg": 11.9,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"

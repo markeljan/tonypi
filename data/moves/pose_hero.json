@@ -1,6 +1,7 @@
 {
  "name": "pose_hero",
  "description": "stand like a hero, chest out and both fists on the hips",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 450,
@@ -92,10 +93,10 @@
   "pose"
  ],
  "verified": {
-  "digest": "a8a0481ef024e8440c19",
+  "digest": "c01975dd8a61c5cf848f",
   "worlds": 64,
   "passed": 64,
-  "tilt_deg": 13.2,
+  "tilt_deg": 11.9,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"
  }

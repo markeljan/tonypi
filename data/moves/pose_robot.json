@@ -1,6 +1,7 @@
 {
  "name": "pose_robot",
  "description": "the robot: one forearm up, the other one down",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 1000,
@@ -50,7 +51,7 @@
   "pose"
  ],
  "verified": {
-  "digest": "a0260694b773b6a5d003",
+  "digest": "6d9100abf5b5d27294aa",
   "worlds": 64,
   "passed": 64,
   "tilt_deg": 11.9,

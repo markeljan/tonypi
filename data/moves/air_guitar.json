@@ -1,6 +1,7 @@
 {
  "name": "air_guitar",
  "description": "play the air guitar, with the knees in time",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 600,
@@ -346,7 +347,7 @@
   "fun"
  ],
  "verified": {
-  "digest": "daf868884424e6719f44",
+  "digest": "840a8af3c836449ea0bb",
   "worlds": 64,
   "passed": 64,
   "tilt_deg": 11.9,

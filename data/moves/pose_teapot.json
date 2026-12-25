@@ -1,6 +1,7 @@
 {
  "name": "pose_teapot",
  "description": "I'm a little teapot: left hand on the hip, the right arm is the spout, leaning over to pour",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 450,
@@ -92,10 +93,10 @@
   "pose"
  ],
  "verified": {
-  "digest": "1859e0217f55ddfe3122",
+  "digest": "b5afb83724cceae3c85b",
   "worlds": 64,
-  "passed": 63,
-  "tilt_deg": 12.1,
+  "passed": 64,
+  "tilt_deg": 11.9,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"
  }
