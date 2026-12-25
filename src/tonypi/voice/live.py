@@ -1492,7 +1492,7 @@ class LiveBrain(Codex):
 
     async def start_session(self, goal: dict, objective: str, body_ok: bool, budget_tokens: int) -> str:
         cfg = {"model_reasoning_effort": AUTONOMY_EFFORT, "model_reasoning_summary": "concise",
-               "service_tier": SERVICE_TIER}
+               "service_tier": SERVICE_TIER, "mcp_servers.tonypi.disabled_tools": ["update_myself"]}  # his human asks for that
         if not body_ok:  # the body gates failed: no motion tools at all this session
             cfg["mcp_servers.tonypi.disabled_tools"] = BODY_TOOLS
         r = await self._rpc("thread/start", {

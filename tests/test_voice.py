@@ -490,7 +490,7 @@ def test_autonomy_host_session_lifecycle(mk, monkeypatch):
 
         brain.calls.clear()  # a body session ended because the owner spoke
         thread = await brain.start_session({"id": "g3", "title": "Walk"}, "Goal g3", True, 100_000)
-        assert "mcp_servers.tonypi.disabled_tools" not in brain.calls[0][1]["config"]
+        assert brain.calls[0][1]["config"]["mcp_servers.tonypi.disabled_tools"] == ["update_myself"]  # a human asks for it
         t_end = time.time()
         await brain.end_session("owner spoke")
         assert ("thread/goal/set", {"threadId": thread, "status": "paused"}) in brain.calls
