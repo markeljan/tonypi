@@ -94,6 +94,7 @@ class Turning:
         self.body, self.may_turn = body, may_turn
         self.per_count = {way: measured(f"turn_{way}") for way in ("left", "right")}
         self._began, self._job, self._since = _now(body).heading, _now(body).job, time.monotonic()
+        self._asked = time.time()
         self.neck_turns = "pan" not in body.tonyd.state()["head"]["locked"]  # what is switched off counts as locked
         self._head: dict | None = None  # where he was last told to look, by this
 
@@ -107,8 +108,10 @@ class Turning:
         return _now(self.body).head[0] if self.neck_turns else 0.0
 
     def _still_mine(self) -> None:
-        others = bus.recent("moved", n=1, max_age_s=time.monotonic() - self._since)
-        if _now(self.body).job not in (0, self._job) or any(e.data["job"] != self._job for e in others):
+        others = [e for e in bus.recent("moved", n=1, max_age_s=time.monotonic() - self._since)
+                  if e.data["job"] != self._job  # what he did before this may be told a moment late
+                  and e.data.get("t_start", self._asked) >= self._asked]
+        if others or _now(self.body).job not in (0, self._job):
             raise Ended("I was given something else to do")
 
     def act(self, move: str, count: int = 1) -> dict:

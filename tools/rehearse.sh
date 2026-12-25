@@ -10,8 +10,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# as his twin saw him on 2026-12-23
-world=${WORLD:-soft=0.95 ahead=1.2 strength=1.04 friction=1.02 lean=-1.6 stiffness=3.06}
+world=${WORLD:-} # nothing: the typical one of lab/worlds.py, which is made from his own recordings
 here=$(mktemp -d /tmp/tonypi-rehearsal.XXXXXX) python=.venv/bin/python
 export TONYPI_RUN_DIR=$here/run TONYPI_USER_DIR=$here/user TONYPI_ROBOT_LOCK=$here/robot.lock OMP_NUM_THREADS=1
 mkdir -p "$TONYPI_RUN_DIR" "$TONYPI_USER_DIR/lab"
@@ -32,7 +31,7 @@ up() { # NAME, what Python has to be able to do: wait until it can
 }
 
 # shellcheck disable=SC2086 # several NAME=NUMBER
-"$python" -m tonypi.tonyd.server --sim --world $world >"$here/tonyd.log" 2>&1 &
+"$python" -m tonypi.tonyd.server --sim ${world:+--world $world} >"$here/tonyd.log" 2>&1 &
 up tonyd "from tonypi.tonyd.client import TonydClient as T; T().call('tether', on=False)"
 "$python" -m tonypi.lab.cli serve --port "${PORT:-8790}" >"$here/lab.log" 2>&1 &
 up lab "from tonypi.core.client import LabClient; LabClient().moves()"

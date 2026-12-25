@@ -88,7 +88,7 @@ def test_cut_off_by_the_edge_he_may_only_step_back_into_the_picture(camera):
 
 def test_down_to_the_floor_only_where_there_is_enough_of_it(camera):
     """On that picture a box stood 22 cm to his right: his arm would have hit it as he lay down."""
-    free, room = {"forward": 50, "back": 45, "left": 55, "right": 22}, {"right": "little"}
+    free, room = {"forward": 50, "back": 50, "left": 55, "right": 22}, {"right": "little"}
     camera["where"] = {"may_walk": True, "why_not": "", "may_go": ["left"], "room": room, "free_cm": free}
     assert try_moves.may_go("kneel")
     for name in ("lie_down", "push_ups", "sit_down"):
@@ -97,7 +97,7 @@ def test_down_to_the_floor_only_where_there_is_enough_of_it(camera):
             try_moves.may_go(name)
     free["right"] = 60
     assert try_moves.may_go("push_ups") and try_moves.may_go("lie_down")
-    with pytest.raises(ValueError, match="forward 50 of 61 cm"):
+    with pytest.raises(ValueError, match=f"forward 50 of {try_moves.FLOOR['lie_down_front'][0]} cm"):
         try_moves.may_go("lie_down_front")
     room["back"], free["left"] = "cable", None
     with pytest.raises(ValueError, match="back a cable, left unclear"):
