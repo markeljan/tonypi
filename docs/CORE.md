@@ -175,7 +175,8 @@ No brain is needed for these and none can switch them off:
 - **stop** freezes the servos where they are, at once; its latch refuses every move until the owner asks for one.
 - **Falling**: a move is given up when the tilt is heading past its guard (`senses.ahead`), and the servos let go before
   he hits the floor. In the simulator as corrected on 24 December 2026 it caught all 59 falls of his everyday moves, 0.2 s
-  before he lay. In 1,981 other runs it let go twice, when he leaned by more than 40° and would just have stayed up.
+  before he lay. In 1,981 other runs it let go twice, when he leaned by more than 40° and would just have stayed up. With
+  the gentler moves of 25 December it had nothing to do in 2,816 runs (88 moves in 32 worlds each), and did nothing.
 - **Getting up**: from the floor with the get-up that fits how he lies (`motion/recovery.py`), up to four tries, then the
   interrupted part of the move once more. As soon as his feet carry him both ankles balance (docs/MOVES.md). A newer
   request ends any other move at once, but a get-up is finished first: half way up nothing else can begin.
@@ -186,7 +187,9 @@ No brain is needed for these and none can switch them off:
 - **A joint that is caught**: more than 15° from where it should have arrived a while ago (three readings in a row), it goes
   limp for 0.2 s and is told again, at most twice in a job. Arms at any time, legs only while he lies. The job's record
   counts it (`params.caught`).
-- **Limits**: hot servos, an empty battery, a silent IMU, changed servo settings, the charger's cable.
+- **Limits**: hot servos, an empty battery, a silent IMU, changed servo settings, the charger's cable. A refusal is the
+  reason in his own words, for a voice to pass on: "my battery is down to 10.80 V, and below 10.9 V I don't move". One that
+  began with "tethered:" had him tell people that his cable had stopped him, whatever came after it.
 - **Pulse** (`tonyd/pulse.py`): one row a minute in `~/.local/share/tonypi/pulse.csv` (battery and how fast it changes at
   rest, hottest servo, the computer's heat, load and free memory, which networks are up and whether one is stuck), written
   through to the card: when he falls silent, the last rows say what came before. If he is plugged in and the battery goes
