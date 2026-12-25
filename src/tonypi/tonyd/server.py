@@ -87,7 +87,7 @@ REST_AFTER_FALL_S = 3.0  # a fall is over this soon; when he comes to rest later
 LIMP_S = 0.5  # and a joint that was let go has found its place
 STILL_S, READS = 0.3, 5  # his stance is read this often, and only when nothing moves
 DEG_PER_COUNT = 0.24
-TIPPED_S = 20  # he fell this soon after he took his stance: it does not carry him here
+TIPPED_S = 6  # he fell this soon after he took his stance: it does not carry him here
 TIPPED_AGAIN_S = 600
 
 
@@ -177,6 +177,7 @@ class Tonyd:
         self.touch = Touch()
         self.upright_t = -1e9  # last time he stood, and what happened since
         self.fall_rate = self.fall_hit = 0.0
+        self.pushed = False  # did a push begin the last fall?
         self.falls: collections.deque[float] = collections.deque(maxlen=5)  # when he got up by himself
         self.recent: collections.deque[dict] = collections.deque(maxlen=KEEP_JOBS)
         self.unfinished: dict[int, Job] = {}  # waiting or running
@@ -237,6 +238,8 @@ class Tonyd:
             if self.upright_t < 0 or self.body.asleep:
                 return
             self.upright_t = -1e9
+            if self.pushed:
+                data["text"] = "Someone pushed me over."
         if topic != "moving" or self.doing:  # a gesture by the way is no news; a fall during one is
             self.publish(topic, **data)
 
@@ -612,6 +615,9 @@ class Tonyd:
         if tilt < UPRIGHT_DEG:
             self.upright_t, self.fall_rate, self.fall_hit = now, 0.0, 0.0
         else:
+            if not self.fall_hit and not b.rising:  # this moment he leaves the upright
+                cur = self.current  # in a move of his own, and shortly after it, he may turn as fast by himself
+                self.pushed = (cur.in_stance if cur else now - self.last_end > 1) and s.pushed()
             self.fall_rate = max(self.fall_rate, s.tilt_rate)
             self.fall_hit = max(self.fall_hit, sum(a * a for a in s.acc) ** 0.5)
         goals = b.motor.goals
@@ -692,7 +698,9 @@ class Tonyd:
         return False
 
     def _tipped(self) -> None:
-        """He fell out of his stance by himself. Twice, and it does not carry him here: another floor, or other shoes."""
+        """He fell out of his stance. Twice by himself, and it does not carry him here: another floor, or other shoes."""
+        if self.pushed:
+            return
         now, before = time.monotonic(), self.tipped_t
         self.tipped_t = now
         if now - before < TIPPED_AGAIN_S and self.body.book.stance.drop("he fell over twice"):

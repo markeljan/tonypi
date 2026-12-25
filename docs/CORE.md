@@ -75,7 +75,8 @@ his own computer one try in the simulator takes longer.
   last minute, unless hands have moved him since: on 2026-12-23 he talked with his hands while he said yes, and his legs
   went back to the old stand.
 - He does not go into it after a stop, in somebody's hands, or while somebody holds the robot lock.
-- When he falls out of it twice in ten minutes, all by himself, it is put aside and he says so (`warn`, kind `stance`).
+- When he falls out of it twice in ten minutes, as soon as he has taken it, it is put aside and he says so (`warn`, kind
+  `stance`). Not when somebody pushes him over: whoever falls by himself begins slowly (`Senses.pushed`).
   The file lists every stance he was ever shown, and one that is not wanted any more says why in `off`.
 
 ## How long things take
@@ -108,7 +109,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `went_cm` ([ahead, to his left] of where it began, as reckoned; none for a brain's own frames), `lying`, `recoveries` (falls on the way that he got up from), `got_up_first` (he was lying when it began; lean and turn count from his feet on), `guard` (what broke it off: tilt, hot, low_battery or no_imu), `label` |
 | `placed` | tonyd | After steps, a turn or a fall he has recognized the carpet: where he stands (`ahead_cm`, `left_cm`, `turned_deg` from where his cables were laid out), `off_cm` (so far off was what he had reckoned), `points` (places on the carpet that say so), `job` (the last one) |
 | `falling` | tonyd | He gave a move up because he falls: `tilt`, `ahead` (where the tilt is heading), `move` |
-| `fell`, `recovered` | tonyd | He lies there and did not lie down himself, told once: `tilt`, `up`; he stands again: `tries`, `moves` |
+| `fell`, `recovered` | tonyd | He lies there and did not lie down himself, told once: `tilt`, `up`, and `text` when somebody pushed him over; he stands again: `tries`, `moves` |
 | `caught` | tonyd | A joint hung on something and was let go for a moment: `servo`, `joint`, `at`, `goal`, `times` (in this job) |
 | `stopped` | tonyd | `latched` |
 | `looked` | tonyd | A look has arrived: `ok`, `pan`, `tilt`, `seen` (the camera agrees), `why`, `turn_body_deg`. After a test of how far his head goes (`BodyClient.explore_neck`) also `explored` (left or right), `range_deg` and the `steps`; after his human has freed his neck (`free_neck`) also `freed` (the axes that move again) |

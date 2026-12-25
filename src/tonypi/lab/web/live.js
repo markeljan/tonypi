@@ -62,7 +62,7 @@ const NEWS = {
   practising: (e) => e.state === "rests" ? `He rests. "${e.why}."` : e.state === "begins" ? "He practises what he has dreamed."
     : e.state === "waits" ? "He dreams up something new to practise." : null,
   practised: (e) => `${e.says}: ${e.worked ? "it works" : e.gone ? "it does not work, he gives it up" : "it did not work yet"}. That was ${e.n} of ${e.of}.`,
-  falling: () => "He is falling.", fell: () => "He fell, and gets up.", recovered: () => "He is on his feet again.",
+  falling: () => "He is falling.", fell: (e) => e.text ? "Someone pushed him over. He gets up." : "He fell, and gets up.", recovered: () => "He is on his feet again.",
   warn: (e) => e.text, foreseen: (e) => `He expects to fall in ${e.in_s} s.` };
 
 function describe() {
