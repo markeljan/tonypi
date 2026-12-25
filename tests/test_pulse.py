@@ -5,7 +5,7 @@ import csv
 import pytest
 
 from tonypi.tonyd import pulse as pulse_module
-from tonypi.tonyd.pulse import HEAD, KEEP_BYTES, SAMPLES, Now, Pulse, computer, ports, trend
+from tonypi.tonyd.pulse import HEAD, KEEP_BYTES, LOOSE, SAMPLES, STUCK, Now, Pulse, computer, cut_off, ports, trend
 
 
 def minutes(pulse, volts, *, rests=True, plugged_in=True, start=0.0):
@@ -73,6 +73,23 @@ def test_a_network_port_that_sends_nothing_is_stuck(pulse, monkeypatch):
     minutes(pulse, [12.1] * 5)
     rows = [r["network"] for r in csv.DictReader(pulse.path.open())]
     assert rows == ["eth0", "eth0", "eth0 stuck+wlan0", "eth0+wlan0", "none"]
+
+
+@pytest.mark.parametrize("a_minute_ago, now, says", [
+    (["eth0", "eth0 stuck"], {"eth0": "25"}, STUCK),
+    (["eth0 stuck", "eth0"], {"eth0": "31"}, ""),  # it sends again: then it is the router, or somebody else's computer
+    (["eth0", "eth0"], {}, LOOSE),
+    (["eth0+wlan0", "wlan0"], {"wlan0": "7"}, LOOSE),  # his Wi-Fi is up, but he would not be asked if it reached far enough
+    (["wlan0", "wlan0"], {"wlan0": "7"}, ""),  # he has no cable
+    (["none"], {}, ""),
+    ([], {}, ""),
+])
+def test_he_says_what_can_be_done_when_his_cable_is_to_blame(pulse, monkeypatch, a_minute_ago, now, says):
+    monkeypatch.setattr(pulse_module, "ports", lambda: now)
+    assert cut_off(pulse.path) == ""  # there is no file yet
+    row = ",".join("{}" if name == "network" else "" for name in HEAD.split(","))
+    pulse.path.write_text("\n".join([HEAD, *(row.format(network) for network in a_minute_ago)]) + "\n12.1,he was switched off")
+    assert cut_off(pulse.path) == says
 
 
 def test_nothing_known_is_no_reason_to_stop(pulse):

@@ -2,6 +2,9 @@
 
 When he falls silent the last rows say what came before: an empty battery, heat, a full memory, a loose network cable.
 And when his charging cable is in but the battery goes down all the same, he says so himself.
+
+`cut_off` is for the moment when nobody answers him over the network: whether it is his own cable, which whoever stands
+beside him can mend.
 """
 
 from __future__ import annotations
@@ -16,6 +19,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+from tonypi.core.paths import user_dir
+
 log = logging.getLogger("tonypi.tonyd")
 SAMPLES, SAMPLE_S = 30, 2.0  # one row a minute
 KEEP_BYTES = 300_000  # twice this much is kept, about eight days
@@ -24,6 +29,9 @@ LOOK_BACK_S, LEAST_S = 2400, 1500  # how his battery changes, from the minutes a
 NOT_CHARGING = -0.12  # volts an hour. His computer alone takes about 0.25 when nothing charges him
 NOT_FULL_V = 12.3  # above this a charger may have stopped because he is full
 AGAIN_S = 3 * 3600
+DAY = 1440  # rows
+LOOSE = "I can't reach my mind. My network cable has come out. Can you push it back in?"
+STUCK = "I can't reach my mind. My network has stopped. Can you pull out my network cable, and push it back in?"
 
 
 class Now(NamedTuple):
@@ -111,6 +119,19 @@ def ports() -> dict[str, str]:
     Raspberry Pi 5's does that now and then (provision/files/tonypi-net-check)."""
     return {p.name: read(p / "statistics/tx_packets") for p in Path("/sys/class/net").glob("*")
             if p.name != "lo" and read(p / "operstate") == "up"}
+
+
+def cut_off(path: Path | None = None) -> str:
+    """What he says when nobody answers him and it is his own cable: LOOSE, STUCK, or nothing when that is not to blame. Only
+    a cable that was in within the last day has come out: he may as well live on Wi-Fi."""
+    try:
+        rows = (path or user_dir() / "pulse.csv").read_text().splitlines()[-DAY:]
+    except OSError:
+        return ""
+    seen = [row.split(",")[HEAD.split(",").index("network")] for row in rows if row.count(",") == HEAD.count(",")]
+    if cables := [p for p in ports() if p.startswith("e")]:
+        return STUCK if seen and all(f"{p} stuck" in seen[-1] for p in cables) else ""
+    return LOOSE if any(s.startswith("e") for s in seen) else ""
 
 
 def computer() -> tuple[float | None, float, int | None]:
