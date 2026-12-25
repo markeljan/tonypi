@@ -185,7 +185,7 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
 - **When the model is slow or gone.** If it has not begun to answer after 2 s, ElevenLabs asks the other one by itself.
   If ElevenLabs does not have it any more, the agent gets the other one and he keeps his voice.
 - **When ElevenLabs is out of reach** nobody else speaks for him (owner, 2026-12-22). Somebody who talks to him hears "I
-  can't reach my mind right now" in his own voice, at most every five minutes: he carries the sound of that sentence with
+  can't reach my mind right now" in his own voice, at most every five minutes: he has recorded that sentence and carries it with
   him. A shout still pauses him, but a spoken "stop" needs the connection. The voices of ChatGPT and Google are for a Tony
   without an ElevenLabs key, or for an owner who puts them into `TONYPI_MODEL_VOICE`.
 - **Where the words go.** To ElevenLabs. The DeepSeek model runs on
@@ -314,18 +314,23 @@ of me"), he gets his last pictures with what is on them, and deletes the one tha
 
 **Reminders**, timers and alarms are notes with a time and the sentence to say. The model writes the time down as it was said,
 "3 minutes" or "Monday 08:00", and the code does the sums (`when.moment`) and gives him back the words for it: "on Monday at
-eight in the morning" (`when.spoken`). With its own sums the model said "half past ten" for ten, 2 times in 5. One may come
-again every day, weekday or week, or every two hours. Called off (`forget` with its id), it ends, and what was said around it
-stays. When its time has come he says it, and somebody noticed within a minute has heard it; otherwise they may be asleep or
-next door, and he says it again after 1, 3, 7, 15 and 31 minutes (`Hub.remind`). After an hour he keeps it for the next
-conversation. What comes every few hours he says once each time, and at night only to somebody who is up. An alarm that is to
-wake somebody (`wake`) he calls three times as often and louder each time, until they say something, touch him or wave: that
-his camera sees them is no sign that they are awake.
+eight in the morning" (`when.spoken`). With its own sums the model said "half past ten" for ten, 2 times in 5. "Make it five
+minutes" counts from when the timer was set, "two more minutes" come on top (`when.moved`), and how long one still has he is
+told along with the clock whenever somebody begins to talk: he guessed that, 3 of 4 times. A reminder may come again every day,
+weekday or week, or every two hours, and "tomorrow at eight" or "five more minutes" does not end such a one. Called off
+(`forget` with its id), it ends, and what was said around it stays.
+
+When its time has come he says it, and somebody noticed within a minute has heard it; otherwise they may be asleep or next
+door, and he says it again after 1, 3, 7, 15 and 31 minutes (`Hub.remind`). After an hour he keeps it for the next conversation.
+What comes every few hours he says once each time, and at night only to somebody who is up. An alarm that is to wake somebody
+(`wake`) he calls three times as often and louder each time, until they say something, touch him or wave: that his camera sees
+them is no sign that they are awake. What he is to say within a week he records as soon as the conversation is over
+(`eleven.recorded`), so no reminder needs the internet when its time comes.
 
 **Nothing goes for good at the first call.** Asked what he knew, the model tidied up among his notes, unasked, twice in 75
-answers. So `forget` first shows what would go, and deletes it when it is called again; more than 25 memories need somebody's
-word in between. `tony forget WORDS` deletes at once. A correction (`changes`) ends only a note that it can be about: small
-models guess ids.
+answers. So `forget` first shows what would go, and deletes it when it is called again; more than 8 memories need somebody's
+word in between. `tony forget WORDS` deletes at once. Small models mix up ids: a correction (`changes`) ends only a note that it
+can be about, and `forget` takes an id with a word of the note ("n12 vitamins"), else he called off the dentist, 1 of 8 times.
 
 What Tony wrote down before (MEMORY.md, journal, conversation logs, the learning ledger) is read in once, at the first
 start. Those files stay where they are.

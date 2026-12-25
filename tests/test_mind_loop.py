@@ -10,7 +10,7 @@ import pytest
 
 from tonypi.brain import store
 from tonypi.core import bus
-from tonypi.mind import legacy, pictures, soul, tools
+from tonypi.mind import legacy, pictures, soul, tools, when
 from tonypi.mind.loop import Mind, describe
 from tonypi.mind.memory import memory
 from tonypi.mind.models import NoModel
@@ -139,7 +139,7 @@ def test_a_reminder_that_comes_again():
     assert said == ["Take the vitamins.", "Put the bins out.", "Call Ana."]
     assert [n["due"] for n in memory().notes()] == [datetime(2026, 12, d, 8).timestamp() for d in (26, 28)] + [
         datetime(2027, 1, 1, 8).timestamp()]
-    assert "Put the bins out. (due Mon 28 Dec 08:00, every weekday)" in memory().working(now=fri + 5)
+    assert "Put the bins out. (due on Monday at eight in the morning, every weekday)" in memory().working(now=fri + 5)
 
 
 def test_a_reminder_every_two_hours_is_said_once_each_time():
@@ -167,10 +167,10 @@ def test_timers_are_set_changed_and_called_off():
     assert 170 < memory().notes()[0]["due"] - time.time() <= 180
     assert "in 90 minutes, at " in ask(remind_at="1 hour and 30 minutes", changes="n1")
     assert [n["id"] for n in memory().notes()] == ["n2"]  # one, not two
-    assert "(in 90 minutes)" in tools.call("recall", {"query": "tea"})
+    assert "[n2] reminder, due in 90 minutes, at " in tools.call("recall", {"query": "tea"})
     assert tools.call("forget", {"what": "n2", "sure": True}) == "Called off: The tea is ready. Tell them."
     assert not memory().notes() and memory().events(("heard",))  # what was said around it stays
-    assert "promise, over: The tea is ready." in tools.call("recall", {"query": "tea"})
+    assert "reminder, over: The tea is ready." in tools.call("recall", {"query": "tea"})
     assert "every day" in ask(remind_at="2099-01-01T08:00", every="day")
     ask(remind_at="2098-12-27T08:00", every="weekday", changes="n3")  # a Saturday
     assert memory().notes()[0]["due"] == datetime(2098, 12, 29, 8).timestamp()
@@ -181,6 +181,47 @@ def test_timers_are_set_changed_and_called_off():
     assert 7190 < memory().notes()[-1]["due"] - time.time() <= 7200
     for wrong in ("soon", "10", "tomorrow at 8", "1 month"):
         assert ask(remind_at=wrong).startswith("Not noted"), wrong
+
+
+def test_a_timer_that_runs_is_changed_without_sums():
+    def ask(**args):
+        return tools.call("remember", {"text": "The eggs are done.", "say": "The eggs.", **args})
+
+    set_t = time.time() - 50
+    memory().note("The eggs are done.", "promise", due=set_t + 180, now=set_t)
+    assert "due in 2 minutes and 10 seconds: The eggs" in tools.call("recall", {"query": "eggs"})
+    got = ask(remind_at="5 minutes", changes="n1")  # in all, not from now on
+    assert "remind them in 4 minutes and 10 seconds, once" in got and "its new whole length, or \"2 more minutes\"" in got
+    assert "remind them in 6 minutes and 10 seconds, once" in ask(remind_at="2 more minutes", changes="n2")
+    assert "in 5 minutes" in ask(remind_at="five more minutes")  # nothing is running any more
+    assert "whole length" not in ask(remind_at="tomorrow 08:00")
+
+
+def test_five_more_minutes_do_not_end_the_alarm_of_every_morning():
+    ask = {"text": "Wake Sam.", "say": "Half past six.", "wake": True}
+    tools.call("remember", {**ask, "remind_at": "06:30", "every": "weekday"})
+    got = tools.call("remember", {**ask, "remind_at": "5 minutes", "changes": "n1"})
+    assert "You will wake them in 5 minutes, once" in got and "What they have every weekday stays: [n1] reminder, due" in got
+    first = memory().notes()[0]["due"]
+    assert [(n["id"], n["every"]) for n in memory().notes()] == [("n1", "weekday"), ("n2", "")]
+    got = tools.call("remember", {**ask, "remind_at": f"{datetime.fromtimestamp(first):%Y-%m-%d}T08:00", "changes": "n1"})
+    assert memory().notes()[0]["due"] == when.again(first, "weekday", first) > first  # that day they sleep until eight
+    memory().end([3])
+    tools.call("remember", {**ask, "remind_at": "07:00", "every": "weekday", "changes": "n1"})
+    assert [n["id"] for n in memory().notes()] == ["n2", "n4"]
+
+
+def test_the_wrong_id_calls_off_nothing():
+    for text in ("Remind Sam of the vitamins.", "Take the vitamins.", "Call the dentist."):
+        tools.call("remember", {"text": text, "remind_at": "tomorrow 08:00", "every": "day"})
+    got = tools.call("forget", {"what": "n3 vitamins", "sure": True})
+    assert got.startswith("Nothing deleted yet") and "[n1]" in got and "[n2]" in got and "dentist" not in got
+    assert "just one reminder, give its id and a word of it (\"n1 ...\")" in got and len(memory().notes()) == 3
+    got = tools.call("forget", {"what": "n2 vitamins", "sure": True})
+    assert got.startswith("Called off: Take the vitamins. Tell them. Still set, and you will say it then: [n1] reminder, due")
+    assert "dentist" not in got and [n["id"] for n in memory().notes()] == ["n1", "n3"]
+    assert "dentist" in tools.call("forget", {"what": "Call the dentist (n3)"})
+    assert tools.call("forget", {"what": "n9"}) == "There was nothing about that to forget."
 
 
 def test_memory_tools():

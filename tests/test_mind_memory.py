@@ -258,7 +258,7 @@ def test_working_memory_keeps_what_matters(m):
     m.event("said", "So I see.", t=NOW - 57)
     text = m.working(now=NOW)
     order = [text.index(x) for x in ("## Your human", "walnuts", "## People", "ana: Her birthday", "## What you have learned",
-                                     "slip", "## Promises", "dentist (due 17:30)", "## Lately", "20 Dec: He had a bad day",
+                                     "slip", "## Promises", "dentist (due at half past five in", "## Lately", "20 Dec: He had a bad day",
                                      "## The last things said", "human: I am back", "you: So I see.")]
     assert order == sorted(order) and "toast" not in text
     assert m.recall("toast", now=NOW)  # faded, not gone

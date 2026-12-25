@@ -15,9 +15,9 @@ from tonypi.mind import pictures, when
 from tonypi.mind.memory import memory, related, tell
 
 log = logging.getLogger(__name__)
-MANY = 25  # so many memories go only when somebody has said yes to that
+MANY = 8  # more memories than that go only when somebody has said yes to it
 SURE_S = 600  # so long he may go on with a deletion after he has been shown what would go
-_IDS = re.compile(r"([\s,\[]*[ne]\d+\]?)+\s*")
+_ID = re.compile(r"\b[ne]\d+\b")
 _SHOT = re.compile(r"\b(pictures?|photos?|photographs?|videos?|films?|clips?|shots?|snapshots?)\b", re.I)
 
 
@@ -42,6 +42,7 @@ def recall(query: str, **_) -> str:
 def remember(text: str, about: str = "human", remind_at: str = "", say: str = "", every: str = "", wake: bool = False,
              changes: str = "", **_) -> str:
     m, now = memory(), time.time()
+    old = next((n for n in m.notes() if n["id"] == changes.strip(" []")), None)
     due = None
     if every and not (every := when.often(every)):
         return "Not noted: every is day, weekday, week or a length like 2 hours. For two days of the week set two reminders."
@@ -50,34 +51,54 @@ def remember(text: str, about: str = "human", remind_at: str = "", say: str = ""
             return "Not noted: give the first time as remind_at too."
         remind_at = f"{when.step(every):.0f} seconds"
     if remind_at:
-        if (due := when.moment(remind_at, now)) is None:
+        timer = when.length(remind_at)
+        due = when.moved(remind_at, old["t"], old["due"], now) if old and old["due"] else None
+        if (due := due or when.moment(remind_at, now)) is None:
             return (f"Not noted: {remind_at!r} is neither a time like 18:30, tomorrow 08:00 or 2026-12-31T18:00 nor a length "
                     "like 10 minutes.")
         due = when.again(due, every, now) or due  # "every weekday", first on a Saturday, or at eight when it is nine
         if due <= now:
             return f"Not noted: {when.stamp(due, now)} is in the past. It is {when.stamp(now, now)} now."
-    old = next((n for n in m.notes() if n["id"] == changes.strip(" []")), None)
     fits = old and (due and old["kind"] == "promise" or related(text, old["text"]))  # else he has guessed the id
+    stays = fits and due and old["every"] and not every  # "five more minutes", said to the alarm of every morning
+    if stays and when.step(old["every"]) >= 86400 and when.day(due) == when.day(old["due"]):  # "tomorrow at eight": only then
+        m.kept(old, old["due"])
+        old = next(n for n in m.notes() if n["id"] == old["id"])
     heard = [int(e["id"][1:]) for e in m.events(("heard",), since=now - 300, n=2)]
     n = m.note(text, "promise" if due else "fact", about, weight=4, source="owner", due=due, say=say, every=every, wake=wake,
-               replaces=[int(old["id"][1:])] if fits else [], evidence=heard)
+               replaces=[int(old["id"][1:])] if fits and not stays else [], evidence=heard)
     if not due:
         return f"Noted. [n{n}]" + ("" if fits or not changes else f" But {changes} is " + (
             f"about something else: {old['text']}" if old else "none of your memories") + " Nothing else has changed.")
     return (f"Noted as n{n}. You will {'wake' if wake else 'remind'} them {when.spoken(due, now)}, " +
             (f"and every {every} from then on" + (", at night only if they are up" if when.step(every) < 43200 else "")
              if every else "once") + (": you call, louder each time, until they answer" if wake else "") +
-            f". To change it: `remember` with changes=\"n{n}\". To call it off: `forget` with what=\"n{n}\".")
+            (f". What they have every {old['every']} stays: {tell(old, now)}" if stays else "") +
+            f". To change it: `remember` with changes=\"n{n}\"" +
+            (" and its new whole length, or \"2 more minutes\"" if timer and not every else "") +
+            f". To call it off: `forget` with what=\"n{n}\".")
+
+
+def _named(what: str) -> tuple[set[str], str]:
+    """The ids in it that there are and that fit the words beside them, or else the words: "n12 vitamins" is no dentist. He
+    mixed up two ids and called off the wrong reminder, 1 of 8 times (2026-12-24)."""
+    ids, words = set(_ID.findall(what)), " ".join(re.findall(r"\w[\w'-]*", _ID.sub(" ", what)))
+    if ids and words:
+        ids &= {h["id"] for h in memory().forget("", ids, limit=0)["hits"] if h["id"][0] == "e" or related(words, h["text"])}
+    return ids, "" if ids else words
 
 
 def forget(what: str, sure: bool = False, **_) -> str:
     """For a model. A reminder is called off at once. Anything else goes for good only when he asks a second time, having
     seen what that would be: asked what he knew, he tidied up among his notes, unasked, 2 times in 75."""
-    m, now, ids = memory(), time.time(), re.findall(r"[ne]\d+", what) if _IDS.fullmatch(what) else []
-    if ids and len(off := [n for n in m.notes(("promise",)) if n["id"] in ids]) == len(set(ids)):
+    m, now, (ids, what) = memory(), time.time(), _named(what)
+    due = [n for n in m.notes(("promise",)) if n["due"]]
+    if ids and len(off := [n for n in due if n["id"] in ids]) == len(ids):
         m.end(int(i[1:]) for i in ids)  # what was said around it stays
-        return f"Called off: {' '.join(n['text'] for n in off)} Tell them."
-    would = m.forget("" if ids else what, ids, limit=0)
+        like = [tell(n, now) for n in due if n["id"] not in ids and any(related(n["text"], o["text"]) for o in off)]
+        return (f"Called off: {' '.join(n['text'] for n in off)} Tell them." +
+                (f" Still set, and you will say it then: {' '.join(like)}" if like else ""))
+    would = m.forget(what, ids, limit=0)
     if not would["found"]:
         if _SHOT.search(what) and (last := m.events(("picture",), n=6)):  # "the picture of me": who knows what is on it
             _show(now, {p["id"] for p in last})
@@ -88,16 +109,18 @@ def forget(what: str, sure: bool = False, **_) -> str:
     seen = now - t < SURE_S and all(i in shown or i[0] == "e" and int(i[1:]) > upto for i in would["ids"])
     many = would["found"] > MANY
     if seen and (sure or ids) and not (many and not m.events(("heard",), since=t, n=1)):
-        return delete(what, sure=True)
+        return delete(" ".join(ids) or what, sure=True)
     _show(now, would["ids"])
     if len(would["pictures"]) > 1 and not ids:
         return ("Nothing deleted yet. These pictures match:\n" + "\n".join(map(tell, would["pictures"][-6:])) +
                 "\nCall forget again with the id of the one that is meant, or with sure=true if it is all of them.")
     hits, more = "\n".join(map(tell, would["hits"][:6])), would["found"] - 6
+    one = next((h["id"] for h in would["hits"] if h.get("due") and not h["until"]), "")
     return (f"Nothing deleted yet. This would go for good:\n{hits}\n" + (f"and {more} more. " if more > 0 else "") +
-            ("Ask them whether to delete all of that, and after their yes" if many else
-             "If they have asked for exactly that,") +
-            " call forget again with sure=true. If not, leave it, and say nothing about it.")
+            ("Ask them whether to delete all of that, and after their yes call forget again with sure=true." if many else
+             "If they have asked for exactly that, call forget again with sure=true now, before you say a word. If not, leave "
+             "it, and say nothing about it.") +
+            (f" To call off just one reminder, give its id and a word of it (\"{one} ...\")." if one else ""))
 
 
 def _show(now: float, ids: set[str]) -> None:
@@ -110,15 +133,15 @@ def _show(now: float, ids: set[str]) -> None:
 
 def delete(what: str, sure: bool = False) -> str:
     """Delete for good, without a second look unless it is a lot."""
-    ids = re.findall(r"[ne]\d+", what) if _IDS.fullmatch(what) else []
-    got = memory().forget("" if ids else what, ids, limit=2000 if sure else MANY, shots=2000 if sure or ids else 1)
+    ids, what = _named(what)
+    got = memory().forget(what, ids, limit=2000 if sure else MANY, shots=2000 if sure or ids else 1)
     if not got["found"]:
         return "There was nothing about that to forget."
     if not got["notes"] and not got["events"]:
         return f"Nothing deleted: {got['found']} memories match, for example: {'; '.join(map(tell, got['hits'][:3]))}"
     from tonypi.mind.legacy import scrub
 
-    left, shots = scrub(got["texts"], "" if ids else what), pictures.forget(got["gone"])
+    left, shots = scrub(got["texts"], what), pictures.forget(got["gone"])
     return (f"Deleted for good: {got['notes']} notes and {got['events']} things said or seen" +
             (f", {shots} of them with a picture." if shots else ".") +
             (f" It may still be in: {left}." if left else ""))
@@ -135,7 +158,8 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          "remember or remind, or tells you something that clearly matters. Everything else is remembered without you.",
          {"text": {**_S, "description": "One fact in one plain sentence, with names and real dates."},
           "about": {**_S, "description": "\"human\", \"self\", \"home\" or the name of a person, place or thing."},
-          "remind_at": {**_S, "description": "Only for a reminder: how long from now, as \"10 minutes\", or the time, as "
+          "remind_at": {**_S, "description": "Only for a reminder, and without doing sums: how long from now, as \"10 "
+                                             "minutes\" (or for one that is set \"5 more minutes\"), or the time, as "
                                              "\"18:30\", \"tomorrow 08:00\", \"Monday 08:00\" or \"2026-12-31T18:00\"."},
           "say": {**_S, "description": "Only for a reminder: the one short sentence you will say then."},
           "every": {**_S, "description": "Only for a reminder that is to come again and again: \"day\", \"weekday\", "
@@ -146,8 +170,8 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
     Tool("forget", "Delete memories for good, and the pictures and videos that belong to them, or call off a reminder by its "
          "id. Only when your human asks for exactly that: never for \"forget it\" or \"never mind\", and never to tidy up "
          "what is there twice.",
-         {"what": {**_S, "description": "The words that name it, as few as possible (\"Wilhelmina\"), or for one single "
-                                        "thing, like a picture or a reminder, the id you saw with it (e12)."},
+         {"what": {**_S, "description": "The words that name it, as few as possible (\"Wilhelmina\"). For one single thing, "
+                                        "like a picture or a reminder: the id you saw with it and a word of it (\"n12 tea\")."},
           "sure": {"type": "boolean", "description": "true only after you were told what would go, and that is what they "
                                                      "asked for."}},
          ("what",), forget),

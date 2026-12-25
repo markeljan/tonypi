@@ -32,6 +32,7 @@ _LONG = re.compile(r"(?:(\d+(?:\.\d+)?) ?|\b(half )?an? )(s|m|h|d|w)(?:ec(?:ond)
                    re.I)
 _WHICH = re.compile(rf"\b(?:(next) |this |on )?(today|tonight|tomorrow|{'|'.join(_DAYS)})\b,?", re.I)
 _CLOCK = re.compile(r"(?:at )?([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?: ?([ap])\.?m\.?)?", re.I)
+_MORE = re.compile(r"\b(?:more|another|longer|extra|later)\b ?", re.I)
 _PART = {"morning": (5, 12), "afternoon": (12, 18), "evening": (17, 24), "night": (18, 32)}  # hours; 32 = 8 am next day
 _N = r"(\d{1,3}|" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")"
 _U = r"(minute|min|hour|day|week|month|year)s?"
@@ -223,8 +224,8 @@ def window(text: str, now: float | None = None, loosely: bool = False) -> tuple[
 
 
 def length(text: str) -> float | None:
-    """A length of time, in seconds: "10 minutes", "1h30m", "two hours", "an hour and a half"."""
-    text = re.sub(r"[a-z]+(-[a-z]+)?", lambda m: _DIGITS.get(m[0], m[0]), text.lower())
+    """A length of time, in seconds: "10 minutes", "1h30m", "two hours", "an hour and a half", "five more minutes"."""
+    text = re.sub(r"[a-z]+(-[a-z]+)?", lambda m: _DIGITS.get(m[0], m[0]), _MORE.sub("", text.lower()))
     text = re.sub(r"\bhours? and a half\b", "hour 30 minutes", re.sub(r"(\d) and a half\b", r"\1.5", text))
     parts = _LONG.findall(text)
     if not parts or re.sub(r"\b(?:in|and|from now)\b|[\s,]", "", _LONG.sub("", text)):
@@ -255,6 +256,17 @@ def moment(text: str, now: float) -> float | None:
     elif which != "today":
         d += timedelta(days=d <= at)
     return d.timestamp()
+
+
+def moved(text: str, since: float, due: float, now: float) -> float | None:
+    """The new time of a reminder that is still to come, noted at `since`, when somebody gives it as a length. "Five more
+    minutes" come on top of it. "Make it five minutes" is the whole length of a timer, however long that has been running."""
+    if (s := length(text)) is None:
+        return None
+    if _MORE.search(text):
+        return due + s
+    is_timer = abs(due - since - round((due - since) / 60) * 60) < 1
+    return since + s if is_timer and since + s > now else now + s
 
 
 def often(every: str) -> str:
@@ -324,26 +336,36 @@ def ago(t: float, now: float | None = None) -> str:
 
 
 def until(t: float, now: float) -> str:
-    """How long it is until then, more exactly than `ago` says it: "in 90 seconds", "in 75 minutes"."""
+    """How long it is until then, more exactly than `ago` says it: "in 90 seconds", "in 2 minutes and 50 seconds", "in 75
+    minutes"."""
     s = t - now
-    return f"in {s:.0f} seconds" if 1 <= s < 120 else f"in {s / 60:.0f} minutes" if 120 <= s < 6000 else ago(t, now)
+    if not 1 <= s < 6000:
+        return ago(t, now)
+    minutes, seconds = divmod(round(s / 10) * 10, 60)
+    return (f"in {s:.0f} seconds" if s < 120 else f"in {minutes} minutes and {seconds} seconds" if s < 600 and seconds else
+            f"in {s / 60:.0f} minutes")
 
 
 def spoken(t: float, now: float) -> str:
-    """A time to come as he says it: "in 3 minutes", "in 90 minutes, at ten in the evening", "tomorrow at half past six in
-    the morning". A model that has to make words of 22:00 said "half past ten"."""
-    if t - now < 3600:
-        return until(t, now)
+    """A time to come as he says it: "in 3 minutes", "in 90 minutes, at ten at night", "tomorrow at half past six in the
+    morning"."""
+    s = t - now
+    return until(t, now) if s < 3600 else f"{until(t, now)}, {clock(t, now)}" if s < 6000 else clock(t, now)
+
+
+def clock(t: float, now: float) -> str:
+    """The same by the clock alone: "at ten at night". A model that has to make words of 22:00 said "half past ten", and of
+    20:53 "three minutes past eight"."""
     d, at = datetime.fromtimestamp(t + 30), datetime.fromtimestamp(now)
     h, m, days = d.hour, d.minute, (_day(d) - _day(at)).days
     n, hour = min(m, 60 - m), _WORDS[(h + (m > 30)) % 12 or 12]
     past = {0: "", 15: "a quarter", 30: "half"}.get(n, _WORDS[n] + ("" if n % 5 == 0 else " minutes" if n > 1 else " minute"))
     part = "at night" if h < 1 or h > 21 else "in the morning" if h < 12 else "in the afternoon" if h < 18 else "in the evening"
-    clock = f"{past} {'past' if m <= 30 else 'to'} {hour} {part}" if m else {0: "midnight", 12: "noon"}.get(h, f"{hour} {part}")
+    words = f"{past} {'past' if m <= 30 else 'to'} {hour} {part}" if m else {0: "midnight", 12: "noon"}.get(h, f"{hour} {part}")
     if not days or t - now < 12 * 3600 and h < 5:
-        return (f"{until(t, now)}, " if t - now < 6000 else "") + f"at {clock}"
+        return f"at {words}"
     date = f"{d:%A} {d.day} {d:%B}" + (f" {d.year}" if days > 300 else "")
-    return f"{'tomorrow' if days == 1 else f'on {d:%A}' if days < 7 else f'on {date}'} at {clock}"
+    return f"{'tomorrow' if days == 1 else f'on {d:%A}' if days < 7 else f'on {date}'} at {words}"
 
 
 def calendar(now: float | None = None) -> str:

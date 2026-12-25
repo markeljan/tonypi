@@ -735,9 +735,8 @@ def strength(n: dict, now: float) -> float:
     return n["weight"] / 5 * 0.5 ** (max(0.0, now - max(n["used"], n["t"])) / 86400 / half)
 
 
-def _when(promise: dict, now: float) -> str:
-    return when.stamp(promise["due"], now) + (f", every {promise['every']}" if promise["every"] else "") + (
-        ", to wake them" if promise["wake"] else "")
+def _again(promise: dict) -> str:
+    return (f", every {promise['every']}" if promise["every"] else "") + (", to wake them" if promise["wake"] else "")
 
 
 def _line(n: dict, now: float) -> str:
@@ -745,7 +744,7 @@ def _line(n: dict, now: float) -> str:
     if n["about"] not in ("human", "self") and n["about"] not in text.lower():
         text = f"{n['about']}: {text}"
     if n["kind"] == "promise":
-        return f"{text} (due {_when(n, now)})" if n["due"] else text
+        return f"{text} (due {when.clock(n['due'], now)}{_again(n)})" if n["due"] else text
     if n["kind"] in ("event", "day"):
         return f"{when.day(n['t'], now)}: {text}"
     doubt = {"heard": " (overheard, not sure)", "self": " (your own guess)", "web": " (read online)"}
@@ -784,9 +783,8 @@ def tell(hit: dict, now: float | None = None) -> str:
     at = f"{when.stamp(hit['t'], now)} ({when.ago(hit['t'], now)})"
     if hit["id"][0] == "n":
         if hit["kind"] == "promise":
-            state = "over" if hit["until"] else (f"due {_when(hit, now)} ({when.until(hit['due'], now)})" if hit["due"] else
-                                                 "open")
-            return f"[{hit['id']}] promise, {state}: {hit['text']}"
+            state = "over" if hit["until"] else f"due {when.spoken(hit['due'], now)}{_again(hit)}" if hit["due"] else "open"
+            return f"[{hit['id']}] {'reminder' if hit['due'] else 'promise'}, {state}: {hit['text']}"
         old = f", no longer true since {when.day(hit['until'], now)}" if hit["until"] else ""
         return f"[{hit['id']}] known since {at}{old}: {_line({**hit, 'kind': 'fact'}, now)}"
     text = clean(hit["text"], 400)

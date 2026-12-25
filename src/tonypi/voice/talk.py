@@ -97,7 +97,7 @@ AND_THEN = " If they asked you for something else besides, do that now, too."
 # fall, he thought a moment later that he had, 1 of 3 times (2026-12-24)
 STILL_LEARNING = "You are still learning {}: say so in a few words." + AND_THEN
 AT_IT = "<senses>You are in the middle of a move{}: {}. It goes on while you talk.</senses>"
-CLOCK_S = 60  # the time that he was told last may be so old
+CLOCK_S, SOON_S = 60, 5  # the time that he was told last may be so old, and when he is to remind them within the hour
 REST_S = 1.5  # nobody has said a word for so long: whoever talked over him has his answer
 REST = ("<senses>When they talked over you, this was still to come, and nobody has heard it: \"{}\" Go on with it only if they "
         "ask you to.</senses>")
@@ -466,10 +466,14 @@ class Talk:
         await self._tell(text, answer)
 
     async def _keep_time(self) -> None:
-        """A conversation lasts for up to two hours, and he would go on giving the time at which it began."""
-        if (now := time.monotonic()) - self.clock_t > CLOCK_S:
-            self.clock_t = now
-            await self._tell(f"<senses>{clock()}</senses>", False)
+        """A conversation lasts for up to two hours, and he would go on giving the time at which it began. How long a timer
+        still has he guessed or read wrong from the clock, 3 of 4 times (2026-12-24): that is counted for him as well."""
+        now, t = time.time(), time.monotonic()
+        soon = "".join(f" {when.until(p['due'], now).capitalize()} you will say: {p['say'] or p['text']}"
+                       for p in memory().due(now + 3600) if p["due"] > now)
+        if t - self.clock_t > (SOON_S if soon else CLOCK_S):
+            self.clock_t = t
+            await self._tell(f"<senses>{clock()}{soon}</senses>", False)
 
     # ---- what is said --------------------------------------------------------------------------------------------
 
