@@ -86,6 +86,41 @@ def test_cut_off_by_the_edge_he_may_only_step_back_into_the_picture(camera):
         try_moves.may_go("walk_forward")
 
 
+def test_by_feel_he_stays_near_while_nobody_sees_his_feet(camera):
+    """Since 2026-12-24 the picture ends above his feet, and the camera stays as it is."""
+    camera["where"] = seen = {"visible": True, "feet": False, "pose": "standing", "somebody": "nobody",
+                              "cables": "unclear", "place": "unclear", "may_walk": False, "may_go": [], "room": {},
+                              "why_not": "his feet are not in the picture", "free_cm": {}}
+    at = {"ahead_cm": 0, "left_cm": 0, "turned_deg": 0}
+    assert try_moves.may_go("walk_forward", 4, at) and try_moves.may_go("turn_left", 3, at)
+    with pytest.raises(ValueError, match="his feet are not in the picture"):
+        try_moves.may_go("walk_forward")  # unless somebody asked for it like that
+    for name, count, where in (("walk_forward", 8, at), ("walk_forward", 4, at | {"ahead_cm": 20}),
+                               ("walk_backward", 4, at | {"ahead_cm": 20, "turned_deg": 170}),
+                               ("step_left", 4, at | {"left_cm": 26})):
+        with pytest.raises(ValueError, match="cm from where he began"):
+            try_moves.may_go(name, count, where)
+    assert try_moves.may_go("walk_backward", 4, at | {"ahead_cm": 44})  # the way back is free
+    with pytest.raises(ValueError, match="his feet are not in the picture"):
+        try_moves.may_go("kneel", 1, at)
+    assert try_moves.out_of_place("walk_forward", None, by_feel=True) == (None, seen)
+    assert "unclear" in try_moves.out_of_place("walk_forward", None)[0]
+    for what in {"somebody": "in the picture"}, {"cables": "tight"}, {"pose": "lying"}, {"visible": False}:
+        camera["where"] = seen | what
+        with pytest.raises(ValueError, match="not now"):
+            try_moves.may_go("step_left", 1, at)
+        assert try_moves.out_of_place("step_left", None, by_feel=True)[0]
+
+
+def test_by_feel_goes_by_what_his_legs_tell():
+    class Robot:
+        def call(self, op):
+            return {"tether": {"on": True, "ahead_cm": 12, "left_cm": -3, "turned_deg": 40}}
+
+    assert try_moves.felt(Robot()) == {"ahead_cm": 12, "left_cm": -3, "turned_deg": 40}
+    assert try_moves.felt(Robot(), {"ahead_cm": 10, "left_cm": 0}) == {"ahead_cm": 2, "left_cm": -3, "turned_deg": 40}
+
+
 def test_down_to_the_floor_only_where_there_is_enough_of_it(camera):
     """On that picture a box stood 22 cm to his right: his arm would have hit it as he lay down."""
     free, room = {"forward": 50, "back": 50, "left": 55, "right": 22}, {"right": "little"}
