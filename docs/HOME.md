@@ -147,8 +147,8 @@ A "yes" from an earlier look is enough to walk; before believing a "no", look an
 
 How good a model is at this shows `tools/where_eval.py`: it draws rooms in the simulator, of which every distance is
 known, asks about them and counts what matters, above all how often "plenty" is said where there is not. One run costs 24
-questions of the owner's plan. The first three rows are rooms 24 to 47 with the whole view (`--first 24 --whole`), the last
-one is rooms 0 to 23 as a look shows them now; with the whole view those gave 22 right and 24, 3.
+questions of the owner's plan. The first three rows are rooms 24 to 47 with the whole view (`--first 24 --whole`), the
+others rooms from 0 on as a look shows them now; with the whole view rooms 0 to 23 gave 22 right and 24, 3.
 
 | 24 rooms, 2026-12-23 | which way he faces | "plenty", of these wrong | enough floor (40 cm) called plenty | one look |
 |---|---|---|---|---|
@@ -156,10 +156,15 @@ one is rooms 0 to 23 as a look shows them now; with the whole view those gave 22
 | `claude-opus-5-6` medium | 22 right | 22, 3 | 13 of 18 | 22 s |
 | `claude-sonnet-5-6` low | 18 right | 35, 15 | 12 of 18 | 15 s |
 | `claude-opus-5-6` low, 2026-12-24 | 23 right | 27, 3 | 22 of 24 | 17 s |
+| the same, 14 rooms, only his legs in the picture, 2026-12-25 | 12 right | 17, 0 | 13 of 20 | 16 s |
 
-In the three wrong ones of the last row something stood right behind him, seen from the camera, and he hid a part of it. Two
-of them the model gave to one way only, though they reached into the next, and one it took for further away. (He would not
-have walked: his cables were tight there, or he stood at the edge.)
+In the three wrong ones of the last row but one something stood right behind him, seen from the camera, and he hid a part of
+it. Two of them the model gave to one way only, though they reached into the next, and one it took for further away. (He
+would not have walked: his cables were tight there, or he stood at the edge.)
+
+So a head that is cut off does not lead him astray: where the picture ends above his legs (`--cut head`), both wrong ways he
+faces were the next one, 45 degrees off, and no "plenty" was wrong. With his feet cut off (`--cut feet`, 4 rooms) the look
+saw that each time, and he might walk in none.
 
 ## Devices
 

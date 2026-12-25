@@ -54,7 +54,8 @@ WHERE = {
         "seen": {"type": "string", "description": "what matters for his next step, in one plain sentence"}}}
 LOOK = """A camera on the desk took this picture of the room. Find Tony in it, a 37 cm tall humanoid robot, and say \
 where he is. His place is {place}: he may walk only there, and the cables that go to him must stay connected. To tell \
-his front from his back: his face has one eye, a camera, and the cables leave him at his back.
+his front from his back: his face has one eye, a camera, his bent knees point to the front, and the cables leave him at \
+his back.
 
 Say only what the picture shows. What is cut off, hidden or too dark is "unclear"; do not guess."""
 HIS = ("forward", "right", "back", "left")  # clockwise too, a quarter turn each
