@@ -82,38 +82,42 @@ def test_he_looks_down_and_says_how_far_the_floor_is_free():
         asked.append((prompt, cv2.imdecode(np.frombuffer(jpeg, np.uint8), 1)))
         return SAID
 
-    assert ahead(him, ask) == Free(42.0, "a black cable") and him.did == ["bends", TILT]
+    assert ahead(him, ask=ask) == Free(42.0, "a black cable") and him.did == ["bends", TILT]
     (prompt, picture), = asked
     assert "on the carpet" in prompt and picture.shape == (480, 640, 3)
     assert np.abs(picture.astype(int) - drawn(looks()[0])).mean() < 3  # the strip is on it
-    assert ahead(him, lambda *_: SAID | {"free_cm": 900, "what": ""}) == Free(LINES[-1])  # no further than he has seen
+    assert ahead(him, ask=lambda *_: SAID | {"free_cm": 900, "what": ""}) == Free(LINES[-1])  # no further than he has seen
     assert set(SAID) == set(FREE["required"]) == set(FREE["properties"])
+    ahead(him, "lie down on his front", 0.36, ask)
+    assert "He wants to lie down on his front and" in asked[-1][0]
+    wide, narrow = (np.abs(asked[-1][1].astype(int) - drawn(looks()[0], half)).mean() for half in (0.36, 0.1))
+    assert wide < 3 < narrow
 
 
 def test_he_knows_how_far_away_somebodys_feet_are_and_keeps_his_head_down():
     him, (x, y, _) = Him(), spot(looks()[0], 1.2, -0.3)
     said = SAID | {"what": "", "free_cm": 80, "feet_x": round(1000 * float(x) / 640), "feet_y": round(1000 * float(y) / 480)}
     for _ in range(2):
-        free = ahead(him, lambda *_: said)
+        free = ahead(him, ask=lambda *_: said)
         assert free.cm == 80 and not free.somebody and free.feet == pytest.approx((1.24, -14.0), abs=0.15)
     assert him.did == ["bends", TILT, "bends", "looks"]
-    assert ahead(him, lambda *_: said | {"feet_y": 0}).feet is None  # above the horizon
+    assert ahead(him, ask=lambda *_: said | {"feet_y": 0}).feet is None  # above the horizon
 
 
 def test_in_the_dark_he_lays_pictures_on_top_of_each_other_or_says_that_it_is_too_dark():
     seen = []
-    ahead(Him(light=25, noise=12), lambda prompt, jpeg: seen.append(cv2.imdecode(np.frombuffer(jpeg, np.uint8), 1)) or SAID)
+    ahead(Him(light=25, noise=12), ask=lambda prompt, jpeg: seen.append(cv2.imdecode(np.frombuffer(jpeg, np.uint8), 1)) or SAID)
     plain = seen[0][-20:, :100]  # beside the strip
     assert 100 < plain.mean() < 140 and plain.std() < 0.6 * 12 * 120 / 25
     with pytest.raises(BodyError, match="too dark"):
-        ahead(Him(light=5), lambda *_: SAID)
+        ahead(Him(light=5), ask=lambda *_: SAID)
 
 
 def test_he_says_why_he_does_not_know():
     with pytest.raises(BodyError, match="can't make out the floor"):
-        ahead(Him(), lambda *_: SAID | {"clear": False})
+        ahead(Him(), ask=lambda *_: SAID | {"clear": False})
     with pytest.raises(BodyError, match="locked"):
-        ahead(Him(stuck=True), lambda *_: SAID)
+        ahead(Him(stuck=True), ask=lambda *_: SAID)
 
 
 def test_without_a_model_he_says_so(monkeypatch):

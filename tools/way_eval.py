@@ -153,7 +153,7 @@ def main() -> int:
     def look(he: He) -> tuple[way.Free | str, float]:
         began = time.monotonic()
         try:
-            return way.ahead(he, he.asked), time.monotonic() - began
+            return way.ahead(he, ask=he.asked), time.monotonic() - began
         except BodyError as e:
             return str(e), 0.0
 

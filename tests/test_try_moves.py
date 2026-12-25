@@ -5,6 +5,7 @@ import json
 import sys
 from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -86,23 +87,62 @@ def test_cut_off_by_the_edge_he_may_only_step_back_into_the_picture(camera):
         try_moves.may_go("walk_forward")
 
 
-def test_where_the_desk_camera_sees_no_feet_he_looks_himself(monkeypatch):
-    """Since 2026-12-24 it shows him from the head to the thighs. Behind him he has no eyes, so only back where he came from."""
-    sees = try_moves.way.Free(20.0, "a cable")
-    monkeypatch.setattr(try_moves, "Turning", lambda body: None)
-    monkeypatch.setattr(try_moves.way, "ahead", lambda turning: sees)
-    try_moves.he_sees_it(None, "walk_forward", 3, (0.0, 0.0))
-    with pytest.raises(ValueError, match="20 of 29 cm"):
-        try_moves.he_sees_it(None, "walk_forward", 5, (0.0, 0.0))
-    try_moves.he_sees_it(None, "walk_backward", 2, (8.0, 0.0))
-    try_moves.he_sees_it(None, "step_left", 2, (0.0, -6.0))
-    for name, count in ("walk_backward", 5), ("step_left", 5), ("step_right", 5):
-        with pytest.raises(ValueError, match="not come from there"):
-            try_moves.he_sees_it(None, name, count, (8.0, 0.0))
-    for name in "wave_left", "turn_left":
-        try_moves.he_sees_it(None, name, 2, (0.0, 0.0))
-    with pytest.raises(ValueError, match="around him"):
-        try_moves.he_sees_it(None, "lie_down", 1, (0.0, 0.0))
+def test_by_feel_he_stays_near_while_nobody_sees_his_feet(camera):
+    """Since 2026-12-24 the picture ends above his feet, and the camera stays as it is."""
+    camera["where"] = seen = {"visible": True, "feet": False, "pose": "standing", "somebody": "nobody",
+                              "cables": "unclear", "place": "unclear", "may_walk": False, "may_go": [], "room": {},
+                              "why_not": "his feet are not in the picture", "free_cm": {}}
+    at = {"ahead_cm": 0, "left_cm": 0, "turned_deg": 0}
+    assert try_moves.may_go("walk_forward", 4, at) and try_moves.may_go("turn_left", 3, at)
+    with pytest.raises(ValueError, match="his feet are not in the picture"):
+        try_moves.may_go("walk_forward")  # unless somebody asked for it like that
+    for name, count, where in (("walk_forward", 8, at), ("walk_forward", 4, at | {"ahead_cm": 20}),
+                               ("walk_backward", 4, at | {"ahead_cm": 20, "turned_deg": 170}),
+                               ("step_left", 4, at | {"left_cm": 26})):
+        with pytest.raises(ValueError, match="cm from where he began"):
+            try_moves.may_go(name, count, where)
+    assert try_moves.may_go("walk_backward", 4, at | {"ahead_cm": 44})  # the way back is free
+    with pytest.raises(ValueError, match="his feet are not in the picture"):
+        try_moves.may_go("kneel", 1, at)
+    assert try_moves.out_of_place("walk_forward", None, by_feel=True) == (None, seen)
+    assert "unclear" in try_moves.out_of_place("walk_forward", None)[0]
+    for what in {"somebody": "in the picture"}, {"cables": "tight"}, {"pose": "lying"}, {"visible": False}:
+        camera["where"] = seen | what
+        with pytest.raises(ValueError, match="not now"):
+            try_moves.may_go("step_left", 1, at)
+        assert try_moves.out_of_place("step_left", None, by_feel=True)[0]
+
+
+def test_by_feel_he_looks_at_the_floor_before_steps_ahead(monkeypatch, capsys):
+    monkeypatch.setattr(try_moves.way, "ahead", lambda turning: try_moves.way.Free(29.0, "a black cable"))
+    up = []
+    monkeypatch.setattr(try_moves, "Turning", lambda body: SimpleNamespace(straighten=lambda: up.append(True)))
+    try_moves.he_looks("walk_forward", 4)
+    assert "he sees 29 cm of free floor in front of him, then a black cable" in capsys.readouterr().out and up
+    with pytest.raises(ValueError, match="not enough floor in front of him: 29 of 34 cm"):
+        try_moves.he_looks("walk_forward", 6)
+
+    def looks(turning):
+        raise why
+
+    monkeypatch.setattr(try_moves.way, "ahead", looks)
+    why = try_moves.BodyError("my camera is not there")
+    try_moves.he_looks("walk_forward", 6)  # then by feel alone
+    assert "he cannot look at the floor himself: my camera is not there" in capsys.readouterr().out
+    why = try_moves.Ended("I was told to stop")
+    with pytest.raises(try_moves.Over, match="told to stop"):  # and nobody goes on after that
+        try_moves.he_looks("walk_forward", 6)
+    try_moves.he_looks("walk_backward", 6)
+    assert not capsys.readouterr().out
+
+
+def test_by_feel_goes_by_what_his_legs_tell():
+    class Robot:
+        def call(self, op):
+            return {"tether": {"on": True, "ahead_cm": 12, "left_cm": -3, "turned_deg": 40}}
+
+    assert try_moves.felt(Robot()) == {"ahead_cm": 12, "left_cm": -3, "turned_deg": 40}
+    assert try_moves.felt(Robot(), {"ahead_cm": 10, "left_cm": 0}) == {"ahead_cm": 2, "left_cm": -3, "turned_deg": 40}
 
 
 def test_down_to_the_floor_only_where_there_is_enough_of_it(camera):

@@ -522,10 +522,11 @@ the gentlest first:
 2. With `tools/try_moves.py --watch --careful`, which ends with his first fall and says at once what explains it:
    `step_in_place`, `step_left` and `step_right`, then `turn_left` and `turn_right`, one or two at a time, and then
    `walk_forward` and `walk_backward`, one count, two, four. The desk camera says how many cm are free each way, and the
-   tool lets him go only so far. After each it tells where he sees himself on the carpet. Does that agree with the desk
-   camera's numbers before and after? Since 24 December the desk camera shows neither his feet nor the floor, and then
-   `--ahead` takes the place of `--watch`: before steps forward he looks down himself, and any other step may only take him
-   back where he has come from. So it begins with `walk_forward:1 walk_backward:1`, then two and four, and the turns last.
+   tool lets him go only so far. Since the afternoon of 24 December its picture ends above his feet, and it stays as it
+   is: then with `--by-feel` as well, which lets him go 30 cm from where he began by what his own legs tell, as long as
+   the camera sees him standing there alone. Before steps ahead he looks at the floor himself, if his camera and his neck
+   let him, and goes only where it is free. After each move the tool tells where he sees himself on the carpet. Does that
+   agree with his legs, and with the desk camera's numbers where it has any?
 3. `lie_down`, `stand`, `lie_down_front`, `stand`, and a few seconds of rest each time he lies: both get-ups without a
    fall, and his accelerometer measures its zero point. After that `kneel`, `wave`, `stand`, and `sit_down`, `stand`.
 4. `tools/measure_body.py`, one minute: does he stay up with the motors off, standing and resting? How stiff do the

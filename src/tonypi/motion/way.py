@@ -9,6 +9,9 @@ The edges of a strip as wide as he is are drawn over his picture, from the tips 
 a quick model says how far it shows nothing but carpet. It need not guess any distance for that, it reads it off. It also
 points at somebody's feet: how far away a point of the floor is follows from how high he holds his eyes, so that is no guess
 either. What lies less than 15 cm from his toes he does not see. tools/way_eval.py tries both in drawn rooms.
+
+For something else than walking the strip can be wider: `ahead(turning, "lie down on his front", half=0.36)`. Beside his
+toes he sees only 25 cm to each side, further away more, and never what is behind him.
 """
 
 from __future__ import annotations
@@ -29,12 +32,11 @@ LINES, BLIND_CM = range(20, 90, 10), 18  # cm from the tips of his feet; what li
 YELLOW, BLACK = (0, 255, 255), (0, 0, 0)
 FLAT_DEG = 4.0  # so little below the horizon the floor is 5 m away: that is nobody's feet
 WAIT_S, HOLD_S = 20, 12  # for the model; and he keeps his knees bent so long, to walk as soon as he knows
-ASK = """This is what Tony, a robot 37 cm tall, sees when he looks down at the floor in front of him. He wants to walk \
-straight ahead and has to stay on {place}. The two yellow lines were drawn over his picture afterwards. Between them is \
-the floor he would walk on, a strip as wide as he is. The marks beside it say how many cm it is from the tips of his feet \
-to that height of the picture. Follow the strip from its lower end up: how far does it show nothing but {place}, flat and \
-free? It ends at the first thing that lies or stands in it or reaches into it, however flat, a cable too, and where \
-{place} ends."""
+ASK = """This is what Tony, a robot 37 cm tall, sees when he looks down at the floor in front of him. He wants to \
+{wants} and has to stay on {place}. The two yellow lines were drawn over his picture afterwards. Between them is the strip \
+of floor that he needs for that. The marks beside it say how many cm it is from the tips of his feet to that height of the \
+picture. Follow the strip from its lower end up: how far does it show nothing but {place}, flat and free? It ends at the \
+first thing that lies or stands in it or reaches into it, however flat, a cable too, and where {place} ends."""
 FREE = {
     "type": "object", "additionalProperties": False,
     "required": ["clear", "what", "free_cm", "somebody", "feet_x", "feet_y"],
@@ -60,15 +62,17 @@ class Free:
     feet: tuple[float, float] | None = None  # of whoever is there: metres from the middle of his soles, degrees to his left
 
 
-def ahead(turning: Turning, ask: Callable[[str, bytes], dict] | None = None) -> Free:
-    """The floor in front of him, as he sees it when he looks down. BodyError when he cannot: his neck is locked, his camera
-    is gone, it is too dark, no model answers. Ended when somebody wants something else of him meanwhile."""
+def ahead(turning: Turning, wants: str = "walk straight ahead", half: float = HALF,
+          ask: Callable[[str, bytes], dict] | None = None) -> Free:
+    """The floor in front of him, `half` metres to each side, as he sees it when he looks down. BodyError when he cannot:
+    his neck is locked, his camera is gone, it is too dark, no model answers. Ended when somebody wants something else of
+    him meanwhile."""
     from tonypi.home import settings
 
     turning.bend(HOLD_S)
     view = turning.view() if abs(turning.tilt - TILT) < THERE_DEG else turning.glance(tilt=TILT)
     view = replace(view, bgr=_lit(turning, view))
-    said = (ask or _ask)(ASK.format(place=settings.place()), _jpeg(replace(view, bgr=drawn(view))))
+    said = (ask or _ask)(ASK.format(wants=wants, place=settings.place()), _jpeg(replace(view, bgr=drawn(view, half))))
     if not said["clear"]:
         raise BodyError("I can't make out the floor in front of me")
     return Free(float(min(LINES[-1], max(0, said["free_cm"]))), said["what"].strip().rstrip("."), said["somebody"],
@@ -118,13 +122,13 @@ def place(view: View, x: float, y: float) -> tuple[float, float] | None:
     return math.hypot(ahead, left), math.degrees(math.atan2(left, ahead))
 
 
-def drawn(view: View) -> np.ndarray:
+def drawn(view: View, half: float = HALF) -> np.ndarray:
     """His picture with the strip on it."""
     import cv2
 
     out, along = view.bgr.copy(), np.linspace(0, LINES[-1] / 100, 80) + TOES
-    lines = [(along, np.full_like(along, side)) for side in (HALF, -HALF)]
-    lines += [(np.full(2, cm / 100 + TOES), side * np.array([HALF, HALF + MARK])) for side in (1, -1) for cm in LINES]
+    lines = [(along, np.full_like(along, side)) for side in (half, -half)]
+    lines += [(np.full(2, cm / 100 + TOES), side * np.array([half, half + MARK])) for side in (1, -1) for cm in LINES]
     shown = []
     for where in lines:
         x, y, seen = spot(view, *where)

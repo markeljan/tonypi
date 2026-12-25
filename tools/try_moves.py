@@ -7,7 +7,6 @@
     uv run python tools/try_moves.py turn_left:2 bow    # two counts of the first one
     uv run python tools/try_moves.py --watch            # the desk camera looks on (docs/HOME.md)
     uv run python tools/try_moves.py --careful turn_left:2 turn_right:2    # moves that he may fall in
-    uv run python tools/try_moves.py --ahead walk_forward:3 walk_backward:3    # he looks himself whether the floor is free
 
 Everything goes through tonyd and its guards, gentlest move first. Before each one Tony has to be on his feet, cool and
 charged: after a fall he gets up, above 65 C he rests with his motors off, and the round ends below 11 V, when he
@@ -18,12 +17,13 @@ somewhere it has to say that he may go that way and so far, before one that take
 of it on every side, and the round ends when he is no longer well inside his place. When the edge of its picture cuts
 him off, the one thing he may do is a step or two that bring him back into it.
 
+--by-feel: for a desk camera that shows him but not his feet, and that nobody is to turn. Then steps and turns go by
+what his own legs tell, no further than 30 cm from where the round began. The desk camera only has to see him standing,
+with nobody else in the picture and his cables not tight. Before steps ahead he looks at the floor himself, if he can
+(motion/way.py), and goes only as far as it is free. Nothing that takes him to the floor.
+
 --careful: the round ends with his first fall, and tools/why_he_fell.py says at once what explains it. It looks at every
 turn too, because a turn shows most about his carpet.
-
---ahead: for steps where the desk camera does not see his feet. Before he goes forward he looks down and has to see that
-the floor is free so far (motion/way.py). Other steps only take him back where he has come from in this round, and he does
-not go down to the floor.
 
 Results in ~/.local/share/tonypi/trials/<time>/: moves.jsonl, one line per move, with what the simulator beside him had
 expected (`compared`, while tonypi-lab runs) and how far it took him, as his legs tell (`went_cm`), as he sees it on the
@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 import time
@@ -42,7 +43,7 @@ from pathlib import Path
 
 from tape import Tape
 
-from tonypi.core.client import BodyClient
+from tonypi.core.client import BodyClient, BodyError
 from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.check import EVERYDAY
@@ -50,7 +51,7 @@ from tonypi.lab.moves import ends, read_file
 from tonypi.lab.recorder import read
 from tonypi.lab.robot import robot_lock
 from tonypi.motion import way
-from tonypi.motion.around import Turning, measured
+from tonypi.motion.around import Ended, Turning, measured
 from tonypi.motion.library import REPO_DATA_DIR, load
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.tonyd.studio import USER_DIR
@@ -62,6 +63,8 @@ FLOOR = {"lie_down": (20, 35, 32), "lie_down_front": (62, 10, 36), "push_ups": (
          "sit_down": (14, 49, 34)}  # cm ahead, behind and to each side until he stands again (docs/MOVES.md)
 SPARE_CM = 5  # of floor beyond where his steps take him
 INTO_VIEW = 2  # steps at once back into the picture, then another look (docs/HOME.md)
+NEAR_CM = 30  # by feel: so far from where the round began
+SIDE = {"forward": 0, "left": 90, "back": 180, "right": -90}  # degrees to his left
 KEEP = ("id", "state", "error", "seconds", "max_tilt_deg", "end_tilt_deg", "lying_after", "yaw_deg", "hottest_after",
         "battery_mv", "t_start", "t_end", "went_cm")
 STANDS = ("place", "may_go", "free_cm", "room", "box", "seen")  # what is kept of a look from the desk
@@ -124,11 +127,18 @@ def needs(name: str, count: int = 1) -> dict[str, int]:
     return {side: cm for side, cm in zip(("forward", "back", "left", "right"), (ahead, behind, aside, aside)) if cm}
 
 
-def may_go(name: str, count: int = 1) -> dict | None:
-    """ValueError when the desk camera sees no room for it. What it saw, or None when it need not be asked."""
+def may_go(name: str, count: int = 1, feel: dict | None = None) -> dict | None:
+    """ValueError when the desk camera sees no room for it. What it saw, or None when it need not be asked. feel: how
+    far from the beginning of the round he is by his own reckoning (`felt`), which will do for steps while it does not
+    see his feet."""
     if not name.startswith(GOES) and name not in FLOOR:
         return None
     at = desk.where()
+    if feel is not None and _only_feet_missing(at) and name not in FLOOR:
+        far = math.hypot(feel["ahead_cm"], feel["left_cm"])
+        if name in WAY and (then := _then(feel, name, count)) > max(NEAR_CM, far):
+            raise ValueError(f"that would take him {then:.0f} cm from where he began, and nobody sees his feet")
+        return at
     if not _into_view(at, name, count):
         if not at["may_walk"]:
             raise ValueError(f"not now: {at['why_not']}")
@@ -139,27 +149,47 @@ def may_go(name: str, count: int = 1) -> dict | None:
     return at
 
 
-def he_sees_it(body: BodyClient, name: str, count: int, came: tuple[float, float]) -> None:
-    """ValueError when he does not know that the floor is free where this takes him. came: how far ahead and to the left of
-    where the round began he stands, cm."""
-    if name in FLOOR:
-        raise ValueError("nobody sees how much floor there is around him")
-    for side, cm in needs(name, count).items():
-        if side == "forward":
-            free = way.ahead(Turning(body))
-            then = f", then {free.what}" if free.what else ""
-            print(f"  he sees {free.cm:.0f} cm of free floor in front of him{then}", flush=True)
-            if free.cm < cm:
-                raise ValueError(f"not enough floor in front of him: {free.cm:.0f} of {cm} cm")
-        elif {"back": came[0], "left": -came[1], "right": came[1]}[side] < cm - 2 * SPARE_CM:
-            raise ValueError("he has not come from there, so nobody knows what is there")
-
-
 def _into_view(at: dict, name: str, count: int) -> bool:
     """A step or two back into the picture, and nothing is wrong but that its edge cuts him off."""
     return (WAY.get(name) in at.get("into_view", ()) and count <= INTO_VIEW and at["pose"] == "standing"
             and at["place"] in ("on", "unclear") and at["cables"] in ("free", "unclear")
             and at["somebody"] != "within his reach")
+
+
+def _only_feet_missing(at: dict) -> bool:
+    """He stands there alone, and the picture ends above his feet."""
+    return (at["visible"] and not at["feet"] and at["pose"] == "standing" and at["somebody"] == "nobody"
+            and at["cables"] in ("free", "unclear"))
+
+
+def felt(tonyd: TonydClient, began: dict | None = None) -> dict:
+    """Where he stands by his own reckoning (tonyd/leash.py), in cm from where he stood when the round began."""
+    at = tonyd.call("tether")["tether"]
+    return {k: at[k] - (began or {}).get(k, 0) for k in ("ahead_cm", "left_cm")} | {"turned_deg": at["turned_deg"]}
+
+
+def _then(feel: dict, name: str, count: int) -> float:
+    """How far from the beginning these steps would take him, cm."""
+    way, cm = math.radians(feel["turned_deg"] + SIDE[WAY[name]]), 100 * measured(name) * count
+    return math.hypot(feel["ahead_cm"] + cm * math.cos(way), feel["left_cm"] + cm * math.sin(way))
+
+
+def he_looks(name: str, count: int) -> None:
+    """Before steps ahead he looks down at the floor, and up again. ValueError when he sees that it is not free so far."""
+    if WAY.get(name) != "forward":
+        return
+    turning = Turning(BodyClient())
+    try:
+        free = way.ahead(turning)
+        turning.straighten()
+    except BodyError as e:  # his neck is locked, his camera is gone, it is too dark: then by feel alone
+        print(f"  he cannot look at the floor himself: {e}", flush=True)
+        return
+    except Ended as e:
+        raise Over(str(e)) from e
+    print(f"  he sees {free.cm:.0f} cm of free floor in front of him{f', then {free.what}' if free.what else ''}", flush=True)
+    if free.cm < (cm := needs(name, count)["forward"]):
+        raise ValueError(f"not enough floor in front of him: {free.cm:.0f} of {cm} cm")
 
 
 def _short(at: dict, side: str, cm: int) -> str | None:
@@ -189,7 +219,7 @@ def looked(job: dict) -> dict | None:
     return view
 
 
-def out_of_place(name: str, view: dict | None) -> tuple[str | None, dict | None]:
+def out_of_place(name: str, view: dict | None, by_feel: bool = False) -> tuple[str | None, dict | None]:
     """Why the round ends after this move: he is no longer well inside his place, or he took steps and nobody saw it.
     And where the desk camera sees him after steps."""
     at, place = None, (view or {}).get("place")
@@ -198,6 +228,8 @@ def out_of_place(name: str, view: dict | None) -> tuple[str | None, dict | None]
             at = desk.where()
         except desk.HomeError as e:
             return f"nobody sees where he is after his steps ({e})", None
+        if by_feel and _only_feet_missing(at):
+            return None, at
         place = at["place"]
     if place in ("edge", "off") or name.startswith(GOES) and place != "on":
         return f"he is not well inside his place ({place})", at
@@ -236,7 +268,7 @@ def main() -> int:
     p.add_argument("--original", action="store_true")
     p.add_argument("--watch", action="store_true")
     p.add_argument("--careful", action="store_true")
-    p.add_argument("--ahead", action="store_true")
+    p.add_argument("--by-feel", action="store_true")
     args = p.parse_args()
     tonyd = TonydClient()
     own = {m["name"]: m.get("ms", 0) for m in tonyd.call("moves")["moves"] if m["ok"] and m["source"] == "basic moves"}
@@ -249,7 +281,7 @@ def main() -> int:
     folder = USER_DIR / "trials" / time.strftime("%Y%m%d-%H%M%S")
     folder.mkdir(parents=True)
     (folder / "calibration.json").write_text(json.dumps(Calibration.load().data))
-    rows, why, came = [], "all done", (0.0, 0.0)
+    rows, why, began = [], "all done", felt(tonyd) if args.by_feel else None
     watch = desk.watching("trying moves", 1800) if args.watch else nullcontext()
     with robot_lock(), (folder / "moves.jsonl").open("a") as f, watch:
         for n, name in enumerate(names):
@@ -258,10 +290,11 @@ def main() -> int:
             fell = False
             try:
                 ready(tonyd)
-                if args.watch and (before := may_go(name, int(count or 1))):
+                before = may_go(name, int(count or 1), began and felt(tonyd, began)) if args.watch else None
+                if before and not (began and _only_feet_missing(before)):
                     tonyd.call("tether", seen=True)  # all is well with his cables: no more doubt about where he is
-                if args.ahead:
-                    he_sees_it(BodyClient(), name, int(count or 1), came)
+                if began:
+                    he_looks(name, int(count or 1))
                 with Tape() as tape:
                     job = play(tonyd, name, int(count or 1), set() if args.original else set(own), saved)
                     seen = tape.wait("compared", 4, job=job["id"])
@@ -283,11 +316,9 @@ def main() -> int:
                   f"{'  ' + row['error'] if row['error'] else ''}", flush=True)
             if name.startswith(GOES) and "id" in job:
                 print(on_the_carpet(placed), flush=True)
-                went = job.get("went_cm") or (0.0, 0.0)  # after a turn his back is somewhere else
-                came = (0.0, 0.0) if name.startswith("turn_") else (came[0] + went[0], came[1] + went[1])
             if args.watch and "id" in job:
                 row["desk"] = looked(job)
-                gone, after = out_of_place(name, row["desk"])
+                gone, after = out_of_place(name, row["desk"], args.by_feel)
                 row |= {"before": kept(before), "after": kept(after)}
             rows.append(row)
             f.write(json.dumps(row) + "\n")
