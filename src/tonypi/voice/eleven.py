@@ -266,6 +266,7 @@ class Account:
 
 class ElevenTalk(Talk):
     MORE = about_signs()
+    TELLS_TIMES = True
 
     def __init__(self, brain, route: Route, account: Account) -> None:
         super().__init__(brain, route)
@@ -333,6 +334,9 @@ class ElevenTalk(Talk):
             raise
         self.go(self._until_heard(text))
         await self._tell(f"<said>You just said aloud: {text}</said>", answer=False)
+
+    async def word(self, text: str) -> None:
+        await self.account.speak(text, self.audio.speaker)
 
     def hush(self) -> None:
         self.hush_t, self.fresh = time.monotonic(), math.inf
@@ -464,6 +468,7 @@ class ElevenTalk(Talk):
                 self.spaced = True
             elif self.spaced:
                 self.words.append([c, now + from_now + ms / 1000])
+                self.times.append(self.words[-1][1])
                 self.spaced = False
             else:
                 self.words[-1][0] += c

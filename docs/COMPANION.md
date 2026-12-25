@@ -151,11 +151,11 @@ measured: docs/MIND.md). Below 20 the line was for somebody else.
   heard words of his own in 58 of 72 answers, with it in none of 108 (standing still 4 of 24, now 1 of 36). Of what others
   say meanwhile 20 to 29 % of the words arrive, before 15 to 18 %, and 80 % as before while he stands still. A stop is
   one of the words that can get lost then: a shout pauses him all the same. In his own ears it is not measured yet.
-- **His music.** To a dance that has a tune (`motion/tunes.py`) he plays it himself, from the event `moving` until the move
-  is over, he falls or is stopped (`Hub.play_along`). It runs beside his voice and gets softer while he talks. For his ears
-  it is the same as his voice: the conversation gets silence, the second pair of ears hears on, and he is told in words what
-  somebody says, while he dances on. Without that pair of ears he dances in silence. He plays it at a third of the
-  loudness it was written with: beside noisy servos a recogniser made out 54 of 76 calls to stop through it, at full
+- **His music.** To a dance that has a tune (`motion/tunes.py`) he plays it himself, from the event `moving` until the
+  move is over, he falls or is stopped (`Hub.play_along`). It runs beside his voice and gets softer while he talks. For
+  his ears it is the same as his voice: the conversation gets silence, the second pair of ears hears on, and he is told in
+  words what somebody says, while he dances on. Without that pair of ears he dances in silence. He plays it at a third of
+  the loudness it was written with: beside noisy servos a recogniser made out 54 of 76 calls to stop through it, at full
   loudness 32, and without a tune all of them (six test voices in a simulated room, 2026-12-24). The dances that he makes
   up himself have tunes too, and those let no fewer through (23 to 26 of 37, the disco 21). Writing one takes half a second
   here, and he would have begun by then: so they are written when the service starts and whenever he has made up a dance.

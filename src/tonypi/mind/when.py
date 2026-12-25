@@ -423,6 +423,11 @@ def spoken(t: float, now: float) -> str:
     return clock(t, now) if s >= 6000 else f"in {left(t, now)}" + (f", {clock(t, now)}" if s >= 3600 else "")
 
 
+def number(n: int) -> str:
+    """Up to 99, in words."""
+    return _WORDS[n]
+
+
 def clock(t: float, now: float) -> str:
     """The same by the clock alone: "at ten at night", "at nine forty-two in the evening". A model that has to make words of
     22:00 said "half past ten", and of 20:53 "three minutes past eight"; of "eighteen minutes to ten" it made "ten to ten"."""

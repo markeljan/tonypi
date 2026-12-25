@@ -769,6 +769,8 @@ class Hub:
             return  # our own look; the engine has seen to it
         if ev.topic in ("moving", "moved", "stopped", "fell"):
             self.play_along(ev)
+            if self.live.talk:
+                self.live.talk.body_says(ev)
         if ev.topic in ("moving", "stopped"):
             return
         if ev.topic == "dreamed" and ev.data.get("effect") == "dance":

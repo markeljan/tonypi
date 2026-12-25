@@ -56,6 +56,7 @@ class StopWatch:
 
     def __init__(self) -> None:
         self.first = self.until = 0.0
+        self.cuts = 0
 
     def say(self, pcm: bytes, rate: int) -> None:
         now = time.monotonic()
@@ -63,6 +64,7 @@ class StopWatch:
         self.until = max(now, self.until) + len(pcm) / 2 / rate
 
     def cut(self, after: float = -1e9) -> None:
+        self.cuts += 1
         self.until = min(self.until, max(after, time.monotonic()))
 
 
@@ -138,7 +140,7 @@ class Brain:
         self.hub, self.audio = self, Audio()
         self.audio.speaker = StopWatch()
         self.engine = SimpleNamespace(handled=lambda: False, others_t=NEVER)
-        self.last_stop_t, self.over = NEVER, ""
+        self.last_stop_t, self.over, self.last_lines = NEVER, "", []
         self.now: dict = {}
 
     def on_words(self, text: str, final: bool) -> None:

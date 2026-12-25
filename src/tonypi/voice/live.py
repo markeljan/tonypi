@@ -44,7 +44,7 @@ from tonypi.mind.memory import memory, remember_event, working_memory
 from tonypi.voice import eleven
 from tonypi.voice.audio import NEVER
 from tonypi.voice.codex import VOICE, Codex
-from tonypi.voice.talk import OFFER, Talk, clock, part_of
+from tonypi.voice.talk import NUMBERS, OFFER, Talk, clock, part_of
 
 log = logging.getLogger("tonypi.voice.live")
 
@@ -487,7 +487,7 @@ class LiveBrain(Codex):
     async def get_ready(self) -> None:
         """Now and then while nobody talks: what makes the next start of the voice quicker, and what he is to say within a
         week. A voice that cannot be reached is found out now, not when somebody talks to him."""
-        promised = [aloud(p["say"] or p["text"]) for p in memory().due(time.time() + 8 * 86400)]
+        promised = [aloud(p["say"] or p["text"]) for p in memory().due(time.time() + 8 * 86400)] + NUMBERS
         while (r := models.pick("voice")) and r.via == "eleven":
             try:
                 return await self.account(r).get_ready(promised)
@@ -680,16 +680,17 @@ class LiveBrain(Codex):
         news = ev.topic in ("recovered", "practising", "learned")
         if ev.topic in ("dreamed", "dreaming") and (news := self.talk.dreamed(ev)) is None:
             return
-        wrong, left = "", []
+        wrong, left, often = "", [], ""
         if ev.topic == "moved":
             if self.talk.turning or ev.mono < self.talk.whole_t + 0.3 and ev.data.get("job") != self.talk.row[0]:
                 return  # one turn of many: he is told when he is through with all of them
             if ev.data.get("job") in self.talk.refused:
                 return  # the answer has told him
+            often = self.talk.how_often(ev)
             wrong, left = self.talk.moved(ev.data.get("job"), str(ev.data.get("move")), str(ev.data.get("result")))
         if ev.topic == "practising" and ev.data.get("state") in ("over", "waits"):
             self.talk.practises_until = NEVER
-        if text := describe(ev.topic, ev.data):
+        if text := describe(ev.topic, ev.data) + often:
             if wrong or ev.data.get("job") in self.talk.jobs and ev.data.get("result") == "failed":
                 return self.talk.went_wrong(text, wrong, left)
             text += OFFER * (news and ev.topic == "dreamed")

@@ -181,6 +181,22 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   quick, within 0.1 s. Patient is out because a lone "Stop." then took 5 s in 2 of 8 tries.
 - **Several moves in one breath.** "Wave, then bow, then turn left" is one `act` with the rest in `then`. The next one
   starts when tonyd reports the one before it as done; a stop, a failure or another `act` ends the row.
+- **Ten squats, and counting them.** Asked for five squats and to count them, he wrote "One. Two. Three. Four. Five." into
+  his answer, and had said it before his first squat was over, 3 of 3 times. Then two more he counted and did not do, and
+  asked how many were left he guessed (2026-12-25). So the robot counts: with `aloud` in the call to `act` it says each
+  number by itself, from a recording, when tonyd tells that the next one begins (`Talk.body_says`), and on a walk, which
+  is all one part for his body, by the clock. While anybody talks it leaves the number out. His body does a move five
+  times at most at one go, so twelve are three goes (`in_goes`), and he hears of twelve. Whoever talks to him meanwhile
+  has him reminded of which one he is at and how many are to come.
+- **First the words, then the move.** "Count down from five, and then clap": his answer and the call come together, and he
+  clapped at "five", 3 of 3 times (2026-12-25). And in 8 of 24 such answers he called first and spoke afterwards, and
+  bowed before the joke. So he says `after` in the call: while he moves it means "when this move is over", and while he
+  stands still "when they have heard what I say now". The move waits for the last word (`Talk.says_first`), and a stop
+  meanwhile ends it: 23 of the last 24 times all of the words came first, and once he had not said `after`. Without it the
+  move waits only for a long text or three short sentences that are still to be heard. The rest he says while he moves.
+- **"Let me look."** Asked about the weather he said "A moment. I am looking at tomorrow", and nobody was looking, 2 of 27
+  times (2026-12-25). When his answer ends with such a promise, he has used no tool and nothing else is under way, he is
+  told so half a second later and does it (`Talk._only_promises`).
 - **Stories to their end.** Whatever he could not say because somebody talked over him is "..." in the conversation's
   history. The model takes that for a way to talk: once two stories had been cut off it left 2 of 3 later ones without an
   end, whatever its instructions said (2026-12-25). So the robot tells it to go on when a story stops like that and nobody
