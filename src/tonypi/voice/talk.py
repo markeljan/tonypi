@@ -230,6 +230,7 @@ REST = ("<senses>When they talked over you, you were about to say this, and nobo
 # "Do five squats and tell me a story meanwhile." "Wait." "Go on.": he went on with the story alone (2026-12-25)
 UNDONE = " And your body had not done this yet: {}.", "call `act` for it, and "
 REST_WORDS = 30  # hardly more of it: with 200 to 400 words he jumped somewhere into them, 3 of 18 times (2026-12-25)
+REST_ALL = 80  # but so few of them whole, or he stopped where the piece did, 3 of 3 times (2026-12-25)
 ENOUGH = "A word, or none. What you were telling is over, too, until your human asks you to go on."
 MOVED_SINCE = ("<senses>Hands have moved your joints since you kept how you stand. This is another pose, and it is not "
                "saved.</senses>")
@@ -617,6 +618,7 @@ class Talk:
         self.undone: tuple[float, list[str]] = NEVER, []  # when his body was stopped, and what it still had to do
         self.was_cut = False  # somebody has talked over him in this conversation
         self.rest = ""  # ... and that was still to come
+        self.heard_t = NEVER  # when they had last said something to him
         self.only_a_word = False  # ... and it was to stop him: more than a word nobody is to hear
         self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
         self.again: dict[str, int] = {}  # how often he has asked for one of them again
@@ -821,7 +823,7 @@ class Talk:
         self._was_said()  # whoever answers has heard him
         self.gone_on, self.n_said, self.astray, self.unfinished, self.acted = 0, 0, False, False, False
         self.only_a_word = self.called = self.promised = self.has_seen = self.will_see = False
-        self.times = []
+        self.times, self.heard_t = [], time.monotonic()
         self.at_it.clear()
         self.again.clear()
         self._begin_anew()
@@ -898,16 +900,22 @@ class Talk:
 
     async def _keep_the_rest(self, rest: str) -> None:
         """His voice forgets what nobody has heard. Asked to go on after a "wait", it added one sentence to its story, or began
-        it anew (2026-12-24)."""
-        self.rest, began = rest, time.monotonic()
+        it anew (2026-12-24). He is told when they have his answer, and before they say more: "Go on" came at once, and the
+        rest of the story only behind another one (2026-12-25)."""
+        self.rest, began, answered = rest, time.monotonic(), False
         talked_t = began
         while time.monotonic() - talked_t < REST_S:
             await asyncio.sleep(0.05)
+            his = self.audio.talking
+            answered = answered or his and (self.heard_t > began or self.only_a_word)
             if self.hub.talks():
+                if answered and not his:
+                    break
                 talked_t = time.monotonic()
         if self.rest is rest:  # else more of it is known by now
             ends = (m.end() for m in re.finditer(r"[.!?][\"”’']?(?= )", rest))
-            next_ = next((rest[:end] for end in ends if len(rest[:end].split()) >= REST_WORDS), rest)
+            next_ = rest if len(rest.split()) <= REST_ALL else next(
+                (rest[:end] for end in ends if len(rest[:end].split()) >= REST_WORDS), rest)
             t, undone = self.undone  # not when another move took its place
             what, how = UNDONE if undone and t > began - 1 and self._stopped_since(t - 2) else ("", "")
             await self.tell(REST.format(next_[:MEMORY_CHARS // 4], what.format(", ".join(together(undone))), how),
@@ -943,7 +951,9 @@ class Talk:
             self._was_said()
             enough = 0 if self.gone_on else 20 if self.called else 1 if self.was_cut else 10
             dots, n = ("...", "…"), len(text.split())
-            unfinished = text.endswith(dots) or text.startswith(dots) and self.was_cut and not self.gone_on and n < 2 * LONG
+            ends = self.rest and part_of(*(" ".join(t.split()[-5:]) for t in (self.rest, text)))  # that was all of it
+            unfinished = text.endswith(dots) or (
+                text.startswith(dots) and self.was_cut and not (self.gone_on or ends) and n < 2 * LONG)
             if unfinished and n > enough and self.gone_on < GO_ONS and not self.only_a_word:
                 await asyncio.sleep(0.2)
                 if not (self.saying or self.hub.talks()):  # nobody asks him what happened then

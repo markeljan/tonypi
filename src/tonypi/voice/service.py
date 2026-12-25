@@ -48,6 +48,7 @@ from tonypi.companion.attention import (
     Verdict,
     called,
 )
+from tonypi.companion.engine import EARLY_S
 from tonypi.companion.sight import look
 from tonypi.core import bus
 from tonypi.core.client import LabClient
@@ -164,6 +165,7 @@ class Hub:
         self.word_over, self.word_over_t = [], NEVER  # somebody said a word while he talked
         self.read_t = 0.0  # when the second pair of ears had the first word of what is being said, 0: nothing is
         self.words_t = NEVER  # ... and its newest one
+        self.read: list[tuple[float, str]] = []  # ... and all that it has read since he was last told what somebody said
         self.opened_t = NEVER  # when his own were opened later than usual
         self.over: list[str] = []  # somebody talks over him: what they have said so far, pause by pause
         self._next: asyncio.TimerHandle | None = None  # what comes unless somebody says more
@@ -309,6 +311,7 @@ class Hub:
         first_t, self.read_t = self.read_t or now, 0.0 if paused else self.read_t or now
         if self.live.own_words(text, paused):
             return
+        self.read = [*(r for r in self.read[-9:] if r[0] != first_t), (first_t, text)]
         self.words_t = NEVER if paused else now
         whole = FINISHED.search(text)
         short = whole and len(text.split()) < 3
@@ -410,12 +413,26 @@ class Hub:
         if not text:
             return None
         self.unanswered = True
-        verdict = self.engine.on_utterance(text, "mic", replayed_stop=self._replayed_stop())
+        for part in self._as_read(text):
+            verdict = self.engine.on_utterance(part, "mic", replayed_stop=self._replayed_stop())
         if not verdict.stop:
             self.live.utterance_done(text, verdict)
             if verdict.addressed != "no":
                 self.look_up()
         return verdict
+
+    def _as_read(self, text: str) -> list[str]:
+        """After a "Hold on." or a "Stop." that stopped his body, ElevenLabs can wait for more, 2 of 5 times. Then it takes the
+        next words, 4 s later, for the rest of that sentence: "Hold on. Go on." As his body had been stopped by just that
+        sentence it stayed locked, and he had to be asked once more (2026-12-25). What the second pair of ears has read so
+        long after the stop is a sentence of its own, as it is when ElevenLabs is quicker."""
+        read, self.read, words = self.read, [], text.split()
+        if len(read) > 1 and read[0][0] <= self.engine.stop_t < read[1][0] - SILENT_S:
+            n = len(read[0][1].split())
+            if len(words) > n and part_of(read[0][1], " ".join(words[:n])):
+                known = time.monotonic() - self.engine.stop_t < EARLY_S - 0.1  # else it would stop him a second time for that
+                return [" ".join(words[:n])] * known + [" ".join(words[n:])]
+        return [text]
 
     def on_transcript(self, piece: str) -> None:
         """GPT-Live tells what it hears piece by piece and never says when an utterance is over: a second of silence."""

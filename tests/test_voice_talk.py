@@ -2842,6 +2842,46 @@ def test_stop_does_not_wait_for_a_model_and_a_new_request_lifts_it(house):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("stop, ago_s", [("Hold on.", 0), ("Stop.", 0), ("Stop.", 6)])
+def test_what_is_said_so_long_after_a_stop_is_a_sentence_of_its_own(house, stop, ago_s):
+    """ElevenLabs can wait for more after "Hold on.", and takes whatever comes for the rest of it."""
+    async def run():
+        async with house() as h:
+            async def says(text, seconds=0.8):
+                h.eleven.saying, h.level = text, 6000
+                await asyncio.sleep(seconds)
+                h.level = 200
+
+            async def squats(text):
+                h.eleven.patience_s = 0.4
+                assert (await ask(h, text, lambda e: e.calls("act", move="squat", count=5)))["result"]["ok"]
+                h.eleven.patience_s = 99
+                await soon(lambda: h.hub.body_now().busy and time.monotonic() - h.hub.words_t > 2)
+            await squats("Teddy, do five squats.")
+            await says(stop)
+            await soon(lambda: h.hub.body_now().latched)
+            await asyncio.sleep(2.5)
+            await says("Go on.")
+            await soon(lambda: len(h.hub.read) == 2 and not h.hub.read_t)
+            for t in ("stop_t", "early_stop_t"):  # it was a while ago
+                setattr(h.hub.engine, t, getattr(h.hub.engine, t) - ago_s)
+            h.hub.read[0] = (h.hub.read[0][0] - ago_s, h.hub.read[0][1])
+            t = h.hub.last_stop_t
+            await h.eleven.hears(f"{stop} Go on.")
+            await soon(lambda: not h.hub.body_now().latched)
+            assert h.hub.last_stop_t == t and not h.hub.read
+
+            await squats("Do five more.")
+            await says("Stop.", 0.6)
+            await asyncio.sleep(0.4)
+            await says("Go home.")
+            await soon(lambda: len(h.hub.read) == 2 and not h.hub.read_t)
+            await h.eleven.hears("Stop. Go home.")  # that was one breath, and he stays where he is
+            await asyncio.sleep(0.5)
+            assert h.hub.body_now().latched
+    asyncio.run(run())
+
+
 def said() -> list[str]:
     return [e["text"] for e in memory().events(("said",))]
 
@@ -3137,10 +3177,30 @@ def test_told_to_stop_in_a_story_he_knows_how_far_he_got(house, words_first):
     asyncio.run(run())
 
 
+def test_asked_to_go_on_at_once_he_knows_what_is_left_and_when_that_is_over(house):
+    async def run():
+        async with house() as h:
+            def told(what):
+                return [m["text"] for m in h.eleven.got if what in m.get("text", "")]
+            await tells_a_story(h)
+            await h.somebody_says("Wait.", lambda e: e.speaks("Waiting.", 0.5))
+            await soon(lambda: said()[1:] == ["Waiting."] and not h.hub.audio.talking)
+            assert not told("nobody has heard it")  # with that he might have gone on
+
+            async def goes_on(e):
+                rest, = told("nobody has heard it")
+                await e.speaks(f"...{rest.split('"')[1]}", 1.0)
+            await ask(h, "Go on.", goes_on)
+            await soon(lambda: said()[-1].endswith("by the sea"))
+            await asyncio.sleep(1)
+            assert not told(GO_ON)  # there is no more of it
+    asyncio.run(run())
+
+
 def test_of_a_long_story_he_is_told_the_next_sentences_and_of_an_older_one_nothing(monkeypatch):
     monkeypatch.setattr("tonypi.voice.talk.REST_S", 0.1)
     line, told, quiet = "The old lighthouse stood on a rock, far out in the grey sea.", [], True
-    audio = SimpleNamespace(speaker=SimpleNamespace(cut=lambda: None))
+    audio = SimpleNamespace(speaker=SimpleNamespace(cut=lambda: None), talking=False)
     hub = SimpleNamespace(audio=audio, talks=lambda: not quiet, engine=SimpleNamespace(on_tony_spoke=lambda text: None),
                           last_stop_t=0.0)
 
@@ -3159,6 +3219,10 @@ def test_of_a_long_story_he_is_told_the_next_sentences_and_of_an_older_one_nothi
         await soon(lambda: told)
         rest = " ".join(line.split()[3:]) + f" {line} {line}"
         assert told == [(REST.format(rest, "", ""), False, "rest")]
+        told.clear()
+        tells(" ".join([line] * 6), 3)  # there is little left: all of it, or he stopped where the piece did
+        await soon(lambda: told)
+        assert told == [(REST.format(" ".join(line.split()[3:] + [line] * 5), "", ""), False, "rest")]
         for hub.last_stop_t, body in ((time.monotonic() - 9, ("", "")),  # he has begun another move instead
                                       (time.monotonic(), (UNDONE[0].format("squat 4, bow"), UNDONE[1]))):
             told.clear()
