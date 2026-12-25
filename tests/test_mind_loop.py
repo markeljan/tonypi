@@ -23,6 +23,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("TONYPI_RUN_DIR", str(tmp_path / "run"))
     (tmp_path / "live").mkdir()
     (tmp_path / "brain" / "journal").mkdir(parents=True)
+    monkeypatch.setattr(tools, "READ_S", 0)  # each call here has read the answer to the one before
     return tmp_path
 
 
@@ -189,13 +190,35 @@ def test_a_timer_that_runs_is_changed_without_sums():
 
     set_t = time.time() - 50
     memory().note("The eggs are done.", "promise", due=set_t + 180, now=set_t)
-    assert "due in about 2 minutes: The eggs" in tools.call("recall", {"query": "eggs"})
+    assert "due in 2 minutes and 10 seconds: The eggs" in tools.call("recall", {"query": "eggs"})
     got = ask(remind_at="5 minutes", changes="n1")  # in all, not from now on
-    assert "remind them in about 4 minutes (5 minutes in all), once" in got and "or \"2 more minutes\"" in got
-    assert "in about 6 minutes (7 minutes in all), once" in ask(remind_at="2 more minutes", changes="n2")  # his sum: 6
-    assert "in about 3 minutes (4 minutes in all), once" in ask(remind_at="4 minutes", changes="n3")
-    assert "in 5 minutes" in ask(remind_at="five more minutes")  # nothing is running any more
+    assert ", 5 minutes in all. You will remind them in 4 minutes and 10 seconds, once" in got and '"2 more minutes"' in got
+    assert "n3, 7 minutes in all. You will" in ask(remind_at="2 more minutes", changes="n2")  # his sum: 6
+    assert "n4, 4 minutes in all. You will" in ask(remind_at="4 minutes", changes="n3")
+    assert "n5, 3 minutes in all. You will" in ask(remind_at="1 minute less", changes="[n4]")
+    assert "n6, 5 minutes in all. You will" in ask(remind_at="2 more minutes", changes="n5 2 more minutes")
+    assert "Nothing else has changed: n5 is not set." in (got := ask(remind_at="five more minutes", changes="n5"))
+    assert "in 5 minutes, once" in got  # that one is over
     assert "whole length" not in ask(remind_at="tomorrow 08:00")
+
+
+def test_two_more_minutes_come_on_top_whatever_he_makes_of_them():
+    def ask(remind_at, changes=""):
+        return tools.call("remember", {"text": "The eggs are done.", "say": "The eggs.", "remind_at": remind_at,
+                                       "changes": changes})
+
+    m, now = memory(), time.time()
+    first = m.event("heard", "Set a timer for six minutes.", t=now - 32)
+    m.note("The eggs are done.", "promise", due=now - 30 + 360, now=now - 30, evidence=[first])
+    m.event("heard", "Give them two more minutes.", t=now)
+    assert ", 8 minutes in all." in ask("7 and a half minutes", "n1")  # what was left, and two
+    assert ", 4 minutes in all." in ask("4 minutes", "n2")  # those two minutes he has had
+    m.event("heard", "And ten more minutes for the bread.", {"to_me": False}, t=now)
+    assert ", 5 minutes in all." in ask("5 minutes", "n3")
+    m.event("heard", "Ten more minutes and I am done with this book.", t=now - 60)
+    assert ", 6 minutes in all." in ask("6 minutes", "n4")  # that was not said just now
+    m.event("heard", "Half a minute more.", t=now + 0.1)
+    assert "in 9 minutes, once" in ask("9 minutes")  # one more timer
 
 
 def test_a_reminder_does_not_end_because_something_is_noted_about_it():
@@ -237,7 +260,7 @@ def test_at_eight_instead_does_not_wake_them_at_half_past_six_as_well():
 def test_five_more_minutes_do_not_end_the_alarm_of_every_morning():
     ask = {"text": "Wake Sam.", "say": "Half past six.", "wake": True}
     tools.call("remember", {**ask, "remind_at": "06:30", "every": "weekday"})
-    got = tools.call("remember", {**ask, "remind_at": "5 minutes", "changes": "n1"})
+    got = tools.call("remember", {**ask, "remind_at": "5 more minutes", "changes": "n1"})  # not tomorrow at 6:35
     assert "You will wake them in 5 minutes, once" in got and "What they have every weekday stays: [n1] reminder, due" in got
     first = memory().notes()[0]["due"]
     assert [(n["id"], n["every"]) for n in memory().notes()] == [("n1", "weekday"), ("n2", "")]
@@ -275,7 +298,7 @@ def test_an_id_is_right_when_the_words_beside_it_fit_nothing_else():
     assert tools.call("forget", {"what": "n1 the nap", "sure": True}).startswith("Called off: Sam lay down")
 
 
-def test_what_is_over_is_neither_called_off_nor_deleted():
+def test_what_is_over_is_neither_called_off_nor_deleted(monkeypatch):
     for text in "Timer for the eggs.", "Water the plants.":
         tools.call("remember", {"text": text, "say": text, "remind_at": "4 minutes"})
     tools.call("forget", {"what": "n1 eggs", "sure": True})
@@ -283,7 +306,12 @@ def test_what_is_over_is_neither_called_off_nor_deleted():
     assert got.startswith("Nothing called off and nothing deleted, that is over already. Still set: [n2] reminder, due in 4 min")
     assert "Still set: [n2]" in tools.call("forget", {"what": "the bins", "day": "Monday"})
     assert "[n1] reminder, over" in tools.call("recall", {"query": "eggs"})
-    assert tools.call("forget", {"what": "eggs", "sure": True}).startswith("Nothing deleted yet. This would go for good:")
+    monkeypatch.setattr(tools, "READ_S", 5)
+    for _ in range(2):  # both at once: he has not read the answer to the first
+        got = tools.call("forget", {"what": "eggs", "sure": True})
+        assert got.startswith("Nothing deleted yet. This would go for good:")
+    tools.call("remember", {"text": "Timer for the rice.", "say": "The rice.", "remind_at": "9 minutes"})
+    assert "nothing deleted, that is over" in tools.call("forget", {"what": "n1 timer", "sure": True})
 
 
 def test_the_wrong_id_calls_off_nothing():

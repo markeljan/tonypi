@@ -647,10 +647,12 @@ def test_he_takes_a_picture_and_can_forget_it(house, monkeypatch):
                 asks = (await e.calls("forget", what="picture"))["result"]["result"]  # which one?
                 ids = re.findall(r"e\d+", asks)
                 assert "Nothing deleted" in asks and len(ids) == 2 and len(list(pictures.folder().iterdir())) == 4
+                await asyncio.sleep(0.25)  # he reads that
                 got = (await e.calls("forget", what=f"[{ids[0]}]"))["result"]["result"]
                 assert "1 of them with a picture" in got and not about.exists()
                 assert [f.suffix for f in sorted(pictures.folder().iterdir())] == [".jpg", ".json"]  # the other one
                 assert "Nothing deleted" in (await e.calls("forget", what="red hat"))["result"]["result"]
+                await asyncio.sleep(0.25)
                 assert "with a picture" in (await e.calls("forget", what="red hat", sure=True))["result"]["result"]
                 assert not list(pictures.folder().iterdir())
             await ask(h, "Teddy, take a picture of me.", shoot)
@@ -1407,7 +1409,9 @@ def test_he_knows_what_time_it_is_an_hour_later(house):
             assert len(told()) == 1
             h.hub.live.talk.clock_t -= 10
             await ask(h, "How long is left?", lambda e: e.speaks("Two minutes."))
-            assert len(told()) == 2 and " In about 2 minutes you will say: Your eggs are done. [n1]</" in told()[1]
+            assert len(told()) == 2
+            assert re.search(r' Left until you say "Your eggs are done\." \[n1\] at [a-z -]+: 2 minutes( and 10 seconds)?\.<',
+                             told()[1])
     asyncio.run(run())
 
 

@@ -17,7 +17,9 @@ from tonypi.mind.memory import memory, related, tell
 
 log = logging.getLogger(__name__)
 MANY = 8  # more memories than that go only when somebody has said yes to it
-SURE_S = 600  # so long he may go on with a deletion after he has been shown what would go
+SURE_S = 600  # so long he may go on with a deletion after he has been shown what would go ...
+READ_S = 0.2  # ... and not before he can have read that: he makes several calls at once
+ASKED_S = 30  # what was heard so long ago may be what he is asked to do now
 _ID = re.compile(r"\b[ne]\d+\b")
 _SHOT = re.compile(r"\b(pictures?|photos?|photographs?|videos?|films?|clips?|shots?|snapshots?)\b", re.I)
 
@@ -43,7 +45,7 @@ def recall(query: str, **_) -> str:
 def remember(text: str, about: str = "human", remind_at: str = "", say: str = "", every: str = "", wake: bool | None = None,
              changes: str = "", **_) -> str:
     m, now = memory(), time.time()
-    old = next((n for n in m.notes() if n["id"] == changes.strip(" []")), None)
+    old = next((n for n in m.notes() if n["id"] in _ID.findall(changes)), None)  # "n5 2 more minutes" was for n5
     due = since = None
     if every and not (every := when.often(every)):
         return "Not noted: every is day, weekday, week or a length like 2 hours. For two days of the week set two reminders."
@@ -53,10 +55,16 @@ def remember(text: str, about: str = "human", remind_at: str = "", say: str = ""
         remind_at = f"{when.step(every):.0f} seconds"
     if remind_at and not say:  # "Make it half an hour" came without it, 4 of 14 times, and he would have read out the note
         return "Not noted yet: `say` is missing, the one short sentence you will say then. Call `remember` again with it."
+    heard = m.events(("heard",), since=now - 300, n=2)
     if remind_at:
-        timer = when.length(remind_at)
-        due = when.moved(remind_at, old["t"], old["due"], now) if old and old["due"] else None
-        since = old["t"] if due and when.is_timer(old["t"], old["due"]) else None  # it has been running since then
+        timer = when.length(remind_at) or when.more(remind_at)
+        if timer and old and old["due"] and not old["every"]:  # one of every morning, just heard, is due tomorrow
+            due = when.moved(remind_at, old["t"], old["due"], now)
+            since = old["t"] if when.is_timer(old["due"]) else None  # it has been running since then
+            asked = [e["text"] for e in heard if e["t"] > now - ASKED_S and e["data"].get("to_me", True)
+                     and int(e["id"][1:]) not in old["evidence"]]  # else that is done already
+            if asked and (on_top := when.more(asked[-1])):  # he added "two more minutes" to what was left, not to the whole
+                due = old["due"] + on_top
         if (due := due or when.moment(remind_at, now)) is None:
             return (f"Not noted: {remind_at!r} is neither a time like 18:30, tomorrow 08:00 or 2026-12-31T18:00 nor a length "
                     "like 10 minutes.")
@@ -74,14 +82,14 @@ def remember(text: str, about: str = "human", remind_at: str = "", say: str = ""
     stays = fits and due and old["every"] and not every  # "five more minutes", said to the alarm of every morning
     if stays and not timer and when.step(old["every"]) >= 86400 and when.comes_on(due, old["due"], old["every"]):
         old = m.leave_out(old, due)  # "tomorrow at eight": and not at half past six as well
-    heard = [int(e["id"][1:]) for e in m.events(("heard",), since=now - 300, n=2)]
     n = m.note(text, "promise" if due else "fact", about, weight=4, source="owner", t=since, due=due, say=say, every=every,
-               wake=wake, replaces=[int(old["id"][1:])] if fits and not stays else [], evidence=heard)
+               wake=wake, replaces=[int(old["id"][1:])] if fits and not stays else [],
+               evidence=[int(e["id"][1:]) for e in heard])
     if not due:
         return f"Noted. [n{n}]" + ("" if fits or not changes else f" But {changes} is " + (
             f"about something else: {old['text']}" if old else "none of your memories") + " Nothing else has changed.")
-    in_all = f" ({when.until(due, since).removeprefix('in ')} in all)" if since and now - since > 5 else ""
-    got = [f"Noted as n{n}. You will {'wake' if wake else 'remind'} them {when.spoken(due, now)}{in_all}, " + (
+    in_all = f", {when.left(due, since)} in all" if since and now - since > 5 else ""
+    got = [f"Noted as n{n}{in_all}. You will {'wake' if wake else 'remind'} them {when.spoken(due, now)}, " + (
         f"and every {every} from then on" + (", at night only if they are up" if when.step(every) < 43200 else "")
         if every else "once") + (": you call, louder each time, until they answer." if wake else ".")]
     if stays:
@@ -92,6 +100,8 @@ def remember(text: str, about: str = "human", remind_at: str = "", say: str = ""
                 (f" and day=\"{when.date(due)}\"." if o["every"] else ".")
                 for o in m.notes(("promise",)) if o["wake"] and o["id"] != f"n{n}" and when.date(due) not in o["skip"]
                 and when.comes_on(due, o["due"], o["every"])]
+    if changes and not old:
+        got.append(f"Nothing else has changed: {changes} is not set.")
     got.append(f"To change it: `remember` with changes=\"n{n}\"" + (
         " and its new whole length, or \"2 more minutes\"." if timer and not every else "."))
     return " ".join([*got, f"{'When they are up before that' if wake else 'To call it off'}: `forget` with what=\"n{n}\"."])
@@ -101,7 +111,8 @@ def _named(what: str) -> tuple[set[str], str]:
     """The ids in it, or else the words. When these fit other notes and not that one, he has mixed them up: "n12 vitamins" is
     no dentist. That way he called off the wrong reminder, 1 of 8 times (2026-12-24)."""
     ids, words = set(_ID.findall(what)), " ".join(re.findall(r"\w[\w'-]*", _ID.sub(" ", what)))
-    if ids and words and (fit := {n["id"] for n in memory().notes() if related(words, n["text"])}):
+    if ids and words and (fit := {n["id"] for n in memory().notes(current=False)
+                                  if related(words, n["text"]) and (not n["until"] or n["id"] in ids)}):
         ids = {i for i in ids if i[0] == "e" or i in fit}
     return ids, "" if ids else words
 
@@ -130,7 +141,7 @@ def forget(what: str, sure: bool = False, day: str = "", **_) -> str:
                     "\nCall forget again with the id of the one that is meant.")
         return "There was nothing about that to forget." + still * bool(day)
     t, shown, upto = m.shown
-    seen = now - t < SURE_S and all(i in shown or i[0] == "e" and int(i[1:]) > upto for i in would["ids"])
+    seen = READ_S < now - t < SURE_S and all(i in shown or i[0] == "e" and int(i[1:]) > upto for i in would["ids"])
     many = would["found"] > MANY
     if seen and (sure or ids) and not (many and not m.events(("heard",), since=t, n=1)):
         return delete(" ".join(ids) or what, sure=True)

@@ -123,7 +123,7 @@ def test_how_often_something_comes_again():
 
 def test_he_need_not_make_words_of_a_time():
     now = datetime(2026, 12, 24, 20, 30).timestamp()
-    for ahead, said in ((90, "in 90 seconds"), (230, "in about 4 minutes"), (152, "in 2 and a half minutes"),
+    for ahead, said in ((-600, "10 minutes ago"), (230, "in 3 minutes and 50 seconds"),
                         (59 * 60, "in 59 minutes"), (1.5 * H, "in 90 minutes, at ten at night"),
                         (2.5 * H, "at eleven at night"), (4 * H, "at half past twelve at night"),
                         (10 * H, "tomorrow at half past six in the morning"), (15.5 * H, "tomorrow at noon"),
@@ -134,6 +134,28 @@ def test_he_need_not_make_words_of_a_time():
     assert when.calendar(now).endswith(" Friday 25, Saturday 26, Sunday 27, Monday 28, Tuesday 29, Wednesday 30, "
                                        "Thursday 31 December.")
     assert "Thursday 31, Friday 1 January, " in when.calendar(now + 5 * D)
+
+
+def test_the_time_is_what_a_clock_shows():
+    t = datetime(2026, 12, 24, 23, 18, 50).timestamp()
+    assert when.clock(t, t) == "at eleven eighteen at night"
+    assert when.with_time("Up.", t) == "It is eleven eighteen at night. Up."
+
+
+def test_how_long_is_left():
+    for s, said in ((2, "5 seconds"), (41, "40 seconds"), (59, "1 minute"), (90, "1 minute and 30 seconds"),
+                    (152, "2 minutes and 30 seconds"), (350, "5 minutes and 50 seconds"), (596, "10 minutes"),
+                    (1380, "23 minutes"), (3600, "60 minutes")):
+        assert when.left(1000 + s, 1000) == said
+
+
+def test_what_is_to_come_on_top():
+    for text, s in {"Give them two more minutes.": 120, "Oh, they are still soft. Two more minutes.": 120,
+                    "5 more minutes": 300, "Another minute, please.": 60, "another half an hour": 1800,
+                    "ten minutes longer": 600, "Can you wake me ten minutes earlier?": -600, "Make it six.": None,
+                    "Make it five minutes in all.": None, "Not two more minutes, five more minutes.": None,
+                    "One more joke in five minutes.": None}.items():
+        assert when.more(text) == s, text
 
 
 def test_who_is_woken_hears_what_time_it_is_then():

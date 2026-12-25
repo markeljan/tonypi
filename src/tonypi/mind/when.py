@@ -36,6 +36,7 @@ _HOURS = {w for n in _WORDS for w in n.split("-") if w} | {"half", "quarter", "n
 _TELLS = _HOURS | {*"a afternoon already am an and at clock evening exactly in is it just m minute minutes morning night now o "
                    "of oh p past pm s sharp the to".split()}  # "it's a quarter past seven in the morning" has no other words
 _MORE = re.compile(r"\b(?:more|another|longer|extra|later)\b ?", re.I)
+_LESS = re.compile(r"\b(?:less|fewer|shorter|sooner|earlier)\b ?", re.I)
 _PART = {"morning": (5, 12), "afternoon": (12, 18), "evening": (17, 24), "night": (18, 32)}  # hours; 32 = 8 am next day
 _N = r"(\d{1,3}|" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")"
 _U = r"(minute|min|hour|day|week|month|year)s?"
@@ -228,13 +229,26 @@ def window(text: str, now: float | None = None, loosely: bool = False) -> tuple[
 
 def length(text: str) -> float | None:
     """A length of time, in seconds: "10 minutes", "1h30m", "two hours", "an hour and a half", "five more minutes"."""
-    text = re.sub(r"[a-z]+(-[a-z]+)?", lambda m: _DIGITS.get(m[0], m[0]), _MORE.sub("", text.lower()))
+    text = re.sub(r"\banother (?=sec|min|hour|day|week)", "a ", text.lower())
+    text = re.sub(r"[a-z]+(-[a-z]+)?", lambda m: _DIGITS.get(m[0], m[0]), _MORE.sub("", text))
     text = re.sub(r"\bhours? and a half\b", "hour 30 minutes", re.sub(r"(\d) and a half\b", r"\1.5", text))
     parts = _LONG.findall(text)
     if not parts or re.sub(r"\b(?:in|and|from now)\b|[\s,]", "", _LONG.sub("", text)):
         return None
     return sum((float(n) if n else 0.5 if half else 1) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 7 * 86400}[u]
                for n, half, u in parts)
+
+
+def more(text: str) -> float | None:
+    """The seconds that are to come on top, when a sentence says one such length: 120 in "Give them two more minutes.", and
+    -600 in "ten minutes earlier"."""
+    found = set()
+    for clause in re.split(r"[.,;:!?]+(?:\s|$)", text):
+        said = clause.split()
+        parts = (" ".join(said[i:i + n]) for n in range(len(said), 1, -1) for i in range(len(said) - n + 1))
+        if part := next((p for p in parts if (_MORE.search(p) or _LESS.search(p)) and length(_LESS.sub("", p))), ""):
+            found.add(length(_LESS.sub("", part)) * (-1 if _LESS.search(part) else 1))
+    return found.pop() if len(found) == 1 else None
 
 
 def moment(text: str, now: float) -> float | None:
@@ -267,19 +281,19 @@ def that_day(day: str, t: float, now: float) -> float | None:
     return moment(f"{name[0] if name else day} {datetime.fromtimestamp(t):%H:%M}", now)
 
 
-def is_timer(since: float, due: float) -> bool:
-    """Was this time given as a length when it was noted, "in ten minutes"? Then it is whole minutes after that."""
-    return abs(due - since - round((due - since) / 60) * 60) < 1
+def is_timer(due: float) -> bool:
+    """Was this time given as a length, "in ten minutes"? One that the clock shows has no odd seconds."""
+    return due % 60 != 0
 
 
 def moved(text: str, since: float, due: float, now: float) -> float | None:
     """The new time of a reminder that is still to come, noted at `since`, when somebody gives it as a length. "Five more
     minutes" come on top of it. "Make it five minutes" is the whole length of a timer, however long that has been running."""
+    if on_top := more(text):
+        return due + on_top
     if (s := length(text)) is None:
         return None
-    if _MORE.search(text):
-        return due + s
-    return since + s if is_timer(since, due) and since + s > now else now + s
+    return since + s if is_timer(due) and since + s > now else now + s
 
 
 def often(every: str) -> str:
@@ -358,30 +372,27 @@ def ago(t: float, now: float | None = None) -> str:
     return ""
 
 
-def until(t: float, now: float) -> str:
-    """How long it is until then, as people say it: "in 90 seconds", "in about 4 and a half minutes", "in 75 minutes". Of "3
-    minutes and 50 seconds" a model made "about three minutes"."""
-    s = t - now
-    if not 1 <= s < 6000:
-        return ago(t, now)
-    if s < 120:
-        return f"in {s:.0f} seconds"
-    halves = round(s / 30) if s < 600 else 2 * round(s / 60)
-    about = "about " * (s < 600 and abs(s - 30 * halves) > 5)
-    return f"in {about}{halves // 2}{' and a half' * (halves % 2)} minutes"
+def left(t: float, now: float) -> str:
+    """How long it still is until then, less than two hours: "5 minutes and 50 seconds". Of rounder words, "almost six minutes",
+    his model took something off once more, 13 of 39 times, and of these 3 of 42 times (2026-12-25)."""
+    s = max(t - now, 5)
+    s = 5 * round(s / 5) if s < 60 else 10 * round(s / 10) if s < 1200 else 60 * round(s / 60)
+    return " and ".join(f"{n} {unit}{'s' * (n != 1)}" for n, unit in zip(divmod(s, 60), ("minute", "second")) if n)
 
 
 def spoken(t: float, now: float) -> str:
     """A time to come as he says it: "in 3 minutes", "in 90 minutes, at ten at night", "tomorrow at half past six in the
     morning"."""
     s = t - now
-    return until(t, now) if s < 3600 else f"{until(t, now)}, {clock(t, now)}" if s < 6000 else clock(t, now)
+    if s < 1:
+        return ago(t, now)
+    return clock(t, now) if s >= 6000 else f"in {left(t, now)}" + (f", {clock(t, now)}" if s >= 3600 else "")
 
 
 def clock(t: float, now: float) -> str:
     """The same by the clock alone: "at ten at night", "at nine forty-two in the evening". A model that has to make words of
     22:00 said "half past ten", and of 20:53 "three minutes past eight"; of "eighteen minutes to ten" it made "ten to ten"."""
-    d, at = datetime.fromtimestamp(t + 30), datetime.fromtimestamp(now)
+    d, at = datetime.fromtimestamp(t), datetime.fromtimestamp(now)  # 23:18:50 is eleven eighteen, as on every clock
     h, m, days = d.hour, d.minute, (_day(d) - _day(at)).days
     n, hour, near = min(m, 60 - m), _WORDS[h % 12 or 12], _WORDS[(h + (m > 30)) % 12 or 12]
     part = "at night" if h < 1 or h > 21 else "in the morning" if h < 12 else "in the afternoon" if h < 18 else "in the evening"

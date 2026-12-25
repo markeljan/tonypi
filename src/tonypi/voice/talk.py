@@ -152,7 +152,7 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          "have moved you since. It moves nothing and is done at once.",
          {"undo": {"type": "boolean", "description": "true: stand the way you stood before after all."}}, (), None),
     Tool("volume", "How loud you talk and play music, from now on and until you are told otherwise. Only when they ask you to "
-         "be louder or softer, never by yourself, not even when they go to sleep.",
+         "be louder or softer, or when somebody else is asleep nearby.",
          {"to": {**_S, "enum": ["softer", "louder", "whisper", "normal"]},
           "percent": {"type": "integer", "description": "Only when they name a number. 50 is normal, 100 as loud as you can."}},
          (), None),
@@ -201,7 +201,16 @@ MAKERS_NOTE = re.compile(r"\s*(\((?:[^()]|\([^()]*\))*\)|;.*|\.$)")  # in a move
 def clock() -> str:
     """With the words for it: of 21:32 he made "nearly half past nine" and "twenty thirty-two", 2 of 2 times (2026-12-24)."""
     now = time.time()
-    return f"It is {time.strftime('%A %d %B %Y, %H:%M')}: {when.clock(now - 30, now).removeprefix('at ')}."
+    return f"It is {time.strftime('%A %d %B %Y, %H:%M')}: {when.clock(now, now).removeprefix('at ')}."
+
+
+def timers(now: float) -> str:
+    """What he will say within the hour, when, and how long that still is. Of "in about 6 minutes you will say ..." he made
+    "about four minutes": he took off once more what had been taken off (8 of 14 times), and when the bread is done he worked
+    out wrong, 7 of 9 times (2026-12-25)."""
+    return "".join(f' Left until you say "{p["say"] or p["text"]}" [{p["id"]}] {when.clock(p["due"], now)}: '
+                   f'{when.left(p["due"], now)}.'
+                   for p in memory().due(now + 3600) if p["due"] > now)
 
 
 def has_rung(text: str, wake: bool) -> str:
@@ -479,9 +488,7 @@ class Talk:
     async def _keep_time(self) -> None:
         """A conversation lasts for up to two hours, and he would go on giving the time at which it began. How long a timer
         still has he guessed or read wrong from the clock, 3 of 4 times (2026-12-24): that is counted for him as well."""
-        now, t = time.time(), time.monotonic()
-        soon = "".join(f" {when.until(p['due'], now).capitalize()} you will say: {p['say'] or p['text']} [{p['id']}]"
-                       for p in memory().due(now + 3600) if p["due"] > now)
+        soon, t = timers(time.time()), time.monotonic()
         if t - self.clock_t > (SOON_S if soon else CLOCK_S):
             self.clock_t = t
             await self._tell(f"<senses>{clock()}{soon}</senses>", False)
