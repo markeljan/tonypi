@@ -20,7 +20,10 @@ lab/calibration.py; that was the largest error of all.
    touches the floor with a pad at each corner and two beside its middle. A plate alone touches with its corners only,
    and on a soft floor MuJoCo loses the raised ones; a carpet carries the whole of it (`Variant.soft` in
    lab/physics.py). With one pad in the middle a foot tipped 1.6 times too easily to the side. When he stands on one leg
-   the real foot tips 0.12 degrees forward and 0.11 sideways for every mm that the pressure under it moves.
+   the real foot tips 0.12 degrees forward and 0.11 sideways for every mm that the pressure under it moves. And a foot
+   that carries him stays where it is (`STAYS`). MuJoCo makes friction as soft as the floor, so on a carpet he crept a
+   millimetre a second while he only stood. The real one, told to walk and to turn, turned by 0.1 and 0.4 degrees in the
+   first second, and in here it had been 5 and 2.
 4. Hands. Tony has fixed hands, no servos 17 and 18, and they end 11 mm earlier.
 5. Weight. The battery sits in the middle; in the pinned model it is 15 mm to the left. And his whole weight is
    `FRONT_MM` further in front than in the CAD. That is not the weight of a part but what he does: on his carpet he
@@ -61,6 +64,7 @@ HAND_SHORTER, FINGERTIP = 0.011, 0.005  # m: how much shorter than the CAD, and 
 FLOOR_ONLY = 2  # contact bit shared by the floor and what only touches the floor: the outlines and the pads
 NOT_THE_FLOOR = 4  # ... and by all parts of the body, so that a foot plate still bumps into the other leg
 PAD = 0.003  # m, radius of the pads
+STAYS = 100.0  # MuJoCo's impratio: so much firmer is friction than the floor is soft
 SIDE = 0.6  # the two pads beside the middle of a sole sit so far out, as a share of half its width
 OUTLINE_FRICTION = (0.7, 0.005, 0.0001)  # painted aluminium and plastic, less grip than the rubber soles
 RUBS = 0.15  # N m inside a servo: at rest it is 0.3 to 0.4, on the move 0.1
@@ -157,6 +161,7 @@ def load_spec(path: Path | str):
         outline.group, outline.density, outline.mass = 5, 0, 0
     floor = spec.geom("floor")
     floor.conaffinity |= FLOOR_ONLY
+    spec.option.impratio = STAYS
     for geom in spec.geoms:
         if geom.name != floor.name and geom.contype & 1:
             geom.contype, geom.conaffinity = geom.contype | NOT_THE_FLOOR, geom.conaffinity | NOT_THE_FLOOR
