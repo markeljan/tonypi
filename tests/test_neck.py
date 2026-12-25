@@ -70,6 +70,21 @@ def make(head, tmp_path=None, pan=True, **kw):
                      clock=head.clock, sleep=head.sleep, **kw)
 
 
+def dim(head, light):
+    """In so little light his camera's pictures are grainy, darker at the rim, and the chip has a pattern of its own."""
+    y, x = np.mgrid[0:H, 0:W]
+    rim, chip, dice = 1 - 0.35 * np.hypot(x - 320, y - 240) ** 2 / 400**2, np.random.default_rng(5), np.random.default_rng(1)
+    pattern, real = chip.normal(0, 1, (1, W)) + chip.normal(0, 1, (H, 1)) + chip.normal(0, 1.5, (H, W)), head.eye
+
+    def eye():
+        frame = real()
+        frame.bgr = np.clip(light * rim * frame.bgr + pattern + dice.normal(0, 4, (H, W)), 0, 255).astype(np.uint8)
+        return frame
+
+    head.eye = eye
+    return head
+
+
 @pytest.mark.parametrize("pan,tilt", [(4, 0), (-4, 0), (0, 4), (0, -4), (3, -2), (12, 0)])
 def test_the_camera_measures_a_turn(pan, tilt):
     turn = neck.turned(view(10, -10), view(10 + pan, -10 + tilt), LENS)
@@ -146,6 +161,30 @@ def test_someone_stepping_in_front_is_not_a_runaway(tmp_path):
     n._eye = eye
     got = n.aim(16, 0)
     assert got.ok and not n.locked and head.pan == pytest.approx(16, abs=1.3)
+
+
+@pytest.mark.parametrize("light", [0.1, 0.03])
+def test_in_the_dark_he_sees_from_the_whole_picture_what_his_head_does(light):
+    """There hardly a point stands out of the grain, and the grain itself never moves."""
+    head = dim(Head(), light)
+    n = make(head)
+    assert light > 0.05 or neck.turned(head.eye().bgr, head.eye().bgr, LENS) is None
+    got = n.aim(8, -18)
+    assert got.ok and got.seen and (got.pan, got.tilt) == pytest.approx((head.pan, head.tilt), abs=1.0)
+    assert (head.pan, head.tilt) == pytest.approx((8, -18), abs=1.5)
+    assert "stuck" in make(dim(Head(end=0.0), light)).aim(8, 0).why  # and what holds fast he still notices
+
+
+@pytest.mark.parametrize("fault", [None, "stuck", "runaway"])
+@pytest.mark.parametrize("world", [room(3, 0), room(3, 40)])
+def test_where_he_sees_too_little_he_locks_nothing(world, fault):
+    """A plain wall, or a room that is as good as dark: what stays the same there is the grain and the rim of the lens."""
+    head = dim(Head(fault, world=world), 0.5 if world.min() == world.max() else 0.02)
+    n = make(head)
+    for pan, tilt in ((0, -30), (15, 0), (-15, 0)):
+        got = n.aim(pan, tilt)
+        assert not got.ok and got.why == neck.UNSURE and len(got.steps) == neck.BLIND_STEPS + 1
+    assert not n.locked
 
 
 def test_being_carried_somewhere_else_is_not_a_runaway(tmp_path):
