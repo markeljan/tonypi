@@ -130,11 +130,11 @@ def test_a_jolt_is_answered_within_limits():
     assert got.max() == pytest.approx(balance.MOST) and abs(np.diff(got)).max() <= balance.FASTEST * 0.05 + 1e-9
 
 
-def test_the_moves_on_one_leg_and_the_get_ups_ask_for_it():
+def test_the_moves_on_one_leg_the_get_ups_and_the_long_dance_ask_for_it():
     assert BALANCED == {"kick_left": "right", "kick_right": "left", "pose_crane": "left", "pose_hip": "left",
                         "one_leg_left": "left", "one_leg_right": "right",
                         "pose_disco": "left", "model": "left", "get_up_front": "both", "get_up_back": "both",
-                        "get_up_kneeling": "both", "get_up_sitting": "both"}
+                        "get_up_kneeling": "both", "get_up_sitting": "both", "dance_disco": "both"}
     for name in BALANCED:  # what runs by the way while he talks is played without it
         assert "talk" not in moves.read_file(FOLDER / f"{name}.json")["move"].get("tags", ())
 

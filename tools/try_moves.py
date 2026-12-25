@@ -18,7 +18,7 @@ of it on every side, and the round ends when he is no longer well inside his pla
 him off, the one thing he may do is a step or two that bring him back into it.
 
 --careful: the round ends with his first fall, and tools/why_he_fell.py says at once what explains it. It looks at every
-turn too, because only a turn shows how much the floor grips his soles.
+turn too, because a turn shows most about his carpet.
 
 Results in ~/.local/share/tonypi/trials/<time>/: moves.jsonl, one line per move, with what the simulator beside him had
 expected (`compared`, while tonypi-lab runs) and how far it took him, as his legs tell (`went_cm`), as he sees it on the

@@ -82,15 +82,15 @@ def test_it_finds_a_weight_that_nobody_told_it_about(tmp_path, monkeypatch, caps
 
 
 @needs_model
-def test_a_turn_shows_how_much_the_floor_grips(tmp_path, monkeypatch, capsys):
-    """His soles slide in a turn, so on a floor that grips he turns less with the same steps."""
+def test_a_turn_shows_how_soft_the_floor_is(tmp_path, monkeypatch, capsys):
+    """The softer it is, the further he leans in every step and the further his feet twist in it."""
     p, cal, found = Physics(model_path()), Calibration(), {}
-    recording(p, tmp_path / "turn.npz", "turn_left", friction=2.4)
+    recording(p, tmp_path / "turn.npz", "turn_left", soft=0.3)
     angles = lambda counts: np.radians([cal.to_deg(s, float(c)) for s, c in zip(SIDS, counts)])  # noqa: E731
     explain = why.explain
     monkeypatch.setattr(why, "explain", lambda *a: found.update(world=explain(*a, rounds=4)[0]))
     why.look(tmp_path / "turn.npz", p, angles, 32)
-    assert found["world"].friction > 1.5, capsys.readouterr().out
+    assert found["world"].soft < 0.55, capsys.readouterr().out
 
 
 def test_nobody_told_him_to_move(tmp_path):

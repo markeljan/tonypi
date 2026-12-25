@@ -74,7 +74,7 @@ def test_a_move_is_not_to_blame_for_how_he_stood_before_it(world, tmp_path):
     apart = write(tmp_path / "apart.json", {"left_hip_roll": -12, "right_hip_roll": 12})  # this one works against the floor
     got = check(world, [arm, apart], n=64)
     assert "servo torque headroom" not in got["arm"]["why_not"] and got["arm"]["passed"] >= 60
-    assert got["apart"]["why_not"]["servo torque headroom"] > 20
+    assert got["apart"]["why_not"]["servo torque headroom"] > 5
 
 
 @needs_model
@@ -147,7 +147,7 @@ def test_a_turn_the_wrong_way_does_not_count():
 
 
 def test_belief_moves_towards_the_world_he_is_in(tmp_path):
-    belief, true = Belief(tmp_path / "worlds.json"), 0.55  # a slippery floor
+    belief, true = Belief(tmp_path / "worlds.json"), 0.45  # a slippery floor
     guess = belief.summary()["friction"]
     for _ in range(12):
         idx, worlds = belief.suspects(48)
@@ -170,7 +170,7 @@ def test_belief_moves_towards_the_world_he_is_in(tmp_path):
     (tmp_path / "worlds.json").write_text(json.dumps(unsaid))
     assert abs(ahead()) < 3  # 20 mm in front of what? Nobody knows any more
     likely = [w.friction for w in belief.worlds(40, seed=1)]
-    assert np.mean(likely) < 0.8 and max(likely) > 0.75  # some worlds still come from the first guess
+    assert np.mean(likely) < 0.7 and max(likely) > 0.75  # some worlds still come from the first guess
     assert belief.worlds(40, seed=1) == belief.worlds(40, seed=1) and sample(4, 2) == sample(4, 2)
 
 

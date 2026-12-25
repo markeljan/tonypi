@@ -8,9 +8,9 @@ many simulated Tonys: which of them lean and tip over the way he did.
     .venv/bin/python tools/why_he_fell.py --short      # without the course of it
 
 It moves nothing and changes nothing. A fall is over soon and has more than one explanation; a move in which he nearly
-fell says more, and only a turn on the spot says how much the floor grips his soles: they slide in it. What it says
-about his weight, his floor or his ankles belongs into the simulator (lab/worlds.py, motion/body_model.py) once several
-recordings say the same.
+fell says more, and so does a turn on the spot, about how soft his carpet is. How much it grips his soles hardly shows:
+his feet twist in it more than they slide. What it says about his weight, his floor or his ankles belongs into the
+simulator (lab/worlds.py, motion/body_model.py) once several recordings say the same.
 """
 
 from __future__ import annotations
@@ -36,11 +36,10 @@ from tonypi.lab.sim import model_path, radians
 
 LOST_DEG = 30.0  # from here on nothing saves him, and the course is compared no further
 FRAME_S = 0.05  # a walk and a balanced move tell the servos anew so often
-LATE_S = 0.02  # the servos and their readings
+LATE_S = 0.027  # so long after they were told his servos begin
 WIDER = 1.6  # the worlds differ so much more than the ones in which moves are checked
 ROUNDS = 6
 LEAN_SD, JOINT_SD, TURN_SD = 1.5, 2.0, 4.0  # degrees that a right world may be off
-GRIP = (0.5, 3.0)  # how much the floor grips, spread and most: unlike his joints nobody has measured it
 SLOPE = [(0.0, worlds.SLOPE_DEG)] * 2  # typical and spread, like worlds.FIELDS
 LEGS = [i for i, s in enumerate(SIDS) if any(part in JOINTS[s].name for part in ("hip", "knee", "ankle"))]
 
@@ -127,8 +126,6 @@ def explain(p: Physics, program: Program, real: dict, n: int, rounds: int = ROUN
     rng = np.random.default_rng(1)
     typical, spread = np.array([*worlds.FIELDS.values(), *SLOPE]).T
     low, high = np.r_[worlds.LOW, -5, -5], np.r_[worlds.HIGH, 5, 5]
-    grip = list(worlds.FIELDS).index("friction")
-    spread[grip], high[grip] = GRIP
     mean, sd = typical, WIDER * spread
     for _ in range(rounds):
         facts = np.clip(mean + sd * rng.standard_normal((n, len(mean))), low, high)
