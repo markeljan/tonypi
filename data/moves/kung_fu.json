@@ -4,7 +4,7 @@
  "keyframes": [
   {
    "ease": "smooth",
-   "ms": 400,
+   "ms": 500,
    "pose": {
     "left_shoulder_pitch": -28.0,
     "left_shoulder_roll": 36.0,
@@ -26,7 +26,7 @@
   },
   {
    "ease": "smooth",
-   "ms": 500,
+   "ms": 620,
    "pose": {
     "left_shoulder_pitch": -70.0,
     "left_shoulder_roll": 38.0,
@@ -49,7 +49,7 @@
   },
   {
    "ease": "linear",
-   "ms": 280,
+   "ms": 350,
    "pose": {
     "left_shoulder_pitch": -88.0,
     "left_shoulder_roll": 4.0,
@@ -62,7 +62,7 @@
   },
   {
    "ease": "linear",
-   "ms": 300,
+   "ms": 380,
    "pose": {
     "left_shoulder_pitch": -70.0,
     "left_shoulder_roll": 38.0,
@@ -75,7 +75,7 @@
   },
   {
    "ease": "smooth",
-   "ms": 400,
+   "ms": 500,
    "pose": {
     "left_shoulder_pitch": -70.0,
     "left_shoulder_roll": 38.0,
@@ -87,7 +87,7 @@
   },
   {
    "ease": "smooth",
-   "ms": 600,
+   "ms": 750,
    "pose": {
     "left_shoulder_pitch": 0.0,
     "left_shoulder_roll": 88.0,
@@ -110,7 +110,7 @@
   },
   {
    "ease": "smooth",
-   "ms": 700,
+   "ms": 880,
    "pose": {
     "left_shoulder_pitch": -75.0,
     "left_shoulder_roll": 30.0,
@@ -133,7 +133,7 @@
   },
   {
    "ease": "smooth",
-   "ms": 720,
+   "ms": 900,
    "pose": {
     "left_shoulder_pitch": 14.0,
     "left_shoulder_roll": 36.0,
@@ -155,7 +155,7 @@
   },
   {
    "ease": "smooth",
-   "ms": 400,
+   "ms": 500,
    "pose": {
     "left_shoulder_pitch": 4.0,
     "left_shoulder_roll": 10.0,
