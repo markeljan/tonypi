@@ -67,7 +67,7 @@ def test_he_leaned_that_way():
 
 
 @needs_model
-@pytest.mark.parametrize("ahead,fell,close", [(18.0, True, 12), (-10.0, False, 6)])
+@pytest.mark.parametrize("ahead,fell,close", [(24.0, True, 12), (-10.0, False, 6)])
 def test_it_finds_a_weight_that_nobody_told_it_about(tmp_path, monkeypatch, capsys, ahead, fell, close):
     """A single fall is over soon and has more than one explanation, so there it only knows roughly how much."""
     p, cal, found = Physics(model_path()), Calibration(), {}

@@ -147,12 +147,12 @@ def test_a_turn_the_wrong_way_does_not_count():
 
 
 def test_belief_moves_towards_the_world_he_is_in(tmp_path, monkeypatch):
-    belief, true = Belief(tmp_path / "worlds.json"), 0.45  # a slippery floor
+    belief, true = Belief(tmp_path / "worlds.json"), 1.05  # a floor that grips
     guess = belief.summary()["friction"]
     for _ in range(12):
         idx, worlds = belief.suspects(48)
         belief.learn(idx, np.array([(w.friction - true) / 0.1 for w in worlds]))
-    assert [(n["what"], n["text"]) for n in belief.news()] == [("friction", "The floor here is more slippery than I thought.")]
+    assert [(n["what"], n["text"]) for n in belief.news()] == [("friction", "The floor here is less slippery than I thought.")]
     assert not belief.news() and not Belief(tmp_path / "worlds.json").news()  # he has said so
     now = Belief(tmp_path / "worlds.json").summary()  # and he remembers it
     assert now["moves_seen"] == 12 and abs(now["friction"]["believes"] - true) < 0.1
@@ -160,9 +160,9 @@ def test_belief_moves_towards_the_world_he_is_in(tmp_path, monkeypatch):
     ahead = lambda **kw: Belief(tmp_path / "worlds.json", **kw).summary()["ahead"]["believes"]  # noqa: E731
     assert ahead(centre=4.0) == pytest.approx(ahead() - 4, abs=0.2)  # the model has been put right: he is as he was
     likely = [w.friction for w in belief.worlds(40, seed=1)]
-    assert np.mean(likely) < 0.7 and max(likely) > 0.75  # some worlds still come from the first guess
+    assert np.mean(likely) > 0.85 and min(likely) < 0.8  # some worlds still come from the first guess
     assert belief.worlds(40, seed=1) == belief.worlds(40, seed=1) and sample(4, 2) == sample(4, 2)
-    monkeypatch.setitem(FIELDS, "soft", (0.5, 0.2))  # somebody has corrected the simulator, and with it the first guess
+    monkeypatch.setitem(FIELDS, "soft", (0.9, 0.2))  # somebody has corrected the simulator, and with it the first guess
     anew = Belief(tmp_path / "worlds.json")
     assert anew.summary()["moves_seen"] == 0 and anew.summary()["friction"] == guess and anew.told["friction"] == FIELDS["friction"][0]
 
@@ -171,7 +171,7 @@ def test_belief_moves_towards_the_world_he_is_in(tmp_path, monkeypatch):
 def test_what_he_has_learned_says_which_moves_to_be_careful_with(world, tmp_path):
     """Somebody has tied something to his chest: he can still wave mostly, but with both arms up he falls every other time."""
     belief = Belief(tmp_path / "worlds.json", centre=world.physics.centre_mm)
-    belief.rows[:, list(FIELDS).index("ahead")] = 15
+    belief.rows[:, list(FIELDS).index("ahead")] = 18
     belief.save()
     wave, stretch = (REPO_DATA_DIR / "moves" / f"{name}.json" for name in ("wave", "stretch"))
     before = stretch.read_bytes()

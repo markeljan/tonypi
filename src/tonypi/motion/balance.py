@@ -5,10 +5,11 @@ carries him takes off what he leans away from the pose. A move file asks for it 
 "both".
 
 On one leg on his carpet nothing else holds him: it gives way like a spring, and he swings on it. In the simulator he
-ends on the floor in 54 to 70 of 128 worlds without this, and in 3 or 4 with it. On both feet he needs it when he has
-just got up: he used to reach his feet and tip back over, in one of ten falls.
-It answers how fast he tips more than how far. From the sensor to the ankle takes a tenth of a second, so a strong answer
-to the angle comes when he is on his way back already: that threw him over twice on 24 December 2026 (docs/MOVES.md).
+ends on the floor in 42 to 45 of 192 worlds without this, and in one with it. On both feet he needs it when he has just
+got up: he used to reach his feet and tip back over, in one of ten falls.
+It answers how fast he tips more than how far. From the sensor to the ankle takes a tenth of a second, so a strong
+answer to the angle comes when he is on his way back already: that threw him over twice on 24 December 2026
+(docs/MOVES.md).
 
 Which way: one degree more of either ankle joint takes one degree off his lean, forward and to the left, on both legs.
 That is so in the model (tests/test_motion_balance.py) and in the recordings of those two falls.
@@ -22,6 +23,9 @@ import bisect
 import math
 
 PER_DEG, PER_DPS, PER_DEG_S = 0.4, 0.2, 0.6  # degrees of ankle per degree off, per degree/s, and per degree and second
+# On both feet he needs only so much of the first two. His sensor knows how fast he tips forward only in steps of 15.6
+# degrees/s, so with all of it his ankles jerk by 3 degrees at a time: in the disco dance that made his feet slip round.
+BOTH = 0.5
 MOST, FASTEST = 8.0, 200.0  # degrees, and degrees/s, that the ankle goes away from the pose
 NEAR, FAR = 20.0, 40.0  # degrees off: up to the first the ankle does what it can, from the second on nothing: he falls
 EASE_S = 0.4  # it begins and ends gently; before and after the move he stands on both feet
@@ -72,13 +76,14 @@ class Balanced:
     def step(self, state, dt: float) -> dict[str, float]:
         """The pose to be in `dt` seconds from now."""
         got, pose, fix = felt(state), self.pose(), [0.0, 0.0]
+        per_deg, per_dps = (BOTH * PER_DEG, BOTH * PER_DPS) if len(self.legs) == 2 else (PER_DEG, PER_DPS)
         if got is not None:
             pitch, roll, dpitch, droll = got
             want = [sum(both) / len(self.legs) for both in zip(*(lean(pose, leg) for leg in self.legs))]
             off, rate = (pitch - want[0], roll - want[1]), (dpitch, droll)
             near = max(0.0, min(1.0, (FAR - math.hypot(*off)) / (FAR - NEAR)))
             self.held = [_clip(h + near * PER_DEG_S * o * dt, MOST) for h, o in zip(self.held, off)]
-            fix = [near * _clip(PER_DEG * o + PER_DPS * r + h, MOST) for o, r, h in zip(off, rate, self.held)]
+            fix = [near * _clip(per_deg * o + per_dps * r + h, MOST) for o, r, h in zip(off, rate, self.held)]
         self.fix = [f + _clip(x - f, FASTEST * dt) for f, x in zip(self.fix, fix)]
         self.time += dt
         self.done = self.time > self.ends[-1] - 1e-6

@@ -15,10 +15,11 @@ from tonypi.core.files import keep
 from .physics import SIDS, Variant
 
 # What stays the same from move to move: (typical, spread) before he learned anything from his own moves. How stiffly
-# his servos hold (stiffness 1 = 12 N m/rad), how the carpet grips and how it swings: his recordings of 2026-12-24.
-FIELDS = {"friction": (0.8, 0.25), "mass": (1.02, 0.04), "strength": (0.9, 0.07), "stiffness": (2.3, 0.45),
+# his servos hold (stiffness 1 = 12 N m/rad), how the carpet gives way, swings and grips: his recordings of 2026-12-24, the
+# turns, the tries on one leg, the beginning of a walk and five get-ups, and Hiwonder's get-ups, all of them at once.
+FIELDS = {"friction": (0.6, 0.25), "mass": (1.02, 0.04), "strength": (0.9, 0.07), "stiffness": (2.3, 0.45),
           "lean": (0.0, 1.5), "roll": (0.0, 1.0),  # degrees both ankles are off, forward and sideways
-          "soft": (0.75, 0.25),  # mm he sinks in: 0 is a board. Quick swings are like on 0.4, standing on one leg on 1.0
+          "soft": (0.5, 0.25),  # mm he sinks in: 0 is a board. Quick swings are like on 0.4, standing on one leg on 0.6
           "ahead": (0.0, 5.0),  # mm his weight is further in front than the model's: the battery, cables, his head
           "damping": (0.2, 0.08)}  # of the floor: each half of a swing is 0.66 to 0.8 of the one before
 LOW = np.array([0.35, 0.9, 0.7, 1.0, -5, -4, 0.0, -25, 0.05])

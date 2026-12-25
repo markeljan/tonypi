@@ -112,7 +112,7 @@ class Gait:
 WALK = Gait(period=0.97, height=198.5, out=50.0, ahead=19.7, lean=0.6, lean_speed=2.2, sway=20.2, sway_lead=0.023,
             rock=0.75, dwell=1.73, lift=13.0, swing=0.255, push=1.0, hip_out=1.55, ankle_out=-0.15, arms=12.0,
             turn_wide=3.0, roll_p=0.03, roll_d=0.011, pitch_p=0.026, pitch_d=0.04, ankle_share=2.4, upright=0.5,
-            max_turn=8.0, slip=0.86, back_slip=0.84, side_slip=0.84, turn_slip=0.2, creep=0.0, side_wide=10.0, level=0.7,
+            max_turn=8.0, slip=0.86, back_slip=0.84, side_slip=0.84, turn_slip=0.2, creep=0.0, side_wide=8.0, level=0.7,
             level_share=1.0, level_rate=0.3, level_at=0.9, side_level=3.0)
 # ... and turning on the spot. A carpet takes back a part of every step: his feet only twist in the pile, and as soon as
 # one of them comes up, the other springs back and turns him the wrong way. What they slide beyond that stays. So he takes
@@ -131,10 +131,10 @@ STAND = Gait(height=213.0, ahead=12.5, out=50.0, lean=0.0)
 STAND_ARMS = {"left_shoulder_pitch": 4.0, "right_shoulder_pitch": 4.0, "left_shoulder_roll": 10.0,
               "right_shoulder_roll": -10.0, "left_elbow": -8.0, "right_elbow": 8.0}
 HEADING_GAIN = 1.2  # degrees/s of turning per degree off course, on the spot
-# While he walks he only holds his direction, and gently. His feet twist in the carpet and turn him 10 degrees to and
-# fro with every step, so the mean of a whole cycle counts. When he answered every twist at once, his feet slid apart in
-# the middle of walking, and that threw him (2026-12-24, 4:20 pm).
-STRAIGHT_GAIN, STRAIGHT_DPS = 0.5, 3.0
+# While he walks he only holds his direction. His feet twist in the carpet and turn him 10 degrees to and fro with every
+# step, so the mean of a whole cycle counts. When he answered every twist at once, his feet slid apart in the middle of
+# walking, and that threw him (2026-12-24, 4:20 pm).
+STRAIGHT_GAIN, STRAIGHT_DPS = 1.2, 6.0
 HEADING_OK = 4.0  # end a turn on the spot this close: the last step still turns him
 LEVEL_MAX, SIDE_MAX, SIDE_S, ANKLE_MAX = 7.0, 12.0, 2.0, 36.0  # degrees, mm, seconds, degrees
 STILL_DPS, STILL_S, SETTLE_S = 12.0, 0.15, 0.8  # he feels how he leans once he stood still this long; at most 0.8 s
