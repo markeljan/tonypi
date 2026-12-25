@@ -231,11 +231,11 @@ No brain is needed for these and none can switch them off:
   joint gave way under him on average. When he falls, what counts is what he felt until his servos let go. The second
   after a move counts too: with weak servos or on a deep carpet he tips over slowly, when the last pose is long reached.
   Not when something else began in it, or somebody took him. That is how he learns his own body. In three hidden worlds
-  of the simulator as corrected on 24 December 2026 he knew after 24 moves how stiffly his servos hold to within 5 %, how
-  strong they are to within 3 %, and how deep he sinks into the carpet to within 0.2 mm. How heavy he is and how slippery
-  the floor is hardly show in such moves: there the guess stays a guess, as wide as before. **Where his weight sits** (`ahead`) shows when he walks: a few steps
-  and he knows it to 3 to 5 mm, without a scale (2026-12-23, hidden bodies from 9 mm further back to 22 mm further in
-  front). `worlds.json` keeps where the model had its weight then (`centre`), so this stays true when somebody corrects
+  of the simulator of 25 December 2026 he knew after 24 gestures how stiffly his servos hold to within 9 %, how strong
+  they are to within 3 %, and where his weight sits (`ahead`) to within a millimetre. How deep he sinks in he knew to within
+  0.05 mm on two carpets; a board he took for a firm carpet. How heavy he is and how slippery the floor is hardly show in
+  such moves: there the guess stays a guess, as wide as before. A few steps show his weight too, to 3 to 5 mm, and without
+  a scale. `worlds.json` keeps where the model had its weight then (`centre`), so this stays true when somebody corrects
   that. It also keeps the first guess (`FIELDS`): when somebody has corrected the simulator and fitted that anew to his
   recordings, he begins to learn from there again. `compared` also says how late his servos were (`late_ms`).
 - **Recorder** (`lab/recorder.py`): the body feed of every move, from half a second before it until he has stood still for

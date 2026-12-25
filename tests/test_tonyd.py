@@ -415,7 +415,7 @@ def test_after_push_ups_he_stands_a_little_ahead(tmp_path):
     leash = Leash(tmp_path / "tether.json", tmp_path / "leash.json")
     leash.moved(older("push_ups"), 1, 13.0, True, 0.0)  # his feet slide back into the plank
     leash.moved(Step(), 1, 8.0, True, 0.0, [(risen(["get_up_front"], fell=False), 0.0)])
-    assert round(leash.x, 2) == 0.11 and round(leash.y, 2) == 0
+    assert round(leash.x, 2) == 0.13 and round(leash.y, 2) == 0
 
 
 def test_put_on_his_feet_by_hand_he_may_walk_again(tony):

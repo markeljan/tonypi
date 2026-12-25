@@ -52,7 +52,7 @@ def test_a_good_move_is_marked_with_what_it_is_and_a_bad_one_is_not(world, tmp_p
 def test_all_his_moves_were_checked_in_the_simulator_of_today(world):
     """Fails after a correction of the simulator until `tonypi-lab check --write data/moves/*.json` has been run again."""
     checked_in = {read_file(p)["verified"].get("simulator") for p in (REPO_DATA_DIR / "moves").glob("*.json")}
-    assert checked_in in ({None}, {simulator(world.physics)})  # None: before December 24 the proofs did not say
+    assert checked_in == {simulator(world.physics)}
 
 
 @needs_model

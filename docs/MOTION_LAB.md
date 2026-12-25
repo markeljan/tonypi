@@ -214,11 +214,13 @@ follow.
 ## Limits of the model
 
 The MuJoCo model is PAB47's TonyPi Pro with the corrections of `motion/body_model.py`, which come from pictures and
-recordings of Tony. Friction, the softness of his carpet and the servos' torque are still estimates. A pass is a model
+recordings of Tony. How his carpet gives way, swings, grips and lets his feet twist, and how much his servos yield, came out
+of his recordings of 24 December 2026: one set of numbers explains his turns, his tries on one leg, his first steps and five
+get-ups at once (docs/MOVES.md, "On a carpet"). They are the typical world of `lab/worlds.py`, in which the lab's own
+simulator stands; `FIELDS` also says how far another carpet, a tired battery or worn gears may be from it. A pass is a model
 prediction, not proof; the lab records the sim-to-real gap of every body run, and `worlds.json` moves toward the worlds that
-predicted his real moves best
-(`twin.py`). How stiffly his servos hold came out of four recorded get-ups: 2.7 times the model's 12 N·m/rad, give or take
-0.5. `tools/measure_body.py` measures it in a minute, and a few everyday moves narrow it down too (Dreams tab, or
-`LabClient().call("world")`); the three should agree. How far his weight sits in front of the model's, a few steps show.
-Simulated servos may lag more than real LX servos on fast moves (the "simulated lag" warning). Head and gripper
-channels are not part of moves yet.
+predicted his real moves best (`twin.py`). His servos hold with 2.3 times the model's 12 N·m/rad, give or take 0.45, his
+ankles with a little more than half of that. `tools/measure_body.py` measures it in a minute, and a few everyday moves narrow
+it down too (Dreams tab, or `LabClient().call("world")`); the three should agree. How far his weight sits in front of the
+model's, a few steps show. Simulated servos may lag more than real LX servos on fast moves (the "simulated lag" warning).
+Head and gripper channels are not part of moves yet.
