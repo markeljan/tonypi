@@ -10,16 +10,19 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from tonypi.core import bus
 from tonypi.core.client import BodyClient
 from tonypi.core.feed import BodyFeed
+from tonypi.core.paths import user_dir
 from tonypi.mind.pictures import keep
 from tonypi.motion.gait import MOVES as WALKS
 from tonypi.tonyd.studio import parse_frames
 
 from . import calibration as calib
 from . import gate
+from .again import recordings, watch
 from .calibration import LAB_DIR, Calibration
 from .check import STEPS, walked
 from .joints import JOINTS, resolve, table
@@ -223,10 +226,13 @@ class Lab:
         return {"move": name, "passed": passed, "verdict": verdicts[k]["summary"], "start": "stand",
                 "metrics": {q: rows[k][q] for q in ("max_tilt_deg", "forward_m", "left_m", "yaw_deg")}}
 
+    def trim(self) -> dict[int, int]:
+        """Servo counts that tonyd takes out of everything it tells: calibration.json."""
+        return self.robot.tonyd_calibration()["trim"] if self.robot.available else {}
+
     def in_degrees(self, frames: list, pose: dict[int, float]) -> list[dict]:
         """tonyd's frames ([ms, {servo: counts}], its calibration trim taken out) as poses of all joints, from `pose` on."""
-        trim = self.robot.tonyd_calibration()["trim"] if self.robot.available else {}
-        out = []
+        trim, out = self.trim(), []
         for ms, pos in frames:
             goals = {int(s): v + trim.get(int(s), 0) for s, v in pos.items() if int(s) in JOINTS}
             pose = pose | {s: self.cal.to_deg(s, raw) for s, raw in goals.items()}
@@ -479,6 +485,19 @@ class Lab:
             raise RobotError("no robot connected (simulator-only mode)")
         got = BodyClient().look_around()
         return {"photo": keep(got["jpeg"], "head", f"I looked around: {got['shows']}").name, "why": got["why"]}
+
+    def recordings(self) -> list[dict]:
+        return recordings(user_dir() / "recordings")
+
+    def watch_again(self, name: str) -> dict:
+        """One of his last moves in the picture: the real Tony as he did it, and the simulated one as he had imagined it.
+        "imagined" is False when that one only stands there."""
+        path = user_dir() / "recordings" / Path(name).name
+        if not path.is_file():
+            raise LabError("he does not remember that one any more")
+        seen = watch(self, path)
+        self.live.play_trajectory(seen["imagined"] or self.live.still(), f"again: {name}", seen["real"])
+        return {"text": seen["text"], "imagined": seen["imagined"] is not None}
 
     def pose_body(self, pose: dict, ms: int = 1000, hold_ms: int = 1500) -> dict:
         move = {"name": "lab_pose", "description": "direct pose from the dashboard",

@@ -712,7 +712,7 @@ class Tonyd:
             return Tips(did is None, True, f"Someone pushed me over, {s.leans()}.")
         if did is None or did.move == "stand":
             return Tips(did is None, False, f"I lost my balance and fell {s.leans()}.")
-        return Tips(False, False, f"I fell {s.leans()} {'during' if job else 'right after'} {did.move.replace('_', ' ')}.")
+        return Tips(False, False, f"I fell {s.leans()}{' during' if job else ', right after'} {did.move.replace('_', ' ')}.")
 
     def _hit_the_floor(self) -> bool:
         """He tipped over fast and hit the floor. Laid down by hand is slower and softer."""

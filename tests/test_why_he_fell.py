@@ -11,7 +11,7 @@ from tonypi.core.feed import BODY_DTYPE, UNKNOWN
 from tonypi.lab import worlds
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import standing
-from tonypi.lab.physics import SIDS, Physics, Program
+from tonypi.lab.physics import SIDS, Physics, Program, Trace
 from tonypi.lab.sim import controller, model_path, radians
 from tonypi.motion import gait
 
@@ -24,14 +24,14 @@ spec.loader.exec_module(why)
 ROCK_DEG = 7.0
 
 
-def recording(p: Physics, path, turn: float = 0.0, **facts) -> None:
-    """What the lab would keep of him in a world like this, 100 samples a second: he rocks on his ankles, or turns."""
+def recording(p: Physics, path, walk: str = "", count: int = 2, **facts) -> Trace:
+    """What the lab would keep of him in a world like this, 100 samples a second: he rocks on his ankles, or walks."""
     cal, here = Calibration(), worlds.variant(({k: t for k, (t, _) in worlds.FIELDS.items()} | facts).values())
     counts = lambda q: np.array([cal.to_pulse(s, d) for s, d in zip(SIDS, np.degrees(q))])  # noqa: E731
     stand, model = radians(standing()), p.variant(here)
     start, frames = p.settle(stand, [here], [model]), []
-    if turn:
-        trace = p.steer(start, [controller(gait.Walk(heading=turn), cal)], [here], [model], gait.FRAME_S, settle_s=1.2)
+    if walk:
+        trace = p.steer(start, [controller(gait.MOVES[walk](count), cal)], [here], [model], gait.FRAME_S, settle_s=1.2)
     else:
         rock = [stand + np.radians(deg) * np.isin(SIDS, (2, 10)) for deg in (-ROCK_DEG, ROCK_DEG, 0)]
         frames = list(zip((500, 800, 500), rock))
@@ -46,15 +46,18 @@ def recording(p: Physics, path, turn: float = 0.0, **facts) -> None:
         rows[name][:20] = rows[name][20]
     program = trace.programs[0]
     rows["goals"] = UNKNOWN
-    if turn:  # he steers it himself: only what he told his servos is known
+    if walk:  # he steers it himself: only what he told his servos is known
         frame = np.minimum(np.searchsorted(program.ends, at, "right"), len(program.ends) - 1)
         rows["goals"][20:] = [counts(q) for q in program.goals[frame]]
         rows["goals"][:20] = rows["joints"][20]
     frames = [[ms, {str(s): int(c) for s, c in zip(SIDS, counts(q))}] for ms, q in frames]
-    told = [{"topic": "moving", "mono": 99.98} | ({"frames": frames} if frames else {}),
+    down = rows["mono"][rows["tilt"] > 45]
+    told = [{"topic": "moving", "mono": 99.98} | ({"gait": walk, "count": count} if walk else {"frames": frames}),
+            *({"topic": "fell", "mono": t, "text": "I fell forward during rock."} for t in down[:1]),
             {"topic": "moved", "mono": 100 + program.ends[-1] * p.dt}]
-    about = {"job": 1, "move": "turn" if turn else "rock", "fell": bool(trace.tilt[0].max() > 45), "told": told}
+    about = {"job": 1, "move": walk or "rock", "fell": len(down) > 0, "told": told}
     np.savez_compressed(path, rows=rows, about=json.dumps(about))
+    return trace
 
 
 def test_he_leaned_that_way():
@@ -82,7 +85,7 @@ def test_it_finds_a_weight_that_nobody_told_it_about(tmp_path, monkeypatch, caps
 def test_a_turn_shows_how_much_the_floor_grips(tmp_path, monkeypatch, capsys):
     """His soles slide in a turn, so on a floor that grips he turns less with the same steps."""
     p, cal, found = Physics(model_path()), Calibration(), {}
-    recording(p, tmp_path / "turn.npz", turn=30, friction=2.4)
+    recording(p, tmp_path / "turn.npz", "turn_left", friction=2.4)
     angles = lambda counts: np.radians([cal.to_deg(s, float(c)) for s, c in zip(SIDS, counts)])  # noqa: E731
     explain = why.explain
     monkeypatch.setattr(why, "explain", lambda *a: found.update(world=explain(*a, rounds=4)[0]))

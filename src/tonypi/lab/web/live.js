@@ -50,6 +50,14 @@ function frameThem() {  // both fit in, in a tall picture too
   const tall = Math.max(1, 1.15 / (camera.aspect || 1)), from = camera.position.clone().sub(controls.target).normalize();
   camera.position.copy(controls.target).addScaledVector(from, 1.12 * tall);
 }
+let lifted = 0;
+function lift() {  // the card at the bottom would hide their feet
+  const { clientWidth: w, clientHeight: h } = $("scene"), to = $("verdict").offsetHeight * 0.4;
+  lifted = Math.abs(to - lifted) < 0.5 ? to : lifted + (to - lifted) * 0.2;
+  camera.setViewOffset(w, h, 0, lifted, w, h);
+  if (lifted !== to) requestAnimationFrame(lift);
+}
+const covers = new ResizeObserver(lift);
 
 // ---- what he does -------------------------------------------------------------------------------------------------
 let state = null, doing = null, news = null, body = false;
@@ -82,6 +90,7 @@ let forget = null;
 function onEvent(e) {
   if (e.event === "frame") return view.show(e, { follow: false });
   if (e.event === "robot") state = e.state || null;
+  else if (e.event === "recorded") return lately();
   else if (NEWS[e.event]) { news = NEWS[e.event](e); clearTimeout(forget); forget = setTimeout(() => { news = null; describe(); }, 8000); }
   else return;
   if (e.event === "practising" && (e.state === "over" || e.state === "waits")) {
@@ -105,7 +114,7 @@ function went({ forward_m: ahead, left_m: left, yaw_deg: turn }) {  // of a walk
   return Math.abs(m) < 0.03 ? "" : `, and takes him ${Math.round(Math.abs(m) * 100)} cm ${way}`;
 }
 function pick(move, button) {
-  document.querySelectorAll("#moves [aria-pressed=true]").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  document.querySelectorAll(".shelf [aria-pressed=true]").forEach((b) => b.setAttribute("aria-pressed", "false"));
   button?.setAttribute("aria-pressed", "true"); picked = move;
   return ++turn;
 }
@@ -134,6 +143,28 @@ $("real").onclick = async () => {
     tell(job.state === "done" ? `Done.${leaned}` : job.state === "cancelled" ? "He was stopped on the way." : `It did not work out. ${job.error || ""}`, job.state === "done");
   } catch (e) { if (mine === turn) tell(e.message); }
 };
+
+// What his body really did, once more, beside what he had imagined.
+const when = (t) => new Date(t * 1000).toLocaleString([], { hour: "numeric", minute: "2-digit", ...(Date.now() / 1000 - t > 43200 && { weekday: "short" }) });
+const called = (m) => m.move === "idle" ? "standing still" : words(m.move);
+async function lately() {
+  const { moves } = await api("/api/again");
+  $("again").hidden = !moves.length;
+  $("again").querySelector("ul").replaceChildren(...moves.map((m) => {
+    const item = document.createElement("li"), b = document.createElement("button"), time = document.createElement("time");
+    time.textContent = when(m.t) + (m.fell ? ", he fell" : ""); b.append(time, called(m)); b.onclick = () => again(m, b);
+    item.className = m.fell ? "fell" : ""; item.append(b);
+    return item;
+  }));
+}
+async function again(m, button) {
+  const mine = pick(null, button), what = `${when(m.t)}, ${called(m)}`;
+  tell(what);
+  try {
+    const { text, imagined } = await api("/api/again", { name: m.name });
+    if (mine === turn && (text || !imagined)) tell(text ? `"${text}"` : `${what}. He did it without imagining it first.`);
+  } catch (e) { if (mine === turn) tell(e.message); }
+}
 
 // His head turns, or all of him while his neck may not; what he saw is one wide picture.
 const AROUND = { name: "look around" };
@@ -211,5 +242,7 @@ $("phone").onclick = () => { $("scan").querySelector("img").src = "/api/phone.sv
 await view.load().catch((e) => tell(e.message));
 view.parts.simulated.concat(view.parts.real).forEach((m) => { m.castShadow = true; });
 frameThem();
+covers.observe($("verdict")); covers.observe($("scene"));
 listen(onEvent, () => { state = null; $("says").textContent = "The line to Tony is down. Trying again."; });
+lately();
 shelf((await api("/api/can")).moves);

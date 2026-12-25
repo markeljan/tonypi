@@ -224,7 +224,10 @@ No brain is needed for these and none can switch them off:
 - **Recorder** (`lab/recorder.py`): the body feed of every move, from half a second before it until he has stood still for
   three seconds, with the frames he was given: `~/.local/share/tonypi/recordings/<time>-<move>.npz`, and `-fell` when he
   fell. The last 60 stay and 400 falls, about 100 KB each. `rows, about = recorder.read(path)`: which way he tipped first,
-  and which joint gave way.
+  and which joint gave way. "Watch again" on Tony live shows one of them (`lab/again.py`), without any camera: the real
+  one as his joints, the way up and his heading say, and beside him, in step, the simulated one with the same frames in
+  the world he takes for his own. How far he went nobody measures: his lower foot stays where it is. On the simulated
+  board that found his way again to within 1 cm in ten of thirteen moves and 2 cm in the others.
 - **Dreamer** (`lab/dream.py`, `tonypi-dream.service`): varies the moves he knows, keeps the best one for every step of
   32 effects (crouch 1 cm, 2 cm ..., reach, balance on one leg, kick, bob up and down 2 times, 3 times ...), and builds
   the next ones on those. From all of them together he makes up dances (`lab/dance.py`). Where a foot leaves the floor he
