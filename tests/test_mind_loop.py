@@ -221,6 +221,28 @@ def test_two_more_minutes_come_on_top_whatever_he_makes_of_them():
     assert "in 9 minutes, once" in ask("9 minutes")  # one more timer
 
 
+def test_two_more_minutes_need_no_other_word():
+    def ask(**args):
+        return tools.call("remember", args)
+
+    ask(text="The eggs.", say="Your eggs are done.", remind_at="6 minutes")
+    assert "You will remind them in 8 minutes, once" in ask(remind_at="2 more minutes", changes="n1")
+    (eggs,), sure = memory().notes(), {"sure": True}
+    assert (eggs["id"], eggs["text"], eggs["say"], eggs["wake"]) == ("n2", "The eggs.", "Your eggs are done.", 0)
+    tools.call("forget", {"what": "n2", **sure})  # he has said it, and they want more time
+    assert "You will remind them in 2 minutes, once" in (got := ask(remind_at="2 minutes", changes="n2")) and "n2 is not" in got
+    assert memory().notes()[0]["say"] == "Your eggs are done."
+    ask(text="The bread, twelve minutes.", say="Twelve minutes are over.", remind_at="12 minutes")
+    got = ask(remind_at="1 minute less", changes="n4")
+    assert "left out `text`, what it is about and `say`, the one short sentence you will say then. Call" in got
+    assert [n["id"] for n in memory().notes()] == ["n3", "n4"]
+    assert "remind them in 11 minutes" in ask(text="The bread.", say="Your bread.", remind_at="1 minute less", changes="n4")
+    ask(text="Wake Sam.", say="Time to get up.", remind_at="06:30", wake=True, every="day")
+    got = ask(remind_at="06:45", every="day", changes="n6")
+    assert "You will wake them" in got
+    assert memory().notes()[-1]["say"] == "It is a quarter to seven in the morning. Time to get up."
+
+
 def test_a_reminder_does_not_end_because_something_is_noted_about_it():
     def ask(text, **args):
         return tools.call("remember", {"text": text, **args})
@@ -340,8 +362,9 @@ def test_memory_tools():
     assert [x["text"] for x in memory().notes()] == ["Their sister Kayleigh lives in York."]
     assert "in the past" in tools.call("remember", {"text": "tea", "say": "Tea.", "remind_at": "2020-01-01T10:00"})
     assert "neither a time like" in tools.call("remember", {"text": "tea", "say": "Tea.", "remind_at": "soon"})
-    assert "`say` is missing" in tools.call("remember", {"text": "tea", "remind_at": "10 minutes"})
-    assert tools.call("remember", {}).startswith("That did not work")
+    assert "you have left out `say`" in tools.call("remember", {"text": "tea", "remind_at": "10 minutes"})
+    assert "you have left out `text`, what it is about." in tools.call("remember", {})
+    assert tools.call("forget", {}).startswith("That did not work")
 
 
 def test_a_guessed_id_ends_no_other_memory():

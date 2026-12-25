@@ -774,7 +774,7 @@ def test_he_looks_around_and_goes_on_talking(house, monkeypatch):
             talk, during = h.hub.live.talk, []
             tell = talk.tell
 
-            async def telling(text, answer=True, more=""):
+            async def telling(text, answer=True, more="", about=""):
                 during.append((text, h.hub.audio.talking))
                 await tell(text, answer)
             monkeypatch.setattr(talk, "tell", telling)
@@ -1108,7 +1108,7 @@ def test_he_knows_how_far_his_head_goes(house, neck):
                 end = "20 degrees to the left, which is as far as your neck goes"
                 assert await look(e, (10, 20), to="left", further=10) == (  # up at whoever talks
                     "10 degrees to the left, and it goes 10 further left")
-                assert await look(e, (20, 20), to="left", further=15) == end
+                assert await look(e, (20, 20), further=15) == end  # what goes without saying he may leave out
                 went = list(neck)
                 for more in ({"further": 5}, {}):
                     assert await look(e, to="left", **more) == f"your head is there already: {end}"
@@ -1121,7 +1121,7 @@ def test_he_knows_how_far_his_head_goes(house, neck):
             assert not told("Your head")  # he knows it by the answers
 
             async def row(e):  # each one when the one before it is over
-                await e.calls("act", move="look_left", then=["look_right 10", "nod", "wave"])
+                await e.calls("act", then=["look_left", "look_right 10", "nod", "wave"])
             await ask(h, "Look left, a bit to the right, nod and wave.", row)
             await soon(lambda: h.hub.body_now().move == "wave_right", 8)
             assert neck[-2:] == [(20, 0), (10, 0)]
@@ -1390,6 +1390,7 @@ def test_in_the_middle_of_a_move_he_is_reminded_of_it(house):
             await soon(lambda: not h.hub.body_now().busy)
             await asyncio.sleep(0.5)
             assert told() == [walks]  # that goes on no longer
+            assert [m["context_id"] for m in h.eleven.got if m.get("text") == walks] == ["move"]  # the next one replaces it
     asyncio.run(run())
 
 
@@ -1397,7 +1398,7 @@ def test_he_knows_what_time_it_is_an_hour_later(house):
     async def run():
         async with house() as h:
             def told():
-                return [m["text"] for m in h.eleven.got if m["type"] == "contextual_update" and "It is " in m["text"]]
+                return [m["text"] for m in h.eleven.got if m.get("context_id") == "clock"]  # he sees only the last one
             await ask(h, "How are you?", lambda e: e.speaks("Fine."))
             assert not told()  # his instructions have just said it
             h.hub.live.talk.clock_t -= 3600
@@ -1412,6 +1413,10 @@ def test_he_knows_what_time_it_is_an_hour_later(house):
             assert len(told()) == 2
             assert re.search(r' Left until you say "Your eggs are done\." \[n1\] at [a-z -]+: 2 minutes( and 10 seconds)?\.<',
                              told()[1])
+            changed = await ask(h, "Make it four.", lambda e: e.calls("remember", remind_at="4 minutes", changes="n1"))
+            assert "in 4 minutes, once" in changed["result"]["result"] and len(told()) == 2
+            await ask(h, "When is that?", lambda e: e.speaks("Soon."))  # at once
+            assert len(told()) == 3 and re.search(r"\[n3\] at .*: (4 minutes|3 minutes and 50 seconds)\.<", told()[2])
     asyncio.run(run())
 
 

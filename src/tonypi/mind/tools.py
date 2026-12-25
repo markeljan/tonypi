@@ -42,10 +42,11 @@ def recall(query: str, **_) -> str:
     return "\n".join(tell(h) for h in hits) or "Nothing more in your notes. What your instructions say still holds."
 
 
-def remember(text: str, about: str = "human", remind_at: str = "", say: str = "", every: str = "", wake: bool | None = None,
-             changes: str = "", **_) -> str:
-    m, now = memory(), time.time()
-    old = next((n for n in m.notes() if n["id"] in _ID.findall(changes)), None)  # "n5 2 more minutes" was for n5
+def remember(text: str = "", about: str = "human", remind_at: str = "", say: str = "", every: str = "",
+             wake: bool | None = None, changes: str = "", **_) -> str:
+    m, now, ids = memory(), time.time(), _ID.findall(changes)  # "n5 2 more minutes" was for n5
+    was = next((n for n in m.notes(current=False) if n["id"] in ids), None)
+    old = was if was and not was["until"] else None
     due = since = None
     if every and not (every := when.often(every)):
         return "Not noted: every is day, weekday, week or a length like 2 hours. For two days of the week set two reminders."
@@ -53,8 +54,13 @@ def remember(text: str, about: str = "human", remind_at: str = "", say: str = ""
         if every in when.EVERY:
             return "Not noted: give the first time as remind_at too."
         remind_at = f"{when.step(every):.0f} seconds"
-    if remind_at and not say:  # "Make it half an hour" came without it, 4 of 14 times, and he would have read out the note
-        return "Not noted yet: `say` is missing, the one short sentence you will say then. Call `remember` again with it."
+    if was and was["due"] and remind_at:  # "two more minutes" often comes with nothing else: that stays as it was
+        text = text or when.timeless(was["text"])
+        say = say or (was["say"] if (was["wake"] if wake is None else wake) else when.timeless(was["say"]))
+    if left_out := [what for what, given in (("`text`, what it is about", text),
+                                             ("`say`, the one short sentence you will say then", say or not remind_at))
+                    if not given]:  # without `say` he would read out the note
+        return f"Not noted yet, you have left out {' and '.join(left_out)}. Call `remember` again with it."
     heard = m.events(("heard",), since=now - 300, n=2)
     if remind_at:
         timer = when.length(remind_at) or when.more(remind_at)
@@ -203,7 +209,8 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
     Tool("remember", "Keep something for good, or set a reminder, a timer or an alarm. Use it when your human asks you to "
          "remember or remind, or tells you something that clearly matters. Everything else is remembered without you.",
          {"text": {**_S, "description": "One fact in one plain sentence, with names and real dates. For a reminder only what "
-                                        "it is for: its time belongs in remind_at alone."},
+                                        "it is for: its time belongs in remind_at alone. Leave it out only when nothing but "
+                                        "the time of a reminder changes."},
           "about": {**_S, "description": "\"human\", \"self\", \"home\" or the name of a person, place or thing."},
           "remind_at": {**_S, "description": "Only for a reminder, and without doing sums: how long from now, as \"10 "
                                              "minutes\" (or for one that is set \"5 more minutes\"), or the time, as "
@@ -215,9 +222,10 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
           "wake": {"type": "boolean", "description": "true only for an alarm that is to wake them: then you call until they "
                                                      "answer."},
           "changes": {**_S, "description": "The id (n12) of a memory this corrects, if you saw one. For a reminder give its "
-                                           "new remind_at, too. One day of a reminder that comes again you change like this "
-                                           "as well, without `every`: the other days stay."}},
-         ("text",), remember),
+                                           "new remind_at, too, and of the rest only what is not the same as before. One day "
+                                           "of a reminder that comes again you change like this as well, without `every`: "
+                                           "the other days stay."}},
+         (), remember),
     Tool("forget", "Delete memories for good, and the pictures and videos that belong to them, or call off a reminder by its "
          "id. Only when your human asks for exactly that: never for \"forget it\" or \"never mind\", and never to tidy up "
          "what is there twice.",
@@ -246,7 +254,7 @@ def register(mcp) -> tuple[str, ...]:
     def _recall(query: str) -> str:
         return call("recall", {"query": query})
 
-    def _remember(text: str, about: str = "human", remind_at: str = "", say: str = "", every: str = "",
+    def _remember(text: str = "", about: str = "human", remind_at: str = "", say: str = "", every: str = "",
                   wake: bool | None = None, changes: str = "") -> str:
         return call("remember", dict(text=text, about=about, remind_at=remind_at, say=say, every=every, wake=wake,
                                      changes=changes))

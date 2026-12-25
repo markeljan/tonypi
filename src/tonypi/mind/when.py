@@ -38,6 +38,7 @@ _TELLS = _HOURS | {*"a afternoon already am an and at clock evening exactly in i
 _MORE = re.compile(r"\b(?:more|another|longer|extra|later)\b ?", re.I)
 _LESS = re.compile(r"\b(?:less|fewer|shorter|sooner|earlier)\b ?", re.I)
 _PART = {"morning": (5, 12), "afternoon": (12, 18), "evening": (17, 24), "night": (18, 32)}  # hours; 32 = 8 am next day
+_DATED = _HOURS | {w + s for w in (*_UNIT, *_DAYS, *_PART, "second", "today", "tonight", "tomorrow") for s in ("", "s")}
 _N = r"(\d{1,3}|" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")"
 _U = r"(minute|min|hour|day|week|month|year)s?"
 _D = r"(" + "|".join(_DAYS) + r")"
@@ -417,6 +418,12 @@ def with_time(say: str, t: float) -> str:
         if not words <= _TELLS or not (words & _HOURS or re.search(r"\d", part)):
             rest += part
     return f"It is {clock(t, t).removeprefix('at ')}. {rest[:1].upper() + rest[1:].strip() or 'Time to get up.'}"
+
+
+def timeless(text: str) -> str:
+    """The same words when they hold at any other time, too, else none: "Your bread is done.", but not "Your ten minutes are
+    over."."""
+    return "" if re.search(r"\d", text) or _DATED & set(re.findall(r"[a-z]+", text.lower())) else text
 
 
 def calendar(now: float | None = None) -> str:

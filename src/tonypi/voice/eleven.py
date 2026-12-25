@@ -303,12 +303,13 @@ class ElevenTalk(Talk):
     async def _send_audio(self, pcm: bytes) -> None:
         await self._send(user_audio_chunk=base64.b64encode(pcm).decode())
 
-    async def _tell(self, text: str, answer: bool) -> None:
+    async def _tell(self, text: str, answer: bool, about: str = "") -> None:
         if answer:  # when it had nothing more to say, it tells of no interruption
             self.fresh = self.last + 1
             if text != self.whom.turn_text:
                 self.whom.leave()
-        await self._send(type="user_message" if answer else "contextual_update", text=text)
+        await self._send(type="user_message" if answer else "contextual_update", text=text,
+                         **({"context_id": about} if about else {}))  # the line before it with that name is gone for the model
 
     async def _answer(self, call_id: str, name: str, result: dict) -> None:
         await self._send(type="client_tool_result", tool_call_id=call_id, result=json.dumps(result, ensure_ascii=False),
@@ -461,7 +462,7 @@ class ElevenTalk(Talk):
         (17 of 17 times, 2026-12-23). False: he does not hear those words at all."""
         hears = bool(self.hub.over) or not self.audio.sounds
         if hears:
-            self.go(self.tell(DOUBT if yes else TRUST, answer=False))
+            self.go(self.tell(DOUBT if yes else TRUST, answer=False, about="whom"))
         return hears
 
     def whose(self, mine: bool) -> None:

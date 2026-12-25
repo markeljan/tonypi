@@ -91,7 +91,13 @@ times he then said how he was, without a fall.
 
 Everything else that he notices waits until he has finished what he is saying, a long story too (`Hub.pause`). Asked what
 he sees and for a story, he told only what he saw, 6 of 12 times: so what comes of a look reminds him that there may be more
-to do.
+to do. Of what he is only told in passing, what time it is or that a move goes on, he sees the last line alone: it takes the
+place of the one before (`context_id`).
+
+A tool call that lacks something `required` never gets here: ElevenLabs refuses it, and the model behind his own answers
+instead, 2 s later. "Two more minutes" for the eggs came like that 3 of 3 times, without what the reminder is about. So what
+goes without saying is not `required`, and the code knows it: the rest of the reminder, the side he looked to last, what is
+to come after the move that he is doing (2026-12-25). In ElevenLabs' record of a conversation such an answer has two models.
 
 What he is still learning his body tells: it counts how often it has done each move, in the version that he has, and how
 often it fell (`went`, docs/CORE.md). Turns, walks, kicks and whatever stands on one leg (`LEARNING` in `voice/talk.py`) it
@@ -323,10 +329,11 @@ told along with the clock whenever somebody begins to talk (`talk.timers`). He h
 6 minutes you will say" he took off once more what was gone, 8 of 14 times. Of "left until you say it: 5 minutes and 50 seconds"
 39 of 42 answers were right, of "almost six minutes" 26 of 39 (`when.left`, 2026-12-25). A change without the new
 time is sent back: noted as a sentence ("the timer is six minutes now") it had ended the reminder, in 5 of 19 talks, and he
-said that it was set. A reminder may come again every day, weekday or week, or every two hours. "On Monday at eight instead"
-(`remember` with its id) and "not on Monday" (`forget` with that day) leave out one day of such a one, and "five more minutes"
-changes nothing about it. Whoever has an alarm for that day already is not woken twice: he is told of the other one when he
-sets the new one. Called off (`forget` with its id), a reminder ends, and what was said around it stays.
+said that it was set. The new time alone is enough, and the rest of the reminder stays as it was. It may come again every day,
+weekday or week, or every two hours. "On Monday at eight instead" (`remember` with its id) and "not on Monday" (`forget` with
+that day) leave out one day of such a one, and "five more minutes" changes nothing about it. Whoever has an alarm for that day
+already is not woken twice: he is told of the other one when he sets the new one. Called off (`forget` with its id), a
+reminder ends, and what was said around it stays.
 
 When its time has come he says it, and somebody noticed within a minute has heard it; otherwise they may be asleep or next
 door, and he says it again after 1, 3, 7, 15 and 31 minutes (`Hub.remind`). After an hour he keeps it for the next
