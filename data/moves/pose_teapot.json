@@ -3,46 +3,88 @@
  "description": "I'm a little teapot: left hand on the hip, the right arm is the spout, leaning over to pour",
  "keyframes": [
   {
-   "ms": 1000,
+   "ms": 450,
    "pose": {
+    "left_shoulder_pitch": -18.0,
+    "right_shoulder_pitch": 2.2,
+    "left_shoulder_roll": 52.0,
+    "right_shoulder_roll": -40.6,
+    "left_elbow": -30.0,
+    "right_elbow": -20.4,
+    "left_hip_roll": 0.3,
+    "left_hip_pitch": -28.3,
+    "left_knee": 43.3,
+    "left_ankle_pitch": -15.0,
+    "left_ankle_roll": 3.3,
+    "right_hip_roll": 0.6,
+    "right_hip_pitch": -30.7,
+    "right_knee": 53.8,
+    "right_ankle_pitch": -23.1,
+    "right_ankle_roll": 3.0
+   }
+  },
+  {
+   "ms": 550,
+   "pose": {
+    "left_shoulder_pitch": -40.0,
+    "right_shoulder_pitch": 0.0,
+    "left_shoulder_roll": 58.0,
+    "right_shoulder_roll": -78.0,
+    "left_elbow": -96.0,
+    "right_elbow": -55.0,
     "left_hip_roll": 1.3,
-    "left_hip_pitch": -27.4,
-    "left_knee": 38.6,
-    "left_ankle_pitch": -11.2,
+    "left_hip_pitch": -28.1,
+    "left_knee": 37.5,
+    "left_ankle_pitch": -9.4,
     "left_ankle_roll": 6.7,
     "right_hip_roll": 1.6,
-    "right_hip_pitch": -32.0,
-    "right_knee": 60.8,
-    "right_ankle_pitch": -28.9,
-    "right_ankle_roll": 6.4,
-    "left_shoulder_pitch": 20.0,
-    "right_shoulder_pitch": 0.0,
-    "left_shoulder_roll": 60.0,
-    "right_shoulder_roll": -78.0,
-    "left_elbow": -93.0,
-    "right_elbow": -55.0
+    "right_hip_pitch": -33.3,
+    "right_knee": 60.6,
+    "right_ankle_pitch": -27.4,
+    "right_ankle_roll": 6.4
    },
    "hold_ms": 2000
   },
   {
-   "ms": 1000,
+   "ms": 550,
    "pose": {
-    "left_hip_roll": -0.2010369978346066,
+    "left_shoulder_pitch": -18.0,
+    "right_shoulder_pitch": 2.2,
+    "left_shoulder_roll": 52.0,
+    "right_shoulder_roll": -40.6,
+    "left_elbow": -30.0,
+    "right_elbow": -20.3,
+    "left_hip_roll": 0.3,
     "left_hip_pitch": -28.3,
-    "left_knee": 48.6,
-    "left_ankle_pitch": -20.2,
-    "left_ankle_roll": 0.2010369978346066,
-    "right_hip_roll": 0.2010369978346066,
-    "right_hip_pitch": -28.3,
-    "right_knee": 48.6,
-    "right_ankle_pitch": -20.2,
-    "right_ankle_roll": -0.2010369978346066,
+    "left_knee": 43.4,
+    "left_ankle_pitch": -15.0,
+    "left_ankle_roll": 3.3,
+    "right_hip_roll": 0.6,
+    "right_hip_pitch": -30.7,
+    "right_knee": 53.9,
+    "right_ankle_pitch": -23.1,
+    "right_ankle_roll": 3.0
+   }
+  },
+  {
+   "ms": 450,
+   "pose": {
     "left_shoulder_pitch": 4.0,
     "right_shoulder_pitch": 4.0,
     "left_shoulder_roll": 10.0,
     "right_shoulder_roll": -10.0,
     "left_elbow": -8.0,
-    "right_elbow": 8.0
+    "right_elbow": 8.0,
+    "left_hip_roll": -0.2,
+    "left_hip_pitch": -28.3,
+    "left_knee": 48.6,
+    "left_ankle_pitch": -20.2,
+    "left_ankle_roll": 0.2,
+    "right_hip_roll": 0.2,
+    "right_hip_pitch": -28.3,
+    "right_knee": 48.6,
+    "right_ankle_pitch": -20.2,
+    "right_ankle_roll": -0.2
    }
   }
  ],
@@ -50,10 +92,10 @@
   "pose"
  ],
  "verified": {
-  "digest": "9d931120ba363e815f6d",
+  "digest": "1859e0217f55ddfe3122",
   "worlds": 64,
   "passed": 63,
-  "tilt_deg": 11.9,
+  "tilt_deg": 12.1,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"
  }

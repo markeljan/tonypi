@@ -19,7 +19,7 @@ shown and what it still has to confirm.
 | `push_ups` | `data/moves/` | Over his hands into a plank, three times down and up, and then he stays on his front |
 | 10 gestures for talking | `data/moves/talk_*.json`, picked by `voice/hands.py` | Small, 1.5 to 2.2 s: a hand opens, offers, beats time, weighs. No brain knows them; tonyd plays them by the way (`aside`), as it does the gestures of the arms alone that he puts into his words as a sign (`SIGNS` in `voice/hands.py`). The tag `talk` is all a new one needs |
 | `one_leg_left`, `one_leg_right` | `data/moves/` | "Can you balance on one leg?": five seconds on that leg, the other knee up, arms out like on a tightrope. The ankle balances |
-| 10 poses and `model` | `data/moves/pose_*.json`, `model.json` | Held for a photo: hand on the hip, disco, hero, archer, teapot, victory, fly, ta-da, robot, crane. `model` goes through six of them. The ones on one leg balance |
+| 13 poses and `model` | `data/moves/pose_*.json`, `model.json` | Held for a photo: hand on the hip, disco, hero, archer, teapot, victory, fly, ta-da, robot, crane, a sprinter's lightning bolt, dab, a big heart with both arms over the head. `model` goes through six of them. The ones on one leg balance |
 | Look around | `motion/around.py` `look_around` | Turns his head, or his whole body, to the left, to the right and back, and joins what he saw into one wide picture |
 | Turn to somebody | `motion/around.py` `face`, `turn_by` | Looks who is there, ahead, to the left and to the right, and turns to them; or turns by so many degrees |
 | Come, and go back | `motion/going.py` `come`, `go_back` | Turns to somebody, walks up and stops in front of them; or walks back to his place |
@@ -31,7 +31,8 @@ change: `tonypi-lab check --write data/moves/<name>.json` (64 random worlds). `t
 the body, gentlest first, and writes down what happened.
 
 After a correction of the simulator all of them have to be checked again: `tonypi-lab check --write data/moves/*.json`.
-`verified.simulator` names the simulator a move was checked in, and `tests/test_check.py` fails while any is from another one.
+`verified.simulator` names the simulator a move was checked in, and `tests/test_check.py` fails while any is from another
+one.
 
 ## The body in the simulator
 
@@ -179,10 +180,12 @@ nearly twice as much how fast, and it may move as quickly as the servo can. In 1
 | `pose_disco`, `pose_hip` | 25, 21 | 18, 18 | 4, 3 |
 | `model` | 30 | 30 | 7 |
 
-With those numbers the real one fell both times and the simulated one in 14 of 100. So he is still steadier on one leg in
-here than on his carpet, and these moves come last on the real body. What else goes wrong in `tonypi-lab check`, in 1 to
-4 of 100 worlds: his lifted foot touches the one he stands on, or he ends more than 3 cm from where he stood. The foot
-passes 78 mm to the side of the other one; with 61 mm the servos at his ankles scraped along each other.
+With those numbers the real one fell both times and the simulated one in 14 of 100. So he is still steadier on one leg
+in here than on his carpet, and these moves come last on the real body. Where the simulated one falls like the real
+one, on a carpet twice as soft (0.9 mm) and with his servos 30 ms later still, the old numbers fall in 108 of 128
+worlds and the new ones in 4. What else goes wrong in `tonypi-lab check`, in 1 to 4 of 100 worlds: his lifted foot
+touches the one he stands on, or he ends more than 3 cm from where he stood. The foot passes 78 mm to the side of the
+other one; with 61 mm the servos at his ankles scraped along each other.
 
 On one leg it is his weight that counts: with 14 mm more of it in front he falls in 11 to 17 of 192, with 14 mm more
 behind in 22 to 26.
@@ -258,6 +261,13 @@ The kicks are the only ones on one foot: he shifts his weight over the standing 
 forward, and puts it down again. Meanwhile he leans up to 22 degrees; the file allows 28. They hold in 61 of 64 random
 worlds each, the other gestures in 63 or 64.
 
+**Where the hands go.** On 24 December the desk camera saw only half of what some gestures meant: the hands stopped 2 to
+5 cm short of hip, chest and chin. Now they are there in `hands_on_hips`, `hand_on_heart_left` and `_right`, `peekaboo`,
+`think_left` and `_right` (the other arm across the belly) and in the poses with a hand on the hip, and the archer draws
+his bow to the shoulder. A hand stops 5 to 12 mm before his body: with every joint of the arm 3 degrees off it brushes
+him at most. On its way to the hip it goes out around the thigh. The legs take back the weight that the arms carry
+forward, 4 mm at most. In his own stance, where only the arms move, and on his knees none of them threw him over.
+
 **With people:** `high_five`, `shake_hands` and `fist_bump` hold the right hand out for about two seconds. `peekaboo`
 hides his face behind both hands and opens them; `facepalm`, `stretch` and `air_guitar` are what they are called. In 128
 other random worlds each holds in 127 or 128, only `stretch` in 125: with both arms up he is tall. Somebody will touch
@@ -272,7 +282,7 @@ forward until the weight is where it should be: over the middle of both soles, o
 comes up (`pose_hip`, `pose_disco`, `model`). Then the weight shifts first and the heel follows, within a second and by
 16 degrees, with the toes pressed on the floor: quicker and higher it threw him, and toes that only just touched let him
 turn on the other foot. `pose_crane` stands on the left foot for almost two seconds, right knee up, and is the hardest
-one: try it last on the real body. All of them hold in 63 or 64 of 64 random worlds.
+one: try it last on the real body. `model` holds in 62 of 64 random worlds, the others in 63 or 64.
 
 ## Lying down
 
@@ -521,8 +531,8 @@ the gentlest first:
 4. `tools/measure_body.py`, one minute: does he stay up with the motors off, standing and resting? How stiff do the
    servos hold? (`knee_bends`: joint error against load at three depths.)
 5. What he has not done of the gestures and poses: the ten `talk_*`, `sway`, `reach_down_left` and `reach_down_right`,
-   `rest`, `pose_fly`, `push_ups`; `dance_disco` plays its tune aloud, so not at night. Then `tools/look_around.py
-   --watch` and `tools/neck_range.py`.
+   `rest`, `pose_fly`, `pose_bolt`, `pose_dab`, `pose_heart`, `push_ups`; `dance_disco` plays its tune aloud, so not at
+   night. Then `tools/look_around.py --watch` and `tools/neck_range.py`.
 6. The kicks, `pose_disco`, `pose_hip` and `model`, and last of all the crane, `one_leg_left` and `one_leg_right`.
 7. The original moves that end on his feet in simulation.
 
