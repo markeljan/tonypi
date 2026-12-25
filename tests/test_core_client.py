@@ -3,9 +3,7 @@
 import fcntl
 import json
 import math
-import sys
 import time
-from types import ModuleType
 
 import numpy as np
 import pytest
@@ -19,7 +17,7 @@ from tonypi.home import desk
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import file_digest, full_pose, move_digest, read_file, standing
 from tonypi.mind.models import NoModel
-from tonypi.motion import around, going, way
+from tonypi.motion import around, gait, going, way
 from tonypi.motion.library import REPO_DATA_DIR, Frame
 from tonypi.motion.neck import Look
 
@@ -303,8 +301,10 @@ def test_a_request_goes_straight_to_the_body(client, monkeypatch):
 
 
 def test_he_knows_how_long_a_walk_will_take(tony):
-    a_step, three = (sum(m.duration_ms for m in tony.body.book.resolve("walk_forward", n)) for n in (1, 3))
-    assert 500 < a_step < 3000 and abs(three - 3 * a_step) <= 3
+    """He sways before the first step and after the last, once, however many there are: five steps take no 10 s."""
+    for name, n, sim in (("walk_forward", 1, 4.1), ("walk_forward", 3, 6.0), ("walk_forward", 5, 7.9), ("turn_left", 4, 9.3)):
+        told = sum(m.duration_ms for m in tony.body.book.resolve(name, n)) / 1000
+        assert told == pytest.approx(sim, abs=0.7), (name, n)
 
 
 def test_mistakes_of_a_model_come_back_as_words(client):
@@ -409,11 +409,7 @@ class Sway:
 
 
 def test_a_gait_is_steered_from_the_senses_while_it_runs(client, tony, monkeypatch):
-    gait = ModuleType("tonypi.motion.gait")
-    gait.MOVES, gait.__file__ = {"sway": Sway}, __file__
-    gait.stand = lambda: {"left_shoulder_pitch": 0.0}
-    monkeypatch.setitem(sys.modules, "tonypi.motion.gait", gait)
-    monkeypatch.setattr("tonypi.motion.gait", gait, raising=False)
+    monkeypatch.setitem(gait.MOVES, "sway", Sway)
     verify(tony.body.studio.user_dir / "moves" / "sway.json", {"description": "sway", "gait": "sway"})
     job = client.act("sway", count=2, wait=True)
     frames = [(goal, ms) for sid, goal, ms in tony.moves() if sid == 8][-4:]  # what came before is the stand

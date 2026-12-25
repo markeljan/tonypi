@@ -41,6 +41,7 @@ class Step(NamedTuple):
     left_m: float = 0.0
     turn_deg: float = 0.0
     seconds: float = 1.0
+    sways_s: float = 0.0  # before the first one and after the last, together: once in a walk, however many there are
 
     @property
     def walks(self) -> bool:
@@ -179,7 +180,7 @@ class Leash:
         (`risen`), turned so far by then. way: how far his steps took him, as his legs say. Says where he is now, seen from
         where it began."""
         start = self.at
-        share = 1.0 if done else min(1.0, seconds / (step.seconds * count))
+        share = 1.0 if done else min(1.0, max(0.0, seconds - step.sways_s / 2) / (step.seconds * count))
         if step.goes:
             self.x, self.y = self.at.then(way)[:2] if way else self._after(step, count * share, turn_deg / 2)
             self.walked += count * share

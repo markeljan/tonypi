@@ -24,6 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from tonypi.motion import gait
 from tonypi.motion.library import REPO_DATA_DIR, Frame, Motion
 from tonypi.motion.recovery import recovery
 from tonypi.tonyd.leash import Step
@@ -267,8 +268,6 @@ class MoveBook:
         return Motion("stand", first + self._way(standing() if first else now, goal, GENTLY, THERE_MS))
 
     def _steered(self, name: str, count: int) -> Steered:
-        from tonypi.motion import gait
-
         walk = gait.MOVES[name](count)
         return Steered(name, self._follow(walk), {"gait": name, "count": count}, walk.finish)
 
@@ -324,7 +323,7 @@ class MoveBook:
     def _segments(self, path: Path, count: int) -> list[Motion | Later]:
         row = read_move(path)
         if "gait" in row:
-            ms = round(1000 * count * step.seconds) if (step := self.step(path.stem)) else 0
+            ms = round(1000 * (step.sways_s + count * step.seconds)) if (step := self.step(path.stem)) else 0
             return [Later("stand", self._to_stand), Later(row["gait"], lambda: self._steered(row["gait"], count), ms)]
         if "sequence" not in row:
             m = row["move"]
@@ -374,11 +373,17 @@ class MoveBook:
         return "talk" in tags or "arms" in tags and "legs" not in tags
 
     def step(self, name: str) -> Step | None:
-        """How far one count of a walk or a turn takes him, as measured when it was checked."""
-        found = self._row(name).get("verified") or {}
+        """How far one count of a walk or a turn takes him, and how long, as measured when it was checked."""
+        row = self._row(name)
+        found = row.get("verified") or {}
         if (t := found.get("travel")) is None:
             return None
-        return Step(*(t[k] / t["steps"] for k in ("forward_m", "left_m", "turn_deg")), found.get("seconds", t["steps"]) / t["steps"])
+        n, whole = t["steps"], found.get("seconds", t["steps"])
+        one = whole / n
+        if "gait" in row:  # he sways before the first step and after the last, however many there are
+            walk = gait.MOVES[row["gait"]](1)
+            one = walk.seconds or abs(walk.heading) / walk.spinning.max_turn
+        return Step(*(t[k] / n for k in ("forward_m", "left_m", "turn_deg")), one, max(0.0, whole - n * one))
 
     def recovery(self, state) -> list[str] | None:
         """The get-up for how he lies (motion/recovery.py), or None when none fits."""
