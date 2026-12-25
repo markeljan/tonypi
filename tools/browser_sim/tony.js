@@ -161,18 +161,25 @@ export class Walk {
   }
 
   begin() {
-    this.turned = this.last = null;
-    this.phase = this.first; this.size = this.time = 0;
-    this.now = [0, 0, 0];
+    this.turned = this.faced = null;
+    this.now = [0, 0, 0]; this.time = 0;
     this.ending = this.done = this.arrived = false;
     this.tries = this.g.TURN_TRIES; this.rest = 0;
     this.roll = this.pitch = this.droll = this.dpitch = 0;
     this.offLevel = this.offSide = 0;  // degrees the ankles have to make up for, mm the body
     this.settling = this.g.SETTLE_S; this.still = this.lean = this.leanSide = 0;
+    this.rock();
   }
 
-  get first() {  // a turn to the left on the spot begins with the left foot, everything else with the right one
-    return !(this.want[0] || this.want[1]) && (this.heading === null ? this.want[2] : this.off) > 0 ? 0.5 : 0;
+  rock() {  // he shifts his weight to one side and swings back over the foot that stands first
+    this.spin = this.spins();  // 0 the walk's numbers .. 1 the ones for turning on the spot
+    // the phase of the first step: a turn to the left on the spot begins with the left foot, all else with the right one
+    this.first = !(this.want[0] || this.want[1]) && this.turning > 0 ? 0.5 : 0;
+    this.phase = this.first - this.gait.rock; this.size = 0; this.last = Infinity;
+  }
+
+  get turning() {  // how fast he wants to turn, degrees/s
+    return this.heading === null ? this.want[2] : clip(this.g.HEADING_GAIN * this.off, this.g.SPIN.max_turn);
   }
 
   steer({ forward = null, side = null, turn = null, heading = null }) {
@@ -185,10 +192,14 @@ export class Walk {
 
   get limits() { const { WALK, SPIN } = this.g; return [WALK.max_forward, WALK.max_side, SPIN.max_turn]; }
 
-  get gait() {
-    const [f, s, t] = this.now.map((n, i) => Math.abs(n) / this.limits[i]);
-    return mix(this.g.WALK, this.g.SPIN, Math.min(1, 2 * t) * Math.max(0, 1 - 3 * (f + s)));
+  get gait() { return mix(this.g.WALK, this.g.SPIN, this.spin); }
+
+  spins() {
+    const [f, s, t] = [this.want[0], this.want[1], this.turning].map((n, i) => Math.abs(n) / this.limits[i]);
+    return Math.min(1, 2 * t) * Math.max(0, 1 - 3 * (f + s));
   }
+
+  get steps() { return this.first <= this.phase && this.phase < this.last; }  // he lifts his feet; before and after he rocks
 
   start(senses) { this.begin(); this.feel(senses); return this.pose(); }
 
@@ -196,21 +207,27 @@ export class Walk {
     this.feel(senses);
     if (this.settling > 0 && !this.settled(dt)) return this.pose();
     this.time += dt;
-    const g = this.gait;
-    this.offLevel = clip(this.offLevel + g.level_rate * dt * (this.pitch - g.level_at), this.g.LEVEL_MAX);
+    this.offLevel = clip(this.offLevel + this.gait.level_rate * dt * (this.pitch - this.gait.level_at), this.g.LEVEL_MAX);
     this.offSide += dt / this.g.SIDE_S * (this.over(this.roll) - this.offSide);
     if (this.rest > 0) { this.rest -= dt; return this.pose(); }
     this.course();
-    const period = this.gait.period;
-    if (this.seconds !== null && this.time >= this.seconds) this.ending = true;
-    this.phase += dt / period;
-    const rate = 2 * dt / period;
-    this.size = this.ending ? Math.max(0, this.size - rate) : Math.min(1, this.size + rate);
-    this.now = this.now.map((n, i) => n + clip((this.ending ? 0 : this.want[i]) - n, this.limits[i] * rate));
-    this.done = this.ending && this.size === 0;
-    if (this.done && this.arrived && this.tries && Math.abs(this.off) > this.g.HEADING_OK) {
-      this.ending = this.done = this.arrived = false;
-      this.tries--; this.rest = 0.4; this.phase = this.first;
+    const g = this.gait, rate = 2 * dt / g.period;  // full speed after half a step
+    if (this.seconds !== null && this.phase - this.first >= this.seconds / g.period) this.ending = true;
+    if (this.ending && this.last === Infinity)  // one more step to put the feet side by side
+      this.last = this.steps ? Math.max(this.first, Math.ceil(2 * this.phase + 0.8) / 2) : this.first;
+    const want = this.steps && !this.ending ? [this.want[0] - g.creep, this.want[1], this.want[2]] : [0, 0, 0];
+    this.now = this.now.map((n, i) => n + clip(want[i] - n, this.limits[i] * rate));
+    if (!this.ending) this.spin += clip(this.spins() - this.spin, rate);
+    this.phase += dt / g.period;
+    this.size = clip(1 + Math.min(this.phase - this.first, this.last - this.phase) / Math.max(0.01, g.rock), 1);
+    this.done = this.phase >= this.last + g.rock - 1e-6;
+    if (this.done) {
+      this.size = 0;
+      if (this.arrived && this.tries && Math.abs(this.off) > this.g.HEADING_OK) {
+        this.ending = this.done = this.arrived = false;  // stand still for a moment and turn the rest of the way
+        this.tries--; this.rest = 0.4;
+        this.rock();
+      }
     }
     return this.pose();
   }
@@ -239,28 +256,28 @@ export class Walk {
     this.want[2] = this.turned === null ? 0 : clip(this.g.HEADING_GAIN * off, this.g.SPIN.max_turn);
     if (this.ending || this.want[0] || this.want[1] || this.seconds !== null) return;
     if (this.turned === null || Math.abs(off) < this.g.HEADING_OK) this.ending = this.arrived = true;
-    else if (this.time > 4 + Math.abs(this.heading) / 5) this.finish();
+    else if (this.time > 5 + Math.abs(this.heading) / 3) this.finish();
   }
 
   feel(senses) {
     const { heading } = senses;
     [this.pitch, this.roll, this.dpitch, this.droll] = felt(senses);
-    const step = this.last === null ? 0 : ((heading - this.last + 540) % 360 + 360) % 360 - 180;
-    this.turned = (this.turned || 0) + step; this.last = heading;
+    const step = this.faced === null ? 0 : ((heading - this.faced + 540) % 360 + 360) % 360 - 180;
+    this.turned = (this.turned || 0) + step; this.faced = heading;
   }
 
   pose() {
-    const { STAND, STAND_ARMS } = this.g, k = this.size, p = this.phase % 1, g = this.gait, s = mix(STAND, g, k);
+    const { STAND, STAND_ARMS } = this.g, k = this.size, p = (this.phase % 1 + 1) % 1, g = this.gait, s = mix(STAND, g, k);
     const wave = clip(g.dwell * Math.sin(2 * Math.PI * (p + g.sway_lead)), 1);  // + = over the left foot
     const body = k * (g.sway * wave - this.offSide - clip(g.roll_p * this.roll + g.roll_d * this.droll, 15));
     const fix = k * clip(g.pitch_p * (this.pitch - g.upright) + g.pitch_d * this.dpitch, 12);
     const lean = s.lean + k * g.lean_speed * this.now[0] / 100;
     const stand = 1 - g.swing, both = Math.max(0.02, 0.5 - g.swing), travel = stand * g.period;
-    const forward = this.now[0] - k * g.creep, turn = clip(this.now[2], g.max_turn);
+    const forward = this.now[0], turn = clip(this.now[2], g.max_turn);
     const ahead = forward * travel / (forward > 0 ? g.slip : g.back_slip), sideways = this.now[1] * travel / g.side_slip;
     const out = s.out + k * (g.turn_wide * Math.abs(turn) / g.max_turn + g.side_wide * Math.abs(this.now[1]) / g.max_side);
     const slide = turn * g.period / 2 * RAD * out / g.turn_slip;
-    const arm = g.arms * k * Math.sin(2 * Math.PI * p) * (this.now[0] >= 0 ? 1 : -1), pose = { ...STAND_ARMS };
+    const arm = g.arms * k * Math.sin(2 * Math.PI * p) * (this.want[0] >= 0 ? 1 : -1), pose = { ...STAND_ARMS };
     for (const [side, name, shift] of [[1, "left", 0], [-1, "right", 0.5]]) {
       const q = (((p + shift + stand / 2 - 0.25) % 1) + 1) % 1;  // 0..stand on the floor, then in the air
       let at, up = 0, press = 0, spin;
@@ -269,7 +286,7 @@ export class Walk {
         spin = Math.min(0, q / both - 1) + Math.max(0, 1 - (stand - q) / both);  // slides only while both feet stand
       } else {
         const a = (q - stand) / g.swing;
-        at = smooth(a) - 0.5; up = g.lift * Math.sin(Math.PI * a) ** g.land; spin = 1 - 2 * smooth(a);
+        at = smooth(a) - 0.5; up = this.steps ? g.lift * Math.sin(Math.PI * a) : 0; spin = 1 - 2 * smooth(a);
       }
       const j = this.leg(side, s.ahead + at * ahead + side * spin * slide, out + side * (at * sideways - body),
         s.height + k * (g.push * press - up));
