@@ -2,17 +2,17 @@
  "gait": "step_right",
  "description": "Side-steps to the right, about 2 cm per count.",
  "verified": {
-  "digest": "d66e750bcfcb19811d89",
+  "digest": "bd2e8ea4fe8def6086e4",
   "worlds": 64,
   "passed": 64,
   "tilt_deg": 11.9,
   "travel": {
    "steps": 3,
-   "forward_m": 0.006,
-   "left_m": -0.059,
-   "turn_deg": 0.21
+   "forward_m": 0.012,
+   "left_m": -0.061,
+   "turn_deg": 0.965
   },
-  "seconds": 5.0,
+  "seconds": 6.0,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"
  }

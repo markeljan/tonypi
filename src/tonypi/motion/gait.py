@@ -105,20 +105,23 @@ class Gait:
         return Gait(**{f.name: blend(f.name) for f in fields(self)})
 
 
-# Tuned in the simulated worlds of lab/worlds.py, on carpets in which his feet sink and twist, with the balance sensor he
-# really has (docs/MOVES.md). There the ankles do the balancing, and most of it against how fast he tips (pitch_d). More
-# than this held him even better, but not if his servos answered 25 ms later than we think.
+# Tuned in the simulated worlds of lab/worlds.py, on carpets in which his feet sink and twist, with the balance sensor
+# he really has (docs/MOVES.md). There the ankles do the balancing, and most of it against how fast he tips (pitch_d).
+# More than this held him even better, but not if his servos answered 25 ms later than we think.
+# When he falls, he nearly always falls on his back in the first steps, on the real carpet too, where his cables pull at
+# his back. So he sways twice before he lifts a foot (rock), keeps his weight further forward over his feet (ahead) and
+# is quick to correct how he leans (level_rate). In worlds twice as uncertain as ours that halves his falls.
 # Forward, back, sideways and curves ...
-WALK = Gait(period=0.97, height=198.5, out=50.0, ahead=19.7, lean=0.6, lean_speed=2.2, sway=20.2, sway_lead=0.023,
-            rock=0.75, dwell=1.73, lift=13.0, swing=0.255, push=1.0, hip_out=1.55, ankle_out=-0.15, arms=12.0,
+WALK = Gait(period=0.97, height=198.5, out=50.0, ahead=15.7, lean=0.6, lean_speed=2.2, sway=20.2, sway_lead=0.023,
+            rock=1.25, dwell=1.73, lift=13.0, swing=0.255, push=1.0, hip_out=1.55, ankle_out=-0.15, arms=12.0,
             turn_wide=3.0, roll_p=0.03, roll_d=0.011, pitch_p=0.026, pitch_d=0.04, ankle_share=2.4, upright=0.5,
             max_turn=8.0, slip=0.86, back_slip=0.84, side_slip=0.84, turn_slip=0.2, creep=0.0, side_wide=8.0, level=0.7,
-            level_share=1.0, level_rate=0.3, level_at=0.9, side_level=3.0)
+            level_share=1.0, level_rate=0.6, level_at=0.9, side_level=3.0)
 # ... and turning on the spot. A carpet takes back a part of every step: his feet only twist in the pile, and as soon as
-# one of them comes up, the other springs back and turns him the wrong way. What they slide beyond that stays. So he takes
-# quick steps and lets his feet slide far. With slow steps that only twisted his feet he hardly got on.
-SPIN = Gait(period=0.72, height=187.3, out=49.1, ahead=18.5, lean=1.3, lean_speed=5.3, sway=18.8, sway_lead=0.073,
-            rock=0.76, dwell=1.54, lift=12.5, swing=0.27, push=1.2, hip_out=0.35, ankle_out=-0.25, arms=12.0,
+# one of them comes up, the other springs back and turns him the wrong way. What they slide beyond that stays. So he
+# takes quick steps and lets his feet slide far. With slow steps that only twisted his feet he hardly got on.
+SPIN = Gait(period=0.72, height=187.3, out=50.6, ahead=16.5, lean=1.3, lean_speed=5.3, sway=18.8, sway_lead=0.073,
+            rock=1.26, dwell=1.54, lift=12.5, swing=0.27, push=1.2, hip_out=0.35, ankle_out=-0.25, arms=12.0,
             turn_wide=8.6, roll_p=0.053, roll_d=0.032, pitch_p=0.0, pitch_d=0.033, ankle_share=2.7, upright=0.5,
             max_turn=11.0, slip=0.83, back_slip=0.87, side_slip=0.55, turn_slip=0.24, creep=3.0, side_wide=3.0,
             level=0.7, level_share=1.0, level_rate=0.43, level_at=0.67, side_level=3.15)
@@ -175,11 +178,12 @@ class Walk:
         self._rock()
 
     def _rock(self) -> None:
-        """He shifts his weight to one side and swings back over the foot that stands first. Without that it is still 5 cm
-        beside this foot when the other one comes up: so he fell on his first walk over the real carpet."""
+        """He shifts his weight from side to side until it swings over the foot that stands first. Without that it is
+        still 5 cm beside this foot when the other one comes up: so he fell on his first walk over the real carpet."""
         self.spin = self._spins()  # 0 the walk's numbers .. 1 the ones for turning on the spot
         self.first = self._first()  # the phase of the first step, and later of the last one
-        self.phase, self.size, self.last = self.first - self.gait.rock, 0.0, math.inf  # size: 0 standing .. 1 the whole gait
+        self.phase, self.last = self.first - self.gait.rock, math.inf
+        self.size = 0.0  # 0 standing .. 1 the whole gait
 
     def _first(self) -> float:
         """The phase he begins with. Everything begins with the right foot, but a turn to the left on the spot with the

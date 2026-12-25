@@ -64,9 +64,9 @@ def _in_the_page(does: str, given: dict):
 
 
 def _senses(rng: random.Random, turn: float) -> list[dict]:
-    """Six seconds of somebody who sways, and turns by `turn` degrees in the first four."""
+    """Seven seconds of somebody who sways, and turns by `turn` degrees in the first four."""
     out, sway = [], [(rng.uniform(1, 5), rng.uniform(2, 9), rng.uniform(0, 6)) for _ in range(2)]
-    for i in range(round(6 / gait.FRAME_S)):
+    for i in range(round(7 / gait.FRAME_S)):
         t = i * gait.FRAME_S
         pitch, roll = (math.radians(a * math.sin(w * t + p)) * min(1.0, t) for a, w, p in sway)
         out.append({"up": [-math.cos(pitch) * math.cos(roll), math.sin(roll), math.sin(pitch)],

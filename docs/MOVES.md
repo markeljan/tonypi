@@ -207,6 +207,12 @@ still knows how the move will end.
 - Before the first step he stands still for a moment (0.15 s, 0.8 s at most) and feels how far he leans: a sloping
   floor, joint zeros that are off, servos that give way. The ankles take that off. Without this he fell in up to 4 of
   10 worlds, nearly always backwards.
+- **Then he sways to both sides before the first foot comes up.** When he falls, he nearly always falls on his back
+  within the first two steps, in the simulator and on the real carpet, where his cables pull at his back as well. So
+  since 25 December he sways once more than before, keeps his weight 4 mm further forward over his feet (2 mm in turns)
+  and is quicker to correct how he leans. In worlds twice as uncertain as his own, with servos up to 25 ms later still,
+  he now falls in 64 of 2360 walks, before in 137. That costs half a second before the first step and as much at the
+  end.
 - He goes on measuring that while he walks, against the lean that is normal for the gait (`level_at`). Once he has
   turned round, a sloping floor tips him the other way: with the correction from before the first step he fell in one of
   twenty turns of 140 degrees, now in one of sixty.
@@ -233,17 +239,17 @@ still knows how the move will end.
   by chance and by the carpet.
 
 `tonypi-lab check` lets every random world steer its own walk, three counts each, and it counts only if he went the way
-he should: 62 to 64 of 64 for each of the seven. In 192 other worlds each (the middle one, and what two of three stay
-within):
+he should: 62 to 64 of 64 for each of the seven. In 384 other worlds each (the middle one, and what two of three stay
+within; in three of these worlds he cannot even stand):
 
 | | fell | went | turned | in |
 |---|---|---|---|---|
-| `walk_forward`, five counts | 1 | 23 cm | 3 ± 8 degrees | 7.0 s |
-| `walk_backward`, five counts | 1 | 19 cm | 1 ± 8 degrees | 7.0 s |
-| `step_left`, `step_right`, five counts | 1, 1 | 10 cm | 0 ± 11, 0 ± 13 degrees | 7.0 s |
-| `step_in_place`, five counts | 1 | 1 cm | 1 ± 6 degrees | 7.0 s |
-| `turn_left`, `turn_right`, three counts | 1, 2 | 1 cm | 42 ± 3 degrees | 6.7 s |
-| `turn_left`, `turn_right`, six counts | 1, 1 | 1 cm | 87 ± 3 degrees | 10.4 s |
+| `walk_forward`, five counts | 3 | 24 cm | 2 ± 8 degrees | 8 s |
+| `walk_backward`, five counts | 3 | 19 cm | 1 ± 7 degrees | 8 s |
+| `step_left`, `step_right`, five counts | 3, 3 | 10 cm | 1 ± 9 degrees | 8 s |
+| `step_in_place`, five counts | 3 | 1 cm | 0 ± 5 degrees | 8 s |
+| `turn_left`, `turn_right`, three counts | 4, 3 | 2 cm | 42 ± 3 degrees | 9 s |
+| `turn_left`, `turn_right`, six counts | 4, 3 | 3 cm | 86 ± 4 degrees | 12 s |
 
 Before the carpet, the twisting feet and the late servos were in the simulator he fell in one of ten.
 

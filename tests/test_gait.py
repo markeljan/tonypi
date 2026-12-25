@@ -131,9 +131,9 @@ def test_he_shifts_his_weight_before_he_lifts_a_foot():
     """On his first walk over the real carpet the right foot came up while his weight was still 5 cm beside the left one."""
     walk = gait.Walk(forward=50)
     poses = [walk.start()] + [walk.step(None, gait.FRAME_S) for _ in range(40)]
-    knee, foot = (np.array([p[f"right_{part}"] for p in poses]) for part in ("knee", "ankle_roll"))
-    lifts = int(np.argmax(knee > knee[0] + 25))
-    assert 0.6 < lifts * gait.FRAME_S < 1.2
+    right, left, foot = (np.array([p[k] for p in poses]) for k in ("right_knee", "left_knee", "right_ankle_roll"))
+    lifts = int(np.argmax(abs(right) - abs(left) > 10))  # both knees bend while he sways, this one more to come up
+    assert 0.6 < lifts * gait.FRAME_S < 1.6
     over_right = foot[:lifts + 1] - foot[0]  # with both feet flat the ankles tell where his body is
     assert over_right.max() > 3 and over_right[-1] < -5  # first over the right foot, then all the way over the left one
 
@@ -157,7 +157,7 @@ def test_every_pose_is_inside_the_joint_ranges():
 def test_he_walks_where_he_is_told(want, least):
     """The model's servos are soft; with stiffer ones (docs/MOVES.md) he gets closer to the speed asked for."""
     body = Body(gait.stand())
-    moved = body.walk(gait.Walk(*want), 4.0)
+    moved = body.walk(gait.Walk(*want), 4.5)
     for got, need in zip(moved, least):
         assert got * np.sign(need) >= abs(need)
     assert body.max_tilt < 15 and abs(moved[2]) < 12
@@ -281,7 +281,7 @@ def test_steering_and_time():
     assert walk.want[0] == gait.WALK.max_forward
     walk.steer(turn=-10)
     assert walk.heading is None and walk.want == [gait.WALK.max_forward, 0, -10]
-    for _ in range(60):
+    for _ in range(90):  # a second of steps, one more to end, and swaying before and after them
         walk.step(None, gait.FRAME_S)
     assert walk.done
 
