@@ -3,6 +3,7 @@ ends it."""
 
 import math
 import threading
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -337,6 +338,18 @@ def test_lying_he_gets_up_before_he_looks(views):
     body = Body(tilt=88.0)
     face(body, lambda jpeg: SimpleNamespace(people=[{"x": 0.5}] if body.tilt < 20 else []))
     assert body.jobs == 7 and not body.did
+
+
+def test_what_he_did_just_before_is_nothing_else_to_do(views):
+    """tonyd answers whoever waits for a move first, and tells everybody else that it is over a moment later."""
+    body = Body()
+
+    def look(jpeg):
+        bus.publish("moved", {"move": "wave", "job": 6, "t_start": time.time() - 5})
+        return SimpleNamespace(people=[{"x": 0.0}])
+
+    got = face(body, look)
+    assert got.found and got.why is None and body.did
 
 
 def test_something_else_to_do_meanwhile_ends_it(views):

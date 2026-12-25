@@ -43,8 +43,8 @@ from tonypi.tonyd.studio import USER_DIR
 
 ROCKS = (2, 3.5, 5, 6.5, 8)  # degrees at both ankles, back and then forward
 MS_PER_DEG, STOP_MS, TILT_DEG = 200, 1700, 12  # the lab says no when he would lean further than this
-AHEAD_MM, SOFT_MM = np.arange(-21, 22, 3.0), (0.3, 0.5, 0.7, 0.9, 1.1, 1.3)  # what may be: weight, carpet
-AHEAD, SOFT, ALWAYS_DEG = (0, 8), (0.85, 0.3), 1.4  # before he felt anything: typical, spread; floor and sensor
+AHEAD_MM, SOFT_MM = np.arange(-21, 22, 3.0), (0.1, 0.25, 0.4, 0.55, 0.7, 0.9, 1.1)  # what may be: weight, carpet
+AHEAD, SOFT, ALWAYS_DEG = (0, 8), (0.5, 0.25), 1.4  # before he felt anything: typical, spread; floor and sensor
 FELT_DEG = 0.2  # so well are the sensor and six joints known at a stop
 LEANS_DEG, RISK = 9.0, 0.03  # a step is safe when he leans less than this in all but so few of the worlds that fit
 UNLIKELY = 1e-4  # worlds with a smaller share are not looked at again
