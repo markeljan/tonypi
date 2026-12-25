@@ -194,10 +194,14 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   and how many are to come. A walk that he is to count waits until they have heard him: "I'm still learning to walk, so I
   may wobble" lasted as long as his first three steps, and he counted none of them.
 - **Not yet.** "Take three steps, and tell me when you are there": he said so with the first step, 4 of 4 times, and then
-  nothing more. So whatever they want to hear later goes into the row of moves as well, in words (`then: ["walk_forward 2",
-  "tell them that you are there", "bow"]`), and he is told when its turn has come (`REST_OF_IT`): 30 of 30 times he said it
-  there. 5 of those times he had also said it at once, in a paragraph of its own ("Sitting down.", an empty line, "Done. I
-  am sitting now."). As long as something is still to come, only the first paragraph is heard (`ElevenTalk._for_now`).
+  nothing more. So whatever they want to hear later goes into the row of moves as well, in words (`then: ["walk_forward
+  2", "tell them that you are there", "bow"]`), and he is told when its turn has come (`REST_OF_IT`): 30 of 30 times he
+  said it there. 5 of those times he had also said it at once, in a paragraph of its own ("Sitting down.", an empty line,
+  "Done. I am sitting now."). As long as something is still to come, only the first paragraph is heard
+  (`ElevenTalk._for_now`), and when its turn has come he is told that they have not heard a word of it (`ANEW`): once his
+  story had no beginning. "Do five squats and tell me a story meanwhile" is not such a row, but he put the story behind
+  the squats, 3 of 6 times. With "meanwhile" or "while you do" in their words it stays out of the row, and he is told to
+  begin with it now (`SAY_NOW`).
 - **Look when you are there.** "Turn around, and tell me what you see" are two calls in one breath, and "sit down, and
   then describe the room" may be, too. For looking around he stands, so he would have got up again before he sat. A look
   that is asked for together with a move is a step of the same row (`Talk._sees_then`): the picture of what is ahead is
@@ -206,21 +210,25 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   times (2026-12-25). When both calls came at the same instant he looked while he was walking already, and never told them
   what he saw, 2 of 47 times: so what moves him and what looks goes in turn, in the order in which he asks for it
   (`IN_TURN`; a stop waits for nothing). 6 of 35 times he forgot to look at all, and after a bow or a wave 2 of 12. Then
-  the code looks for him, with their own words as the question (`Talk._forgotten`): once for each thing that they say, and
-  only when he is somewhere else than before or has said next to nothing. And what depends on what he sees waits for the
-  look (`IF_SEEN`): "if somebody is to your right, wave" he did at once, or in one breath with the look, 2 of 32 times,
-  and said that somebody was there.
-- **Once is enough.** Told what he saw he bowed once more, 2 of 20 times, or looked once more, 9 of 223 times, which takes
-  3 to 11 s. What he has done on the spot since they spoke he does not do again for that. Asked for the same look again,
-  also in other words, he is given what he has just seen (`Talk._seen_now`), and while somebody still looks at the picture
-  he waits for that, unless they said "again". "What do you see, and what day is it?" The day he told them at once, and
-  with what he saw a second time, 4 of 4 times. So he is told in his own words what they have heard already (`HEARD`):
-  once in 29 times since then.
+  the code looks for him, with their own words as the question (`Talk._forgotten`), and to the side that they have named:
+  once for each thing that they say, and only when he is somewhere else than before or has said next to nothing. "Turn
+  back to me" is `face_human` whatever he calls (`TO_ME`): by degrees, 5 of 11 times, he ends where they were before. And
+  what depends on what he sees waits for the look (`IF_SEEN`): "if somebody is to your right, wave" he did at once, or in
+  one breath with the look, 2 of 32 times, and said that somebody was there.
+- **Once is enough.** Told what he saw he bowed once more, 2 of 20 times, looked once more, 9 of 223 times, which takes 3
+  to 11 s, or went the same way once more, 7 of 160 times: of "take a step back, and tell me what is there" he made four
+  steps, and he turned away from whom he was to wave at. So he is told by name what he has done since they spoke (`DID`),
+  and none of it is done again for that, unless they said "again", or it is a way and he has to find something or to get
+  somewhere (`SEEKS`). Asked for the same look again, also in other words or with his head turned to where he has just
+  glanced, he is given what he has just seen (`Talk._seen_now`), and while somebody still looks at the picture he waits
+  for that. Whether he has told them already the robot reads in his words: "I am up." does not count (`AT_THAT`). "What do
+  you see, and what day is it?" The day he told them at once, and with what he saw a second time, 4 of 4 times. So he is
+  told in his own words what they have heard already (`HEARD`): once in 29 times since then.
 - **A word as he begins.** When he had once begun to move or to look without a word, he did so for the rest of the
   conversation: 14 of 73 answers, 10 of them in 2 of 9 conversations, with up to 18 s of silence (2026-12-25). Since the
   answer to such a call tells him that they have not heard a word from him yet (`IF_SILENT`), the longest was 1.9 s, in 76
-  answers. That nobody was there he kept to himself, 2 of 9 times: when he says nothing for 4 s to what he has seen, he is
-  told once that they are waiting for it (`Talk._keeps_it_to_himself`).
+  answers. That nobody was there he kept to himself, 2 of 9 times: when he says nothing about what he has seen for 4 s, he
+  is told once that they are waiting for it (`Talk._keeps_it_to_himself`).
 - **Quiet until he has seen it.** Told that he had begun, he asked for the same look once more, in 1 of 8 conversations
   three times a second and up to 150 times, and meanwhile he said that he could not sit down. And until he saw something
   he filled the time: "Still looking. One moment.", 25 of 85 times (2026-12-25). So a call that he repeats, and a look for
@@ -402,7 +410,7 @@ just asked for it (2026-12-25).
 said, "3 minutes" or "Monday 08:00", and the code does the sums (`when.moment`) and gives him back the words for it: "on
 Monday at eight in the morning" (`when.spoken`). With its own sums the model said "half past ten" for ten, 2 times in 5.
 Of "five to nine" it made "a quarter to nine", 2 times in 34, so that is "eight fifty-five" now, as it stands on the
-clock: 30 of 30 were right (`when.clock`). "Make it five minutes" counts from when the timer was set, and "two more
+clock: 32 of 33 were right (`when.clock`). "Make it five minutes" counts from when the timer was set, and "two more
 minutes" come on top (`when.moved`), also when he has added them to what is left and gives the sum: then the words that
 were heard decide, as they do for "four minutes in all". How long a timer still has, and when it is over, he is told along
 with the clock whenever somebody begins to talk (`talk.timers`). He had guessed that, 3 of 4 times, and of "in about 6

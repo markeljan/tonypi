@@ -295,6 +295,7 @@ class ElevenTalk(Talk):
         self.whom = Whom(self)
         self.held: list[tuple[str, dict]] = []  # what he would say and do, until it is known whether he was meant
         self.came = False  # ... was there anything, since he has these words?
+        self.copied: str | None = None  # the words that he had only a copy of such a line for
 
     async def _open(self, prompt: str) -> None:
         self.go(self.whom.open())
@@ -392,7 +393,8 @@ class ElevenTalk(Talk):
     def _makes(self, kind: str, ev: dict) -> None:
         """What he says and does. Nobody hears it when he was not meant, and as long as that is not known it waits. "Stop" is
         never held back."""
-        number, text = int(ev.get("event_id", self.last)), EMOJI.sub("", ev.get("agent_response", "")).partition(TAG)[0]
+        number, wrote = int(ev.get("event_id", self.last)), EMOJI.sub("", ev.get("agent_response", ""))
+        text = wrote.partition(TAG)[0]
         if kind == "audio" and number > self.last:
             self.last, self.begins = number, self.audio.voice_until
         over = number < self.dead or number < self.fresh and time.monotonic() - self.hush_t <= HUSH_S
@@ -427,6 +429,11 @@ class ElevenTalk(Talk):
                 self.newest, self.words, self.spaced, self.enough = number, [], True, math.inf
             if kind == "agent_response":
                 self._writes(number, text)
+                # "<clock> is nine fifty-three. In front of me is...": nobody heard a word of that (2026-12-25)
+                if wrote.lstrip().startswith(TAG) and self.they_said and not (self.called or self.n_said) and (
+                        self.they_said[-1] is not self.copied):
+                    self.copied = self.they_said[-1]
+                    self.go(self._gets_it_again(self.copied))
             elif number != self.unsaid:
                 self._spells(ev.get("alignment"))
                 self.audio.speaker.say(base64.b64decode(ev["audio_base_64"]), self.rate)
@@ -475,6 +482,7 @@ class ElevenTalk(Talk):
 
     def _no_further(self) -> None:
         if len(self.words) > self.enough and self.unsaid != self.newest:
+            self.unheard = True
             self.audio.speaker.cut(self.words[self.enough][1] - 0.05)
             self.unsaid = self.newest  # and whatever is still to come of it
 
@@ -591,9 +599,12 @@ class ElevenTalk(Talk):
             if self.whom.turn_text is text and not self.came:
                 self.came = True
                 log.info("it was for him after all")
-                await self.tell(ONCE_MORE, answer=False)
-                await self.tell(text)
+                await self._gets_it_again(text)
         self.go(once_more(self.whom.turn_text))
+
+    async def _gets_it_again(self, text: str) -> None:
+        await self.tell(ONCE_MORE, answer=False)
+        await self.tell(text)
 
 
 async def read_along(audio: Audio, words: Callable[[str, bool], None], needed: Callable[[], bool],

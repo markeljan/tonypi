@@ -40,14 +40,15 @@ from tonypi.motion.neck import RANGE, Look
 from tonypi.motion.tunes import tune_to
 from tonypi.voice import eleven, songs
 from tonypi.voice.audio import MIC_CHUNK, NEVER, Audio, Speaker
-from tonypi.voice.eleven import Account, ElevenTalk
+from tonypi.voice.eleven import ONCE_MORE, Account, ElevenTalk
 from tonypi.voice.gemini_live import GeminiTalk
 from tonypi.voice.live import LiveBrain, aloud
 from tonypi.voice.echo import SILENCE
 from tonypi.voice.talk import (
-    AIM, AND_THEN, AT_IT, COUNTS, COUNTS_NOT, FINISH, GO_ON, HEARD, IF_SILENT, JUST_COUNT, LEARNING, LOOK_FIRST,
-    NOT_HIS_HEAD, NOT_TWICE, NUMBERS, PROMISE, REST, SAID, SAID_IT, SAY_IT, SAYING, SEEN_LATER, SEEN_NOW, STILL_LEARNING,
-    STOPPED, TELL, TOOLS, UNSEEN, WAITING, YOU_COUNT, Talk, in_rows, learning, moves_text, spelled)
+    AIM, AND_THEN, ANEW, AT_IT, AT_THAT, COUNTS, COUNTS_NOT, DID, FINISH, GO_ON, HEARD, IF_SILENT, IF_SO, JUST_COUNT,
+    LEARNING, LOOK_FIRST, NOT_HIS_HEAD, NOT_TWICE, NUMBERS, PROMISE, REST, SAID, SAID_IT, SAY_IT, SAY_NOW, SAYING, SEEN_LATER,
+    SEEN_NOW, SEES, STILL_LEARNING, STOPPED, TELL, TOOLS, UNSEEN, WAITING, YOU_COUNT, Talk, in_rows, learning, moves_text,
+    sentences, spelled)
 
 ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
 PCM = base64.b64encode(pcm(0.2)).decode()
@@ -683,11 +684,12 @@ def test_through_his_camera_on_the_desk_he_sees_which_way_it_has_to_turn(house, 
         async with house() as h:
             eyes = [EyeWriter(eye, 64, 48) for eye in ("head", "desk")]
 
-            async def looks(question, eye, meanwhile, more):
+            async def looks(question, eye, meanwhile, more, wants=None):
                 async def look(e):
                     for eye_ in eyes:
                         eye_.write(np.full((48, 64, 3), 99, np.uint8))
-                    assert (await e.calls("see", question=question, eye=eye))["result"] == {  # not "opening the camera"
+                    got = await e.calls("see", question=question, eye=wants or eye)
+                    assert got["result"] == {  # not "opening the camera"
                         "ok": True, "doing": "looking", "finished": False, "now": IF_SILENT[SEEN_LATER]}
                     if meanwhile:
                         await e.speaks(meanwhile)
@@ -701,6 +703,7 @@ def test_through_his_camera_on_the_desk_he_sees_which_way_it_has_to_turn(house, 
             for tried in {"look": {"to": "up"}, "act": {"move": "look_up"}}.items():  # with his own head
                 got = (await h.eleven.calls(tried[0], **tried[1]))["result"]
                 assert not got["ok"] and got["why"] == NOT_HIS_HEAD
+            await looks("Tell me what I am wearing.", "head", "", TELL, wants="desk")  # that one shows him and not them
             await looks("What is there, and tell me a joke.", "head", "A robot goes to the doctor. " * 3, NOT_TWICE)
             await looks("What is there, and tell me a story.", "head", "On a rock in the sea there was a light, and...", FINISH)
     asyncio.run(run())
@@ -868,6 +871,9 @@ def test_he_turns_to_whoever_asks_and_by_degrees(house, monkeypatch):
             again = await ask(h, "Look at me again.", lambda e: e.calls("act", move="face_human"))
             assert again["result"]["now"] == IF_SILENT[SAID]  # that he is still learning it, once is enough
             await soon(lambda: told("Your human is in front of you now"), 5)
+            back = await ask(h, "Turn back to me, please.", lambda e: e.calls("act", move="turn_left", count=90))
+            assert back["result"]["doing"] == "turning to your human"  # wherever they are by now
+            await soon(lambda: not h.hub.live.busy() and not h.hub.live.talk.row[1], 5)
 
             async def turn(e):
                 refused = (await e.calls("act", move="turn_left", count=120))["result"]
@@ -1072,7 +1078,8 @@ def test_what_he_has_seen_and_said_he_does_not_do_again(house, neck, monkeypatch
             await soon(lambda: len(told("You have looked. A bookshelf.")) == 2, 8)
 
             for words, heard in (("I am looking. It is Friday, by the way.", "It is Friday, by the way."),
-                                 ("Turning is new to me, so I may stumble. I will look when I am there, and tell you.", "")):
+                                 ("Turning is new to me, so I may stumble. I will look when I am there, and tell you.", ""),
+                                 ("Up. My neck goes no further than this.", "")):
                 n = len(told("You have looked. A bookshelf."))
 
                 async def says(e):
@@ -1130,6 +1137,35 @@ def test_from_one_place_he_looks_only_once(house, neck, monkeypatch):
                 await e.calls("act", move="bow")
                 await e.speaks("Bowing. When I am up again I will tell you.", 0.2)
             await takes(1, "Bow, and tell me what I am holding.", promises)
+
+            async def sways(e):  # he stands still for a moment before he looks
+                await e.calls("act", move="bow")
+                await soon(lambda: h.hub.live.talk.row[1] == SEES, 8)
+                await e.calls("see", question="What are they holding?")
+            await takes(1, "Bow, and tell me what I am holding in my hand.", sways)
+
+            async def left(e):
+                await e.calls("act", move="bow", then=["look left"])  # as some models write it
+                await soon(lambda: told("You have looked."), 8)
+                assert (await e.calls("see", eye="left"))["result"]["finished"]
+            await takes(1, "Bow, look to your left, and tell me what is there.", left)
+
+            async def glances(e):  # and he is at it when he asks for it once more
+                await e.calls("act", move="bow")
+                await soon(lambda: h.hub.live.talk.row[1] == "looking to your left", 8)
+                await e.calls("see", eye="left", question="What is there?")
+            await takes(1, "Bow, look to your left, and tell me what is there.", glances)
+
+            async def turns_his_head(e):  # there he has just glanced, and that he is up is no word about it
+                await e.calls("see", eye="left")
+                await soon(lambda: told("You have looked to your left."), 8)
+                await e.speaks("I am up.", 0.2)
+                got = (await e.calls("look", to="left"))["result"]
+                await e.speaks("A door is there.", 0.2)
+                return got, (await e.calls("see", eye="left"))["result"]
+            got, again = await takes(1, "Get up, look to your left, and tell me what is there.", turns_his_head)
+            assert got == {"ok": True, "finished": True, "now": SEEN_NOW.format("You have looked to your left. A door.")}
+            assert again == {"ok": True, "finished": True, "now": SAID} and abs(h.hub.body_now().head[0]) < 1
 
             async def around(e):  # his head is back, and somebody with eyes has the picture
                 await e.calls("act", move="bow", then=["look around", "tell them what you see"])
@@ -1192,6 +1228,70 @@ def test_from_one_place_he_looks_only_once(house, neck, monkeypatch):
     asyncio.run(run())
 
 
+def test_told_what_he_sees_he_does_not_take_the_same_way_again(house, neck, monkeypatch):
+    did = []
+
+    def turn(body, deg):
+        did.append(f"turns {deg}")
+        time.sleep(0.3)
+        return {"turned_deg": deg, "why": None}
+    monkeypatch.setattr(BodyClient, "turn", turn)
+    monkeypatch.setattr(BodyClient, "face", lambda body: did.append("faces") or {"found": True, "turned_deg": 40, "why": None})
+    monkeypatch.setattr("tonypi.voice.talk.models.ask", lambda *_, **__: "A door. Nobody is there.")
+
+    async def run():
+        async with house() as h:
+            sees = asyncio.create_task(camera())
+
+            async def goes(e):
+                h.eleven.got.clear()
+                did.clear()
+                await e.calls("act", move="turn_right", count=45)
+                await e.speaks("Turning right.", 0.2)
+                look = asyncio.create_task(e.calls("see", timeout=15))
+                news = await soon(lambda: [m["text"] for m in e.got if "You have looked." in m.get("text", "")], 12)
+                return news[0], (await e.calls("act", move="turn_right", count=45, timeout=15))["result"], await look
+            news, again, _ = await ask(h, "Teddy, turn right, and if somebody is there, wave.", goes)
+            assert news.endswith(f"Nobody is there.{TELL.replace(' If', DID.format('`turn_right`') + ' If')}</senses>")
+            assert again["finished"] and again["now"] == SEEN_NOW.format("You have looked. A door. Nobody is there.") + IF_SO
+            assert did == ["turns -45"]
+            await h.eleven.calls("act", move="turn_right", count=45, then=["wave"])  # that is new
+            await soon(lambda: h.tony.d.latest and h.tony.d.latest.skill == "wave", 5)
+            await soon(lambda: not h.hub.live.busy() and not h.hub.live.talk.row[1], 8)
+            assert did == ["turns -45"]
+
+            for words in ("Go to the window, and tell me what you see.", "Turn right until you see the window."):
+                news, again, _ = await ask(h, words, goes)  # there he may have to go on
+                assert news.endswith(f"Nobody is there.{TELL}</senses>") and not again["finished"]
+                await soon(lambda: not h.hub.live.busy() and not h.hub.live.talk.row[1], 8)
+                assert did == ["turns -45"] * 2
+
+            async def to_them(e):  # and turned to them, he looks at them
+                h.eleven.got.clear()
+                did.clear()
+                await e.calls("act", move="turn_left", count=90, then=["look_human"])
+                await e.speaks("Turning back to you.", 0.2)
+                look = asyncio.create_task(e.calls("see", timeout=15))
+                await soon(lambda: any("You have looked." in m.get("text", "") for m in e.got), 12)
+                again = (await e.calls("act", move="turn_left", count=90, then=["look_human"], timeout=15))["result"]
+                return again, (await e.calls("look", to="human"))["result"], await look
+            again, head, _ = await ask(h, "Turn back to me, and tell me what I have in my hand.", to_them)
+            now = SEEN_NOW.format("You have looked. A door. Nobody is there.")
+            assert again["finished"] and again["now"] == now and head == {"ok": True, "finished": True, "now": now}
+            assert did == ["faces"]
+            sees.cancel()
+    asyncio.run(run())
+
+
+def test_that_he_is_up_is_no_word_about_what_he_sees():
+    for text in ("I am up.", "Up again.", "There.", "Sitting. And looking around now.", "I've stepped closer.",
+                 "Turning back to you now.", "I am looking at you."):
+        assert all(map(AT_THAT.search, sentences(text))), text
+    for text in ("Nobody.", "Nothing.", "A rubber duck.", "There is a door.", "I'm looking at a white door.",
+                 "You are holding a cup.", "Standing in front of me is a person."):
+        assert not any(map(AT_THAT.search, sentences(text))), text
+
+
 def test_what_depends_on_a_look_waits_for_it(house, neck, monkeypatch):
     monkeypatch.setattr("tonypi.voice.talk.models.ask", lambda *_, **__: time.sleep(0.8) or "A door. Nobody is there.")
 
@@ -1238,15 +1338,16 @@ def test_what_he_sees_they_hear_also_when_nobody_is_there(house, neck, monkeypat
             def told(text):
                 return [m["text"] for m in h.eleven.got if text in m.get("text", "") and m["type"] == "user_message"]
 
-            for asked, tells in (
-                    ("Is somebody there? Then wave.", False), ("What do you see now?", True), ("And your eyes?", False)):
+            for asked, says, waits in (
+                    ("Is somebody there? Then wave.", "", True), ("What do you see now?", "A white door.", False),
+                    ("And your eyes?", "", False), ("And who is there?", "And looking at it now.", True)):
                 h.eleven.got.clear()
                 await ask(h, asked, lambda e: e.calls("see"))
                 await soon(lambda: told("You have looked. A white door."), 8)
-                if tells:
-                    await h.eleven.speaks("A white door.", 0.3)
+                if says:
+                    await h.eleven.speaks(says, 0.3)
                 await asyncio.sleep(1.5)
-                assert len(told(WAITING)) == (not tells and "there" in asked)
+                assert len(told(WAITING)) == waits
 
             async def looks_left(e):  # from there, and not before his head has turned
                 await e.calls("act", move="bow", then=["look_left"])
@@ -1273,6 +1374,7 @@ def test_he_looks_even_when_he_has_forgotten_it(house, neck, monkeypatch):
     monkeypatch.setattr(BodyClient, "turn", turn)
     monkeypatch.setattr(BodyClient, "face", lambda body: time.sleep(0.3) or {"found": True, "why": None})
     monkeypatch.setattr(BodyClient, "look_around", around)
+    monkeypatch.setattr(Talk, "_from_the_side", lambda talk, side: time.sleep(0.3) or side.encode())
     monkeypatch.setattr("tonypi.voice.talk.models.ask", lambda prompt, *_, **__: did.append(prompt) or "A bookshelf.")
 
     async def run():
@@ -1305,6 +1407,17 @@ def test_he_looks_even_when_he_has_forgotten_it(house, neck, monkeypatch):
             await ask(h, "Turn your head to the left, and if somebody is there, wave.", lambda e: e.calls("look", to="left"))
             left, = await through()
             assert 'You have just been asked: "if somebody is there, wave".' in left
+            await ask(h, "Bow, and look to your right. What is there?", lambda e: e.calls("act", move="bow"))
+            assert len(await through()) == 1  # and not at what is ahead of him
+            await soon(lambda: told("You have looked to your right. A bookshelf."))
+
+            async def aside(e):  # what is ahead does not help him, and he says no word about it
+                n = len(told("You have looked. A bookshelf."))
+                await e.calls("see", question="Is there a lamp?")
+                await soon(lambda: len(told("You have looked. A bookshelf.")) > n, 8)
+                await e.calls("look", to="left")
+            await ask(h, "Can you tell me whether there is a lamp?", aside)
+            assert len(await through()) == 2
 
             for no_look in "Turn left and tell me a story there.", "Turn left, and tell me what you saw on the way.":
                 await ask(h, no_look, lambda e: e.calls("act", move="turn_left", count=90))
@@ -1319,8 +1432,11 @@ def test_he_looks_even_when_he_has_forgotten_it(house, neck, monkeypatch):
 
             async def goes_on(e):  # and only once
                 await e.calls("act", move="turn_left", count=90)
-                await soon(lambda: len(told("You have looked. A bookshelf.")) == 5, 8)
+                await soon(lambda: did[1:], 8)
+                await soon(lambda: told("You have looked. A bookshelf."), 8)
+                await e.speaks("A bookshelf.", 0.2)
                 await e.calls("act", move="turn_right", count=90)
+            h.eleven.got.clear()
             await ask(h, "Turn left, tell me what is there, and turn right again.", goes_on)
             left, looked, right = await through()
             assert (left, right) == ("turns 90", "turns -90") and "what is there" in looked
@@ -1328,10 +1444,10 @@ def test_he_looks_even_when_he_has_forgotten_it(house, neck, monkeypatch):
             async def bows(e):  # he does not bow once more because he was told what he sees
                 await e.calls("act", move="face_human", then=["bow"])
                 await e.calls("see", question="What is it?")
-                await soon(lambda: len(told("You have looked. A bookshelf.")) == 6, 8)
+                await soon(lambda: len(told("You have looked. A bookshelf.")) == 2, 8)
                 assert (await e.calls("act", move="bow"))["result"]["doing"] == "bow"
                 await soon(lambda: h.hub.body_now().move == "bow")
-                assert h.hub.body_now().job == 3  # and the first two were waves
+                assert h.hub.body_now().job == 4  # and the first three were a bow and two waves
             await ask(h, "Look at me, bow, and tell me what I am holding.", bows)
             await through()
 
@@ -1342,9 +1458,9 @@ def test_he_looks_even_when_he_has_forgotten_it(house, neck, monkeypatch):
                 await through()
                 once_more = (await e.calls("act", move="bow"))["result"]
                 return once_more["finished"] and "job" not in once_more, h.tony.d.latest.id - job
-            n = 7
+            n = 3
             assert await ask(h, "Bow, and tell me what I am wearing.", bows_and_looks) == (True, 0)  # that is done
-            n = 8
+            n = 4
             assert await ask(h, "Bow, tell me what you see, and bow again.", bows_and_looks) == (False, 1)
             await through()
             sees.cancel()
@@ -2318,6 +2434,17 @@ def test_what_they_want_to_hear_after_a_move_he_says_then(house):
             assert "still learning walk forward" in got["now"] and AND_THEN not in got["now"]
             await soon(lambda: not h.hub.body_now().busy and not h.hub.live.talk.row[1], 12)
 
+            async def beside(e):  # while his body does it, although he has put it behind that
+                got = await does(e, "tell the story")
+                await e.speaks("Shrugging.\n\nThere once was a robot with a hat.", 1.0)
+                return got
+            h.eleven.got.clear()
+            got = await ask(h, "Teddy, shrug, and tell me a story meanwhile.", beside)
+            assert "then" not in got and got["now"] == SAY_NOW.format("tell the story")
+            await soon(lambda: said()[-1].endswith("There once was a robot with a hat."))
+            await soon(lambda: not h.hub.body_now().busy and not h.hub.live.talk.row[1], 8)
+            assert not any("the rest of what they asked" in m.get("text", "") for m in h.eleven.got)
+
             # he does not say it yet, whether his voice comes first or his words
             for words_first, now, later in (False, "Shrugging.", "It is warm here."), (True, "Up they go.", "I like that hat."):
                 async def too_soon(e):
@@ -2328,7 +2455,7 @@ def test_what_they_want_to_hear_after_a_move_he_says_then(house):
                 await soon(lambda: said()[-1] == now)
                 assert h.hub.audio.voice_until < time.monotonic()
                 h.eleven.got.clear()
-                await soon(partial(told, ""), 8)
+                assert (await soon(partial(told, ""), 8))[0]["text"].endswith(f"{ANEW}</senses>")
                 await h.eleven.speaks(later, 0.5)
                 await soon(lambda: said()[-1] == later)
     asyncio.run(run())
@@ -3047,6 +3174,25 @@ def test_what_he_is_told_in_passing_he_does_not_read_out(house, words_first):
             t0 = time.monotonic()
             await soon(lambda: said() == ["Hello there."])
             assert not h.hub.audio.talking and time.monotonic() - t0 < 2
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("words_first", [False, True])
+def test_when_he_has_only_copied_a_line_he_gets_the_words_once_more(house, words_first):
+    async def run():
+        async with house() as h:
+            h.eleven.words_first = words_first
+
+            def got(text):
+                return sum(m.get("text") == text for m in h.eleven.got)
+            await h.somebody_says("Teddy, what time is it?", lambda e: e.speaks("<clock> is nine fifty-three.", 0.5))
+            await soon(lambda: got(ONCE_MORE) == got("Teddy, what time is it?") == 1)
+            await h.eleven.speaks("<clock> is nine fifty-three.", 0.5)
+            await asyncio.sleep(1)
+            assert got("Teddy, what time is it?") == 1 and not said()  # not for ever
+            await h.somebody_says("What time is it?", lambda e: e.speaks("It is nine fifty-three.", 0.5))
+            await soon(lambda: said() == ["It is nine fifty-three."])
+            assert not got("What time is it?")
     asyncio.run(run())
 
 
