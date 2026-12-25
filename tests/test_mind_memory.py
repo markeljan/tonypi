@@ -141,6 +141,10 @@ def test_he_need_not_make_words_of_a_time():
 def test_the_time_is_what_a_clock_shows():
     t = datetime(2026, 12, 24, 23, 18, 50).timestamp()
     assert when.clock(t, t) == "at eleven eighteen at night"
+    for hhmm, words in (("08:55", "eight fifty-five"), ("09:35", "nine thirty-five"), ("08:45", "a quarter to nine"),
+                        ("09:05", "five past nine"), ("08:30", "half past eight"), ("09:07", "nine oh seven")):
+        at = datetime.strptime(f"2026-12-25 {hhmm}", "%Y-%m-%d %H:%M").timestamp()
+        assert when.clock(at, at) == f"at {words} in the morning"  # "five to nine" became "a quarter to nine"
     assert when.with_time("Up.", t) == "It is eleven eighteen at night. Up."
     assert when.spoken(when.moment("tomorrow 12:00", t), t) == "tomorrow at noon"
     t += H  # whoever has not slept yet says "tomorrow" again

@@ -437,14 +437,15 @@ def number(n: int) -> str:
 
 def clock(t: float, now: float) -> str:
     """The same by the clock alone: "at ten at night", "at nine forty-two in the evening". A model that has to make words of
-    22:00 said "half past ten", and of 20:53 "three minutes past eight"; of "eighteen minutes to ten" it made "ten to ten"."""
+    22:00 said "half past ten", and of 20:53 "three minutes past eight"; of "eighteen minutes to ten" it made "ten to ten", and
+    of "five to nine" "a quarter to nine", 2 of 34 times."""
     d, at = datetime.fromtimestamp(t), datetime.fromtimestamp(now)  # 23:18:50 is eleven eighteen, as on every clock
     h, m, days = d.hour, d.minute, (_day(d) - _day(at)).days
     n, hour, near = min(m, 60 - m), _WORDS[h % 12 or 12], _WORDS[(h + (m > 30)) % 12 or 12]
     part = "at night" if h < 1 or h > 21 else "in the morning" if h < 12 else "in the afternoon" if h < 18 else "in the evening"
     if not m:
         words = {0: "midnight", 12: "noon"}.get(h, f"{hour} {part}")
-    elif m % 5:
+    elif m % 5 or m > 30 and m != 45:
         words = f"{hour} {'oh ' * (m < 10)}{_WORDS[m]} {part}"
     else:
         words = f"{ {15: 'a quarter', 30: 'half'}.get(n) or _WORDS[n]} {'past' if m <= 30 else 'to'} {near} {part}"
