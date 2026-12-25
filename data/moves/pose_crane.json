@@ -95,10 +95,11 @@
   }
  ],
  "verified": {
-  "digest": "1ffae9be0e26b10a6ec8",
+  "digest": "6278e9e2280892661352",
   "worlds": 64,
   "passed": 63,
-  "tilt_deg": 12.3,
-  "t": "2026-12-24"
+  "tilt_deg": 12.5,
+  "t": "2026-12-25",
+  "simulator": "c894c10deb"
  }
 }

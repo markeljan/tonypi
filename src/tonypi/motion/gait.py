@@ -356,7 +356,7 @@ class Walk:
         return pose
 
 
-# The everyday walks. One count is a left and a right step, as in the original moves: about 4 cm, or 13 degrees.
+# The everyday walks. One count is a left and a right step, as in the original moves: about 5 cm, or 14 degrees.
 MOVES = {
     "walk_forward": lambda count: Walk(forward=50, seconds=count * WALK.period),
     "walk_backward": lambda count: Walk(forward=-37, seconds=count * WALK.period),

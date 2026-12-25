@@ -72,8 +72,9 @@
  "verified": {
   "digest": "51e26871ada13d4a0f68",
   "worlds": 64,
-  "passed": 62,
-  "tilt_deg": 12.2,
-  "t": "2026-12-23"
+  "passed": 64,
+  "tilt_deg": 12.6,
+  "t": "2026-12-25",
+  "simulator": "c894c10deb"
  }
 }
