@@ -224,6 +224,12 @@ class Senses:
         near = min(past[max(0, i - 1):i + 1], key=lambda row: abs(row[0] - t), default=None)
         return None if near is None or near[1] is None or abs(near[0] - t) > 0.05 else near[1:]
 
+    def leans(self) -> str:
+        """Which way he leans, as he says it."""
+        ways = ((abs(self.up[2]), "forward" if self.up[2] > 0 else "backward"),
+                (abs(self.up[1]), "to my left" if self.up[1] > 0 else "to my right"))
+        return " and ".join(way for much, way in ways if much > 0.4 * max(ways)[0])
+
     def pushed(self) -> bool:
         """He stood still a second ago and tips over now: did somebody push him? Whoever loses his balance by himself begins
         slowly, PENDULUM times as far as he leans already. A push turns him at once."""

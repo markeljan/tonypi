@@ -216,7 +216,8 @@ def test_a_push_says_nothing_against_his_stance(shown, seconds, pushed):
     shown.puppet.tip(88, seconds)
     told = fell.get(8).data
     shown.c.stop()
-    assert told.get("text") == ("Someone pushed me over." if pushed else None) and (shown.d.tipped_t > 0) != pushed
+    assert told["text"] == ("Someone pushed me over, backward." if pushed else "I lost my balance and fell backward.")
+    assert (shown.d.tipped_t > 0) != pushed
 
 
 def test_a_file_that_says_nothing_is_no_stance(tmp_path):
