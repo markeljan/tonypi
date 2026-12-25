@@ -89,6 +89,7 @@ RETRY_S = 120  # the deep brain, or the cloud voice while the local ears stand i
 SOFTER, WHISPER = 0.6, 10  # one step of his loudness, and how many percent are a whisper
 WAKE_FAILS_LOCAL = 2  # failed starts in a row before the local ears take over
 CANNOT_EVERY_S = 300  # somebody who goes on talking to him hears only this often that he can't answer
+UNHEARD_S = 15  # the line to his voice broke: what was said this long ago he hears once more
 BODY_POLL_S = 0.05
 EARS_STAY_S = 10  # the second pair of ears goes this long after it was last needed
 READ_LATE_S = 0.6  # ... and has read every word this long after it was said
@@ -177,6 +178,7 @@ class Hub:
         self.wake_failures = self.brain_failures = 0  # in a row
         self.next_retry_t = NEVER
         self.reconnect = False  # the session dropped while he was needed: bring it back (not after a sleep)
+        self.unheard_t = math.inf  # ... and what was said since then got no answer
         self.local_fallback = False  # the local ears stand in (announced once)
         self.ears = None  # the local ones, loaded on first use
         self.piper: Piper | None = None
@@ -564,16 +566,16 @@ class Hub:
         elif self.voice == "off":
             asyncio.create_task(self.wake(why))
 
-    async def wake(self, why: str, hold: bool = True) -> bool:
-        """Start a live voice (no-op if one is up). hold: replay the mic from just before the speech onset into it, so
-        "Teddy, wave" arrives whole. True once it hears the mic."""
+    async def wake(self, why: str, hold: float = 2) -> bool:
+        """Start a live voice (no-op if one is up). hold: replay the mic into it from so many seconds ago on, which is just
+        before the speech onset, so "Teddy, wave" arrives whole. True once it hears the mic."""
         live = self.live
         if self.mode != "live":
             return False
         if self.voice == "on" and live.voice_on:
             return True
         if hold:
-            self.audio.start_hold()
+            self.audio.start_hold(hold)
         async with self._voice_lock:
             if self.voice == "on" and live.voice_on:
                 self.audio.release_hold(**live.replay())
@@ -593,7 +595,7 @@ class Hub:
                 self.next_retry_t = time.monotonic() + min(60.0, 5.0 * 2 ** (self.wake_failures - 1))
                 if self.wake_failures >= WAKE_FAILS_LOCAL and local_models.mode() == "fallback":
                     await self._go_local()
-                elif self.last_wake_t >= t0 - 1.0 and time.monotonic() - self.last_cannot_t > CANNOT_EVERY_S:
+                elif (hold or self.last_wake_t >= t0 - 1.0) and time.monotonic() - self.last_cannot_t > CANNOT_EVERY_S:
                     self.last_cannot_t = time.monotonic()  # someone is talking to him: say why nothing comes
                     await self.say_local(eleven.CANNOT)
                 return False
@@ -669,6 +671,15 @@ class Hub:
         heard = max(self.live.heard_t(), self.engine.sound_t)
         return time.monotonic() - max(core, min(heard, core + HEARD_AWAKE_S))
 
+    def _unheard_since(self) -> float:
+        """The line to his voice has just broken. Has somebody talked since his last word, and he has not answered them, or done
+        what they asked for? Then they need not say it twice."""
+        ears, quiet_t, talk = self.engine.hearing, self.audio.voice_until, self.live.talk
+        said = ears.segment or ears.last
+        if not said or said.start < quiet_t or self.last_heard_t > said.start and not (talk and talk.to_somebody):
+            return math.inf
+        return max(quiet_t, time.monotonic() - UNHEARD_S)
+
     async def keep_voice(self) -> None:
         """Once a second: end a conversation nobody has, bring back one that dropped in the middle, prepare the next one,
         and try the cloud again while the local ears stand in."""
@@ -687,7 +698,8 @@ class Hub:
                     continue
                 if self.voice == "on" and not live.voice_on:
                     self.voice, self.next_retry_t, self.reconnect = "off", NEVER, not self.asleep
-                    log.warning("the voice dropped")
+                    self.unheard_t = self._unheard_since()
+                    log.warning("the voice dropped%s", ", and somebody waits for an answer" * (self.unheard_t < now))
                     await live.stop_voice()
                 if self.voice == "on" or not (live.busy() or self.voice_idle_s() < 20):
                     self.reconnect = False  # back, or not needed any more
@@ -699,7 +711,8 @@ class Hub:
                     await self.sleep_voice("he sleeps until he is called")
                 if self.voice == "off":
                     if self.reconnect and now >= self.next_retry_t:
-                        await self.wake("it dropped in the middle", hold=False)
+                        ago = now - self.unheard_t
+                        await self.wake("it dropped in the middle", hold=ago if 0 < ago < UNHEARD_S else 0)
                     elif now - ready_t > READY_EVERY_S:
                         ready_t = now
                         await live.get_ready()

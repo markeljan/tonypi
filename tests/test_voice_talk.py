@@ -2070,6 +2070,61 @@ def test_a_short_answer_does_not_bring_the_question_back(house):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("before", ["his ears", "his answer", "his next word"])
+def test_his_line_breaks_and_nobody_has_to_ask_twice(house, before):
+    async def run():
+        async with house() as h:
+            async def breaks(e):
+                if before == "his next word":  # he has done what they wanted
+                    await e.calls("act", move="wave")
+                await e.ws.close()
+
+            async def answers(e):
+                await e.hears("Wave, please.")
+                await e.speaks("There.")
+            await h.somebody_says("Teddy, hello.", lambda e: e.speaks("Hello."))
+            await soon(lambda: h.hub.audio.voice_until > 0 and not h.hub.talks())
+            await asyncio.sleep(0.5)
+            if before == "his ears":  # nobody knows what was said
+                h.eleven.answers.append(lambda e: e.ws.close())
+                h.level = 6000
+                await asyncio.sleep(0.5)
+                h.level = 200
+            else:
+                await h.somebody_says("Wave, please.", breaks)
+            await soon(lambda: not h.hub.live.voice_on)
+            h.eleven.heard_s = 0.0
+            h.eleven.answers.append(answers)
+            await soon(lambda: h.hub.live.voice_on, 5)
+            if before == "his next word":
+                await asyncio.sleep(1)
+                return [h.eleven.heard_s, *h.eleven.answers] == [0, answers] or pytest.fail("he was asked again")
+            await soon(lambda: [e["text"] for e in memory().events(("said",))] == ["Hello.", "There."])
+            assert 0.4 < h.eleven.heard_s < 0.7  # that alone, and not the hello before it
+    asyncio.run(run())
+
+
+def test_his_line_breaks_for_longer_and_he_says_so(house):
+    async def run():
+        async with house() as h:
+            async def breaks(e):
+                e.down, h.hub.last_wake_t = True, NEVER  # they began to talk a while ago
+                await e.ws.close()
+
+            async def answers(e):
+                await e.hears("Wave, please.")
+                await e.speaks("There.")
+            await h.somebody_says("Teddy, hello.", lambda e: e.speaks("Hello."))
+            await soon(lambda: h.hub.audio.voice_until > 0 and not h.hub.talks())
+            await h.somebody_says("Wave, please.", breaks)
+            await soon(lambda: h.played.count(eleven.recorded(eleven.CANNOT)) == 1, 5)
+            h.eleven.heard_s, h.eleven.down, h.hub.next_retry_t = 0.0, False, NEVER
+            h.eleven.answers.append(answers)
+            await soon(lambda: [e["text"] for e in memory().events(("said",))] == ["Hello.", "There."], 5)
+            assert 0.4 < h.eleven.heard_s < 0.7
+    asyncio.run(run())
+
+
 def test_which_words_are_his_own():
     talk = LiveBrain(SimpleNamespace(audio=SimpleNamespace(voice_until=time.monotonic() + 9)))
     talk.last_lines.append("The captain waited for forty years, and then the clock on the wall stopped.")

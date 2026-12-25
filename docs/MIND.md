@@ -194,8 +194,10 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
   `eleven:gpt-6-sol:none:fast` for OpenAI, `eleven:gemini-helium:minimal` for Google.
 - **Asleep and awake.** The conversation is open only while there is something to hear. Someone talking wakes it (what
   was said meanwhile is held and played to it, so nothing is lost), and it closes after three minutes of quiet
-  (`TONYPI_TALK_IDLE_S`; GPT-Live one minute, `TONYPI_VOICE_IDLE_S`). Told to sleep until he is called, he opens it for
-  nothing but his name (`sleep`, docs/COMPANION.md).
+  (`TONYPI_TALK_IDLE_S`; GPT-Live one minute, `TONYPI_VOICE_IDLE_S`). When the line breaks in the middle he notices it within
+  6 s and opens a new one, which hears once more what somebody said in the last 15 s and got no answer to, in words or deeds
+  (`Hub._unheard_since`). Is there no new one to be had, he tells them so ("I can't reach my mind right now", from his own
+  disk). Told to sleep until he is called, he opens it for nothing but his name (`sleep`, docs/COMPANION.md).
 - **What he did while nobody talked to him** is in the prompt of the next conversation (`Hub.lately`): what he tried out in
   his head and which moves came of it, what he found out about his body, background tasks that ended while he slept.
 - **What he says is written like a page now and then**, above all by the deep half: links, stars, `turn_left`. `aloud`

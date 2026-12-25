@@ -702,6 +702,7 @@ def test_voice_disconnects_when_idle_and_someone_talking_brings_it_back(monkeypa
         await asyncio.sleep(0.05)
         assert hub.voice == "on" and fake.starts == 2 and fake.activity  # an autonomy session was told
         assert hub.audio.hold is None or hub.audio.hold_released  # the words were held and replayed
+        hub.audio.speaker.until = time.monotonic()  # he has answered
         fake.on = False  # dropped while working: reconnects
         fake.is_busy = True
         await asyncio.sleep(1.2)
