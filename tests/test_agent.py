@@ -1,5 +1,8 @@
+import pytest
+
 from tonypi.agent.brain import STOP_RE, Plan, postprocess
 from tonypi.agent.speech import command_from_words
+from tonypi.tonyd.client import Refused, TonydError
 
 
 def test_wake_phrase_removed():
@@ -119,6 +122,22 @@ def test_voice_agent_moves_the_everyday_way():
         run=lambda skill: asked.append(skill) or {"state": "failed", "error": "hot", "said": ["My knee is too hot."]})
     assert link.run("wave", 2, said.append) and not link.run("sleep", 1, said.append)
     assert asked == [("wave", 2), "sleep"] and said == ["My knee is too hot."]
+
+
+@pytest.mark.parametrize("error, says", [(Refused("that is too far for my cables"), "That is too far for my cables"),
+                                         (TonydError("connection to tonyd lost"), "I can't reach my body right now.")])
+def test_voice_agent_says_why_he_does_not_move(error, says):
+    import threading
+    from types import SimpleNamespace
+
+    from tonypi.agent.body_link import BodyLink
+
+    def act(move, count):
+        raise error
+
+    link, said = BodyLink.__new__(BodyLink), []
+    link.cancelled, link.tonyd = threading.Event(), SimpleNamespace(act=act)
+    assert not link.run("walk_forward", 5, said.append) and said == [says]
 
 
 def test_sleep_relaxes_even_if_lying_down_fails():

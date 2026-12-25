@@ -299,17 +299,21 @@ class Body:
     # ---- everyday: verified library moves ---------------------------------------------------------------------------
 
     def ready(self) -> None:
-        """Measured conditions, checked before each segment and before any get-up. Raises ValueError with the reason."""
+        """Measured conditions, checked before each segment and before any get-up. Raises ValueError with the reason, in words
+        that he can pass on."""
         if self.cancelled.is_set():
             raise ValueError("motion cancelled; no recovery")
         age = self.senses.imu_age()
         if age is None or not 0 <= age <= 1:
-            raise ValueError("fresh IMU required for everyday movement")
-        if self.board.battery_mv is None or self.board.battery_mv < EVERYDAY_MV:
-            raise ValueError("battery must be measured and >=10.9 V")
-        temps = self.temps()
-        if any(temps.get(i) is None for i in IDS) or max(temps.values()) >= EVERYDAY_HOT_C:
-            raise ValueError("all servo temperatures must be measured and below 70 C")
+            raise ValueError("my sense of balance (IMU) is silent, and without it I don't move")
+        if (mv := self.board.battery_mv) is None:
+            raise ValueError("I can't tell how full my battery is, and without that I don't move")
+        if mv < EVERYDAY_MV:
+            raise ValueError(f"my battery is down to {mv / 1000:.2f} V, and below {EVERYDAY_MV / 1000} V I don't move")
+        if silent := next((JOINT_NAMES[i] for i, t in self.temps().items() if t is None), None):
+            raise ValueError(f"I can't tell the temperature of my {silent}, and without that I don't move")
+        if (hot := self.hottest())[2] >= EVERYDAY_HOT_C:
+            raise ValueError(f"my {hot[1]} has a temperature of {hot[2]} C, and from {EVERYDAY_HOT_C} C on I rest")
 
     def check_eeprom(self, max_age_s: float = EEPROM_CHECK_S) -> None:
         """The servos' stored offsets and limits are still the ones all moves were made with (config/robot.yaml)."""
@@ -338,7 +342,7 @@ class Body:
         repeated after a fall; the interrupted one is tried once more."""
         if action.startswith("get_up"):
             if action != "get_up" and [action] != self.book.recovery(self._lying_state(0)):
-                raise ValueError("this get-up does not fit how he is on the floor")
+                raise ValueError("this get-up does not fit how I am on the floor")
             return self.recover(say)
         now, ends = self.posture(), self.book.ends(action)
         moves = self.book.resolve(action, count if ends == "standing" else 1)  # once he is down he is down
@@ -396,7 +400,7 @@ class Body:
             self.ready()
             tilt = self.senses.tilt
             if tilt is None:
-                raise ValueError("unknown orientation; cannot select get-up")
+                raise ValueError("I don't feel how I lie, so I can't get up")
             if self.posture() == "standing":
                 return True
             names = self.book.recovery(self._lying_state(attempt))
@@ -405,7 +409,7 @@ class Body:
             if not names and tilt <= LYING_DEG:  # sagged against his own joint stops, not lying: straighten up
                 names = [READY]
             if not names:
-                raise ValueError("no get-up fits how he lies")
+                raise ValueError("I know no get-up that fits how I lie")
             log.info("get up, try %d: %s", attempt + 1, names)
             if not self._motions([m for n in names for m in self.book.resolve(n, 1)], say):
                 if self.cancelled.is_set() or self.abort_reason:

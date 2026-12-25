@@ -6,7 +6,7 @@ import logging
 import threading
 from typing import Callable
 
-from tonypi.tonyd.client import TonydClient, TonydError
+from tonypi.tonyd.client import Refused, TonydClient, TonydError
 
 log = logging.getLogger(__name__)
 
@@ -37,8 +37,7 @@ class BodyLink:
             job = self.tonyd.run(skill) if skill == "sleep" else self.tonyd.act(skill, count)
         except TonydError as e:
             log.error("run %s: %s", skill, e)
-            say("I'm plugged into my charger, so I can't walk any further." if "tethered" in str(e)
-                else "I can't reach my body right now.")
+            say(str(e)[:1].upper() + str(e)[1:] if isinstance(e, Refused) else "I can't reach my body right now.")
             return False
         for line in job.get("said") or []:  # a head gesture says nothing
             say(line)

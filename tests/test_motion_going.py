@@ -41,7 +41,7 @@ class Body:
         a = math.radians(turned)
         x, y = self.x + ahead * math.cos(a) - left * math.sin(a), self.y + ahead * math.sin(a) + left * math.cos(a)
         if math.hypot(x, y) > max(self.cable_m, math.hypot(self.x, self.y)):
-            raise BodyError("tethered: too far for my cables")
+            raise BodyError("too far for my cables")
         self.x, self.y, self.turned = x, y, turned
         self.jobs += 1
         self.did.append((move, count))

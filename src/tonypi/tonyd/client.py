@@ -22,6 +22,10 @@ class TonydError(RuntimeError):
     pass
 
 
+class Refused(TonydError):
+    """tonyd has answered, and its answer is no: the text is the reason, mostly in his own words."""
+
+
 def _read(s: socket.socket, client: weakref.ref[TonydClient]) -> None:
     """Hands on what tonyd says until one of the two hangs up. It does not hold on to the client: one that nobody uses
     any more hangs up by itself, or tonyd would run out of connections after some days."""
@@ -119,7 +123,7 @@ class TonydClient:
         finally:
             self._pending.pop(rid, None)
         if not msg.get("ok"):
-            raise TonydError(msg.get("error", "error"))
+            raise Refused(msg.get("error", "error"))
         msg.pop("ok", None)
         msg.pop("rid", None)
         return msg

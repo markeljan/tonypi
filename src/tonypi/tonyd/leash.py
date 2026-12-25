@@ -154,14 +154,14 @@ class Leash:
         far = math.hypot(x, y)
         doubt = DOUBT_M * (self.walked + count)
         if step.walks and far > math.hypot(self.x, self.y) and far + doubt > self.reach:
-            raise ValueError(f"tethered: after {self.walked:.0f} steps I'm not sure enough where I am. Somebody has to put me "
-                             "where I may walk, or look and reset the tether" if doubt > far else
-                             f"tethered: that is about {far * 100:.0f} cm from where my cables were laid out, too far for "
-                             "them. I can walk back, or somebody puts me where I may walk")
+            raise ValueError(f"after {self.walked:.0f} steps I'm not sure enough any more where I am. Somebody has to lift me "
+                             "and set me down where I may walk" if doubt > far else
+                             f"that is about {far * 100:.0f} cm from where my cables were laid out, too far for them. I can "
+                             "walk back, or somebody sets me down where I may walk")
         turned = self.turned + step.turn_deg * count
         if step.turns and abs(turned) > max(TURN_DEG, abs(self.turned)):
-            raise ValueError(f"tethered: I'd have turned {abs(turned):.0f} degrees to the {'left' if turned > 0 else 'right'} "
-                             "in all, and my cables would wind around me. I can turn the other way")
+            raise ValueError(f"I'd have turned {abs(turned):.0f} degrees to the {'left' if turned > 0 else 'right'} in all, "
+                             "and my cables would wind around me. I can turn the other way")
 
     def moved(self, step: Step, count: int, seconds: float, done: bool, turn_deg: float,
               rose: Sequence[tuple[float, float]] = (), way: At | None = None) -> At:

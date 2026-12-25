@@ -117,7 +117,7 @@ def able(robot) -> dict:
         raise RobotError(f"battery {st.get('battery_mv')} mV; body work needs >= {MIN_BATTERY_MV}")
     hottest = st.get("hottest")
     if hottest and hottest[2] is not None and hottest[2] >= MAX_TEMP_C:
-        raise RobotError(f"servo {hottest[0]} at {hottest[2]} C; pause body work below {MAX_TEMP_C} C")
+        raise RobotError(f"his {hottest[1]} (servo {hottest[0]}) is at {hottest[2]} C; body work goes on below {MAX_TEMP_C} C")
     return st
 
 
@@ -129,7 +129,7 @@ def preflight(robot, compiled: dict) -> dict:
     if not lim["allow_ground_contact"] and (now := st.get("posture")) in ("kneeling", "sitting"):
         raise RobotError(f"Tony is {now}; get_up first, or allow_ground_contact for a move that stays down there")
     if lim["locomotion"] and st.get("tether", {}).get("on", True):
-        raise RobotError("locomotion moves are refused while the tether is on (tonyd tether accounting)")
+        raise RobotError("this move travels, and nobody counts how far: not while his cables hold him (tether)")
     raw = robot.joints_held()
     drift = {s: (None if raw.get(s) is None else raw[s] - compiled["start_raw"][s]) for s in JOINTS}
     bad = {JOINTS[s].name: d for s, d in drift.items() if d is None or abs(d) > POSE_DRIFT_COUNTS}

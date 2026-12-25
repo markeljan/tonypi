@@ -326,7 +326,7 @@ def test_his_cables_limit_how_far_he_walks(tony):
     assert c.call("tether")["tether"] | {"looking": False} == {
         "on": True, "max_steps": 10, "walked": 0, "away_cm": 0, "ahead_cm": 0, "left_cm": 0, "turned_deg": 0, "looking": False}
     c.run("walk_forward", 5)
-    with pytest.raises(TonydError, match="tethered.* 50 cm from"):
+    with pytest.raises(TonydError, match="50 cm from where my cables"):
         c.run("walk_forward", 5)
     c.run("walk_backward", 5)  # home again, and out once more
     c.run("walk_forward", 2)

@@ -280,7 +280,7 @@ def test_he_does_not_struggle_in_somebodys_arms(everyday, monkeypatch):
 def test_get_up_refuses_when_no_get_up_fits(everyday):
     robot, calls = everyday
     robot.senses.up = [-math.cos(math.radians(90)), math.sqrt(0.99), 0.1]  # flat on his side
-    with pytest.raises(ValueError, match="no get-up fits"):
+    with pytest.raises(ValueError, match="no get-up that fits"):
         robot.perform("get_up", 1, quiet)
     assert calls == []
 
@@ -297,6 +297,19 @@ def test_a_sagged_body_just_straightens_up(everyday):
     scripted(robot, calls, play)
     assert robot.perform("get_up", 1, quiet)
     assert [names[0] for names, _ in calls] == ["ready"]
+
+
+@pytest.mark.parametrize("battery_mv, hot, why", [
+    (10_800, {}, "my battery is down to 10.80 V"), (None, {}, "how full my battery is"),
+    (12_000, {6: 72}, "my left elbow has a temperature of 72 C"), (12_000, {11: None}, "the temperature of my right knee")])
+def test_he_says_why_he_does_not_move(everyday, battery_mv, hot, why):
+    robot, calls = everyday
+    robot.board.battery_mv = battery_mv
+    for servo, temp in hot.items():
+        robot.senses.temp[servo] = temp
+    with pytest.raises(ValueError, match=why):
+        robot.perform("wave", 1, quiet)
+    assert calls == []
 
 
 def test_everyday_guard_scope_clears_on_preflight_exception(everyday):
@@ -400,7 +413,7 @@ def test_everyday_submit_honors_tether_before_queueing(everyday, tmp_path):
     daemon = Tonyd.__new__(Tonyd)
     daemon.body, daemon.stop_latched, daemon.leash = robot, False, Leash(tmp_path / "tether.json", tmp_path / "leash.json")
     daemon.leash.x = 0.5
-    with pytest.raises(ValueError, match="tethered"):
+    with pytest.raises(ValueError, match="where my cables"):
         daemon.submit("walk_forward", everyday=True)
     assert not robot.cancelled.is_set()
 
