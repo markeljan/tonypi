@@ -173,8 +173,8 @@ def test_what_he_has_learned_says_which_moves_to_be_careful_with(world, tmp_path
     belief = Belief(tmp_path / "worlds.json", centre=world.physics.centre_mm)
     belief.rows[:, list(FIELDS).index("ahead")] = 18
     belief.save()
-    wave, stretch = (REPO_DATA_DIR / "moves" / f"{name}.json" for name in ("wave", "stretch"))
-    before = stretch.read_bytes()
-    got = on_his_body(world, tmp_path, [wave, stretch], n=16)
-    assert list(got) == ["stretch", "wave"] and got["stretch"]["passed"] < 12 < got["wave"]["passed"]
-    assert check(world, [stretch], n=16)["stretch"]["passed"] > got["stretch"]["passed"] and stretch.read_bytes() == before
+    wave, arms_up = (REPO_DATA_DIR / "moves" / f"{name}.json" for name in ("wave", "arms_up"))
+    before = arms_up.read_bytes()
+    got = on_his_body(world, tmp_path, [wave, arms_up], n=16)
+    assert list(got) == ["arms_up", "wave"] and got["arms_up"]["passed"] < 12 < got["wave"]["passed"]
+    assert check(world, [arms_up], n=16)["arms_up"]["passed"] > got["arms_up"]["passed"] and arms_up.read_bytes() == before

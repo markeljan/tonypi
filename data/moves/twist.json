@@ -1,6 +1,7 @@
 {
  "name": "twist",
  "description": "swing the hips from side to side, the arms the other way",
+ "balance": "both",
  "keyframes": [
   {
    "ease": "smooth",
@@ -174,7 +175,7 @@
   "fun"
  ],
  "verified": {
-  "digest": "256631a8f18f72d34c43",
+  "digest": "f44e655b8d5946b3ac41",
   "worlds": 64,
   "passed": 64,
   "tilt_deg": 11.9,

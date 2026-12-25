@@ -1,6 +1,7 @@
 {
  "name": "crouch",
  "description": "bend the knees into a low crouch with flat feet, then stand",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 1100,
@@ -35,10 +36,10 @@
  ],
  "symmetric": true,
  "verified": {
-  "digest": "cb4efb9a674af9daed92",
+  "digest": "d575b66043cdb7c9c05f",
   "worlds": 64,
   "passed": 64,
-  "tilt_deg": 12.0,
+  "tilt_deg": 11.9,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"
  }

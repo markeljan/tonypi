@@ -1,6 +1,7 @@
 {
  "name": "pose_fly",
  "description": "fly like a superhero: leaning forward with the left arm stretched out ahead",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 1300,
@@ -53,10 +54,10 @@
   "max_tilt_deg": 40
  },
  "verified": {
-  "digest": "48c264f9632e749e7113",
+  "digest": "2936436591860e9e7261",
   "worlds": 64,
-  "passed": 63,
-  "tilt_deg": 32.6,
+  "passed": 64,
+  "tilt_deg": 29.0,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"
  }

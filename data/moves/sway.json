@@ -1,6 +1,7 @@
 {
  "name": "sway",
  "description": "shift the weight slowly from one foot to the other and back",
+ "balance": "both",
  "keyframes": [
   {
    "ms": 800,
@@ -72,10 +73,10 @@
   "legs"
  ],
  "verified": {
-  "digest": "3642a70d5dd49e2f1543",
+  "digest": "6b9d005ba6fee0a1a84c",
   "worlds": 64,
   "passed": 64,
-  "tilt_deg": 12.1,
+  "tilt_deg": 11.9,
   "t": "2026-12-25",
   "simulator": "a40d6ff121"
  }
