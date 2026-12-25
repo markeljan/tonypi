@@ -355,11 +355,12 @@ def in_python(physics: Physics, name: str, path: Path) -> dict:
     m = {k: float(v[0]) for k, v in trace.measures().items()}
     x, y = trace.qpos[0, -1, :2] - begin[0, physics.q0:][:2]
     return {"tilt": m["max_tilt_deg"], "end": m["end_tilt_deg"], "forward": -float(y), "left": float(x), "turn": m["yaw_deg"],
-            "seconds": len(trace.qpos[0]) * physics.dt}
+            "seconds": len(trace.qpos[0]) * physics.dt, "steps": "gait" in row}
 
 
 def compare(out: Path, dreams: Path) -> int:
-    """Prints where the page and the lab differ. Rolling over the floor is chaotic: there only the end counts."""
+    """Prints where the page and the lab differ. Rolling over the floor is chaotic: there only the end counts. Walking is a
+    little: from joints a ten-thousandth of a degree elsewhere the lab's own turn_left ends anywhere from 26 to 33 degrees."""
     got = json.loads(subprocess.run(["node", str(HERE / "check.mjs"), str(out)], stdout=subprocess.PIPE, check=True).stdout)
     physics, wrong = Physics(model_path()), 0
     for name, js in got.items():
@@ -368,8 +369,8 @@ def compare(out: Path, dreams: Path) -> int:
         rough = max(py["tilt"], js["tilt"]) > 45
         far = math.hypot(py["forward"] - js["forward"], py["left"] - js["left"])
         off = {k: abs(math.remainder(py[k] - js[k], 360)) for k in ("tilt", "end", "turn")}  # rolling he may turn right round
-        bad = [k for k, limit in {"tilt": 180 if rough else 2.0, "end": 25 if rough else 1.5, "turn": 180 if rough else 4}.items()
-               if off[k] > limit] + (["place"] if far > (0.25 if rough else 0.015) else [])
+        most = (180, 25, 180, 0.25) if rough else (2.0, 1.5, 7, 0.03) if py["steps"] else (2.0, 1.5, 4, 0.015)
+        bad = [k for k, limit in zip(off, most) if off[k] > limit] + (["place"] if far > most[-1] else [])
         wrong += bool(bad)
         if bad:
             show = lambda r: " ".join(f"{k} {r[k]:.3f}" for k in ("tilt", "end", "forward", "left", "turn", "seconds"))  # noqa: E731
