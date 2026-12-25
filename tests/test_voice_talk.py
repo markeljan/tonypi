@@ -627,7 +627,8 @@ def test_he_takes_a_picture_and_can_forget_it(house, monkeypatch):
                 got = (await e.calls("forget", what=f"[{ids[0]}]"))["result"]["result"]
                 assert "1 of them with a picture" in got and not about.exists()
                 assert [f.suffix for f in sorted(pictures.folder().iterdir())] == [".jpg", ".json"]  # the other one
-                assert "1 of them with a picture" in (await e.calls("forget", what="red hat"))["result"]["result"]
+                assert "Nothing deleted" in (await e.calls("forget", what="red hat"))["result"]["result"]
+                assert "with a picture" in (await e.calls("forget", what="red hat", sure=True))["result"]["result"]
                 assert not list(pictures.folder().iterdir())
             await ask(h, "Teddy, take a picture of me.", shoot)
     asyncio.run(run())
@@ -2344,6 +2345,13 @@ def test_a_reminder_that_nobody_seems_to_hear(house, monkeypatch):
             noticed[0] = True  # somebody stirs right after the call: they have heard it
             assert await asked(0.2) and len(h.eleven.read_out) == 3
             assert await asked(0.2) and len(h.eleven.read_out) == 4 and not hub.calls  # and whoever is there hears it once
+            noticed[0] = False
+            for day, said in (range(24), 5), ((), 5):  # one that comes every hour is said once, and at night to nobody
+                monkeypatch.setattr("tonypi.voice.service.DAY", day)
+                assert await asyncio.to_thread(hub.remind, "Water.", True) and len(h.eleven.read_out) == said
+            noticed[0] = True
+            assert await asyncio.to_thread(hub.remind, "Water.", True) and h.eleven.read_out[-1] == "Water."
+            assert len(h.eleven.read_out) == 6 and not hub.calls
     asyncio.run(run())
 
 

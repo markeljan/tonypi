@@ -312,11 +312,18 @@ asked for that in the evening he denied it, 2 of 3 times (2026-12-24).
 index and the old log files. Nothing is asked of a model. When no memory has the words that are to name a picture ("the one
 of me"), he gets his last pictures with what is on them, and deletes the one that is meant.
 
-**Reminders**, timers and alarms are notes with a time and the sentence to say. "In three minutes" is counted by the code,
-not by the model (`when.moment`). One may come again every day, weekday or week. Called off (`forget` with its id), it ends,
-and what was said around it stays. When its time has come he says it, and somebody noticed within a minute has heard it;
-otherwise they may be asleep or next door, and he says it again after 1, 3, 7, 15 and 31 minutes (`Hub.remind`). After an
-hour he keeps it for the next conversation.
+**Reminders**, timers and alarms are notes with a time and the sentence to say. The model writes the time down as it was said,
+"3 minutes" or "Monday 08:00", and the code does the sums (`when.moment`) and gives him back the words for it: "on Monday at
+eight in the morning" (`when.spoken`). With its own sums the model said "half past ten" for ten, 2 times in 5. One may come
+again every day, weekday or week, or every two hours. Called off (`forget` with its id), it ends, and what was said around it
+stays. When its time has come he says it, and somebody noticed within a minute has heard it; otherwise they may be asleep or
+next door, and he says it again after 1, 3, 7, 15 and 31 minutes (`Hub.remind`). After an hour he keeps it for the next
+conversation. What comes every few hours he says once each time, and at night only to somebody who is up.
+
+**Nothing goes for good at the first call.** Asked what he knew, the model tidied up among his notes, unasked, twice in 75
+answers. So `forget` first shows what would go, and deletes it when it is called again; more than 25 memories need somebody's
+word in between. `tony forget WORDS` deletes at once. A correction (`changes`) ends only a note that it can be about: small
+models guess ids.
 
 What Tony wrote down before (MEMORY.md, journal, conversation logs, the learning ledger) is read in once, at the first
 start. Those files stay where they are.

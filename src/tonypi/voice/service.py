@@ -108,6 +108,7 @@ UPRIGHT_DEG = 20  # he stands when he leans less than that
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
 LOOK_GAP_S = {"gemini": 8, "anthropic": 8}  # between two looks by a model; a subscription's route gets a minute
 HEARD_S = 60  # whoever is noticed this shortly before or after a reminder has heard it
+UP_S, DAY = 900, range(7, 22)  # at any other hour whoever was noticed this long ago is still up
 HERE_S = 150  # whoever he saw, heard or felt this long ago is still here: after 120 s without any motion he looks again
 SWITCH_LABEL = {"local": "the local agent", "live": "live mode"}
 
@@ -493,25 +494,33 @@ class Hub:
         self.audio.speaker.say(await asyncio.to_thread(self.piper.synth, text), self.piper.rate)
         return True
 
-    def remind(self, text: str) -> bool:
+    def remind(self, text: str, often: bool = False) -> bool:
         """For the mind (its own thread): say this. True when somebody has heard it. Nobody to be noticed: they are asleep or
-        next door, and he calls again after 1, 3, 7, 15 and 31 minutes, as long as the mind asks him to."""
+        next door, and he calls again after 1, 3, 7, 15 and 31 minutes, as long as the mind asks him to. often: it comes
+        again within the day, so once is enough, and nobody is to be woken by it."""
+        if often:
+            return time.localtime().tm_hour not in DAY and not self.engine.someone_near(UP_S) or self._call(text)
         now, here, (calls, said_t) = time.monotonic(), self.engine.someone_near(HEARD_S), self.calls.get(text, (0, NEVER))
         if here and now - said_t < HEARD_S:
             del self.calls[text]
             return True
         if now - said_t > 3600:  # that was yesterday's
             calls = 0
-        if now < self.no_voice_until or calls and not here and now - said_t < HEARD_S * 2 ** (calls - 1):
-            return False
-        if not asyncio.run_coroutine_threadsafe(self.live.say(text), self._loop).result():
-            self.no_voice_until = time.monotonic() + 60
+        if calls and not here and now - said_t < HEARD_S * 2 ** (calls - 1) or not self._call(text):
             return False
         if here:
             self.calls.pop(text, None)
         else:
             self.calls[text] = calls + 1, time.monotonic()
         return here
+
+    def _call(self, text: str) -> bool:
+        """Say it, from another thread. Without a voice not every two seconds anew."""
+        if time.monotonic() < self.no_voice_until:
+            return False
+        if not (said := asyncio.run_coroutine_threadsafe(self.live.say(text), self._loop).result()):
+            self.no_voice_until = time.monotonic() + 60
+        return bool(said)
 
     # ---- the live voice: somebody talks and it is there, nobody does and it goes -------------------------------------
 

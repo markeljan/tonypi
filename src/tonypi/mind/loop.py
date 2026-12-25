@@ -13,7 +13,7 @@ from collections.abc import Callable
 
 from tonypi.brain import store
 from tonypi.core import bus
-from tonypi.mind import observer
+from tonypi.mind import observer, when
 from tonypi.mind.legacy import import_old
 from tonypi.mind.memory import Memory, memory
 from tonypi.mind.models import NoModel, ask
@@ -70,9 +70,9 @@ def describe(topic: str, d: dict) -> str:
 
 
 class Mind(threading.Thread):
-    """say(text) speaks and returns whether someone was there to hear it."""
+    """say(text, often) speaks and returns whether that is done. often: it comes again within the day."""
 
-    def __init__(self, say: Callable[[str], bool], mem: Memory | None = None, asker=ask) -> None:
+    def __init__(self, say: Callable[[str, bool], bool], mem: Memory | None = None, asker=ask) -> None:
         super().__init__(name="mind", daemon=True)
         self.say, self.mem, self.asker = say, mem or memory(), asker
         self.done = threading.Event()
@@ -117,10 +117,12 @@ class Mind(threading.Thread):
 
     def remind(self, now: float) -> None:
         for p in self.mem.due(now):
-            if not self.say(p["say"] or p["text"]):
+            often = 0 < when.step(p["every"]) < 86400
+            if not self.say(p["say"] or p["text"], often):
                 if now - p["due"] < 3600:
                     continue  # nobody there: again in a moment
-                store.inbox_add(f"Reminder from {time.strftime('%H:%M', time.localtime(p['due']))}: {p['text']}")
+                if not often:
+                    store.inbox_add(f"Reminder from {time.strftime('%H:%M', time.localtime(p['due']))}: {p['text']}")
             self.mem.kept(p, now)
 
     def curious(self, now: float) -> bool:

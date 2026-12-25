@@ -27,7 +27,7 @@ import sys
 import time
 
 from tonypi.brain import store
-from tonypi.mind import tools, when
+from tonypi.mind import tools
 from tonypi.mind.memory import memory, tell
 
 # What the brain can file with `tony remember`: kind, about, and what it rests on.
@@ -229,8 +229,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--kind", choices=KINDS, default="owner")
     r.add_argument("--about", help="human, self, home, or the name of a person, place or thing")
     r.add_argument("--replaces", nargs="*", default=[], help="ids (n12) of memories this makes untrue")
-    r.add_argument("--at", default="", help="reminder: local time, 2026-12-31T18:00, or a length, \"10 minutes\"")
-    r.add_argument("--every", default="", choices=when.EVERY, help="a reminder that comes again")
+    r.add_argument("--at", default="", help="reminder: \"18:30\", \"tomorrow 08:00\", 2026-12-31T18:00, or \"10 minutes\"")
+    r.add_argument("--every", default="", help="a reminder that comes again: day, weekday, week or \"2 hours\"")
     r.add_argument("--say", default="", help="reminder: the sentence to say then")
     r.add_argument("text", nargs="+")
     f = sub.add_parser("forget", help="delete memories for good")
@@ -287,7 +287,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "remember":
             return cmd_remember(args)
         elif args.cmd == "forget":
-            print(tools.call("forget", {"what": " ".join(args.text), "sure": args.sure}))
+            print(tools.delete(" ".join(args.text), args.sure))
         elif args.cmd == "journal":
             store.journal(args.kind, " ".join(args.text))
             print("ok")

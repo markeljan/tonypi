@@ -31,7 +31,7 @@ from tonypi.core import bus
 from tonypi.core.client import LOOKS, WAYS, BodyClient, BodyError
 from tonypi.core.feed import BodyState
 from tonypi.home import desk
-from tonypi.mind import models, pictures, soul
+from tonypi.mind import models, pictures, soul, when
 from tonypi.mind import tools as memory_tools
 from tonypi.mind.memory import memory, working_memory
 from tonypi.mind.tools import Tool
@@ -438,7 +438,7 @@ class Talk:
     def prompt(self, why: str = "") -> str:
         """What hardly changes comes first: providers keep the beginning of a prompt in a cache."""
         self.clock_t = time.monotonic()
-        now = " ".join(filter(None, [clock(), self.body.context(), memory().lately(), self.hub.lately()]))
+        now = " ".join(filter(None, [clock(), when.calendar(), self.body.context(), memory().lately(), self.hub.lately()]))
         know = working_memory(MEMORY_CHARS, ids=True, own=LESSONS)
         with suppress(BodyError, OSError):
             self.learns = learning(self.body.moves())

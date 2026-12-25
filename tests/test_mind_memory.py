@@ -92,6 +92,48 @@ def test_telling_when():
     assert when.stamp(NOW - 60, NOW) == "15:29" and when.stamp(NOW - D, NOW) == "Mon 21 Dec 15:30"
 
 
+def _at(text, now=datetime(2026, 12, 24, 20, 30)):  # a Thursday evening
+    t = when.moment(text, now.timestamp())
+    return t and f"{datetime.fromtimestamp(t):%d %H:%M}"
+
+
+def test_a_time_to_come_as_models_write_it():
+    for text, at in {"10 minutes": "24 20:40", "1h30m": "24 22:00", "an hour and a half": "24 22:00", "two hours": "24 22:30",
+                     "in half an hour": "24 21:00", "18:30": "25 18:30", "21:15": "24 21:15", "today 08:00": "24 08:00",
+                     "tomorrow 08:00": "25 08:00", "Monday at 8:15 pm": "28 20:15", "08:00 on Sunday": "27 08:00",
+                     "Thursday 21:00": "24 21:00", "next Thursday 21:00": "31 21:00", "tonight 00:30": "25 00:30",
+                     "12 am": "25 00:00", "2026-12-31T18:00Z": "31 18:00", "2026-12-31": "31 09:00"}.items():
+        assert _at(text) == at, text
+    for text in ("soon", "10", "tomorrow at 8", "8:00 in the evening", "1 month", "next week", "25:00"):
+        assert _at(text) is None, text
+    late = datetime(2026, 12, 25, 0, 30)  # nobody has slept yet: tomorrow is when it gets light
+    assert _at("tomorrow 07:00", late) == "25 07:00" and _at("tomorrow 02:00", late) == "26 02:00"
+
+
+def test_how_often_something_comes_again():
+    due = datetime(2026, 12, 25, 8).timestamp()  # a Friday
+    for every, one, then in (("days", "day", (26, 8)), ("weekday", "weekday", (28, 8)), ("7 days", "week", (32, 8)),
+                             ("two hours", "2 hours", (25, 12)), ("every hour", "hour", (25, 11)), ("14 days", "2 weeks", (39, 8)),
+                             ("half an hour", "30 minutes", (25, 11))):
+        assert when.often(every) == one
+        assert when.again(due, every, due + 2.5 * H) == datetime(2026, 12, 1, then[1]).timestamp() + (then[0] - 1) * D, every
+    assert when.again(due, "2 hours", due - 60) == due  # still to come
+    assert not any(map(when.often, ("month", "Monday", "10 seconds", ""))) and when.again(due, "", due) is None
+
+
+def test_he_need_not_make_words_of_a_time():
+    now = datetime(2026, 12, 24, 20, 30).timestamp()
+    for ahead, said in ((90, "in 90 seconds"), (59 * 60, "in 59 minutes"), (1.5 * H, "in 90 minutes, at ten at night"),
+                        (2.5 * H, "at eleven at night"), (4 * H, "at half past twelve at night"),
+                        (10 * H, "tomorrow at half past six in the morning"), (15.5 * H, "tomorrow at noon"),
+                        (3 * D + 23.75 * H, "on Monday at a quarter past eight in the evening"),
+                        (7 * D - 7 / 60 * H, "on Thursday 31 December at twenty-three minutes past eight in the evening")):
+        assert when.spoken(now + ahead, now) == said
+    assert when.calendar(now).endswith(" Friday 25, Saturday 26, Sunday 27, Monday 28, Tuesday 29, Wednesday 30, "
+                                       "Thursday 31 December.")
+    assert "Thursday 31, Friday 1 January, " in when.calendar(now + 5 * D)
+
+
 def test_words_in_other_forms():
     for family in ("like likes liked liking", "city cities", "try tries tried trying", "stop stopped stopping", "use used",
                    "meeting meetings meet meets", "glass glasses", "movie movies", "need needs needed", "ring rings"):

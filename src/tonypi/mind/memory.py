@@ -149,6 +149,12 @@ def _forms(w: str) -> dict[str, None]:
     return dict.fromkeys([w, *(_SAME.get(w) or (_ENDS.get(s) if s != w else None) or ())])
 
 
+def related(a: str, b: str) -> bool:
+    """Can one line be a correction of the other? "Ana lives in York" and "Ana moved to Leeds" can."""
+    x, y = _stems(a), _stems(b)
+    return len(x & y) >= 0.3 * min(len(x), len(y))
+
+
 def _any_form(w: str) -> str:
     """An FTS5 expression for a word in any of its forms."""
     return "(" + " OR ".join(f'"{f}"' for f in _forms(w)) + ")"
@@ -191,6 +197,7 @@ class Memory:
         self.path = Path(path) if path else root() / "memory.sqlite"
         self._backup = self.path.with_suffix(".bak.sqlite")
         self._local = threading.local()
+        self.shown = 0.0, set(), 0  # what he was told would go for good (tools.forget): when, what, the newest event then
 
     @property
     def db(self) -> sqlite3.Connection:
@@ -318,7 +325,7 @@ class Memory:
              source: str = "owner", t: float | None = None, due: float | None = None, say: str = "", every: str = "",
              replaces: Iterable[int] = (), evidence: Iterable[int] = (), now: float | None = None) -> int:
         """Keep one line. If he knows it already the old note is confirmed instead; `replaces` ends the notes that are
-        no longer true (they stay findable as the past). every: a promise that comes again (when.EVERY). Returns the
+        no longer true (they stay findable as the past). every: a promise that comes again (when.often). Returns the
         note's id."""
         text = clean(text, NOTE_MAX)
         if not text:
@@ -326,13 +333,14 @@ class Memory:
         now = time.time() if now is None else now
         kind = kind if kind in KINDS else "fact"
         about, replaces = subject(about), [int(i) for i in replaces]
-        every = every if due and every in when.EVERY else ""
+        every = when.often(every) if due else ""
         with self.writing() as db:
             for r in db.execute("SELECT id, text, evidence FROM notes WHERE until IS NULL AND kind = ? AND about = ? "
                                 "AND due IS ? AND every = ?", (kind, about, due, every)):
                 if r["id"] not in replaces and kind != "day" and alike(text, r["text"]) >= 0.85:
                     db.execute("UPDATE notes SET used = ?, uses = uses + 1, weight = max(weight, ?), evidence = ? "
                                "WHERE id = ?", (now, weight, _join({*_ids(r["evidence"]), *evidence}), r["id"]))
+                    self.end(replaces, now if t is None else t)
                     return r["id"]
             nid = db.execute(
                 "INSERT INTO notes (kind, about, text, keys, weight, source, t, made, due, say, used, was, evidence, every) "
@@ -606,8 +614,8 @@ class Memory:
                now: float | None = None) -> dict:
         """Delete memories for good: these ids ("n12", "e345") or everything that contains all the words of `what`.
         Notes take the events they rest on and their older versions with them. Asked to delete more than `limit`, or more
-        than `shots` pictures, it deletes nothing and says how many there are, and which pictures. Else "gone" has the
-        events it deleted: (text, first time, last time)."""
+        than `shots` pictures, it deletes nothing and says how many there are, and which: all "ids", the "pictures" and some
+        "hits". Else "gone" has the events it deleted: (text, first time, last time)."""
         notes, events = {int(i[1:]) for i in ids if i[:1] == "n"}, {int(i[1:]) for i in ids if i[:1] == "e"}
         span, rest = when.window(what, now) if what else (None, "")
         want = self._heard_right(terms(rest)) if rest else []
@@ -638,7 +646,11 @@ class Memory:
             pictures = [_event(r) for i in sorted(events) for r in db.execute(
                 "SELECT * FROM events WHERE id = ? AND kind = 'picture'", (i,))]
             if len(seen) + len(events) > limit or len(pictures) > shots:
-                return {"notes": 0, "events": 0, "found": len(seen) + len(events), "texts": texts[:5], "pictures": pictures}
+                return {"notes": 0, "events": 0, "found": len(seen) + len(events), "texts": texts[:5], "pictures": pictures,
+                        "ids": {*(f"n{i}" for i in seen), *(f"e{i}" for i in events)},
+                        "hits": [_note(r) for i in sorted(seen)[-6:] for r in db.execute(
+                            "SELECT * FROM notes WHERE id = ?", (i,))] + [_event(r) for i in sorted(events)[-6:]
+                            for r in db.execute("SELECT * FROM events WHERE id = ?", (i,))]}
             db.executemany("DELETE FROM notes WHERE id = ?", [(i,) for i in seen])
             gone = [tuple(r) for i in events for r in db.execute("SELECT text, t, t_last FROM events WHERE id = ?", (i,))]
             db.executemany("DELETE FROM events WHERE id = ?", [(i,) for i in events])

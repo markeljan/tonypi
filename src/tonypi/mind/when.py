@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import math
 import re
 import time
+from contextlib import suppress
 from datetime import datetime, timedelta
 
 _NUM = {"a": 1, "an": 1, "one": 1, "two": 2, "couple of": 2, "couple": 2, "three": 3, "few": 3, "four": 4, "five": 5,
         "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "several": 4}
+_ONES = ("", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+         "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen")
+_TENS = ("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+_WORDS = (*_ONES, *(f"{t}-{one}".strip("-") for t in _TENS for one in _ONES[:10]))  # _WORDS[45] is "forty-five"
+_DIGITS = {w: str(n) for n, w in enumerate(_WORDS) if w}
 _UNIT = {"minute": 60, "min": 60, "hour": 3600, "day": 86400, "week": 7 * 86400, "month": 30 * 86400,
          "year": 365 * 86400}
-EVERY = ("day", "weekday", "week")  # how often a reminder may come again
+EVERY = ("day", "weekday", "week")  # how often a reminder may come again, or after a length: "2 hours"
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
            "november", "december")
@@ -23,6 +30,8 @@ _LISTED = re.compile(r"[\s,;/-]*(?:and|or|to|till|until|through)?\s*", re.I)  # 
 _SINCE = re.compile(r"^since\b|\bsince\s*$", re.I)
 _LONG = re.compile(r"(?:(\d+(?:\.\d+)?) ?|\b(half )?an? )(s|m|h|d|w)(?:ec(?:ond)?|in(?:ute)?|(?:ou)?r|ay|eek)?s?(?![a-z])",
                    re.I)
+_WHICH = re.compile(rf"\b(?:(next) |this |on )?(today|tonight|tomorrow|{'|'.join(_DAYS)})\b,?", re.I)
+_CLOCK = re.compile(r"(?:at )?([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?: ?([ap])\.?m\.?)?", re.I)
 _PART = {"morning": (5, 12), "afternoon": (12, 18), "evening": (17, 24), "night": (18, 32)}  # hours; 32 = 8 am next day
 _N = r"(\d{1,3}|" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")"
 _U = r"(minute|min|hour|day|week|month|year)s?"
@@ -213,25 +222,68 @@ def window(text: str, now: float | None = None, loosely: bool = False) -> tuple[
     return (start.timestamp(), end.timestamp()), text.strip()
 
 
+def length(text: str) -> float | None:
+    """A length of time, in seconds: "10 minutes", "1h30m", "two hours", "an hour and a half"."""
+    text = re.sub(r"[a-z]+(-[a-z]+)?", lambda m: _DIGITS.get(m[0], m[0]), text.lower())
+    text = re.sub(r"\bhours? and a half\b", "hour 30 minutes", re.sub(r"(\d) and a half\b", r"\1.5", text))
+    parts = _LONG.findall(text)
+    if not parts or re.sub(r"\b(?:in|and|from now)\b|[\s,]", "", _LONG.sub("", text)):
+        return None
+    return sum((float(n) if n else 0.5 if half else 1) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 7 * 86400}[u]
+               for n, half, u in parts)
+
+
 def moment(text: str, now: float) -> float | None:
-    """A time to come: "2026-12-31T18:00", or how long it is until then: "10 minutes", "1 hour 30 minutes"."""
-    try:
-        return datetime.fromisoformat(text.strip()).timestamp()
-    except ValueError:
-        parts = _LONG.findall(text)
-        if not parts or re.sub(r"\b(?:in|and|from now)\b|[\s,]", "", _LONG.sub("", text), flags=re.I):
-            return None
-        return now + sum((float(n) if n else 0.5 if half else 1) *
-                         {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 7 * 86400}[u.lower()] for n, half, u in parts)
+    """A time to come, as a model writes it down: "18:30" (the next time a clock shows that), "tomorrow 08:00", "Monday
+    8 am", "2026-12-31T18:00", or how long it is until then: "10 minutes". Which day that is the model need not work out."""
+    text, at = text.strip(), datetime.fromtimestamp(now)
+    with suppress(ValueError):
+        d = datetime.fromisoformat(text).replace(tzinfo=None)  # some add a Z to the local time
+        return (d if ":" in text else d.replace(hour=9)).timestamp()  # a day alone does not mean midnight
+    if s := length(text):
+        return now + s
+    day, clock = _WHICH.search(text), _CLOCK.fullmatch(_WHICH.sub("", text, count=1).strip())
+    if not clock or not clock[2] and not clock[3]:  # "at 8": in the morning?
+        return None
+    hour = int(clock[1]) % 12 + 12 * (clock[3] in "pP") if clock[3] else int(clock[1])
+    d, which = at.replace(hour=hour, minute=int(clock[2] or 0), second=0, microsecond=0), day[2].lower() if day else ""
+    if which in _DAYS:
+        d += timedelta(days=(_DAYS.index(which) - d.weekday()) % 7)
+        d += timedelta(days=7 * (d <= at or bool(day[1]) and d.date() == at.date()))
+    elif which == "tomorrow":
+        d += timedelta(days=not at.hour < 5 <= hour)  # said at one in the night: when it gets light
+    elif which != "today":
+        d += timedelta(days=d <= at)
+    return d.timestamp()
+
+
+def often(every: str) -> str:
+    """How often something comes again, put in one way: "day", "weekday", "week", "hour", "2 hours". "" if that is no answer."""
+    every = every.lower().strip().removeprefix("every ")
+    if (one := every.removesuffix("s")) in EVERY:
+        return one
+    s = length(every) or length(f"1 {every}") or 0
+    for unit in ("week", "day", "hour", "minute"):
+        if s and not s % _UNIT[unit]:
+            return unit if s == _UNIT[unit] else f"{s / _UNIT[unit]:.0f} {unit}s"
+    return ""
+
+
+def step(every: str) -> float:
+    """The seconds from one time to the next; 0 when it does not come again."""
+    every = often(every)
+    return 86400 if every == "weekday" else length(every) or length(f"1 {every}") or 0
 
 
 def again(due: float, every: str, now: float) -> float | None:
-    """When something that comes round every day, weekday or week is due next: at the same time of the clock."""
-    if every not in EVERY:
+    """When something that comes round is due next: at the same time of the clock, or after so many minutes or hours."""
+    if not (s := step(every)):
         return None
+    if s % 86400:
+        return due + max(0, math.floor((now - due) / s) + 1) * s
     d = datetime.fromtimestamp(due)
-    while d.timestamp() <= now or every == "weekday" and d.weekday() > 4:
-        d += timedelta(days=7 if every == "week" else 1)
+    while d.timestamp() <= now or often(every) == "weekday" and d.weekday() > 4:
+        d += timedelta(seconds=s)
     return d.timestamp()
 
 
@@ -275,3 +327,28 @@ def until(t: float, now: float) -> str:
     """How long it is until then, more exactly than `ago` says it: "in 90 seconds", "in 75 minutes"."""
     s = t - now
     return f"in {s:.0f} seconds" if 1 <= s < 120 else f"in {s / 60:.0f} minutes" if 120 <= s < 6000 else ago(t, now)
+
+
+def spoken(t: float, now: float) -> str:
+    """A time to come as he says it: "in 3 minutes", "in 90 minutes, at ten in the evening", "tomorrow at half past six in
+    the morning". A model that has to make words of 22:00 said "half past ten"."""
+    if t - now < 3600:
+        return until(t, now)
+    d, at = datetime.fromtimestamp(t + 30), datetime.fromtimestamp(now)
+    h, m, days = d.hour, d.minute, (_day(d) - _day(at)).days
+    n, hour = min(m, 60 - m), _WORDS[(h + (m > 30)) % 12 or 12]
+    past = {0: "", 15: "a quarter", 30: "half"}.get(n, _WORDS[n] + ("" if n % 5 == 0 else " minutes" if n > 1 else " minute"))
+    part = "at night" if h < 1 or h > 21 else "in the morning" if h < 12 else "in the afternoon" if h < 18 else "in the evening"
+    clock = f"{past} {'past' if m <= 30 else 'to'} {hour} {part}" if m else {0: "midnight", 12: "noon"}.get(h, f"{hour} {part}")
+    if not days or t - now < 12 * 3600 and h < 5:
+        return (f"{until(t, now)}, " if t - now < 6000 else "") + f"at {clock}"
+    date = f"{d:%A} {d.day} {d:%B}" + (f" {d.year}" if days > 300 else "")
+    return f"{'tomorrow' if days == 1 else f'on {d:%A}' if days < 7 else f'on {date}'} at {clock}"
+
+
+def calendar(now: float | None = None) -> str:
+    """The days to come with their dates: small models get them wrong when they have to count."""
+    at = datetime.fromtimestamp(time.time() if now is None else now)
+    days = [at + timedelta(days=n) for n in range(1, 8)]
+    return "The days to come: " + ", ".join(f"{d:%A} {d.day}" + (f" {d:%B}" if d.day == 1 or d is days[-1] else "")
+                                            for d in days) + "."

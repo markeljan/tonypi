@@ -111,7 +111,7 @@ def test_sleeps_at_night_when_it_is_quiet():
 
 def test_reminders_wait_for_someone_to_hear_them():
     said, there = [], [False]
-    mind = Mind(lambda text: said.append(text) or there[0])
+    mind = Mind(lambda text, often: said.append(text) or there[0])
     now = time.time()
     memory().note("Take the bread out of the oven.", "promise", due=now - 1, say="The bread. Now.")
     memory().note("Call the dentist.", "promise", due=now + 500)
@@ -129,7 +129,7 @@ def test_reminders_wait_for_someone_to_hear_them():
 
 def test_a_reminder_that_comes_again():
     said = []
-    mind = Mind(lambda text: said.append(text) or True)
+    mind = Mind(lambda text, often: said.append(text) or True)
     fri = datetime(2026, 12, 25, 8).timestamp()  # a Friday
     memory().note("Take the vitamins.", "promise", due=fri, every="day", now=fri - 60)
     memory().note("Put the bins out.", "promise", due=fri, every="weekday", now=fri - 60)
@@ -142,6 +142,20 @@ def test_a_reminder_that_comes_again():
     assert "Put the bins out. (due Mon 28 Dec 08:00, every weekday)" in memory().working(now=fri + 5)
 
 
+def test_a_reminder_every_two_hours_is_said_once_each_time():
+    calls = []
+    mind = Mind(lambda text, often: calls.append((text, often)))  # no voice can be reached
+    ten = datetime(2026, 12, 25, 10).timestamp()
+    memory().note("Drink some water.", "promise", due=ten, every="two hours", now=ten - 60)
+    mind.remind(ten + 3)
+    assert calls == [("Drink some water.", True)] and memory().notes()[0]["due"] == ten
+    mind.remind(ten + 3601)
+    assert memory().notes()[0]["due"] == ten + 7200 and not store.inbox_list()  # too late for that one, and no matter
+    mind.say = lambda text, often: True
+    mind.remind(ten + 5 * 3600)
+    assert memory().notes()[0]["due"] == ten + 6 * 3600 and memory().notes()[0]["every"] == "2 hours"
+
+
 # ---- tools ----------------------------------------------------------------------------------------------------------
 
 def test_timers_are_set_changed_and_called_off():
@@ -149,44 +163,75 @@ def test_timers_are_set_changed_and_called_off():
         return tools.call("remember", {"text": "The tea is ready.", "say": "The tea.", **args})
 
     memory().event("heard", "set a timer for three minutes, for the tea")
-    assert "in 3 minutes" in (got := ask(remind_at="3 minutes")) and "once" in got and "n1" in got
+    assert "remind them in 3 minutes, once." in (got := ask(remind_at="3 minutes")) and "n1" in got
     assert 170 < memory().notes()[0]["due"] - time.time() <= 180
-    assert "in 90 minutes" in ask(remind_at="1 hour and 30 minutes", changes="n1")
+    assert "in 90 minutes, at " in ask(remind_at="1 hour and 30 minutes", changes="n1")
     assert [n["id"] for n in memory().notes()] == ["n2"]  # one, not two
     assert "(in 90 minutes)" in tools.call("recall", {"query": "tea"})
-    assert tools.call("forget", {"what": "n2"}) == "Called off: The tea is ready."
+    assert tools.call("forget", {"what": "n2", "sure": True}) == "Called off: The tea is ready. Tell them."
     assert not memory().notes() and memory().events(("heard",))  # what was said around it stays
     assert "promise, over: The tea is ready." in tools.call("recall", {"query": "tea"})
     assert "every day" in ask(remind_at="2099-01-01T08:00", every="day")
-    assert ask(every="day").startswith("Not noted")
-    for wrong in ("soon", "18:00", "10", "1 month"):
+    ask(remind_at="2098-12-27T08:00", every="weekday", changes="n3")  # a Saturday
+    assert memory().notes()[0]["due"] == datetime(2098, 12, 29, 8).timestamp()
+    assert ask(every="day").startswith("Not noted") and ask(every="Monday", remind_at="8:00").startswith("Not noted")
+    assert "and every 2 hours from then on, at night only if they are up." in ask(every="two hours")
+    assert 7190 < memory().notes()[-1]["due"] - time.time() <= 7200
+    for wrong in ("soon", "10", "tomorrow at 8", "1 month"):
         assert ask(remind_at=wrong).startswith("Not noted"), wrong
 
 
 def test_memory_tools():
     assert tools.call("recall", {"query": "sister"}).startswith("Nothing")
     memory().event("heard", "remember that my sister Kayleigh lives in Bath")
-    assert tools.call("remember", {"text": "Their sister Kayleigh lives in Bath.", "about": "Kayleigh"}) == "Noted."
+    assert tools.call("remember", {"text": "Their sister Kayleigh lives in Bath.", "about": "Kayleigh"}) == "Noted. [n1]"
     n = memory().notes()[0]
     assert n["source"] == "owner" and n["evidence"] == [1]
     assert "Kayleigh lives in Bath" in tools.call("recall", {"query": "Where does Cayley live?"})
-    assert tools.call("remember", {"text": "Their sister Kayleigh lives in York.", "about": "Kayleigh", "changes": "n1"}
-                      ) == "Noted."
+    assert tools.call("remember", {"text": "Their sister Kayleigh lives in York.", "about": "Kayleigh", "changes": "[n1]"}
+                      ) == "Noted. [n2]"
     assert [x["text"] for x in memory().notes()] == ["Their sister Kayleigh lives in York."]
     assert "in the past" in tools.call("remember", {"text": "tea", "remind_at": "2020-01-01T10:00"})
     assert tools.call("remember", {"text": "tea", "remind_at": "soon"}).startswith("Not noted")
     assert tools.call("remember", {}).startswith("That did not work")
-    assert tools.call("forget", {"what": "Kayleigh"}).startswith("Deleted for good: 2 notes and 1 things")
+
+
+def test_a_guessed_id_ends_no_other_memory():
+    def note(text, **more):
+        return tools.call("remember", {"text": text, **more})
+
+    note("They like oolong tea.")
+    assert "about something else: They like oolong tea." in note("Their brother plays the violin.", changes="n1")
+    assert "none of your memories" in note("Their brother plays the viola.", changes="n9")
+    assert len(memory().notes()) == 3
+    assert note("Their brother plays the viola.", changes="n2") == "Noted. [n3]"  # he looked it up, and it is known already
+    assert [n["id"] for n in memory().notes()] == ["n1", "n3"]
+
+
+def test_nothing_goes_for_good_at_the_first_call():
+    memory().event("heard", "remember that my sister Kayleigh lives in Bath")
+    tools.call("remember", {"text": "Their sister Kayleigh lives in Bath.", "about": "Kayleigh"})
+    memory().note("They like oolong tea.")
+    said = tools.call("forget", {"what": "n1", "sure": True})  # nobody has asked for that
+    assert said.startswith("Nothing deleted yet") and "[n1]" in said and "[e1]" in said and "oolong" not in said
+    assert tools.call("forget", {"what": "tea", "sure": True}).startswith("Nothing deleted yet")
+    memory().event("heard", "forget what I told you about Kayleigh")
+    assert len(memory().notes()) == 2
+    assert tools.call("forget", {"what": "Kayleigh", "sure": True}).startswith("Deleted for good: 1 notes and 2 things")
     assert tools.call("forget", {"what": "Kayleigh"}) == "There was nothing about that to forget."
+    memory().shown = memory().shown[0] - tools.SURE_S, *memory().shown[1:]  # what he saw a while ago does not count
+    assert tools.call("forget", {"what": "n2", "sure": True}).startswith("Nothing deleted yet")
 
 
 def test_forgetting_a_lot_asks_first():
     for i in range(40):
         memory().event("heard", f"the garden needs {i} litres of water")
-    said = tools.call("forget", {"what": "garden"})
-    assert "40 memories match" in said and memory().stats()["events"] == 40
+    for _ in range(2):  # nobody has said yes
+        said = tools.call("forget", {"what": "garden", "sure": True})
+        assert "and 34 more" in said and "after their yes" in said and memory().stats()["events"] == 40
+    memory().event("heard", "yes, all of it")
     tools.call("forget", {"what": "garden", "sure": True})
-    assert memory().stats()["events"] == 0
+    assert memory().stats()["events"] == 1
 
 
 def test_he_forgets_the_picture_that_is_meant_and_not_its_twin(monkeypatch):
@@ -194,10 +239,11 @@ def test_he_forgets_the_picture_that_is_meant_and_not_its_twin(monkeypatch):
         times = iter((1_770_000_100.8, 1_770_000_101.2))
         m.setattr(pictures.time, "time", lambda: next(times))
         first, second = (pictures.keep(b"jpeg", "head", "Somebody at a desk.") for _ in range(2))
+    assert "[e1]" in tools.call("forget", {"what": "e1"}) and first.exists()
     assert tools.call("forget", {"what": "e1"}).startswith("Deleted for good: 0 notes and 1 things said or seen, 1 of them")
     assert not first.exists() and second.exists()
     second.with_suffix(".json").write_text("")  # he was switched off while he wrote it: its name tells the time as well
-    assert "1 of them with a picture" in tools.call("forget", {"what": "e2"}) and not list(pictures.folder().iterdir())
+    assert "1 of them with a picture" in tools.delete("e2") and not list(pictures.folder().iterdir())
 
 
 def test_the_picture_of_somebody_is_one_of_the_last():
@@ -264,7 +310,7 @@ def test_forgetting_reaches_the_old_files(home):
         subprocess.run(["git", *cmd], cwd=brain, check=True)
     (brain / "history.sqlite").write_text("index")
     legacy.import_old()
-    said = tools.call("forget", {"what": "Zoë"})
+    said = tools.delete("Zoë")
     assert said.startswith("Deleted for good: 1 notes and 2 things") and "providers" in said
     left = "".join(p.read_text() for p in home.rglob("*") if p.is_file() and p.suffix in (".jsonl", ".md"))
     assert "Zo" not in left and "fell on the rug" in left and "I waved." in left
