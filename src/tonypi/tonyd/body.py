@@ -25,6 +25,8 @@ from tonypi.hal.proto import BusCmd
 from tonypi.motion.balance import LEGS, felt, lean
 from tonypi.motion.library import Motion
 from tonypi.motion.recovery import TRIES, posture
+from tonypi.tonyd.leash import At
+from tonypi.tonyd.legs import Legs
 from tonypi.tonyd.motor import IDS, Motor
 from tonypi.tonyd.movebook import READY, Later, MoveBook, Steered
 from tonypi.tonyd.senses import Senses
@@ -88,6 +90,7 @@ class Body:
         self.motor.may_let_go = lambda sid: sid in ARMS or self.lying()  # legs carry him, and a loaded one may lag
         self.motor.on_caught = self._caught
         self.book = MoveBook(self.studio, self.joints, kneels=lambda: self.posture() == "kneeling")
+        self.legs = Legs(self.senses, self.book.degrees, lambda: self.rising)
         self.cancelled = threading.Event()
         self.overtaken = False  # by a newer job; while he gets up that one waits until he stands
         self.rising = False
@@ -215,9 +218,15 @@ class Body:
         self.count_from_here()
 
     def count_from_here(self) -> None:
-        """How far he leans and turns in this job starts at zero now."""
+        """How far he leans, turns and goes in this job starts at zero now."""
         self.senses.reset_peaks()
         self.zero = self.senses.heading, list(self.senses.rot)
+        self.stood = self.legs.at, time.monotonic()
+
+    def went(self) -> At | None:
+        """Where his legs have carried him since then. None: for a while he did not feel them."""
+        start, t = self.stood
+        return None if self.legs.lost_t > t else self.legs.at.since(start)
 
     def cancel(self) -> None:
         """End the job, a newer one takes over: the servos finish the frame they are in or follow the new move. Only a

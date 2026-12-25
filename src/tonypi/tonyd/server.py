@@ -108,7 +108,7 @@ class Job:
     max_tilt_raw_deg: float | None = None  # the same from the accelerometer alone (spikes on fast moves)
     yaw_deg: float | None = None  # how far he turned during the job, from the gyro (+ = left)
     rot_deg: list[float] | None = None  # gyro integral on each axis during the job (x, y, z)
-    went_cm: list[float] | None = None  # ahead and to the left of where it began, as reckoned; None: a brain's own frames
+    went_cm: list[float] | None = None  # ahead and to the left of where it began, as his legs say; None: a brain's own frames
     label: str | None = None  # the caller's tag (e.g. a learning experiment id), kept in the job log
     params: dict | None = None  # what ran: frames count/ms/hash for "_play"
     t_start: float | None = None  # wall clock (epoch s), to line up with camera frames and logs
@@ -124,7 +124,8 @@ class Job:
     aside: bool = field(default=False, repr=False)  # a gesture by the way (Tonyd.aside): nobody is told about it
     in_hands: bool = field(default=False, repr=False)  # somebody was handling him when it was asked for
     in_stance: bool = field(default=False, repr=False)  # his legs carry him in his stance, or are on their way there
-    step: Step = field(default=Step(), repr=False)  # how far one count takes him
+    step: Step = field(default=Step(), repr=False)  # how far one count usually takes him
+    way: At | None = field(default=None, repr=False)  # how far his legs say it was
     frames: list | None = field(default=None, repr=False)  # a brain's own keyframes ("_play")
     finished: threading.Event = field(default_factory=threading.Event, repr=False)
     generation: int = field(default=0, repr=False)
@@ -490,6 +491,7 @@ class Tonyd:
             heading, rot = body.zero
             job.yaw_deg = round(s.heading - heading, 1)
             job.rot_deg = [round(a - b, 1) for a, b in zip(s.rot, rot)]
+            job.way = body.went()
             done.set()
             if tracer:
                 tracer.join(2)
@@ -514,7 +516,7 @@ class Tonyd:
             job.lying_after = self.body.lying()
             job.hottest_after = None if hot is None else list(hot)
             went = self.leash.moved(job.step, job.count, job.seconds, state == "done", job.yaw_deg or 0,
-                                    self.body.report.rose if job.everyday else [])
+                                    self.body.report.rose if job.everyday else [], job.way)
             self.leash.heading = self.body.senses.heading  # that is counted
             job.went_cm = None if job.frames is not None else [round(100 * went.x, 1), round(100 * went.y, 1)]
         job.battery_mv = self.body.board.battery_mv

@@ -120,6 +120,7 @@ def tony(tmp_path):
         studio.save_skill(name, [motion])
     board = Emulator(Puppet(), battery_mv=11_500, eeprom=config.eeprom())
     body = Body(board.device, studio=studio)
+    body.went = lambda: None  # his legs do not carry him anywhere here: every step counts as it usually does
     daemon = Tonyd(body).start()
     sock = daemon.run_dir / "tonyd.sock"
     threading.Thread(target=daemon.serve, args=(sock,), daemon=True).start()

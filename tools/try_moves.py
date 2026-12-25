@@ -21,7 +21,7 @@ him off, the one thing he may do is a step or two that bring him back into it.
 turn too, because only a turn shows how much the floor grips his soles.
 
 Results in ~/.local/share/tonypi/trials/<time>/: moves.jsonl, one line per move, with what the simulator beside him had
-expected (`compared`, while tonypi-lab runs) and how far it took him, as he reckons it (`went_cm`), as he sees it on the
+expected (`compared`, while tonypi-lab runs) and how far it took him, as his legs tell (`went_cm`), as he sees it on the
 carpet (`placed`) and as the desk camera sees it (`before`, `after`); and the whole course of each move (tools/tape.py).
 """
 

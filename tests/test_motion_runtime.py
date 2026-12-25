@@ -17,7 +17,7 @@ from tonypi.motion.recovery import TRIES, recovery
 from tonypi.tonyd import body as body_module
 from tonypi.tonyd import server, touch
 from tonypi.tonyd.body import EVERYDAY_TILT, POSTURE_TILT, Body
-from tonypi.tonyd.leash import Leash, Step
+from tonypi.tonyd.leash import At, Leash, Step
 from tonypi.tonyd.motor import IDS
 from tonypi.tonyd.server import Tonyd
 
@@ -34,6 +34,7 @@ def everyday(tmp_path):
     robot.board = SimpleNamespace(battery_mv=11500)
     robot.studio = SimpleNamespace(calibration=lambda: {"trim": {}, "limits": {}}, user_dir=tmp_path)
     robot.notify, robot.in_hands = lambda topic, **data: None, lambda: False
+    robot.legs = SimpleNamespace(at=At(), lost_t=0.0)
     robot._eeprom_t = time.monotonic()  # just checked
     robot._sleep = lambda s: not robot.cancelled.is_set()
     names = {"walk_forward": ["start", "step", "end"]}

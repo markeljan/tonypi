@@ -42,7 +42,7 @@ body samples, camera frames and events are in shared memory (docs/CORE.md). Acti
 - `senses.py` balance (tilt, heading, where a lean is heading), joints, temperatures, read in the background.
 - `touch.py` being lifted, tilted, turned, a limb moved. `head.py` looks and head gestures. `look.py` snapshot, scan, burst.
 - `camera.py` frames into shared memory. `studio.py` user motions, skills, calibration (`~/.local/share/tonypi/`).
-- `leash.py` how far his cables let him go. `place.py` where he stands, seen on the carpet in front of him (it only puts the
+- `leash.py` how far his cables let him go. `legs.py` how far his legs have carried him. `place.py` where he stands, seen on the carpet in front of him (it only puts the
   leash's reckoning right and never moves him), also when somebody has pushed him. `client.py` the socket client.
 - `pulse.py` one row a minute about battery, heat and the computer in `~/.local/share/tonypi/pulse.csv` (what came before
   he fell silent?), and the word that his charger does not charge.

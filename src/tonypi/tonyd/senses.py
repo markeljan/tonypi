@@ -88,6 +88,7 @@ class Senses:
         self.torque_t: dict[int, float] = dict.fromkeys(IDS, 0.0)
         self.past: collections.deque = collections.deque(maxlen=400)  # (t, up, heading) of the last 4 s
         self.on_sample: list = []  # fn() after every IMU sample; must be quick
+        self.on_round: list = []  # fn(began) when all joints have been read once more; must be quick too
         self._misses = dict.fromkeys(IDS, 0)
         self._silent: dict[int, float] = {}  # servos that do not answer -> when to ask again
         self._running = False
@@ -289,6 +290,11 @@ class Senses:
                     self._ask(*next(extra))
                 if not self._running:
                     return
+            try:
+                for fn in self.on_round:
+                    fn(started)
+            except Exception:  # whatever they make of it, he goes on feeling his joints
+                log.exception("after a round")
             self._keep()
             rest = started + SWEEP_S - time.monotonic()
             while rest > 0 and not self.moving and self._running:
