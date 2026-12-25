@@ -103,7 +103,8 @@ def test_he_keeps_a_few_dances_ready_and_never_loses_one_that_he_has_danced(quic
 
 
 def test_whoever_asks_for_a_dance_gets_another_one(quick, monkeypatch):
-    """However many he has, as soon as he has it, and with a word about it. What comes of any other wish he says as well."""
+    """However many he has, as soon as he has it, and with a word about it. What comes of any other wish he says as well.
+    What he doubts since he knows himself better has to wait."""
     d, tries = quick, []
     monkeypatch.setattr(dance, "DANCES", 1)
     compose = dance.compose
@@ -116,6 +117,9 @@ def test_whoever_asks_for_a_dance_gets_another_one(quick, monkeypatch):
     monkeypatch.setattr(d, "why_not", lambda: "he is busy")  # which does not matter to who waits for it
     monkeypatch.setattr(d, "_sleep", lambda seconds: setattr(d, "running", not seconds))  # once he is through
     another = max(n for kind, n in d.mind.elites if kind == "dance") + 1
+    for e in d.mind.elites.values():
+        e.doubted = True
+    doubts = len(d.mind.elites)
     heard = bus.subscribe("dreamed", "dreaming")
     d._asked.put({"about": "dance", "seconds": 20})
     d.running = True
@@ -131,6 +135,7 @@ def test_whoever_asks_for_a_dance_gets_another_one(quick, monkeypatch):
     d.run()
     (over,) = [e.data for e in iter(lambda: heard.get(0.2), None) if e.data.get("state") == "over"]
     assert over["about"] == "crouch" and over["found"] == []
+    assert sum(e.doubted for e in d.mind.elites.values()) == doubts
 
 
 def test_dances_come_late_in_his_practice(dreamer):

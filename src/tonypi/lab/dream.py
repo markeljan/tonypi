@@ -715,7 +715,7 @@ class Dreamer:
                     self.wanted = True
                 else:
                     if self.wanted:  # explicit one-off requests work even with idle dreaming switched off
-                        self.harvest(ripe=0)
+                        self.harvest(ripe=0, wish=True)
                         self._say("over", again=True, found=self.found)
                         self.about, self.mind.wish, self.wanted = None, None, False
                     repeat = self._idle_mode() == "until-stop"
@@ -751,17 +751,19 @@ class Dreamer:
             self._wake.wait(seconds)
             self._wake.clear()
 
-    def harvest(self, most: int | None = None, ripe: int = RIPE) -> list[str]:
+    def harvest(self, most: int | None = None, ripe: int = RIPE, wish: bool = False) -> list[str]:
         """Discoveries that have stood for a while get the full check and a place in the library: at most so many, without
         a number a quarter of those that wait. What he doubts gets it again, and loses its place if it does not hold up any
         more; then comes what he could not do before, and last what he only does better now. What was checked before an
-        interruption counts."""
+        interruption counts. wish: only what has come of it, because somebody waits."""
         self.belief.refresh()
         self._doubt()
         for key in [k for k, e in self.mind.elites.items() if e.saved and not self.library.has(called(*k))]:
             del self.mind.elites[key]  # his body could not do it (practice.py), so he looks for another way
         found = [(k, e) for k, e in self.mind.elites.items()
                  if e.doubted or not e.saved and k[1] >= EFFECTS[k[0]].least and self.mind.rounds - e.round >= ripe]
+        if wish:
+            found = [(k, e) for k, e in found if not e.doubted and self.about in (None, k[0])]
         new = {k for k, _ in found if not self.library.has(called(*k))}
         found = sorted(found, key=lambda ke: (ke[0][0] == self.about, ke[1].doubted, ke[0] in new, ke[0][1]), reverse=True)
         found = found[:max(self.CHECKS, len(found) // 4) if most is None else most]

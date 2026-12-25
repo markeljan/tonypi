@@ -133,10 +133,10 @@ def test_one_request_does_not_reenable_idle_dreams(idle, monkeypatch):
         return []
 
     monkeypatch.setattr(d.mind, "round", simulate)
-    monkeypatch.setattr(d, "harvest", lambda ripe: seen.append(ripe))
+    monkeypatch.setattr(d, "harvest", lambda ripe, wish: seen.append((ripe, wish)))
     monkeypatch.setattr(d, "_sleep", lambda seconds: setattr(d, "running", not seconds))
     d.run()
-    assert seen == ["crouch", "nod", 0] and d.mind.wish is None and d.state == "idle dreams stopped"
+    assert seen == ["crouch", "nod", (0, True)] and d.mind.wish is None and d.state == "idle dreams stopped"
 
 
 def test_a_stop_for_his_body_does_not_end_the_dreams(idle):
