@@ -47,6 +47,11 @@ def prior(n: int, rng) -> np.ndarray:
     return np.clip(typical + spread * _dice(n, rng), LOW, HIGH)
 
 
+def _guess() -> list:
+    """What he guesses knowing nothing, as a file keeps it."""
+    return [[what, typical, spread] for what, (typical, spread) in FIELDS.items()]
+
+
 def variant(row, rng=None) -> Variant:
     """One world. With rng also what changes from moment to moment: the slope and the error of each joint."""
     friction, mass, strength, stiffness, lean, roll, soft, ahead, damping = (float(v) for v in row)
@@ -68,8 +73,9 @@ def sample(n: int, seed: int = 0) -> list[Variant]:
 class Belief:
     """A few dozen candidate worlds, each as likely as his real moves make it (a particle filter).
 
-    centre: how far in front the model itself has its weight (Physics.centre_mm). `ahead` counts from there, so what he
-    has learned about his weight stays true when somebody corrects the model."""
+    What he has learned counts on the simulator he compared himself with, and on FIELDS, which somebody fits anew to his
+    recordings whenever that is corrected: then he begins again from the new first guess. centre: how far in front the
+    model has its weight (Physics.centre_mm). `ahead` counts from there, so that alone may change."""
 
     def __init__(self, path: Path | None = None, n: int = 64, seed: int = 0, centre: float = 0.0) -> None:
         self.path, self.centre, self.rng = path, centre, np.random.default_rng(seed)
@@ -86,14 +92,12 @@ class Belief:
             if now is None or now == self._read:
                 return
             got, self._read = json.loads(self.path.read_text()), now
-            if set(got["fields"]) <= set(FIELDS):
-                rows = prior(len(got["rows"]), self.rng)  # what the file does not know yet stays the first guess
-                known = [k for k, f in enumerate(got["fields"]) if f != "ahead" or "centre" in got]
-                rows[:, [list(FIELDS).index(got["fields"][k]) for k in known]] = np.array(got["rows"])[:, known]
-                rows[:, list(FIELDS).index("ahead")] += got.get("centre", self.centre) - self.centre
-                self.rows, self.weights, self.seen = np.clip(rows, LOW, HIGH), np.array(got["weights"]), got["seen"]
-                self.told |= {k: float(v) for k, v in got.get("told", {}).items() if k in self.told}
-                self.told["ahead"] += got.get("centre", self.centre) - self.centre if "told" in got else 0.0
+            if got["guess"] == _guess():
+                rows, told, moved = np.array(got["rows"]), dict(got["told"]), got["centre"] - self.centre
+                rows[:, list(FIELDS).index("ahead")] += moved
+                told["ahead"] += moved
+                self.rows, self.weights = np.clip(rows, LOW, HIGH), np.array(got["weights"])
+                self.seen, self.told = got["seen"], told
         except (OSError, ValueError, KeyError, TypeError):
             pass  # nothing learned yet, or a damaged file: the guess stands
 
@@ -134,7 +138,7 @@ class Belief:
 
     def save(self) -> None:
         if self.path is not None:
-            keep(self.path, json.dumps({"fields": list(FIELDS), "centre": self.centre, "seen": self.seen, "told": self.told,
+            keep(self.path, json.dumps({"guess": _guess(), "centre": self.centre, "seen": self.seen, "told": self.told,
                                         "rows": self.rows.round(4).tolist(), "weights": self.weights.round(7).tolist()}))
             self._read = self.path.stat().st_mtime_ns
 

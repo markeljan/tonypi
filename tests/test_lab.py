@@ -671,7 +671,7 @@ def test_start_pose_overlap_is_a_baseline_not_a_failure(world):
         rows = gate.checks(c, physics)
         assert physics["start_overlaps"] and not physics["self_collisions"]
         assert gate.verdict(rows)["passed"] and "start pose clear of itself" in gate.verdict(rows)["warnings"]
-    worse = {"name": "t", "keyframes": [{"ms": 1000, "pose": {**HOME, 5: 8.0, 13: -8.0, 1: -8.0, 9: 8.0}}]}
+    worse = {"name": "t", "keyframes": [{"ms": 1000, "pose": {**HOME, 5: 10.0, 13: -10.0, 1: -10.0, 9: 10.0}}]}
     c = compile_move(worse, cal, start)
     assert world.evaluate(c)["self_collisions"]
 

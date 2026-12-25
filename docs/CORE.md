@@ -174,7 +174,8 @@ No brain is needed for these and none can switch them off:
 
 - **stop** freezes the servos where they are, at once; its latch refuses every move until the owner asks for one.
 - **Falling**: a move is given up when the tilt is heading past its guard (`senses.ahead`), and the servos let go before
-  he hits the floor. On 141 simulated falls it caught all, on 471 upright runs it was never wrong.
+  he hits the floor. In the simulator as corrected on 24 December 2026 it caught all 59 falls of his everyday moves, 0.2 s
+  before he lay. In 1,981 other runs it let go twice, when he leaned by more than 40° and would just have stayed up.
 - **Getting up**: from the floor with the get-up that fits how he lies (`motion/recovery.py`), up to four tries, then the
   interrupted part of the move once more. As soon as his feet carry him both ankles balance (docs/MOVES.md). A newer
   request ends any other move at once, but a get-up is finished first: half way up nothing else can begin.
@@ -226,15 +227,16 @@ No brain is needed for these and none can switch them off:
   one. A walk has a rhythm of its own in every world, so there it compares the turn, how he leaned and how far each
   joint gave way under him on average. When he falls, what counts is what he felt until his servos let go. The second
   after a move counts too: with weak servos or on a deep carpet he tips over slowly, when the last pose is long reached.
-  Not when something else began in it, or somebody took him. That is how he learns his own body. In four hidden worlds
-  on the simulated board (`--world`) he knew after 24 moves how stiffly his servos hold and how strong they are to
-  within 8 %, and roughly how far he leans. How heavy he is and how slippery the floor is hardly show in such moves:
-  there the guess stays a guess, as wide as before. **Where his weight sits** (`ahead`) shows when he walks: a few steps
+  Not when something else began in it, or somebody took him. That is how he learns his own body. In three hidden worlds
+  of the simulator as corrected on 24 December 2026 he knew after 24 moves how stiffly his servos hold to within 5 %, how
+  strong they are to within 3 %, and how deep he sinks into the carpet to within 0.2 mm. How heavy he is and how slippery
+  the floor is hardly show in such moves: there the guess stays a guess, as wide as before. **Where his weight sits** (`ahead`) shows when he walks: a few steps
   and he knows it to 3 to 5 mm, without a scale (2026-12-23, hidden bodies from 9 mm further back to 22 mm further in
   front). `worlds.json` keeps where the model had its weight then (`centre`), so this stays true when somebody corrects
-  the model. `compared` also says how late his servos were (`late_ms`).
+  that. It also keeps the first guess (`FIELDS`): when somebody has corrected the simulator and fitted that anew to his
+  recordings, he begins to learn from there again. `compared` also says how late his servos were (`late_ms`).
 - **Recorder** (`lab/recorder.py`): the body feed of every move, from half a second before it until he has stood still for
-  three seconds, with the frames he was given: `~/.local/share/tonypi/recordings/<time>-<move>.npz`, and `-fell` when he
+  eight seconds, with the frames he was given: `~/.local/share/tonypi/recordings/<time>-<move>.npz`, and `-fell` when he
   fell. The last 60 stay and 400 falls, about 100 KB each. `rows, about = recorder.read(path)`: which way he tipped first,
   and which joint gave way. "Watch again" on Tony live shows one of them (`lab/again.py`), without any camera: the real
   one as his joints, the way up and his heading say, and beside him, in step, the simulated one with the same frames in

@@ -6,9 +6,9 @@
     with Emulator(Puppet()) as e: Board(e.device)     in tests: same protocol and timing, no physics
 
 What it copies from the hardware: 1 Mbaud frames, one half-duplex servo bus behind the board (2-3 ms per read, 0.9 ms
-per servo in a move), servos that go from where they are to the target at constant speed in the given time, STOP, torque
-off, an IMU sample every 9.8 ms (zero points that are off, and the gyro's pitch axis in steps) and a battery report
-every 100 ms.
+per servo in a move), servos that take 19 ms to begin and go from where they are to the target at constant speed in the
+given time, STOP, torque off, an IMU sample every 9.8 ms (zero points that are off, and the gyro's pitch axis in steps)
+and a battery report every 100 ms.
 
 Events it listens to (core.bus), so a test or a brain can do to the simulated Tony what a person does to the real one:
     sim.push   {"n": 8, "deg": 90, "ms": 150}        a shove at the chest; deg 0 = from behind, 90 = to his left
@@ -19,6 +19,7 @@ It publishes `sim.truth` twice a second: where he really is, which the real robo
 from __future__ import annotations
 
 import argparse
+import bisect
 import collections
 import json
 import logging
@@ -43,6 +44,7 @@ UART_S = 10 / 1_000_000  # per byte between the Pi and the board
 READ_S = 0.0018  # one servo read on the bus; with the way there and back 2-2.8 ms, as measured on Tony 2026-10-28
 MOVE_S, SHORT_S = 0.00087, 0.00052  # a move (10 bytes) and any other command (6 bytes) on the 115200 baud servo bus
 IMU_S, BATTERY_S = 1 / 102, 0.1
+BEGINS_S = 0.019  # a servo takes so long to set out: on Tony all 16 did 27 ms after their goals were sent
 MAX_SPEED = 1250.0  # counts/s (300 deg/s)
 IDS = range(1, 17)
 
@@ -65,8 +67,11 @@ class Servos:
         return self.begin[sid] + (self.goal[sid] - self.begin[sid]) * f
 
     def tell(self, at: float, sid: int, goal: int | None = None, ms: int = 0, on: bool | None = None) -> None:
-        """What servo sid hears at that time. Without a goal it stays where it is then."""
-        self.coming.append((at, sid, goal, ms, on))
+        """What servo sid begins with at that time. Without a goal it stays where it is then, and nothing that it was told
+        before counts any more."""
+        while goal is None and (late := next((c for c in self.coming if c[1] == sid and c[0] > at), None)):
+            self.coming.remove(late)
+        bisect.insort(self.coming, (at, sid, goal, ms, on), key=lambda c: c[0])
 
     def hear(self, t: float, pos: dict[int, float]) -> None:
         """Take in what has arrived by now. A timed move starts from where the joint is at that moment."""
@@ -333,7 +338,7 @@ class Emulator:
             for k in range(n):
                 sid, goal = struct.unpack_from("<BH", p, 4 + 3 * k)
                 if sid in servos.goal:
-                    servos.tell(t + (k + 1) * MOVE_S, sid, goal, ms, on=True)
+                    servos.tell(t + (k + 1) * MOVE_S + BEGINS_S, sid, goal, ms, on=True)
                     self.log.append((t + (k + 1) * MOVE_S, "move", (sid, goal, ms)))
             self._bus_free = t + n * MOVE_S
         elif cmd == BusCmd.STOP:

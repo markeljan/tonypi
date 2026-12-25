@@ -36,7 +36,7 @@ from tonypi.lab import check, dream, feel, worlds
 from tonypi.lab import moves as lab_moves
 from tonypi.lab.calibration import Calibration
 from tonypi.lab.joints import JOINTS
-from tonypi.lab.physics import LIMP_FRICTION, LYING, MIDDLE, SIDS, SPRING, SPRINGY, Physics, Program, build
+from tonypi.lab.physics import BOARD_MM, LIMP_FRICTION, LYING, SIDS, TWIST, Physics, Program, Variant, build
 from tonypi.lab.sim import World, model_path
 from tonypi.motion import balance, gait
 from tonypi.motion.library import ORIGINAL_DIR, REPO_DATA_DIR
@@ -90,6 +90,15 @@ def starts(physics: Physics) -> dict:
             for name in ("stand", *sorted(set(BEGINS.values())))}
 
 
+def carpet(physics: Physics) -> dict:
+    """How `Physics.variant` makes a floor soft: the impedance, and pad by pad the time constant when he sinks in by a
+    millimetre and the floor only gives way. It grows with the root of the softness, and a floor that swings divides it.
+    twist: how firmly it holds a foot that twists, for a millimetre too."""
+    soft = physics.variant(Variant(soft=1.0, damping=1.0))
+    return {"springy": float(soft.geom_solimp[physics.pads[0, 0], 0]), "give": soft.geom_solref[physics.pads, 0].tolist(),
+            "twist": TWIST, "board": BOARD_MM}
+
+
 def body_facts(physics: Physics, model) -> dict:
     """What the page's code must know to drive the compiled model."""
     import mujoco as mj
@@ -108,7 +117,7 @@ def body_facts(physics: Physics, model) -> dict:
                   for i in range(BALLS)],
         "ball_radius": BALL_R, "sensors": sensors, "nq": physics.model.nq, "sole_half": physics.sole_half[:2].tolist(),
         "pads": [ids(mj.mjtObj.mjOBJ_GEOM, [physics.model.geom(int(g)).name for g in foot]) for foot in physics.pads],
-        "carpet": {"springy": SPRINGY, "spring": SPRING, "middle": MIDDLE},
+        "twists": ids(mj.mjtObj.mjOBJ_JOINT, [physics.model.joint(int(j)).name for j in physics.twists]), "carpet": carpet(physics),
         "limp_friction": LIMP_FRICTION, "starts": starts(physics),
     }
 
@@ -296,7 +305,7 @@ def originals() -> list[dict]:
 def walking() -> dict:
     """The numbers of motion/gait.py, for the page's copy of `Walk`."""
     keep = ("HIP_OUT", "HIP_LINK", "THIGH", "SHANK", "FOOT_LINK", "SOLE_OUT", "SOLE_BACK", "SOLE_DOWN", "HEADING_GAIN",
-            "HEADING_OK", "LEVEL_MAX", "SIDE_MAX", "SIDE_S", "ANKLE_MAX", "STILL_DPS", "STILL_S", "SETTLE_S", "TURN_TRIES",
+            "STRAIGHT_GAIN", "STRAIGHT_DPS", "HEADING_OK", "LEVEL_MAX", "SIDE_MAX", "SIDE_S", "ANKLE_MAX", "STILL_DPS", "STILL_S", "SETTLE_S", "TURN_TRIES",
             "FRAME_S")
     return {k: getattr(gait, k) for k in keep} | {k: dataclasses.asdict(getattr(gait, k)) for k in ("WALK", "SPIN", "STAND")} | {
         "STAND_ARMS": gait.STAND_ARMS}
