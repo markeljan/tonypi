@@ -206,6 +206,20 @@ def test_what_does_not_carry_him_is_put_aside(shown):
     assert json.loads(shown.stance.path.read_text())[-1]["off"] == "he fell over twice"
 
 
+@pytest.mark.parametrize("seconds, pushed", [(0.3, True), (1.4, False)])
+def test_a_push_says_nothing_against_his_stance(shown, seconds, pushed):
+    """Only when he falls out of it by himself, which begins slowly, it does not carry him. He knows which it was."""
+    fell = bus.subscribe("fell")
+    assert shown.act("stand")["state"] == "done"
+    time.sleep(2.2)
+    shown.puppet.hit = 2.5
+    shown.puppet.tip(88, seconds)
+    told = fell.get(8).data
+    shown.c.stop()
+    assert told["text"] == ("Someone pushed me over, backward." if pushed else "I lost my balance and fell backward.")
+    assert (shown.d.tipped_t > 0) != pushed
+
+
 def test_a_file_that_says_nothing_is_no_stance(tmp_path):
     stance = Stance(tmp_path / "stance.json")
     assert stance.raw is None and not stance.drop("x")

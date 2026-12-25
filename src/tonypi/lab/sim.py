@@ -29,6 +29,7 @@ from .physics import SIDS, Physics, Program, Trace, Variant
 
 SAMPLE_HZ = 30
 FREE_S = 12.0  # so long after a person used the picture, dreams may have it
+BESIDE_M = 0.25  # the real one stands so far to the left of the simulated one
 FRAME_S = 0.025  # dashboards ask 30 times a second
 OVERLAP_GROWTH_M = 0.004  # a start-pose overlap may press this much deeper before it counts as a collision
 BODIES = ("torso", "head_tilt", "l_gripper", "r_gripper", "l_ankle_roll", "r_ankle_roll")
@@ -350,7 +351,8 @@ class LiveSim:
         self.status = "idle"
         self.viewers = 0  # dashboards watching; with none, nothing is computed
         self.running = True
-        self._replay: tuple[float, np.ndarray] | None = None  # (started, rows of World.evaluate's trajectory)
+        # when it started, rows of World.trajectory, and what the real one did meanwhile (again.py)
+        self._replay: tuple[float, np.ndarray, np.ndarray | None] | None = None
         self._used = 0.0  # when somebody last looked at something of their own
         self._ramp = (0.0, 0.0, np.zeros(16), np.zeros(16))  # from (sim time), seconds, from pose, to pose
         self.reset()
@@ -370,11 +372,17 @@ class LiveSim:
             self._replay, self._ramp, self.status = None, (self.d.time, max(0.05, seconds), now, goal), "posing"
             self._used = time.monotonic()
 
-    def play_trajectory(self, rows: list[list[float]], label: str = "replay") -> None:
-        """Exactly what was computed, at the speed it would really happen."""
+    def play_trajectory(self, rows: list[list[float]], label: str = "replay", real: list[list[float]] | None = None) -> None:
+        """Exactly what was computed, at the speed it would really happen. real: the same of the real one, beside it."""
         if rows:
             with self.lock:
-                self._replay, self.status, self._used = (time.monotonic(), np.array(rows, float)), label, time.monotonic()
+                self._replay = time.monotonic(), np.array(rows, float), real and np.array(real, float)
+                self.status, self._used = label, time.monotonic()
+
+    def still(self) -> list[list[float]]:
+        """The simulated one as he stands there now, as such a row."""
+        with self.lock:
+            return [[0.0, *self.d.qpos[:7], *self.d.qpos[self.world.physics.qadr]]]
 
     def free(self) -> bool:
         """Somebody watches, and nobody has used the picture for a while: a dream may be shown."""
@@ -398,11 +406,11 @@ class LiveSim:
             return self._drawn[1]
 
     def _draw(self) -> dict:
-        w, d, real = self.world, self.d, self.body()
+        w, d, real, again = self.world, self.d, self.body(), None
         head = (real or {}).get("head")
         with self.lock:
             if self._replay is not None:
-                self._show_replay()
+                again = self._show_replay()
             if head is not None:
                 w.turn_head(d, *head)
                 w.mj.mj_kinematics(w.model, d)
@@ -410,8 +418,8 @@ class LiveSim:
             out = {"t": round(float(d.time), 3), "status": self.status, "tilt_deg": round(tilt, 1),
                    "poses": w.geom_poses(d), "head": None if head is None else {"pan": head[0], "tilt": head[1]},
                    "joints": {s: round(float(v), 2) for s, v in zip(SIDS, np.degrees(d.qpos[w.physics.qadr]))}}
-        if real is not None:
-            out["ghost"] = self._mirror(real)
+        if again is not None or real is not None:
+            out["ghost"] = self._mirror(real) if again is None else self._did(again)
         return out
 
     def _mirror(self, real: dict) -> list[float]:
@@ -421,9 +429,17 @@ class LiveSim:
         turned = np.zeros(4)
         w.mj.mju_mulQuat(turned, np.array([math.cos(half), 0, 0, math.sin(half)]), g.qpos[3:7].copy())
         g.qpos[3:7] = turned
-        g.qpos[:2] = 0.25, 0.0
+        g.qpos[:2] = BESIDE_M, 0.0
         if real.get("head") is not None:
             w.turn_head(g, *real["head"])
+        w.mj.mj_kinematics(w.model, g)
+        return w.geom_poses(g)
+
+    def _did(self, row: np.ndarray) -> list[float]:
+        """The real robot at one moment of a move that is long over."""
+        w, g = self.world, self.ghost
+        g.qpos[:7], g.qpos[w.physics.qadr] = row[1:8], row[8:]
+        g.qpos[0] += BESIDE_M
         w.mj.mj_kinematics(w.model, g)
         return w.geom_poses(g)
 
@@ -431,15 +447,18 @@ class LiveSim:
         t0, seconds, a, b = self._ramp
         return a + (b - a) * (1.0 if seconds <= 0 else min(1.0, (self.d.time - t0) / seconds))
 
-    def _show_replay(self) -> None:
-        started, rows = self._replay
-        k = int(np.searchsorted(rows[:, 0] - rows[0, 0], time.monotonic() - started))
-        row = rows[min(k, len(rows) - 1)]
+    def _show_replay(self) -> np.ndarray | None:
+        """Both as they were at this moment. Returns the row of the real one."""
+        started, rows, real = self._replay
+        now = time.monotonic() - started
+        at = lambda rows: rows[min(int(np.searchsorted(rows[:, 0] - rows[0, 0], now)), len(rows) - 1)]  # noqa: E731
+        row = at(rows)
         self.d.qpos[:7], self.d.qpos[self.world.physics.qadr], self.d.qvel[:] = row[1:8], row[8:], 0
         self.world.mj.mj_forward(self.world.model, self.d)
-        if k >= len(rows):
+        if now > max(some[-1, 0] - some[0, 0] for some in (rows, real) if some is not None):
             q = row[8:].copy()
             self._replay, self._ramp, self.status = None, (self.d.time, 0.0, q, q), "replay finished"
+        return None if real is None else at(real)
 
     def _loop(self) -> None:
         w, last = self.world, time.monotonic()

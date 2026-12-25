@@ -18,6 +18,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -41,8 +42,10 @@ def read(path: Path) -> tuple[np.ndarray, dict]:
 
 
 class Recorder:
-    def __init__(self, feed, folder: Path) -> None:
-        self.feed, self.folder = feed, folder
+    """saved(): called whenever there is a new one."""
+
+    def __init__(self, feed, folder: Path, saved: Callable[[], None] = lambda: None) -> None:
+        self.feed, self.folder, self.saved = feed, folder, saved
         self._now: dict | None = None  # the recording that runs
         self._sub = bus.subscribe("moving", "moved", "fell")
         threading.Thread(target=self._loop, name="recorder", daemon=True).start()
@@ -100,6 +103,7 @@ class Recorder:
         np.savez_compressed(data := io.BytesIO(), rows=np.concatenate(now["rows"]), about=json.dumps(about))
         (part := self.folder / f".{name}.{os.getpid()}").write_bytes(data.getvalue())
         part.replace(self.folder / name)
+        self.saved()
         kept = sorted(self.folder.glob("*.npz"))
         falls = [p for p in kept if p.stem.endswith("-fell")]
         for old in {*kept[:-LAST]} - {*falls[-FALLS:]}:

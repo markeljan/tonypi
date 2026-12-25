@@ -21,9 +21,11 @@ uv run tonypi-lab link                          # there: the address of the live
 
 **Tony live** (`/live`, made for a phone as much as for a computer) is for looking in on him: what he imagines and what he
 does, side by side on two mats; what he sees; the desk camera, on a button, because its maker allows only so much a day;
-and every move by name. A tap shows the move in the simulator, "Do it for real" asks the body for it. "Look around" makes
-him turn left, right and back, and shows the room as one wide picture. "Pictures and clips" (`/desk/`, docs/HOME.md) has
-that one too, and what the desk camera saw of his moves. **The dashboard**
+and every move by name. A tap shows the move in the simulator, "Do it for real" asks the body for it. "Watch again" has his
+last twelve moves and falls: a tap, and both of them do it once more, the real one as he felt it, the simulated one as he
+had imagined it, with what he said when he fell. It needs no camera. "Look around" makes him turn left, right and back,
+and shows the room as one wide picture. "Pictures and clips" (`/desk/`, docs/HOME.md) has that one too, and what the desk
+camera saw of his moves. **The dashboard**
 (`/`) is the workshop: chat, editor, learning, calibration, console. Both need the key: the link carries it once, then the
 browser remembers it. "On your phone" shows the code to scan. The key is in `~/.local/share/tonypi/lab/token`.
 

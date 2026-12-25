@@ -660,12 +660,13 @@ def test_a_push_during_a_walk_is_caught_and_he_goes_on(library):
         until(lambda: 610 in tony.arm())
         tony.puppet.tip(0, 0.25)
         until(lambda: not tony.c.state()["busy"], 6)
-        topics = [told.get(1).topic for _ in range(4)]
+        events = [told.get(1) for _ in range(4)]
     job = tony.c.job()
     assert job["state"] == "done" and job["params"]["recoveries"] == 1 and job["max_tilt_deg"] > 80
     assert tony.arm() == [510, 520, 610, 520, 530, 540]  # the interrupted segment once more, then the rest
     assert let_go - t < 0.4  # soft before he is on the floor
-    assert topics == ["falling", "fell", "recovered", "moved"]
+    assert [ev.topic for ev in events] == ["falling", "fell", "recovered", "moved"]
+    assert events[1].data["text"] == "I fell forward during walk forward."
     until(lambda: how_it_went(tony, "walk_forward") == {"done": 0, "fell": 1})
 
 
@@ -722,9 +723,11 @@ def test_he_stays_down_when_stopped_or_in_somebodys_hands(library, monkeypatch, 
             time.sleep(1.5)
     time.sleep(1.8)
     assert not tony.arm() and not tony.c.state()["busy"]
-    if why.startswith("stopped"):  # until somebody asks for a move
-        tony.c.call("execute", skill="wave")
-        until(lambda: 620 in tony.arm())
+    if why.startswith("stopped") or why == "laid down":  # until somebody asks for a move
+        with bus.subscribe("fell") as told:
+            tony.c.call("execute", skill="wave")
+            until(lambda: 620 in tony.arm())
+            assert told.get(0.1) is None  # he has said so already, or it was no fall
 
 
 def test_he_stays_down_when_he_lay_down(library, monkeypatch):

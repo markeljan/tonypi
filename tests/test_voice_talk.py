@@ -45,8 +45,8 @@ from tonypi.voice.gemini_live import GeminiTalk
 from tonypi.voice.live import LiveBrain, aloud
 from tonypi.voice.echo import SILENCE
 from tonypi.voice.talk import (
-    AIM, AND_THEN, FINISH, GO_ON, LEARNING, NOT_TWICE, SAID, STILL_LEARNING, TOOLS, Talk, in_rows, learning, moves_text,
-    spelled)
+    AIM, AND_THEN, AT_IT, FINISH, GO_ON, LEARNING, NOT_TWICE, SAID, STILL_LEARNING, TOOLS, Talk, in_rows, learning,
+    moves_text, spelled)
 
 ROUTE = Route("eleven", "deepseek-v41-flash-1214", "none")
 PCM = base64.b64encode(pcm(0.2)).decode()
@@ -690,6 +690,8 @@ def test_he_takes_a_video_of_whoever_asks_and_goes_on_talking(house, monkeypatch
                 got = (await e.calls("see", question="What is my human doing?", film=1))["result"]
                 assert got["ok"] and "1 seconds" in got["doing"] and not got["finished"]
                 await soon(lambda: h.hub.audio.open_listeners[2:])
+                again = (await e.calls("see", question="My human, dancing", film=2))["result"]
+                assert again["doing"] == got["doing"]  # one film at a time
                 assert not await h.hub.live.talk.hands._gesture("wave_left")  # he holds still for it
                 films.set()
             await h.somebody_says("Teddy, make a video of me dancing.", shoot)
@@ -754,8 +756,10 @@ def test_he_looks_around_and_goes_on_talking(house, monkeypatch):
             await h.somebody_says("Can you hear me?", seconds=0.3,  # he listens on, and answers
                                   then=lambda e: e.speaks("Yes. I can hear you quite well while I turn.", 2))
             await soon(lambda: told("You have looked around. "), 5)
-            assert during == [("<senses>You have looked around. The wide picture is on your page, under Pictures and clips. "
-                               "On it: The door is about 30 degrees to your left.</senses>", False)]
+            (reminded, _), news = during
+            assert reminded == AT_IT.format(", on your feet", "looking around")
+            assert news == ("<senses>You have looked around. The wide picture is on your page, under Pictures and clips. "
+                            "On it: The door is about 30 degrees to your left.</senses>", False)
             assert not told("stand") and not h.hub.live.busy()  # not of each turn, and not into his own sentence
             (prompt, images), = asked
             assert "85 to the right" in prompt and "Where is the door?" in prompt and images == [b"wide"]
@@ -1342,6 +1346,27 @@ def test_a_fall_that_he_made_up_does_not_break_off_his_walk(house):
     asyncio.run(run())
 
 
+def test_in_the_middle_of_a_move_he_is_reminded_of_it(house):
+    async def run():
+        async with house() as h:
+            def told():
+                return [m["text"] for m in h.eleven.got if "in the middle of a move" in m.get("text", "")]
+            assert (await ask(h, "Walk five steps.", lambda e: e.calls("act", move="walk_forward", count=5)))["result"]["ok"]
+            await soon(lambda: h.hub.body_now().move == "walk_forward" and h.hub.reading)
+            assert not told()
+            walks = AT_IT.format(", on your feet", "walk forward")
+            assert (await ask(h, "And then bow.", lambda e: e.calls("act", move="bow", after=True)))["result"]["ok"]
+            assert told() == [walks]  # before he answered
+            await ask(h, "How are you?", lambda e: e.speaks("Walking."))
+            assert told() == [walks]  # once is enough
+            await soon(lambda: h.hub.body_now().move == "bow", 10)
+            await h.somebody_says("Stop.")
+            await soon(lambda: not h.hub.body_now().busy)
+            await asyncio.sleep(0.5)
+            assert told() == [walks]  # that goes on no longer
+    asyncio.run(run())
+
+
 def test_what_goes_wrong_later_does_not_end_the_conversation(house):
     async def run():
         async with house() as h:
@@ -1446,6 +1471,7 @@ def test_he_says_what_came_of_a_daydream(house, monkeypatch):
             assert sorted(kind for kind, _ in told) == ["contextual_update", "user_message"]  # he speaks up once ...
             assert all(("crouch_4cm" in text) == ("offer" in text) == (kind == "user_message") for kind, text in told)
             assert h.hub.live.busy()  # ... and the conversation stays open until he is through with it
+            assert {"left_foot_up_7cm", "crouch_4cm"} <= h.hub.live.talk.learns  # his body has never done them
             h.eleven.got.clear()
             (kind, text), = await news("crouch_5cm", over=["crouch_4cm", "crouch_3cm", "crouch_5cm"])
             assert kind == "user_message" and "crouch_5cm" in text and not h.hub.live.busy()  # and once more for a better one
@@ -1789,7 +1815,7 @@ def test_a_sign_in_his_words_is_for_his_arms(house, monkeypatch):
 
 async def tells_a_story(h, seconds: float = 8.0) -> str:
     """He is in the middle of a long sentence, and nobody answers him any more."""
-    story = "I would like to tell you a very long story about a kettle and a bear"
+    story = "I would like to tell you a very long story about a kettle and a bear who lived in a small house by the sea"
     await h.somebody_says("Teddy, hello.", lambda e: e.speaks(story, seconds))
     await soon(lambda: h.hub.live.talk and h.hub.live.talk.saying and h.hub.audio.talking)
     await soon(lambda: h.eleven.ears)
@@ -1857,7 +1883,7 @@ def test_somebody_talks_over_him_and_he_listens(house):
 def test_told_to_stop_in_a_story_he_knows_how_far_he_got(house):
     async def run():
         async with house() as h:
-            await tells_a_story(h)
+            story = await tells_a_story(h)
             await h.somebody_says("Teddy, stop.", lambda e: e.speaks("Stopped."))
             await soon(lambda: said()[1:] == ["Stopped."])
             last = " ".join(said()[0].split()[-9:-1])
@@ -1865,6 +1891,9 @@ def test_told_to_stop_in_a_story_he_knows_how_far_he_got(house):
                                                                         f'The last they heard of you was "{last}".</senses>'}
             assert not any("You were told to stop" in m.get("text", "") for m in h.eleven.got)
             assert [e["text"] for e in memory().events(("heard",))][-1] == "Teddy, stop."
+            rest = " ".join(story.split()[len(said()[0].split()) - 1:])  # that he had not said yet, for "go on"
+            await soon(lambda: f'nobody has heard it: "{rest}"' in h.eleven.got[-1].get("text", ""))
+            assert h.eleven.got[-1]["type"] == "contextual_update"  # and he does not begin with it by himself
             await h.somebody_says("Go on.", lambda e: e.speaks("The kettle was..."))
             await soon(lambda: "Go on from there" in h.eleven.got[-1].get("text", ""))  # such a short piece is no story
     asyncio.run(run())

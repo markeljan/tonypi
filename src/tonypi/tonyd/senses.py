@@ -46,6 +46,10 @@ REST_S, SURE_S, CALM_G, CALM_DPS = 0.15, 2.0, 0.02, 1.5
 # his face, and an angle of 8 degrees changes that by only 1 %. So what both have in common is its zero point.
 FLAT_G, FLAT_S, Z0_MAX = 0.15, SURE_S + 0.5, 0.15
 PENDULUM = 7.0  # 1/s = sqrt(g / height of his centre of mass)
+# Degrees/s faster than a pendulum that begins to fall by itself: he was pushed. In the simulator (2026-12-24) pushes of 3 to
+# 12 N that threw him over gave 17 to 104, falls out of a pose that does not carry him at most 14; the real one, settling
+# into his stance on his carpet, 11.
+PUSHED_DPS = 16.0
 STILL_DPS = 6.0  # every gyro axis below this = not moving
 SWEEP_S = 0.2  # a round of position reads this often while nothing moves
 READ_TIMEOUT_S = 0.025  # an answer takes 3 ms, plus 14 ms when a move for all 16 servos is on the bus before it
@@ -219,6 +223,26 @@ class Senses:
         i = bisect.bisect_left(past, t, key=lambda row: row[0])
         near = min(past[max(0, i - 1):i + 1], key=lambda row: abs(row[0] - t), default=None)
         return None if near is None or near[1] is None or abs(near[0] - t) > 0.05 else near[1:]
+
+    def leans(self) -> str:
+        """Which way he leans, as he says it."""
+        ways = ((abs(self.up[2]), "forward" if self.up[2] > 0 else "backward"),
+                (abs(self.up[1]), "to my left" if self.up[1] > 0 else "to my right"))
+        return " and ".join(way for much, way in ways if much > 0.4 * max(ways)[0])
+
+    def pushed(self) -> bool:
+        """He stood still a second ago and tips over now: did somebody push him? Whoever loses his balance by himself begins
+        slowly, PENDULUM times as far as he leans already. A push turns him at once."""
+        past = [(self.t - t, up[1], up[2]) for t, up, _ in self.past if up is not None and self.t - t < 2]
+        stood, tips = [row[1:] for row in past if row[0] > 1], [row for row in past if row[0] <= 1]
+        if len(stood) < 50:  # his senses have only just begun
+            return False
+        y0, z0 = (sum(axis) / len(stood) for axis in zip(*stood))
+        for (t, y, z), (t2, y2, z2) in zip(tips, tips[5:]):  # 50 ms, because one axis of the gyro comes in steps
+            speed, lean = math.hypot(y2 - y, z2 - z) / (t - t2), math.hypot((y + y2) / 2 - y0, (z + z2) / 2 - z0)
+            if math.degrees(speed - PENDULUM * lean) > PUSHED_DPS:
+                return True
+        return False
 
     def imu_age(self) -> float | None:
         return None if self.t is None else time.monotonic() - self.t

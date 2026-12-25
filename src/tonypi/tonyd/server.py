@@ -43,6 +43,7 @@ import threading
 import time
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+from typing import NamedTuple
 
 from tonypi.core import bus
 from tonypi.core.feed import UNKNOWN, BodyFeedWriter, BodyState, Eye, flags
@@ -87,7 +88,7 @@ REST_AFTER_FALL_S = 3.0  # a fall is over this soon; when he comes to rest later
 LIMP_S = 0.5  # and a joint that was let go has found its place
 STILL_S, READS = 0.3, 5  # his stance is read this often, and only when nothing moves
 DEG_PER_COUNT = 0.24
-TIPPED_S = 20  # he fell this soon after he took his stance: it does not carry him here
+TIPPED_S = 6  # he fell this soon after he took his stance: it does not carry him here
 TIPPED_AGAIN_S = 600
 
 
@@ -139,6 +140,13 @@ class Job:
         return name if self.frames is not None and lab == "lab" and name else "stand" if self.skill == READY else self.skill
 
 
+class Tips(NamedTuple):
+    """How he left the upright. Nobody knows yet whether it becomes a fall."""
+    alone: bool = True  # he was doing nothing and had not just done something
+    pushed: bool = False
+    says: str = "I fell over."
+
+
 class Tonyd:
     def __init__(self, body: Body, camera: Camera | None = None) -> None:
         self.body, self.camera = body, camera
@@ -156,6 +164,7 @@ class Tonyd:
         self.queue: queue.Queue[Job] = queue.Queue(maxsize=1)
         self.current: Job | None = None
         self.latest: Job | None = None  # the last one that was asked for
+        self.ended: Job | None = None  # and the last one that is over
         self.stop_latched = self.latch_file.exists()
         self.head.overrule(blocked=self.stop_latched)
         self.leash = Leash(body.studio.user_dir / "tether.json", self.run_dir / "leash.json")
@@ -177,6 +186,7 @@ class Tonyd:
         self.touch = Touch()
         self.upright_t = -1e9  # last time he stood, and what happened since
         self.fall_rate = self.fall_hit = 0.0
+        self.tips = Tips()  # how he left the upright the last time
         self.falls: collections.deque[float] = collections.deque(maxlen=5)  # when he got up by himself
         self.recent: collections.deque[dict] = collections.deque(maxlen=KEEP_JOBS)
         self.unfinished: dict[int, Job] = {}  # waiting or running
@@ -233,10 +243,11 @@ class Tonyd:
         self.outbox.put(lambda: bus.publish(topic, data, src="tonyd"))
 
     def _body_says(self, topic: str, **data) -> None:
-        if topic == "fell":  # no news when he lay down, or has told it already
-            if self.upright_t < 0 or self.body.asleep:
+        if topic == "fell":  # no news when he lay down, somebody has laid him down, or he has told it already
+            if self.upright_t < 0 or self.body.asleep or self.tips.alone and not self._hit_the_floor():
                 return
             self.upright_t = -1e9
+            data["text"] = self.tips.says
         if topic != "moving" or self.doing:  # a gesture by the way is no news; a fall during one is
             self.publish(topic, **data)
 
@@ -432,7 +443,7 @@ class Tonyd:
                     if job.label == REFLEX:
                         self.emit("warn", text="I fell over and can't get up by myself.", kind="fall", why=error)
                 self._finish(job, state, error)
-                self.hold_s, self.current = job.hold_s, None
+                self.hold_s, self.current, self.ended = job.hold_s, None, job
                 self.last_end = time.monotonic()
                 self.torque_maybe_on = True
                 self.unsettled = state == "done" and job.skill != "stand" and (job.everyday or job.move != job.skill)
@@ -612,6 +623,8 @@ class Tonyd:
         if tilt < UPRIGHT_DEG:
             self.upright_t, self.fall_rate, self.fall_hit = now, 0.0, 0.0
         else:
+            if not self.fall_hit and not (b.rising and b.motor.playing):  # this moment he leaves it, and not on his way up
+                self.tips = self._tips(now)
             self.fall_rate = max(self.fall_rate, s.tilt_rate)
             self.fall_hit = max(self.fall_hit, sum(a * a for a in s.acc) ** 0.5)
         goals = b.motor.goals
@@ -691,8 +704,24 @@ class Tonyd:
             log.info("not into my stance: %s", e)
         return False
 
+    def _tips(self, now: float) -> Tips:
+        s, job = self.body.senses, self.current
+        did = job or (self.ended if now - self.last_end < 1 else None)
+        # In a move of his own, and shortly after it, he may turn as fast as if somebody had pushed him.
+        if (did is None or job is not None and job.in_stance) and s.pushed():
+            return Tips(did is None, True, f"Someone pushed me over, {s.leans()}.")
+        if did is None or did.move == "stand":
+            return Tips(did is None, False, f"I lost my balance and fell {s.leans()}.")
+        return Tips(False, False, f"I fell {s.leans()}{' during' if job else ', right after'} {did.move.replace('_', ' ')}.")
+
+    def _hit_the_floor(self) -> bool:
+        """He tipped over fast and hit the floor. Laid down by hand is slower and softer."""
+        return self.fall_rate >= 120 and self.fall_hit >= 1.6
+
     def _tipped(self) -> None:
-        """He fell out of his stance by himself. Twice, and it does not carry him here: another floor, or other shoes."""
+        """He fell out of his stance. Twice by himself, and it does not carry him here: another floor, or other shoes."""
+        if self.tips.pushed:
+            return
         now, before = time.monotonic(), self.tipped_t
         self.tipped_t = now
         if now - before < TIPPED_AGAIN_S and self.body.book.stance.drop("he fell over twice"):
@@ -757,12 +786,12 @@ class Tonyd:
             self.publish("mode", mode=mode, idle_s=round(idle, 1))
 
     def _fallen(self, now: float, busy: bool) -> None:
-        """A fall outside a job: he tipped over fast, hit the floor and lies still, or leans on something. Laid down by
-        hand is slower and softer, and hands that pick him up keep him moving. He gets up by himself, five times in ten
-        minutes at most, and never after a stop: then he waits until somebody asks for a move."""
+        """A fall outside a job: he hit the floor and lies still, or leans on something. Hands that pick him up keep him
+        moving. He gets up by himself, five times in ten minutes at most, and never after a stop: then he waits until
+        somebody asks for a move."""
         s = self.body.senses
         if (busy or self.touch.held or self.body.asleep or (s.tilt or 0) < UPRIGHT_DEG or s.still_for() < PROPPED_S
-                or self.fall_rate < 120 or self.fall_hit < 1.6 or s.still_since - self.upright_t > REST_AFTER_FALL_S
+                or not self._hit_the_floor() or s.still_since - self.upright_t > REST_AFTER_FALL_S
                 or self.body.on_his_feet()):
             return
         if self.latest and self.latest.skill == "stand" and self.upright_t - self.last_end < TIPPED_S:

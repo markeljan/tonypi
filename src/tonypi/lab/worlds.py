@@ -104,6 +104,10 @@ class Belief:
         rows = np.concatenate([self.rows[self._draw(n - guess, rng)], prior(guess, rng)])
         return [variant(r, rng) for r in rows]
 
+    def typical(self) -> Variant:
+        """The world he takes for his own: the middle of what is likely."""
+        return variant(self.weights @ self.rows)
+
     def suspects(self, n: int) -> tuple[np.ndarray, list[Variant]]:
         """n candidates to compare with a real move: their numbers (for `learn`) and the worlds."""
         idx = np.unique(self._draw(n, self.rng))

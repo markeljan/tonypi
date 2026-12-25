@@ -196,7 +196,7 @@ def main(argv=None) -> None:
         lab = build(args.no_robot, args.tonyd, live=True)
         if lab.robot.available:
             Twin(lab)
-            Recorder(lab.feed, user_dir() / "recordings")
+            Recorder(lab.feed, user_dir() / "recordings", lambda: lab.emit("recorded"))
         agent = LabAgent(lab, model=args.model or MODEL, effort=args.effort)
         loopback = args.host in ("127.0.0.1", "localhost", "::1")
         token = os.environ.get("TONYPI_LAB_TOKEN") or (None if loopback else lab_token(lab.library.root))
