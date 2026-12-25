@@ -214,7 +214,8 @@ No brain is needed for these and none can switch them off:
 
 ## Imagination (the lab)
 
-- **Physics** (`lab/physics.py`): MuJoCo rollouts on all cores, many worlds at once, about 400 times real time in bulk.
+- **Physics** (`lab/physics.py`): MuJoCo rollouts on all cores, many worlds at once. A core of a PC is 140 times faster than
+  real time while he stands and 55 times while he walks, on his soft carpet (2026-12-25).
 - **Worlds** (`lab/worlds.py`): nobody knows Tony's exact weight, his servos' stiffness or how soft and slippery his carpet
   is, so a move has to hold up in many likely worlds. `Belief` weighs 64 of them by how well they predicted his real moves.
   `ahead` is how many millimetres all of his weight sits further in front than the model has it.

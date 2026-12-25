@@ -21,14 +21,17 @@ Status markers: [x] done · [~] in progress · [ ] todo
 - [ ] Same prompts against the Mac's OpenAI-compatible endpoint (LM Studio) for comparison
 
 ## 2. Body runtime (`tonyd`)
-- [x] `tonyd` owns the board + camera; skills API over a Unix socket; torque off when idle; watchdog warnings (M1, 2026-10-29)
-- [ ] tonyd: 100 Hz IMU → orientation filter (Mahony), key events
-- [x] Verify torque on/off: 0x0B unload, 0x0C load (2026-10-28); agent `sleep` = lie down + unload, wakes on any move
-- [~] Fall detection: tilt guard stops motions (agent); still todo: gyro, protective pose, auto get-up (`get_up` action exists, unverified on hardware)
-- [ ] Fall detection (tilt + gyro) → protective pose → classify face-up/face-down → `stand_up_back` / `stand_up_front`
-- [ ] Walk state machine (start → loop → end), turn, side-step; head look-at
-- [x] Thermal / low-battery watchdog: agent skips hot motions, stops + unloads mid-motion, torque off whenever idle (2026-10-29)
-- [x] Local IPC: `/run/tonypi/tonyd.sock` (body) + `/run/tonypi/agent.sock` (chat, speech)
+- [x] One program owns the board and the camera; torque off when idle; watchdogs for heat, battery and balance (2026-10-29)
+- [x] Rebuilt (2026-12-22, `docs/CORE.md`): body and pictures in shared memory, events, everything else a client. Simulated
+  board, 2026-12-25: 5 ms from a request to the first servo, 9 ms from a stop to the last one
+- [x] Falls: he feels one coming, lets go, gets up from his face, his back and his side and finishes what he was doing. On
+  the real body he has done so after every fall since 23 December; he also says whether somebody pushed him
+- [~] Walking and turning, steered by his sense of balance: four real turns on 24 December without a fall, the walk fell. The
+  walk of 25 December, made for his soft carpet, holds up in the simulator and still has to be walked
+- [~] He knows where he stands, by his legs, the gyro and the carpet that his camera sees (2026-12-24): simulated within
+  4 cm; the real one has recognized his carpet after two turns
+- [~] "Come here" and "go back to your place", looking at the floor in front of him first (2026-12-25): simulated only
+- [ ] Measure on the real one: `tools/latency.py --him`, `tools/way_eval.py`
 
 ## 3. Senses
 - [x] Camera service in tonyd: continuous capture, latest frame, ~30 ms JPEG snapshot (M1)
@@ -58,12 +61,13 @@ Status markers: [x] done · [~] in progress · [ ] todo
   hippocampus, prefrontal, global workspace) in simulation; next: observe-only run on hardware, then supervised motion
 
 ## 5. Better motion
-- [~] Library-first motion layer (2026-10-31): ten everyday tools; explicit separate learning profile. One library since
-  2026-12-23: a move file that the simulator has checked, or nothing. See `docs/MOTION_LAYER.md`.
-- [ ] Owner-supervised physical acceptance of the checked moves; model success is not hardware success.
-- [~] Body learning (2026-10-30, `docs/BODY_LEARNING.md`): measured `trial` / `compare` / `body_sweep`, job log,
-  ledger, body model, skill library, phone as observer; curriculum joint map → weight shift → step → turn → walk 1 m
+- [x] One library (2026-12-23): a move file that the simulator has checked in 64 worlds, or nothing (`docs/MOTION_LAYER.md`)
+- [x] A simulator that explains him: one set of numbers for his servos, his weight and his carpet fits every recording of
+  24 December (2026-12-25, `docs/MOVES.md`, "On a carpet")
+- [x] A twin beside every real move, dreams of new moves, dances with their tunes, practice when asked (`docs/MOTION_LAB.md`)
+- [~] The checked moves on the real body, in the order of `docs/MOVES.md`, "What the real body has shown": 34 of them so far.
+  A pass in the simulator is no proof
+- [~] Body learning (`docs/BODY_LEARNING.md`): he learns how stiffly his servos hold and where his weight sits from every
+  move; the measured trials of 2026-10-30 (`trial`, `compare`, `body_sweep`) stay in the learning profile
 - [ ] Goals g1-g4: body model of 16 servos, get_up >= 9/10 both sides, walk 1 m straight 3/3, turn 90 deg +-10
-- [ ] Optimiser in the runner (ES over gait params between LLM calls) once the hand-driven loop works
-- [ ] Auto-calibration: pose capture, IMU-refined standing offsets (bounded search, harnessed)
-- [ ] MuJoCo model + system ID from logs → learned walking policy (ONNX, 50 Hz)
+- [ ] A learned walk (policy, 50 Hz), once his real steps agree with the simulated ones
