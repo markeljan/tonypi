@@ -37,7 +37,7 @@ from .paths import run_dir
 _HEAD = struct.Struct("<8sIIQ")  # magic, slot bytes, slots, records written so far
 _HEAD_BYTES = 64
 _SLOT = struct.Struct("<QII")  # sequence number (1, 2, ...; 0 = being written), payload bytes, crc32 (0 = not checked)
-_MAGIC = b"TONYFED1"
+_MAGIC = b"TONYFED2"  # another number whenever a record holds something else: nobody reads the new ones the old way
 
 
 class RingWriter:
@@ -168,9 +168,9 @@ FLAGS = ("busy", "latched", "lying", "asleep", "falling", "held", "limp", "drain
 
 # (field, struct code, how many). The struct layout and the numpy dtype both come from this table.
 _BODY = (("seq", "Q", 1), ("t", "d", 1), ("mono", "d", 1), ("acc", "f", 3), ("gyro", "f", 3), ("up", "f", 3),
-         ("tilt", "f", 1), ("tilt_rate", "f", 1), ("heading", "f", 1), ("joints", "H", 16), ("joint_age", "f", 16),
-         ("goals", "H", 16), ("temps", "B", 16), ("head", "f", 2), ("battery_mv", "H", 1), ("flags", "H", 1),
-         ("mode", "B", 1), ("idle_s", "f", 1), ("job", "I", 1), ("move", "32s", 1))
+         ("tilt", "f", 1), ("tilt_rate", "f", 1), ("heading", "f", 1), ("place", "f", 3), ("joints", "H", 16),
+         ("joint_age", "f", 16), ("goals", "H", 16), ("temps", "B", 16), ("head", "f", 2), ("battery_mv", "H", 1),
+         ("flags", "H", 1), ("mode", "B", 1), ("idle_s", "f", 1), ("job", "I", 1), ("move", "32s", 1))
 _PACK = struct.Struct("<" + "".join(c if n == 1 else f"{n}{c}" for _, c, n in _BODY))
 _NP = {"Q": "<u8", "d": "<f8", "f": "<f4", "H": "<u2", "B": "u1", "I": "<u4", "32s": "S32"}
 BODY_DTYPE = np.dtype([(name, _NP[c]) if n == 1 else (name, _NP[c], (n,)) for name, c, n in _BODY])
@@ -191,6 +191,7 @@ class BodyState:
     tilt: float = 0.0  # degrees from upright
     tilt_rate: float = 0.0  # deg/s, + = tipping over further
     heading: float = 0.0  # degrees turned since start, + = left; drifts slowly, use differences
+    place: tuple = (0.0, 0.0, 0.0)  # metres ahead of where his cables were laid out, to the left of it, degrees turned there
     joints: tuple = (UNKNOWN,) * 16  # measured
     joint_age: tuple = (math.inf,) * 16  # seconds since each was measured
     goals: tuple = (UNKNOWN,) * 16  # where each was last told to go
@@ -254,8 +255,9 @@ class BodyFeedWriter:
     def write(self, s: BodyState) -> int:
         s.seq = self._ring.count + 1
         self._ring.write(_PACK.pack(
-            s.seq, s.t, s.mono, *s.acc, *s.gyro, *s.up, s.tilt, s.tilt_rate, s.heading, *s.joints, *s.joint_age,
-            *s.goals, *s.temps, *s.head, s.battery_mv, s.flags, s.mode_id, s.idle_s, s.job, s.move.encode()[:32]),
+            s.seq, s.t, s.mono, *s.acc, *s.gyro, *s.up, s.tilt, s.tilt_rate, s.heading, *s.place, *s.joints,
+            *s.joint_age, *s.goals, *s.temps, *s.head, s.battery_mv, s.flags, s.mode_id, s.idle_s, s.job,
+            s.move.encode()[:32]),
             check=True)
         return s.seq
 

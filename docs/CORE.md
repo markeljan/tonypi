@@ -20,7 +20,7 @@ one process.
 
 | Module | What it gives you | Cost |
 |---|---|---|
-| `core.feed` `BodyFeed` | Every 100 Hz body sample (tilt, gyro, heading, all joints, temperatures, battery, what he is doing) | ~5 us per read |
+| `core.feed` `BodyFeed` | Every 100 Hz body sample (tilt, gyro, heading, his place on the floor, all joints, temperatures, battery, what he is doing) | ~5 us per read |
 | `core.feed` `Eye("head")`, `Eye("desk")` | The newest camera frame of any eye, with its capture time | ~0.1 ms per 640x480 frame |
 | `core.bus` | Events between processes: `publish(topic, data)`, `subscribe(prefix)`, `recent(topic)` | ~50 us per event |
 | `core.client` `BodyClient` | Act, stop, look, one sentence about the body for a model, and ready function definitions for a live voice model | ~3 ms to the first servo |

@@ -187,8 +187,14 @@ class Life:
         self.push(self.rng.uniform(5, 11))
         time.sleep(6)
         self.rest()
-        if stood and not moving and self.state()["posture"] == "lying":
+        if stood and not moving and self.state()["posture"] == "lying" and not self.had_enough():
             self.bad("he stays on the floor after a shove", self.state()["tilt_deg"])
+
+    def had_enough(self) -> bool:
+        """After five falls in ten minutes he says that he stays down, until somebody asks him for something."""
+        from tonypi.core import bus
+
+        return any(ev.data.get("kind") == "fall" for ev in bus.recent("warn", max_age_s=10))
 
     def laid_down(self) -> None:
         from tonypi.core import bus

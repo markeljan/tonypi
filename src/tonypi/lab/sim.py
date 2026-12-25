@@ -343,7 +343,7 @@ class LiveSim:
     the gate or a dream just computed. The blue one beside it is the real robot, right now, from the body feed."""
 
     def __init__(self, world: World, body: Callable[[], dict | None] = lambda: None) -> None:
-        self.world, self.body = world, body  # body(): {"pose", "up", "heading", "head"} of the real robot, or None
+        self.world, self.body = world, body  # body(): {"pose", "up", "place", "head"} of the real robot, or None
         self.d = world.mj.MjData(world.model)
         self.ghost = world.mj.MjData(world.model)
         self.lock = threading.Lock()
@@ -423,13 +423,15 @@ class LiveSim:
         return out
 
     def _mirror(self, real: dict) -> list[float]:
-        """The real robot as it stands or lies, a hand's width beside the simulated one."""
-        w, g, half = self.world, self.ghost, math.radians(real.get("heading") or 0.0) / 2
+        """The real robot as it stands or lies. The place where its cables were laid out is a hand's width beside the
+        simulated one."""
+        ahead, left, turned_deg = real["place"]
+        w, g, half = self.world, self.ghost, math.radians(turned_deg) / 2
         w.physics.place(g, radians(real["pose"]), real.get("up"))
         turned = np.zeros(4)
         w.mj.mju_mulQuat(turned, np.array([math.cos(half), 0, 0, math.sin(half)]), g.qpos[3:7].copy())
         g.qpos[3:7] = turned
-        g.qpos[:2] = BESIDE_M, 0.0
+        g.qpos[:2] = BESIDE_M + left, -ahead  # the model faces -y
         if real.get("head") is not None:
             w.turn_head(g, *real["head"])
         w.mj.mj_kinematics(w.model, g)

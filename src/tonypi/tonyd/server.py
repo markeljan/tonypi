@@ -170,6 +170,7 @@ class Tonyd:
         self.stop_latched = self.latch_file.exists()
         self.head.overrule(blocked=self.stop_latched)
         self.leash = Leash(body.studio.user_dir / "tether.json", self.run_dir / "leash.json")
+        self.place = self.leash.at  # at this moment, also in the middle of a move
         self.record = Record(body.studio.user_dir / "record.json")
         self.places, self.eye, self.exposure, self.looked = Places(self.leash), Eye("head"), Exposure(), -1e9
         self.looked_after: int | None = None  # the job before the last look
@@ -498,7 +499,7 @@ class Tonyd:
             heading, rot = body.zero
             job.yaw_deg = round(s.heading - heading, 1)
             job.rot_deg = [round(a - b, 1) for a, b in zip(s.rot, rot)]
-            job.way = body.went()
+            job.way = None if body.lying() else body.went()  # what he did down there his legs do not know
             done.set()
             if tracer:
                 tracer.join(2)
@@ -629,6 +630,10 @@ class Tonyd:
         """Every IMU sample (board thread, 102 a second): into shared memory, and remember how a fall went."""
         b, s = self.body, self.body.senses
         now, job, trim, head = s.t, self.doing, b._cal["trim"], self.head
+        if job is None:
+            self.place = self.leash.now(s.heading)
+        elif job.started and not job.t_end:  # while his way is being counted he stays where he was
+            self.place = self.leash.now(s.heading, b.zero[0], b.went() if job.step.goes else None, self.rose)
         tilt = s.tilt or 0.0
         if tilt < UPRIGHT_DEG:
             self.upright_t, self.fall_rate, self.fall_hit = now, 0.0, 0.0
@@ -640,7 +645,7 @@ class Tonyd:
         goals = b.motor.goals
         self.feed.write(BodyState(
             t=time.time(), mono=now, acc=s.acc, gyro=s.gyro, up=tuple(s.up or (0, 0, 0)), tilt=tilt, tilt_rate=s.tilt_rate,
-            heading=s.heading,
+            heading=s.heading, place=self.place,
             joints=tuple(UNKNOWN if (p := s.raw[i]) is None else max(0, p - trim.get(i, 0)) for i in IDS),
             joint_age=tuple(now - s.raw_t[i] for i in IDS), goals=tuple(goals.get(i, UNKNOWN) for i in IDS),
             temps=tuple(s.temp[i] or 0 for i in IDS), head=(head.neck.angle["pan"], head.neck.angle["tilt"]),

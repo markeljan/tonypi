@@ -70,7 +70,6 @@ class Board:
         self.imu: ImuSample | None = None
         self.imu_count = 0
         self.battery_mv: int | None = None
-        self.battery_t: float = 0.0
         self.keys: collections.deque[tuple[float, int, int]] = collections.deque(maxlen=32)
         self.imu_listeners: list[Callable[[ImuSample], None]] = []
         self.key_listeners: list[Callable[[int, int], None]] = []
@@ -132,7 +131,6 @@ class Board:
                 cb(sample)
         elif func == Func.SYS and len(payload) >= 3 and payload[0] == 0x04:
             self.battery_mv = struct.unpack("<H", payload[1:3])[0]
-            self.battery_t = now
         elif func == Func.KEY and len(payload) >= 2:
             self.keys.append((now, payload[0], payload[1]))
             for cb in self.key_listeners:

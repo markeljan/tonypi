@@ -126,10 +126,11 @@ def test_body_state_round_trip():
     assert BodyFeed().latest() is None
     w, r = BodyFeedWriter(), BodyFeed()
     w.write(_state(tilt=4.5, joints=tuple(range(500, 516)), battery_mv=11_800, mode_id=0, job=7, move="walk_forward",
-                   flags=feed.flags(busy=True, held=True), head=(0.0, -12.5)))
+                   flags=feed.flags(busy=True, held=True), head=(0.0, -12.5), place=(0.25, -0.5, 45.0)))
     s = r.latest()
     assert (s.tilt, s.joints[4], s.battery_mv, s.job, s.move, s.mode) == (4.5, 504, 11_800, 7, "walk_forward", "active")
-    assert s.busy and s.held and not (s.latched or s.lying or s.falling or s.limp) and s.head == (0.0, -12.5)
+    assert s.busy and s.held and not (s.latched or s.lying or s.falling or s.limp)
+    assert s.head == (0.0, -12.5) and s.place == (0.25, -0.5, 45.0)
     assert s.age() < 1 and s.seq == 1
     d = s.to_dict()
     assert d["joints"][0] == 500 and d["goals"][0] is None and d["held"] is True and d["mode"] == "active"

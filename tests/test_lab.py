@@ -683,7 +683,7 @@ def test_two_who_watch_do_not_crash_the_lab(world):
 
     from tonypi.lab.sim import LiveSim
 
-    live = LiveSim(world, lambda: {"pose": HOME, "up": None, "heading": 0.0, "head": None})
+    live = LiveSim(world, lambda: {"pose": HOME, "up": None, "place": (0.0, 0.0, 0.0), "head": None})
     live.viewers = 4
     try:
         end = time.monotonic() + 1.5
@@ -709,7 +709,7 @@ def test_live_sim_and_mesh_payload(world, monkeypatch):
         f = live.frame()
         assert len(f["poses"]) == 7 * len(world.visual) and f["joints"][8] < -60
         assert "ghost" not in live.frame() and live.frame()["head"] is None
-        real = {"pose": HOME, "up": None, "heading": 90.0, "head": (30.0, -20.0)}  # pan + = left, tilt + = up
+        real = {"pose": HOME, "up": None, "place": (0.1, 0.05, 90.0), "head": (30.0, -20.0)}  # pan + = left, tilt + = up
         live.body = lambda: real
         frame = live.frame()
         assert len(frame["ghost"]) == len(frame["poses"]) and frame["head"]["pan"] == 30.0
@@ -717,6 +717,7 @@ def test_live_sim_and_mesh_payload(world, monkeypatch):
         assert math.isclose(live.ghost.qpos[pan_adr], math.radians(30), abs_tol=1e-6)
         assert math.isclose(live.ghost.qpos[tilt_adr], math.radians(20), abs_tol=1e-6)  # model tilt + = down
         assert math.isclose(live.ghost.qpos[3], math.cos(math.radians(45)), abs_tol=1e-6)  # turned left by 90
+        assert live.ghost.qpos[:2] == pytest.approx([sim.BESIDE_M + 0.05, -0.1])  # ahead of his place, and left of it
         real |= {"up": (0.0, 1.0, 0.0)}  # torso frame: he faces -y, so face down
         live.frame()
         assert live.ghost.xpos[world.physics.torso][2] < 0.12

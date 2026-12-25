@@ -15,14 +15,14 @@ const css = (name) => getComputedStyle(document.documentElement).getPropertyValu
 const view = stage($("scene"), { eye: [0.52, -1.05, 0.5], target: [APART / 2, 0, 0.17],
   simulated: () => new THREE.MeshStandardMaterial({ color: css("--dream"), transparent: true, opacity: 0.55, roughness: 0.5 }),
   real: (color) => new THREE.MeshStandardMaterial({ color: color.lerp(new THREE.Color(1, 1, 1), 0.45), metalness: 0.1, roughness: 0.55 }) });
-const { scene, renderer, camera, controls } = view;
+const { scene, renderer, camera, controls } = view, eye = camera.position;
 const sun = new THREE.DirectionalLight(0xffffff, 2), sky = new THREE.HemisphereLight(0xffffff, 0x8fa3a0, 1.6);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 sun.position.set(0.7, -1, 1.8); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.radius = 6;
 Object.assign(sun.shadow.camera, { left: -0.7, right: 0.7, top: 0.7, bottom: -0.7, near: 0.5, far: 4 });
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.ShadowMaterial({ opacity: 0.22 }));
 floor.receiveShadow = true;
-scene.add(sun, sky, floor);
+scene.add(sun, sun.target, sky, floor);
 controls.enablePan = false; controls.minDistance = 0.5; controls.maxDistance = 3; controls.maxPolarAngle = Math.PI / 2 - 0.05;
 
 function mat(x, text) {
@@ -47,8 +47,17 @@ function paint() {
 }
 light.addEventListener("change", paint); paint();
 function frameThem() {  // both fit in, in a tall picture too
-  const tall = Math.max(1, 1.15 / (camera.aspect || 1)), from = camera.position.clone().sub(controls.target).normalize();
-  camera.position.copy(controls.target).addScaledVector(from, 1.12 * tall);
+  const tall = Math.max(1, 1.15 / (camera.aspect || 1)), from = eye.clone().sub(controls.target).normalize();
+  eye.copy(controls.target).addScaledVector(from, 1.12 * tall);
+}
+let wide = 1;
+function follow(ghost) {  // whoever of them walks off: the eye goes along, and steps back when they are far apart
+  if (!view.parts.real.length) return;
+  const at = controls.target, one = view.parts.simulated[0].position, [x, y] = ghost ? view.parts.real[0].position : [one.x + APART, one.y];
+  const step = new THREE.Vector3((one.x + x) / 2 - at.x, (one.y + y) / 2 - at.y, 0).multiplyScalar(0.05);
+  for (const v of [at, eye, sun.position, sun.target.position]) v.add(step);
+  const by = 1 + (Math.max(1, 0.4 + 1.5 * Math.hypot(x - one.x, y - one.y)) / wide - 1) * 0.05;
+  wide *= by; eye.sub(at).multiplyScalar(by).add(at);
 }
 let lifted = 0;
 function lift() {  // the card at the bottom would hide their feet
@@ -88,7 +97,7 @@ function describe() {
 }
 let forget = null;
 function onEvent(e) {
-  if (e.event === "frame") return view.show(e, { follow: false });
+  if (e.event === "frame") { view.show(e, { follow: false }); return follow(e.ghost); }
   if (e.event === "robot") state = e.state || null;
   else if (e.event === "recorded") return lately();
   else if (NEWS[e.event]) { news = NEWS[e.event](e); clearTimeout(forget); forget = setTimeout(() => { news = null; describe(); }, 8000); }
@@ -134,6 +143,7 @@ $("real").onclick = async () => {
   const move = picked, mine = ++turn;
   $("real").disabled = true; $("outcome").textContent = `For real: ${words(move.name)}`;
   if (move === AROUND) return lookAround(mine);
+  if (move === BACK) return goBack(mine);
   if (move === PRACTISE || move === ALWAYS) return api("/api/practise", { keep_on: move === ALWAYS }).then(() => tell("")).catch((e) => tell(e.message));
   try {
     const { job, why } = await api("/api/do", { move: move.name, count: move.count });
@@ -183,6 +193,21 @@ async function lookAround(mine) {
   } catch (e) { if (mine === turn) tell(e.message); }
 }
 
+// Where his cables were laid out, or somebody set him down.
+const BACK = { name: "go back" };
+function backToHisPlace() {
+  const { away_cm: away, turned_deg: turned } = state?.tether || {}, off = away > 3 || Math.abs(turned) > 9;
+  pick(BACK);
+  tell(!body ? "His body is not answering." : !off ? "He is on his place."
+    : `He stands about ${away} cm from his place${Math.abs(turned) > 9 ? `, turned ${Math.abs(turned)}° to the ${turned > 0 ? "left" : "right"}` : ""}. The way back takes up to two minutes.`, body && off);
+}
+async function goBack(mine) {
+  try {
+    const { there, why } = await api("/api/back", {});
+    if (mine === turn) tell(there ? "He is back on his place." : `He did not get there: ${why}.`);
+  } catch (e) { if (mine === turn) tell(e.message); }
+}
+
 // What he has only dreamed so far, done by his body: one round of it, or one after the other.
 const PRACTISE = { name: "practise" }, ALWAYS = { name: "keep practising" };
 async function practise(how) {
@@ -219,6 +244,7 @@ function shelf(rows) {
       list.append(item);
     }
     if (!list.children.length) continue;
+    if (tag === "walk") h.append(make("button", "Back to his place", { className: "quiet", onclick: backToHisPlace }));
     if (tag === "own") for (const [how, text] of [[PRACTISE, "Practise"], [ALWAYS, "Keep practising"]])
       h.append(make("button", text, { className: "quiet", onclick: () => practise(how).catch((e) => tell(e.message)) }));
     box.append(h, list);

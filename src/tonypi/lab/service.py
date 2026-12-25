@@ -113,7 +113,7 @@ class Lab:
 
     def body(self) -> dict | None:
         """The real robot right now: pose (degrees per servo), held (the same, but what joints under power are told to
-        hold), up (torso frame, None = standing), heading, head."""
+        hold), up (torso frame, None = standing), place (as in `BodyState`), head."""
         try:
             pose, held = self.body_pose(), self.robot.joints_held() if self.robot.available else None
         except (RobotError, RuntimeError, OSError):
@@ -123,8 +123,8 @@ class Lab:
         cal, s = self.cal, self.feed.latest(max_age=1.0)
         held = {i: cal.to_deg(i, held[i]) for i in JOINTS}
         if s is None:
-            return {"pose": pose, "held": held, "up": None, "heading": 0.0, "head": None}
-        return {"pose": pose, "held": held, "up": torso_up(s.up) if s.tilt > gate.UPRIGHT_DEG else None, "heading": s.heading,
+            return {"pose": pose, "held": held, "up": None, "place": (0.0, 0.0, 0.0), "head": None}
+        return {"pose": pose, "held": held, "up": torso_up(s.up) if s.tilt > gate.UPRIGHT_DEG else None, "place": s.place,
                 "head": None if any(x != x for x in s.head) else s.head}
 
     def soles_off_mm(self) -> float | None:
@@ -485,6 +485,12 @@ class Lab:
             raise RobotError("no robot connected (simulator-only mode)")
         got = BodyClient().look_around()
         return {"photo": keep(got["jpeg"], "head", f"I looked around: {got['shows']}").name, "why": got["why"]}
+
+    def go_back(self) -> dict:
+        """He walks to where his cables were laid out. Answers like `BodyClient.go_back`."""
+        if not self.robot.available:
+            raise RobotError("no robot connected (simulator-only mode)")
+        return BodyClient().go_back()
 
     def recordings(self) -> list[dict]:
         return recordings(user_dir() / "recordings")

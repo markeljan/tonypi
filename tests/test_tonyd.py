@@ -25,7 +25,7 @@ from tonypi.lab.calibration import Calibration
 from tonypi.lab.moves import standing
 from tonypi.tonyd import server
 from tonypi.tonyd.client import TonydClient, TonydError
-from tonypi.tonyd.leash import Leash, Step, older, risen
+from tonypi.tonyd.leash import At, Leash, Step, older, risen
 from tonypi.tonyd.senses import Senses
 from tonypi.tonyd.studio import Studio, StudioError
 
@@ -389,6 +389,18 @@ def test_a_fall_takes_him_the_way_he_faced_half_way_round(tmp_path):
     assert back < risen(["get_up_back"], fell=False) < 0  # he lies down with his feet ahead of him
     went = leash.moved(Step(), 1, 5.0, True, -60.0, [(back, -30.0)])
     assert went == pytest.approx((back * math.cos(math.radians(30)), -back * math.sin(math.radians(30)), -60.0))
+
+
+def test_where_he_is_in_the_middle_of_a_move_is_what_counts_when_it_is_over(tmp_path):
+    leash, step = Leash(tmp_path / "tether.json", tmp_path / "leash.json"), Step(0.05)
+    leash.heading = 3.0
+    leash.moved(step, 2, 2.0, True, 90.0)
+    leash.heading = 93.0
+    assert leash.now(100.0) == pytest.approx((*leash.at[:2], 97.0))  # hands turn him
+    fell, way = [(-0.19, 40.0)], At(0.07, 0.01, 5.0)
+    now = leash.now(112.0, 107.0, way, fell)
+    leash.moved(step, 2, 9.0, True, leash.since(112.0), fell, At(turned=leash.since(107.0)).then(way))
+    assert now == pytest.approx(leash.at)
 
 
 def test_turning_often_carries_him_off(tmp_path):

@@ -148,6 +148,9 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
     async def api_around(request):
         return await call(lab.look_around)
 
+    async def api_back(request):
+        return await call(lab.go_back)
+
     async def api_dreams(request):
         """What he dreams. POST {about, seconds}: dream about this now. POST {show}: his dreams in the picture or not."""
         if request.method == "POST":
@@ -457,6 +460,7 @@ def create_app(lab, agent, token: str | None = None) -> Starlette:
     routes = [
         Route("/", index), Route("/live", live), Route("/api/phone.svg", api_phone), Route("/api/can", api_can),
         Route("/api/do", api_do, methods=["POST"]), Route("/api/around", api_around, methods=["POST"]),
+        Route("/api/back", api_back, methods=["POST"]),
         Route("/api/again", api_again, methods=["GET", "POST"]),
         Route("/api/meshes", api_meshes), Route("/api/status", api_status),
         Route("/api/joints", api_joints), Route("/api/moves", api_moves, methods=["GET", "POST"]),

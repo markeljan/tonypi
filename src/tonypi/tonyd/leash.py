@@ -45,6 +45,10 @@ class Step(NamedTuple):
     def turns(self) -> bool:
         return abs(self.turn_deg) > 5
 
+    @property
+    def goes(self) -> bool:  # a turn carries him off a little too, and he turns often
+        return self.walks or self.turns
+
 
 class At(NamedTuple):
     """Where he stands: metres ahead of where his cables were laid out, to the left of it, degrees turned to the left."""
@@ -122,6 +126,16 @@ class Leash:
         """How far he has turned since that was last counted."""
         return 0.0 if self.heading is None else heading - self.heading
 
+    def now(self, heading: float, began: float = 0.0, way: At | None = None,
+            rose: Sequence[tuple[float, float]] = ()) -> At:
+        """Where he is at this moment, also in the middle of a move, before `moved` counts it. began: his heading when its
+        steps began."""
+        x, y, _ = self.at.then(At(turned=self.since(began))).then(way) if way else self.at
+        for ahead, turned in rose:
+            to = math.radians(self.turned + turned)
+            x, y = x + ahead * math.cos(to), y + ahead * math.sin(to)
+        return At(x, y, self.turned + self.since(heading))
+
     def facing(self, heading: float) -> None:
         """What his gyro says between two moves: hands that turn him, or a fall, wind his cables too."""
         self.turned += self.since(heading)
@@ -156,7 +170,7 @@ class Leash:
         where it began."""
         start = self.at
         share = 1.0 if done else min(1.0, seconds / (step.seconds * count))
-        if step.walks or step.turns:  # a turn carries him off a little too, and he turns often
+        if step.goes:
             self.x, self.y = self.at.then(way)[:2] if way else self._after(step, count * share, turn_deg / 2)
             self.walked += count * share
         for ahead, turned in rose:
