@@ -9,7 +9,7 @@ import pytest
 from tonypi.core import bus
 from tonypi.core.client import BodyError
 from tonypi.motion import around
-from tonypi.motion.around import View, bearing, pixels
+from tonypi.motion.around import View, pixels
 from tonypi.motion.going import AHEAD, BACK, CLOSE_CM, LEFT, NEAR_M, RIGHT, come, go_back
 
 pytest.importorskip("cv2")
@@ -42,7 +42,7 @@ class Body:
         self.jobs += 1
         self.did.append((move, count))
         bus.publish("moved", {"move": move, "job": self.jobs})
-        return {"id": self.jobs, "state": "done"}
+        return {"id": self.jobs, "state": "done", "went_cm": [100 * ahead, 100 * left]}
 
 
 class Somebody:
@@ -138,6 +138,13 @@ def test_he_finds_his_way_back(ahead, left, turned):
     got = go_back(body)
     assert got.there and got.why is None and abs(body.turned) < 12
     assert abs(100 * body.x) <= CLOSE_CM + 1 and abs(100 * body.y) <= CLOSE_CM + 1
+
+
+def test_on_a_floor_that_eats_half_of_every_step_he_takes_more_of_them():
+    body = Body(0.13, steps=0.5)
+    got = go_back(body)
+    (_, few), (_, more) = body.did
+    assert got.there and more >= few and got.walked_cm == pytest.approx(100 * (0.13 - body.x)) and abs(body.x) < 0.035
 
 
 def test_on_his_place_he_stays_and_without_room_he_says_so():

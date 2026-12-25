@@ -4,13 +4,14 @@
     come(BodyClient(), look)     # "come here": he turns to whoever is there, walks up and stops in front of them
     go_back(BodyClient())        # "go back to your place": where his cables are laid out, looking the way he did there
 
-After every few steps he looks again, or reckons where he is by now: steps come out a little different every time, and
-people move. His cable, the stop and his balance watch over each of them, as always. Whoever sends him somewhere else
-meanwhile ends it.
+After every few steps he looks again, or reckons where he is by now: people move, and steps come out a little different
+every time. How long they are on this floor his legs tell him, and that is how he counts the next ones. His cable, the stop
+and his balance watch over each of them, as always. Whoever sends him somewhere else meanwhile ends it.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -99,14 +100,16 @@ def _where(body: BodyClient) -> dict:
 
 
 def _walk(turning: Turning, move: str, cm: float, may_go: Callable[[str], None]) -> float:
-    """So far at once, or as far as his cable lets him. Says how far that was."""
-    each = 100 * measured(move)
+    """So far at once, or as far as his cable lets him. Says how far that was, as his legs tell."""
+    each = turning.per_count.setdefault(move, 100 * measured(move))
     count = max(1, min(MOST, round(cm / each)))
     may_go(move)
     while True:
         try:
-            turning.act(move, count)
-            return count * each
+            went = math.hypot(*turning.act(move, count)["went_cm"])
+            if went / count > 1:
+                turning.per_count[move] = went / count
+            return went
         except BodyError:
             if count == 1:
                 raise

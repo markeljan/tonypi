@@ -111,12 +111,14 @@ class Turning:
         if _now(self.body).job not in (0, self._job) or any(e.data["job"] != self._job for e in others):
             raise Ended("I was given something else to do")
 
-    def act(self, move: str, count: int = 1) -> None:
+    def act(self, move: str, count: int = 1) -> dict:
+        """What the job says when it is done."""
         self._still_mine()
         job = self.body.act(move, count, wait=True, hold_s=NEXT_S)
         self._job, self._since = job["id"], time.monotonic()
         if job["state"] != "done":
             raise Ended(job.get("error") or f"{move} was {job['state']}")
+        return job
 
     def to(self, goal: float) -> None:
         """BodyError when he may not turn there (his cable, no room, told to stop), Ended when somebody ended it."""

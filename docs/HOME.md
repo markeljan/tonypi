@@ -131,7 +131,7 @@ up to 20 more while the camera opens: far too long to wait for before every few 
 With `auto_watch` the service therefore looks by itself when somebody begins to talk to him, and again when he has gone
 somewhere while he is talked to or was asked about it: not once 60 % of the day's minutes are used up, and not when his
 cable setting (`tether`) is off, because then he may walk where nobody sees him. Without it the first walk waits for a
-look. And a look stays good while he goes on: what he walked and turned since then, as his body reckons it (`went_cm`
+look. And a look stays good while he goes on: what he walked and turned since then, as his body feels it (`went_cm`
 and `turn_deg` of its `moved` event), is taken off, with something for the doubt, and what the look did not measure
 becomes "unclear" (`judge.carried`; `reckoned` is true then). It ends when he falls, sits or lies down, or somebody
 takes him up. In a thousand made-up rooms, with steps that come out a little different each time, a "plenty" reckoned

@@ -1,11 +1,11 @@
 """The cables. Plugged in (charger, Ethernet) he may go only so far from where they were laid out, and turn only so far
 before they wind around him. The board can't tell whether he is plugged in, so that is a setting (tether.json).
 
-Where he is now is reckoned: a step counts with what it measured in the simulator, a turn with what the gyro says. Each
-step makes that less certain, and so does each turn, which on some floors carries him off by centimetres. When he
-recognizes the carpet in front of him that puts it right again (`place.py`). Where he does not, he may after a while not go
-out again until somebody who sees him says that all is well (`seen`), or takes him up and puts him on his feet. The way
-home is always free.
+Where he is now is reckoned: a step counts as far as his legs say that it took him (`legs.py`; if he did not feel them all
+the time, with what it measured in the simulator), a turn with what the gyro says. Each step makes that less certain, and
+so does each turn, which on some floors carries him off by centimetres. When he recognizes the carpet in front of him that
+puts it right again (`place.py`). Where he does not, he may after a while not go out again until somebody who sees him says
+that all is well (`seen`), or takes him up and puts him on his feet. The way home is always free.
 """
 
 from __future__ import annotations
@@ -139,13 +139,14 @@ class Leash:
             raise ValueError(f"tethered: I'd have turned {abs(turned):.0f} degrees to the {'left' if turned > 0 else 'right'} "
                              "in all, and my cables would wind around me. I can turn the other way")
 
-    def moved(self, step: Step, count: int, seconds: float, done: bool, turn_deg: float, rose: Sequence[str] = ()) -> At:
-        """A move is over: it ran for so long, he turned so far, and these get-ups were part of it. Says where that took him,
-        seen from where it began."""
+    def moved(self, step: Step, count: int, seconds: float, done: bool, turn_deg: float, rose: Sequence[str] = (),
+              way: At | None = None) -> At:
+        """A move is over: it ran for so long, he turned so far, these get-ups were part of it, and his legs say that this
+        is how far his steps took him. Says where he is now, seen from where it began."""
         start = self.at
         share = 1.0 if done else min(1.0, seconds / (step.seconds * count))
         if step.walks or step.turns:  # a turn carries him off a little too, and he turns often
-            self.x, self.y = self._after(step, count * share, turn_deg / 2)
+            self.x, self.y = self.at.then(way)[:2] if way else self._after(step, count * share, turn_deg / 2)
             self.walked += count * share
         self.turned += turn_deg
         for name in rose:
