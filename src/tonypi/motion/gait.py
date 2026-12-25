@@ -105,24 +105,23 @@ class Gait:
         return Gait(**{f.name: blend(f.name) for f in fields(self)})
 
 
-# Tuned on the corrected body in random worlds with pushes, and then on carpets of all depths with the balance sensor he
+# Tuned in the simulated worlds of lab/worlds.py, on carpets in which his feet sink and twist, with the balance sensor he
 # really has (docs/MOVES.md). There the ankles do the balancing, and most of it against how fast he tips (pitch_d). More
 # than this held him even better, but not if his servos answered 25 ms later than we think.
 # Forward, back, sideways and curves ...
 WALK = Gait(period=0.97, height=198.5, out=50.0, ahead=19.7, lean=0.6, lean_speed=2.2, sway=20.2, sway_lead=0.023,
             rock=0.75, dwell=1.73, lift=13.0, swing=0.255, push=1.0, hip_out=1.55, ankle_out=-0.15, arms=12.0,
             turn_wide=3.0, roll_p=0.03, roll_d=0.011, pitch_p=0.026, pitch_d=0.04, ankle_share=2.4, upright=0.5,
-            max_turn=8.0, slip=0.86, back_slip=0.84, side_slip=0.84, turn_slip=0.2, creep=0.0, side_wide=2.0, level=0.7,
+            max_turn=8.0, slip=0.86, back_slip=0.84, side_slip=0.84, turn_slip=0.2, creep=0.0, side_wide=10.0, level=0.7,
             level_share=1.0, level_rate=0.3, level_at=0.9, side_level=3.0)
-# ... and turning on the spot: slower steps with more time on both feet, because that is when he turns. The sway and the
-# ankles bring him further over the standing foot than in a walk: a foot that still drags when it swings back turns him
-# back too. max_turn is how far the feet slide, and the more a carpet grips them, the more that shakes him: with 15 he
-# fell in 13 of 100 turns on carpets that grip like rubber, with 12 in 5.
-SPIN = Gait(period=0.925, height=188.5, out=51.7, ahead=18.5, lean=0.9, lean_speed=5.3, sway=17.7, sway_lead=0.038,
-            rock=0.77, dwell=1.6, lift=11.3, swing=0.195, push=1.6, hip_out=2.4, ankle_out=-1.65, arms=12.0,
-            turn_wide=5.0, roll_p=0.1, roll_d=0.022, pitch_p=0.0, pitch_d=0.039, ankle_share=3.0, upright=0.5,
-            max_turn=12.0, slip=0.83, back_slip=0.87, side_slip=0.55, turn_slip=0.34, creep=3.0, side_wide=3.0,
-            level=0.7, level_share=1.0, level_rate=0.53, level_at=0.5, side_level=3.8)
+# ... and turning on the spot. A carpet takes back a part of every step: his feet only twist in the pile, and as soon as
+# one of them comes up, the other springs back and turns him the wrong way. What they slide beyond that stays. So he takes
+# quick steps and lets his feet slide far. With slow steps that only twisted his feet he hardly got on.
+SPIN = Gait(period=0.72, height=187.3, out=49.1, ahead=18.5, lean=1.3, lean_speed=5.3, sway=18.8, sway_lead=0.073,
+            rock=0.76, dwell=1.54, lift=12.5, swing=0.27, push=1.2, hip_out=0.35, ankle_out=-0.25, arms=12.0,
+            turn_wide=8.6, roll_p=0.053, roll_d=0.032, pitch_p=0.0, pitch_d=0.033, ankle_share=2.7, upright=0.5,
+            max_turn=11.0, slip=0.83, back_slip=0.87, side_slip=0.55, turn_slip=0.24, creep=3.0, side_wide=3.0,
+            level=0.7, level_share=1.0, level_rate=0.43, level_at=0.67, side_level=3.15)
 # Both feet flat, his weight over the middle of the soles. His hips are 7 mm further back than in Hiwonder's stand,
 # because his joints give way forward under load: like this the moves that begin here forgive 14 mm to either side. The
 # stand before was made for the weight in the CAD (body_model.FRONT_MM), with the hips 2.5 cm further forward: from
@@ -131,8 +130,12 @@ STAND = Gait(height=213.0, ahead=12.5, out=50.0, lean=0.0)
 
 STAND_ARMS = {"left_shoulder_pitch": 4.0, "right_shoulder_pitch": 4.0, "left_shoulder_roll": 10.0,
               "right_shoulder_roll": -10.0, "left_elbow": -8.0, "right_elbow": 8.0}
-HEADING_GAIN = 1.2  # degrees/s of turning per degree off course
-HEADING_OK = 7.0  # end a turn on the spot this close: the last step still turns him
+HEADING_GAIN = 1.2  # degrees/s of turning per degree off course, on the spot
+# While he walks he only holds his direction, and gently. His feet twist in the carpet and turn him 10 degrees to and
+# fro with every step, so the mean of a whole cycle counts. When he answered every twist at once, his feet slid apart in
+# the middle of walking, and that threw him (2026-12-24, 4:20 pm).
+STRAIGHT_GAIN, STRAIGHT_DPS = 0.5, 3.0
+HEADING_OK = 4.0  # end a turn on the spot this close: the last step still turns him
 LEVEL_MAX, SIDE_MAX, SIDE_S, ANKLE_MAX = 7.0, 12.0, 2.0, 36.0  # degrees, mm, seconds, degrees
 STILL_DPS, STILL_S, SETTLE_S = 12.0, 0.15, 0.8  # he feels how he leans once he stood still this long; at most 0.8 s
 TURN_TRIES = 3  # steps again when he ends up further off than that (the body swings a few degrees within a step)
@@ -162,7 +165,7 @@ class Walk:
 
     def _begin(self) -> None:
         self.turned: float | None = None  # degrees since the start
-        self._last = None
+        self._last, self._faced = None, []  # his heading before, and `turned` over the last cycle
         self.now, self.time = [0.0, 0.0, 0.0], 0.0
         self.ending = self.done = self._arrived = False
         self._tries, self._rest = TURN_TRIES, 0.0
@@ -181,11 +184,20 @@ class Walk:
     def _first(self) -> float:
         """The phase he begins with. Everything begins with the right foot, but a turn to the left on the spot with the
         left one: so it mirrors a turn to the right. Begun with the outer foot, a turn carries him back."""
-        return 0.5 if not (self.want[0] or self.want[1]) and self._turn() > 0 else 0.0
+        return 0.5 if self._spins() and self._turn() > 0 else 0.0
 
     def _turn(self) -> float:
         """How fast he wants to turn, degrees/s."""
-        return self.want[2] if self.heading is None else _clip(HEADING_GAIN * self._off(), self.spinning.max_turn)
+        if self.heading is None:
+            return self.want[2]
+        if self._on_the_spot():
+            return _clip(HEADING_GAIN * self._off(), self.spinning.max_turn)
+        faced = sum(self._faced) / len(self._faced) if self._faced else 0.0
+        return _clip(STRAIGHT_GAIN * (self.heading - faced), STRAIGHT_DPS)
+
+    def _on_the_spot(self) -> bool:
+        """He turns until he faces `heading`. In everything else he only holds it."""
+        return self.heading is not None and self.seconds is None and not (self.want[0] or self.want[1])
 
     # ---- steering ---------------------------------------------------------------------------------------------------
 
@@ -212,6 +224,8 @@ class Walk:
         return self.walking.mix(self.spinning, self.spin)
 
     def _spins(self) -> float:
+        if self.heading is not None and not self._on_the_spot():
+            return 0.0
         forward, side, turn = (abs(n) / limit for n, limit in zip((*self.want[:2], self._turn()), self._limits()))
         return min(1.0, 2 * turn) * max(0.0, 1 - 3 * (forward + side))
 
@@ -230,6 +244,8 @@ class Walk:
     def step(self, state, dt: float) -> dict[str, float]:
         """The pose to be in `dt` seconds from now."""
         self._feel(state)
+        if self.turned is not None:
+            self._faced = [*self._faced, self.turned][-round(self.gait.period / dt):]
         if self._felt and self._settling > 0 and not self._settled(dt):
             return self.pose()
         self.time += dt
@@ -284,11 +300,10 @@ class Walk:
     def _course(self) -> None:
         if self.heading is None:
             return
-        off = self._off()
-        self.want[2] = _clip(HEADING_GAIN * off, self.spinning.max_turn) if self.turned is not None else 0.0
-        if self.ending or self.want[0] or self.want[1] or self.seconds is not None:
+        self.want[2] = self._turn() if self.turned is not None else 0.0
+        if self.ending or not self._on_the_spot():
             return
-        if self.turned is None or abs(off) < HEADING_OK:
+        if self.turned is None or abs(self._off()) < HEADING_OK:
             self.ending = self._arrived = True
         elif self.time > 5 + abs(self.heading) / 3:  # he does not get there: slippery floor, weak battery
             self.finish()

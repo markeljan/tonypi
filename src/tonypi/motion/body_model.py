@@ -20,10 +20,11 @@ lab/calibration.py; that was the largest error of all.
    touches the floor with a pad at each corner and two beside its middle. A plate alone touches with its corners only,
    and on a soft floor MuJoCo loses the raised ones; a carpet carries the whole of it (`Variant.soft` in
    lab/physics.py). With one pad in the middle a foot tipped 1.6 times too easily to the side. When he stands on one leg
-   the real foot tips 0.12 degrees forward and 0.11 sideways for every mm that the pressure under it moves. And a foot
-   that carries him stays where it is (`STAYS`). MuJoCo makes friction as soft as the floor, so on a carpet he crept a
-   millimetre a second while he only stood. The real one, told to walk and to turn, turned by 0.1 and 0.4 degrees in the
-   first second, and in here it had been 5 and 2.
+   the real foot tips 0.12 degrees forward and 0.11 sideways for every mm that the pressure under it moves. A foot that
+   carries him stays where it is (`STAYS`): MuJoCo makes friction as soft as the floor, so on a carpet he crept a
+   millimetre a second while he only stood. But it twists in the pile and springs back when the other foot comes up. In
+   his turns of 2026-12-24 the real one went 17 degrees forth and 7 back with every step, and at the beginning of his
+   walk 15 degrees to the side. So the pads hang on a body of their own, with a spring between it and the foot.
 4. Hands. Tony has fixed hands, no servos 17 and 18, and they end 11 mm earlier.
 5. Weight. The battery sits in the middle; in the pinned model it is 15 mm to the left. And his whole weight is
    `FRONT_MM` further in front than in the CAD. That is not the weight of a part but what he does: on his carpet he
@@ -32,12 +33,11 @@ lab/calibration.py; that was the largest error of all.
    exactly. They were made on a real robot, and with 15 mm they hold in 96 of 100 tries, with none in 79, with 27 in 80.
 6. Servos. All sixteen are the same. In the pinned model those that roll the ankles and the hips hold five times as
    firmly as the others, because that kept the feet apart in its own walk; Tony's do not. And his servos rub inside:
-   told the same angle he stands 2 to 3 degrees apart, depending on the side he comes from (`RUBS`), and what swings on
-   his carpet after a stop is the whole stiff body, just the same when the motors let go. The ankles give way more than
-   the rest (`ANKLES`), or it is the foot plates that bend. Before, he leaned 2 to 4 times as far in his steps as in
-   here. Found by playing his recordings of 2026-12-24 again: rocking, steps, poses, a dance, and the walk in which he
-   fell. Given what the real servos were told there, these put the joints within 1 degree of where they were and make
-   him lean like the real one within 1.3 degrees, for 1.3 seconds (docs/MOVES.md).
+   told the same angle he stands 2 to 3 degrees apart, depending on the side he comes from (`RUBS`). The ankles give way
+   more than the rest (`ANKLES`), or it is the foot plates that bend. Before, he leaned 2 to 4 times as far in his steps
+   as in here. Found by playing his recordings of 2026-12-24 again: rocking, steps, poses, a dance, and the walk in
+   which he fell. Given what the real servos were told there, these put the joints within 1 degree of where they were
+   and make him lean like the real one within 1.3 degrees, for 1.3 seconds (docs/MOVES.md).
 """
 
 from __future__ import annotations
@@ -63,7 +63,9 @@ INSIDE = ("battery", "raspberry_pi5", "expansion_board", "fasteners", "structure
 HAND_SHORTER, FINGERTIP = 0.011, 0.005  # m: how much shorter than the CAD, and the radius of what touches the floor
 FLOOR_ONLY = 2  # contact bit shared by the floor and what only touches the floor: the outlines and the pads
 NOT_THE_FLOOR = 4  # ... and by all parts of the body, so that a foot plate still bumps into the other leg
-PAD = 0.003  # m, radius of the pads
+PAD, PAD_KG = 0.003, 0.0005  # m, radius of the pads; and a weight, because MuJoCo moves nothing that has none
+TWIST_BOARD = 15.0  # N m/rad between his foot and a board: the rubber of the sole. A carpet: `TWIST` in lab/physics.py
+TWIST_DAMPED, TWIST_RUBS = 0.07, 0.01  # N m s/rad, N m
 STAYS = 100.0  # MuJoCo's impratio: so much firmer is friction than the floor is soft
 SIDE = 0.6  # the two pads beside the middle of a sole sit so far out, as a share of half its width
 OUTLINE_FRICTION = (0.7, 0.005, 0.0001)  # painted aluminium and plastic, less grip than the rubber soles
@@ -95,13 +97,19 @@ def _foot(spec, side: str, sign: int) -> None:
         plate.pos = [sign * (out - inner) / 2, (back - front) / 2, plate.pos[2]]
         plate.size = [(out + inner) / 2, (back + front) / 2, plate.size[2]]
     plate = spec.geom(f"{side}_ankle_roll_sole")
+    pile = foot.add_body()  # the carpet under this foot: it holds on to the floor, and the foot twists on it
+    pile.name, twist = f"{side}_pile", pile.add_joint()
+    twist.name, twist.axis, twist.pos = f"{side}_twist", (0, 0, 1), [*plate.pos[:2], 0]
+    twist.stiffness, twist.damping = [TWIST_BOARD, 0, 0], [TWIST_DAMPED, 0, 0]
+    twist.frictionloss, twist.armature = TWIST_RUBS, 2e-4
+    plate.mass -= 6 * PAD_KG
     for n, (x, y) in enumerate(((SIDE, 0), (-SIDE, 0), (1, 1), (1, -1), (-1, 1), (-1, -1))):
-        pad = foot.add_geom()
+        pad = pile.add_geom()
         pad.name, pad.type, pad.size = f"{side}_sole_pad{n}", mj.mjtGeom.mjGEOM_SPHERE, [PAD, 0, 0]
         pad.pos = [at + share * half for at, share, half in zip(plate.pos, (x, y, -1), plate.size)]
         pad.pos[2] += PAD
         pad.contype, pad.conaffinity, pad.condim = FLOOR_ONLY, 0, plate.condim
-        pad.friction, pad.group, pad.density, pad.mass = plate.friction, 5, 0, 0
+        pad.friction, pad.group, pad.mass = plate.friction, 5, PAD_KG
         pad.priority = spec.geom("floor").priority + 1  # the pads' numbers count, not a mean of theirs and the floor's
 
 
@@ -149,6 +157,12 @@ def load_spec(path: Path | str):
             servo.mass = 1e-4
         _foot(spec, side, sign)
         _hand(spec, side)
+    twists = [i for i, joint in enumerate(spec.joints) if joint.name.endswith("_twist")]
+    for key in spec.keys:  # the model's own poses, now with these two joints
+        pose = list(key.qpos)
+        for i in twists:
+            pose.insert(i + 6, 0.0)  # the first joint, his way through the world, has seven numbers
+        key.qpos = pose
     for geom in list(spec.geoms):
         if geom.type != mj.mjtGeom.mjGEOM_MESH or not geom.name.endswith("_vis") or "_ankle_" in geom.name:
             continue

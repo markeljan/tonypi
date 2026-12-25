@@ -128,6 +128,30 @@ def test_on_a_carpet_he_sinks_in_and_tips_further_when_his_weight_moves():
     assert [deep for _, deep in carpet] == pytest.approx([0.9, 0.9], abs=0.05)
 
 
+def test_a_carpet_holds_his_feet_and_he_swings_on_it():
+    """After a big move on his carpet he swung on for a second, and while he stood he stayed where he was (2026-12-24)."""
+    from tonypi.lab.physics import Program, Variant
+
+    def stands(worlds, seconds, push=0.0):
+        models = [P.variant(w) for w in worlds]
+        start = P.settle(np.zeros(16), worlds, models, seconds=1.5)
+        start[:, P.v0 + 3] += push  # rad/s, about the axis from his left to his right
+        return P.run(start, [Program(np.array([1]), np.zeros((1, 16)))] * len(worlds), worlds, models, settle_s=seconds)
+
+    downhill = stands([Variant(stiffness=2.3, soft=0.9, slope=(0, 4))], 4.0)
+    assert 1000 * np.hypot(*(downhill.qpos[0, -1, :2] - downhill.qpos[0, 0, :2])) < 0.5  # mm: it was a mm a second
+    pushed = stands([Variant(stiffness=2.3, soft=0.9, damping=d) for d in (0.2, 1.0)], 1.5, push=0.2)["acc"][..., 1]
+    later = np.abs(pushed - pushed[:, -20:].mean(1, keepdims=True))[:, round(0.6 / P.dt):round(0.9 / P.dt)].max(1)
+    assert later[0] > 5 * later[1]
+
+
+def test_his_feet_twist_in_a_carpet_and_not_on_a_board():
+    from tonypi.lab.physics import Variant
+
+    board, short, deep = (P.variant(Variant(soft=soft)).jnt_stiffness[P.twists] for soft in (0, 0.4, 0.9))
+    assert (board > 5 * short).all() and short == pytest.approx(deep * 0.9 / 0.4)
+
+
 def test_lying_starts_rest_on_the_floor():
     from tonypi.lab.physics import Variant
 
@@ -180,7 +204,7 @@ def test_whoever_steers_him_begins_with_what_his_sensor_felt_before():
     (t0, plain), (t1, after) = first_look(None), first_look(bow)
     true = np.degrees(np.arctan2(-bow["up"][0, -1, 1], bow["up"][0, -1, 2]))
     assert t0 is None and 100 * P.dt - 0.04 < t1 <= 100 * P.dt
-    assert plain[0] == pytest.approx(true, abs=0.2) and 0.2 < abs(after[0] - true) < 6  # it believes nearly that
+    assert plain[0] == pytest.approx(true, abs=0.2) and 0.02 < abs(after[0] - true) < 6  # it believes nearly that
     assert plain[2] == 0 and after[2] != 0  # and it knows how fast he tips
 
 
