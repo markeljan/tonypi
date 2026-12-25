@@ -10,6 +10,7 @@ _NUM = {"a": 1, "an": 1, "one": 1, "two": 2, "couple of": 2, "couple": 2, "three
         "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "several": 4}
 _UNIT = {"minute": 60, "min": 60, "hour": 3600, "day": 86400, "week": 7 * 86400, "month": 30 * 86400,
          "year": 365 * 86400}
+EVERY = ("day", "weekday", "week")  # how often a reminder may come again
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
            "november", "december")
@@ -20,6 +21,8 @@ _BEHIND = re.compile(r"\b(did|was|were|had|happened|said|told)\b", re.I)
 _EACH = re.compile(r"\b(do|does|usually|always|every|each|often|normally|mostly|habits?|routine)\b", re.I)
 _LISTED = re.compile(r"[\s,;/-]*(?:and|or|to|till|until|through)?\s*", re.I)  # between two times that are meant together
 _SINCE = re.compile(r"^since\b|\bsince\s*$", re.I)
+_LONG = re.compile(r"(?:(\d+(?:\.\d+)?) ?|\b(half )?an? )(s|m|h|d|w)(?:ec(?:ond)?|in(?:ute)?|(?:ou)?r|ay|eek)?s?(?![a-z])",
+                   re.I)
 _PART = {"morning": (5, 12), "afternoon": (12, 18), "evening": (17, 24), "night": (18, 32)}  # hours; 32 = 8 am next day
 _N = r"(\d{1,3}|" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")"
 _U = r"(minute|min|hour|day|week|month|year)s?"
@@ -210,6 +213,28 @@ def window(text: str, now: float | None = None, loosely: bool = False) -> tuple[
     return (start.timestamp(), end.timestamp()), text.strip()
 
 
+def moment(text: str, now: float) -> float | None:
+    """A time to come: "2026-12-31T18:00", or how long it is until then: "10 minutes", "1 hour 30 minutes"."""
+    try:
+        return datetime.fromisoformat(text.strip()).timestamp()
+    except ValueError:
+        parts = _LONG.findall(text)
+        if not parts or re.sub(r"\b(?:in|and|from now)\b|[\s,]", "", _LONG.sub("", text), flags=re.I):
+            return None
+        return now + sum((float(n) if n else 0.5 if half else 1) *
+                         {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 7 * 86400}[u.lower()] for n, half, u in parts)
+
+
+def again(due: float, every: str, now: float) -> float | None:
+    """When something that comes round every day, weekday or week is due next: at the same time of the clock."""
+    if every not in EVERY:
+        return None
+    d = datetime.fromtimestamp(due)
+    while d.timestamp() <= now or every == "weekday" and d.weekday() > 4:
+        d += timedelta(days=7 if every == "week" else 1)
+    return d.timestamp()
+
+
 def stamp(t: float, now: float | None = None) -> str:
     """A date that stays true: "14:05" today, "Mon 21 Dec 14:05" this year, "3 Oct 2025" before that."""
     a, b = datetime.fromtimestamp(t), datetime.fromtimestamp(time.time() if now is None else now)
@@ -244,3 +269,9 @@ def ago(t: float, now: float | None = None) -> str:
             text = f"{k} {name}{'s' if k != 1 else ''}"
             return f"{text} ago" if s > 0 else f"in {text}"
     return ""
+
+
+def until(t: float, now: float) -> str:
+    """How long it is until then, more exactly than `ago` says it: "in 90 seconds", "in 75 minutes"."""
+    s = t - now
+    return f"in {s:.0f} seconds" if 1 <= s < 120 else f"in {s / 60:.0f} minutes" if 120 <= s < 6000 else ago(t, now)

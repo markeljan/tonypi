@@ -107,7 +107,7 @@ LOOK_UP_DEG = 20  # whoever talks to him is far above him
 UPRIGHT_DEG = 20  # he stands when he leans less than that
 SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion check (0 = off)
 LOOK_GAP_S = {"gemini": 8, "anthropic": 8}  # between two looks by a model; a subscription's route gets a minute
-SOMEONE_NEAR_S = 900
+HEARD_S = 60  # whoever is noticed this shortly before or after a reminder has heard it
 HERE_S = 150  # whoever he saw, heard or felt this long ago is still here: after 120 s without any motion he looks again
 SWITCH_LABEL = {"local": "the local agent", "live": "live mode"}
 
@@ -176,7 +176,7 @@ class Hub:
         self.local_fallback = False  # the local ears stand in (announced once)
         self.ears = None  # the local ones, loaded on first use
         self.piper: Piper | None = None
-        self.called_out: set[str] = set()  # reminders already said into an empty room
+        self.calls: dict[str, tuple[int, float]] = {}  # reminders nobody seems to have heard: how often said, and when last
         self.no_voice_until = NEVER  # no reminder before then
         self._parts: list[str] = []  # of an utterance, from GPT-Live
         self._pause_timer: asyncio.TimerHandle | None = None
@@ -494,16 +494,24 @@ class Hub:
         return True
 
     def remind(self, text: str) -> bool:
-        """For the mind (its own thread): say this. True when he said it and somebody was near enough to hear it. Into an
-        empty room he calls only once, without a voice he waits a minute, and the mind tries again."""
-        near = self.engine.someone_near(SOMEONE_NEAR_S)
-        if time.monotonic() < self.no_voice_until or not near and text in self.called_out:
+        """For the mind (its own thread): say this. True when somebody has heard it. Nobody to be noticed: they are asleep or
+        next door, and he calls again after 1, 3, 7, 15 and 31 minutes, as long as the mind asks him to."""
+        now, here, (calls, said_t) = time.monotonic(), self.engine.someone_near(HEARD_S), self.calls.get(text, (0, NEVER))
+        if here and now - said_t < HEARD_S:
+            del self.calls[text]
+            return True
+        if now - said_t > 3600:  # that was yesterday's
+            calls = 0
+        if now < self.no_voice_until or calls and not here and now - said_t < HEARD_S * 2 ** (calls - 1):
             return False
         if not asyncio.run_coroutine_threadsafe(self.live.say(text), self._loop).result():
             self.no_voice_until = time.monotonic() + 60
             return False
-        (self.called_out.discard if near else self.called_out.add)(text)
-        return near
+        if here:
+            self.calls.pop(text, None)
+        else:
+            self.calls[text] = calls + 1, time.monotonic()
+        return here
 
     # ---- the live voice: somebody talks and it is there, nobody does and it goes -------------------------------------
 

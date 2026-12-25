@@ -2,7 +2,7 @@
 
   tony memory                                   the snapshot a new thread gets
   tony recall QUESTION [--limit N]              search everything he remembers; times work too ("the rug last Tuesday")
-  tony remember [--kind K] [--about WHO] [--replaces nID] [--at TIME --say WORDS] TEXT
+  tony remember [--kind K] [--about WHO] [--replaces nID] [--at TIME --say WORDS [--every day]] TEXT
                                                 K: owner (default), home, body, lesson; --at makes it a reminder
   tony forget WORDS [--sure]                    delete for good
   tony journal [--kind K] TEXT                  something I did: task goal learn code note
@@ -27,7 +27,7 @@ import sys
 import time
 
 from tonypi.brain import store
-from tonypi.mind import tools
+from tonypi.mind import tools, when
 from tonypi.mind.memory import memory, tell
 
 # What the brain can file with `tony remember`: kind, about, and what it rests on.
@@ -175,7 +175,8 @@ def cmd_volume(args) -> int:
 def cmd_remember(args) -> int:
     text = " ".join(args.text)
     if args.at:
-        said = tools.call("remember", {"text": text, "about": args.about or "human", "remind_at": args.at, "say": args.say})
+        said = tools.call("remember", {"text": text, "about": args.about or "human", "remind_at": args.at, "say": args.say,
+                                       "every": args.every})
         print(said)
         return int(not said.startswith("Noted"))
     kind, about, source = KINDS[args.kind]
@@ -228,7 +229,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--kind", choices=KINDS, default="owner")
     r.add_argument("--about", help="human, self, home, or the name of a person, place or thing")
     r.add_argument("--replaces", nargs="*", default=[], help="ids (n12) of memories this makes untrue")
-    r.add_argument("--at", default="", help="reminder: local time, 2026-12-31T18:00")
+    r.add_argument("--at", default="", help="reminder: local time, 2026-12-31T18:00, or a length, \"10 minutes\"")
+    r.add_argument("--every", default="", choices=when.EVERY, help="a reminder that comes again")
     r.add_argument("--say", default="", help="reminder: the sentence to say then")
     r.add_argument("text", nargs="+")
     f = sub.add_parser("forget", help="delete memories for good")

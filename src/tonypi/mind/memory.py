@@ -41,7 +41,7 @@ TALK = ("heard", "said")
 MANY_MOVES = 6  # in the time asked about: then they are told as one memory
 SIGHTS = 5  # so many of the last ones are in front of a conversation
 _FALLS = "kind = 'fell' OR kind = 'felt' AND text LIKE 'Got up again%'"
-VERSION = 1
+VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE events (
@@ -55,7 +55,7 @@ CREATE TABLE notes (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, about TEXT NOT NULL, text TEXT NOT NULL, keys TEXT NOT NULL DEFAULT '',
   weight INTEGER NOT NULL DEFAULT 3, source TEXT NOT NULL DEFAULT 'self', t REAL NOT NULL, made REAL NOT NULL,
   until REAL, due REAL, say TEXT NOT NULL DEFAULT '', used REAL NOT NULL, uses INTEGER NOT NULL DEFAULT 0,
-  was TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '');
+  was TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '', every TEXT NOT NULL DEFAULT '');
 CREATE INDEX notes_now ON notes(kind) WHERE until IS NULL;
 CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE VIRTUAL TABLE events_fts USING fts5(text, content='events', content_rowid='id',
@@ -210,14 +210,16 @@ class Memory:
     def _create(self, con: sqlite3.Connection) -> None:
         con.execute("BEGIN IMMEDIATE")
         try:
-            if con.execute("PRAGMA user_version").fetchone()[0] < VERSION:
-                statement = ""
+            version, statement = con.execute("PRAGMA user_version").fetchone()[0], ""
+            if version == 1:  # until 2026-12-24 a reminder came only once
+                con.execute("ALTER TABLE notes ADD COLUMN every TEXT NOT NULL DEFAULT ''")
+            elif not version:
                 for line in _SCHEMA.splitlines():
                     statement += line + "\n"
                     if sqlite3.complete_statement(statement):
                         con.execute(statement)
                         statement = ""
-                con.execute(f"PRAGMA user_version = {VERSION}")
+            con.execute(f"PRAGMA user_version = {VERSION}")
         except BaseException:
             con.execute("ROLLBACK")
             raise
@@ -313,29 +315,31 @@ class Memory:
     # ---- notes: what he knows ---------------------------------------------------------------------------------------
 
     def note(self, text: str, kind: str = "fact", about: str = "human", keys: str = "", weight: int = 3,
-             source: str = "owner", t: float | None = None, due: float | None = None, say: str = "",
+             source: str = "owner", t: float | None = None, due: float | None = None, say: str = "", every: str = "",
              replaces: Iterable[int] = (), evidence: Iterable[int] = (), now: float | None = None) -> int:
         """Keep one line. If he knows it already the old note is confirmed instead; `replaces` ends the notes that are
-        no longer true (they stay findable as the past). Returns the note's id."""
+        no longer true (they stay findable as the past). every: a promise that comes again (when.EVERY). Returns the
+        note's id."""
         text = clean(text, NOTE_MAX)
         if not text:
             raise ValueError("nothing to remember")
         now = time.time() if now is None else now
         kind = kind if kind in KINDS else "fact"
         about, replaces = subject(about), [int(i) for i in replaces]
+        every = every if due and every in when.EVERY else ""
         with self.writing() as db:
             for r in db.execute("SELECT id, text, evidence FROM notes WHERE until IS NULL AND kind = ? AND about = ? "
-                                "AND due IS ?", (kind, about, due)):
+                                "AND due IS ? AND every = ?", (kind, about, due, every)):
                 if r["id"] not in replaces and kind != "day" and alike(text, r["text"]) >= 0.85:
                     db.execute("UPDATE notes SET used = ?, uses = uses + 1, weight = max(weight, ?), evidence = ? "
                                "WHERE id = ?", (now, weight, _join({*_ids(r["evidence"]), *evidence}), r["id"]))
                     return r["id"]
             nid = db.execute(
-                "INSERT INTO notes (kind, about, text, keys, weight, source, t, made, due, say, used, was, evidence) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO notes (kind, about, text, keys, weight, source, t, made, due, say, used, was, evidence, every) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (kind, about, text, clean(keys, 200), min(5, max(1, int(weight))),
                  source if source in SOURCES else "self", now if t is None else t, now, due, clean(say, NOTE_MAX), now,
-                 _join(replaces), _join(evidence))).lastrowid
+                 _join(replaces), _join(evidence), every)).lastrowid
             self.end(replaces, now if t is None else t)
             return nid
 
@@ -363,6 +367,15 @@ class Memory:
         return [_note(r) for r in self.db.execute(
             "SELECT * FROM notes WHERE kind = 'promise' AND until IS NULL AND due <= ? ORDER BY due",
             (time.time() if now is None else now,))]
+
+    def kept(self, promise: dict, now: float | None = None) -> None:
+        """He has done what was promised: that ends it, or it comes again."""
+        now, nid = time.time() if now is None else now, int(promise["id"][1:])
+        if due := when.again(promise["due"], promise["every"], now):
+            with self.writing() as db:
+                db.execute("UPDATE notes SET due = ? WHERE id = ? AND until IS NULL", (due, nid))
+        else:
+            self.end([nid], now)
 
     # ---- recall -----------------------------------------------------------------------------------------------------
 
@@ -576,8 +589,8 @@ class Memory:
             else:
                 lines.sort(key=lambda n: (n["about"] not in ("human", "self"), n["about"], int(n["id"][1:])))
             if lines:
-                out.append(f"## {title}\n" + "\n".join("- " + (f"[{n['id']}] " if ids else "") + _line(n, now)
-                                                       for n in lines))
+                out.append(f"## {title}\n" + "\n".join(  # a promise can be changed or called off by its id
+                    "- " + (f"[{n['id']}] " if ids or n["kind"] == "promise" else "") + _line(n, now) for n in lines))
         return "\n\n".join(out + ([recent] if recent else []))
 
     def _talk(self, now: float, n: int, ids: bool) -> str:
@@ -691,7 +704,7 @@ def _join(ids: Iterable[int]) -> str:
 
 def _note(r: sqlite3.Row) -> dict:
     return {"id": f"n{r['id']}", **{k: r[k] for k in ("kind", "about", "text", "keys", "weight", "source", "t", "until",
-                                                       "due", "say", "used", "uses")},
+                                                       "due", "say", "every", "used", "uses")},
             "was": _ids(r["was"]), "evidence": _ids(r["evidence"])}
 
 
@@ -708,12 +721,16 @@ def strength(n: dict, now: float) -> float:
     return n["weight"] / 5 * 0.5 ** (max(0.0, now - max(n["used"], n["t"])) / 86400 / half)
 
 
+def _when(promise: dict, now: float) -> str:
+    return when.stamp(promise["due"], now) + (f", every {promise['every']}" if promise["every"] else "")
+
+
 def _line(n: dict, now: float) -> str:
     text = n["text"]
     if n["about"] not in ("human", "self") and n["about"] not in text.lower():
         text = f"{n['about']}: {text}"
     if n["kind"] == "promise":
-        return f"{text} (due {when.stamp(n['due'], now)})" if n["due"] else text
+        return f"{text} (due {_when(n, now)})" if n["due"] else text
     if n["kind"] in ("event", "day"):
         return f"{when.day(n['t'], now)}: {text}"
     doubt = {"heard": " (overheard, not sure)", "self": " (your own guess)", "web": " (read online)"}
@@ -752,7 +769,8 @@ def tell(hit: dict, now: float | None = None) -> str:
     at = f"{when.stamp(hit['t'], now)} ({when.ago(hit['t'], now)})"
     if hit["id"][0] == "n":
         if hit["kind"] == "promise":
-            state = "done" if hit["until"] else f"due {when.stamp(hit['due'], now)}" if hit["due"] else "open"
+            state = "over" if hit["until"] else (f"due {_when(hit, now)} ({when.until(hit['due'], now)})" if hit["due"] else
+                                                 "open")
             return f"[{hit['id']}] promise, {state}: {hit['text']}"
         old = f", no longer true since {when.day(hit['until'], now)}" if hit["until"] else ""
         return f"[{hit['id']}] known since {at}{old}: {_line({**hit, 'kind': 'fact'}, now)}"

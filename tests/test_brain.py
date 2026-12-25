@@ -187,7 +187,7 @@ def test_cli_memory(brain, capsys):
     assert [n["id"] for n in memory().notes()] == ["n2", "n3"]
     assert "Wilhelmina is their cousin" in run(capsys, "recall", "Willhelmina")[1]
     rc, out = run(capsys, "remember", "--at", "2031-01-01T10:00", "--say", "The tea.", "Tea is ready.")
-    assert rc == 0 and out.startswith("Noted. You will remind them")
+    assert rc == 0 and out.startswith("Noted as n4. You will remind them")
     assert run(capsys, "remember", "--at", "teatime", "Tea is ready.")[0] == 1
     assert run(capsys, "forget", "Wilhelmina")[1].startswith("Deleted for good: 2 notes")
     assert run(capsys, "recall", "Wilhelmina")[1] == "no matches"

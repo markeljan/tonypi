@@ -121,7 +121,7 @@ class Mind(threading.Thread):
                 if now - p["due"] < 3600:
                     continue  # nobody there: again in a moment
                 store.inbox_add(f"Reminder from {time.strftime('%H:%M', time.localtime(p['due']))}: {p['text']}")
-            self.mem.end([int(p["id"][1:])], now)
+            self.mem.kept(p, now)
 
     def curious(self, now: float) -> bool:
         n, chars, talk = self.mem.backlog()

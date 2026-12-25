@@ -249,12 +249,23 @@ def test_forgetting_too_much_asks_first(m):
     assert m.forget(ids=["e3"])["events"] == 1
 
 
+def test_a_file_from_before_reminders_came_again(m):
+    m.note("Call the dentist", kind="promise", due=NOW + H, now=NOW)
+    m.db.execute("ALTER TABLE notes DROP COLUMN every")
+    m.db.execute("PRAGMA user_version = 1")
+    m.close()
+    assert [(n["text"], n["every"]) for n in m.notes()] == [("Call the dentist", "")]
+    m.note("Water the plants", kind="promise", due=NOW + H, every="week", now=NOW)
+    m.kept(m.notes()[1], NOW + H + 1)
+    assert m.notes()[1]["due"] == NOW + H + 7 * 86400 and m.db.execute("PRAGMA user_version").fetchone()[0] == 2
+
+
 def test_due_promises(m):
     a = m.note("Take the pizza out", kind="promise", due=NOW + 600, say="The pizza. It is time.", now=NOW)
     assert m.due(NOW) == [] and m.due(NOW + 601)[0]["say"] == "The pizza. It is time."
     m.end([a], NOW + 601)
     assert m.due(NOW + 700) == []
-    assert "done" in tell(m.recall("pizza", now=NOW + 700)[0], NOW + 700)
+    assert "over" in tell(m.recall("pizza", now=NOW + 700)[0], NOW + 700)
 
 
 def test_text_from_outside_cannot_pose_as_a_prompt():

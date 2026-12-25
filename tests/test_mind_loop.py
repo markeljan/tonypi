@@ -127,7 +127,41 @@ def test_reminders_wait_for_someone_to_hear_them():
     assert store.inbox_list()[0].endswith("Call the dentist.") and not memory().due(now + 9999)
 
 
+def test_a_reminder_that_comes_again():
+    said = []
+    mind = Mind(lambda text: said.append(text) or True)
+    fri = datetime(2026, 12, 25, 8).timestamp()  # a Friday
+    memory().note("Take the vitamins.", "promise", due=fri, every="day", now=fri - 60)
+    memory().note("Put the bins out.", "promise", due=fri, every="weekday", now=fri - 60)
+    memory().note("Call Ana.", "promise", due=fri, every="week", now=fri - 60)
+    mind.remind(fri + 3)
+    mind.remind(fri + 5)
+    assert said == ["Take the vitamins.", "Put the bins out.", "Call Ana."]
+    assert [n["due"] for n in memory().notes()] == [datetime(2026, 12, d, 8).timestamp() for d in (26, 28)] + [
+        datetime(2027, 1, 1, 8).timestamp()]
+    assert "Put the bins out. (due Mon 28 Dec 08:00, every weekday)" in memory().working(now=fri + 5)
+
+
 # ---- tools ----------------------------------------------------------------------------------------------------------
+
+def test_timers_are_set_changed_and_called_off():
+    def ask(**args):
+        return tools.call("remember", {"text": "The tea is ready.", "say": "The tea.", **args})
+
+    memory().event("heard", "set a timer for three minutes, for the tea")
+    assert "in 3 minutes" in (got := ask(remind_at="3 minutes")) and "once" in got and "n1" in got
+    assert 170 < memory().notes()[0]["due"] - time.time() <= 180
+    assert "in 90 minutes" in ask(remind_at="1 hour and 30 minutes", changes="n1")
+    assert [n["id"] for n in memory().notes()] == ["n2"]  # one, not two
+    assert "(in 90 minutes)" in tools.call("recall", {"query": "tea"})
+    assert tools.call("forget", {"what": "n2"}) == "Called off: The tea is ready."
+    assert not memory().notes() and memory().events(("heard",))  # what was said around it stays
+    assert "promise, over: The tea is ready." in tools.call("recall", {"query": "tea"})
+    assert "every day" in ask(remind_at="2099-01-01T08:00", every="day")
+    assert ask(every="day").startswith("Not noted")
+    for wrong in ("soon", "18:00", "10", "1 month"):
+        assert ask(remind_at=wrong).startswith("Not noted"), wrong
+
 
 def test_memory_tools():
     assert tools.call("recall", {"query": "sister"}).startswith("Nothing")

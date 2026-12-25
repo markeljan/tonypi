@@ -2323,6 +2323,30 @@ def test_he_only_claims_to_have_said_what_he_said(house, monkeypatch):
     asyncio.run(run())
 
 
+def test_a_reminder_that_nobody_seems_to_hear(house, monkeypatch):
+    monkeypatch.setattr("tonypi.voice.service.HEARD_S", 0.4)
+
+    async def run():
+        async with house() as h:
+            hub, noticed = h.hub, [False]
+            monkeypatch.setattr(hub.engine, "someone_near", lambda s: noticed[0])
+
+            async def asked(seconds):  # the mind asks him again and again
+                end = time.monotonic() + seconds
+                while time.monotonic() < end:
+                    if await asyncio.to_thread(hub.remind, "It is seven."):
+                        return True
+                    await asyncio.sleep(0.02)
+                return False
+
+            assert not await asked(1.0) and h.eleven.read_out == ["It is seven."] * 2  # at once, after 1 and after 3 "minutes"
+            assert not await asked(0.6) and len(h.eleven.read_out) == 3
+            noticed[0] = True  # somebody stirs right after the call: they have heard it
+            assert await asked(0.2) and len(h.eleven.read_out) == 3
+            assert await asked(0.2) and len(h.eleven.read_out) == 4 and not hub.calls  # and whoever is there hears it once
+    asyncio.run(run())
+
+
 def test_when_a_model_is_gone_the_next_one_thinks_in_the_same_voice(house, monkeypatch):
     monkeypatch.setenv("TONYPI_MODEL_VOICE", "eleven:gone, eleven:gemini-helium:minimal")
 

@@ -312,7 +312,11 @@ asked for that in the evening he denied it, 2 of 3 times (2026-12-24).
 index and the old log files. Nothing is asked of a model. When no memory has the words that are to name a picture ("the one
 of me"), he gets his last pictures with what is on them, and deletes the one that is meant.
 
-**Reminders** are notes with a time and the sentence to say.
+**Reminders**, timers and alarms are notes with a time and the sentence to say. "In three minutes" is counted by the code,
+not by the model (`when.moment`). One may come again every day, weekday or week. Called off (`forget` with its id), it ends,
+and what was said around it stays. When its time has come he says it, and somebody noticed within a minute has heard it;
+otherwise they may be asleep or next door, and he says it again after 1, 3, 7, 15 and 31 minutes (`Hub.remind`). After an
+hour he keeps it for the next conversation.
 
 What Tony wrote down before (MEMORY.md, journal, conversation logs, the learning ledger) is read in once, at the first
 start. Those files stay where they are.
