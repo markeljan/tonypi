@@ -151,7 +151,7 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          "hands and says \"save this\", \"remember this\" or \"stand like that\". Again each time they say so: their hands may "
          "have moved you since. It moves nothing and is done at once.",
          {"undo": {"type": "boolean", "description": "true: stand the way you stood before after all."}}, (), None),
-    Tool("volume", "How loud you talk and play music, from now on and until you are told otherwise.",
+    Tool("volume", "How loud you talk and play music, from now on and until you are told otherwise. Only when they ask for it.",
          {"to": {**_S, "enum": ["softer", "louder", "whisper", "normal"]},
           "percent": {"type": "integer", "description": "Only when they name a number. 50 is normal, 100 as loud as you can."}},
          (), None),
@@ -199,6 +199,14 @@ MAKERS_NOTE = re.compile(r"\s*(\((?:[^()]|\([^()]*\))*\)|;.*|\.$)")  # in a move
 
 def clock() -> str:
     return f"It is {time.strftime('%A %d %B %Y, %H:%M')}."
+
+
+def has_rung(text: str, wake: bool) -> str:
+    """For when somebody answers an alarm or a reminder. Asked for ten more minutes he said "Go on, then" and set nothing, or
+    that it was time to get up, 4 of 4 times (2026-12-24)."""
+    done, does, how = ("woke", "wakes", " and wake=true") if wake else ("reminded", "reminds", "")
+    return (f'At {time.strftime("%H:%M")} you {done} them: "{text}" That is over now. If they want more time, give it to them: '
+            f'set a new one with `remember`{how} before you say a word, or nobody {does} them.')
 
 
 def begun(doing: str, **more) -> dict:
@@ -469,7 +477,7 @@ class Talk:
         """A conversation lasts for up to two hours, and he would go on giving the time at which it began. How long a timer
         still has he guessed or read wrong from the clock, 3 of 4 times (2026-12-24): that is counted for him as well."""
         now, t = time.time(), time.monotonic()
-        soon = "".join(f" {when.until(p['due'], now).capitalize()} you will say: {p['say'] or p['text']}"
+        soon = "".join(f" {when.until(p['due'], now).capitalize()} you will say: {p['say'] or p['text']} [{p['id']}]"
                        for p in memory().due(now + 3600) if p["due"] > now)
         if t - self.clock_t > (SOON_S if soon else CLOCK_S):
             self.clock_t = t

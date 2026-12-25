@@ -56,7 +56,7 @@ CREATE TABLE notes (
   weight INTEGER NOT NULL DEFAULT 3, source TEXT NOT NULL DEFAULT 'self', t REAL NOT NULL, made REAL NOT NULL,
   until REAL, due REAL, say TEXT NOT NULL DEFAULT '', used REAL NOT NULL, uses INTEGER NOT NULL DEFAULT 0,
   was TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '', every TEXT NOT NULL DEFAULT '',
-  wake INTEGER NOT NULL DEFAULT 0);
+  wake INTEGER NOT NULL DEFAULT 0, skip TEXT NOT NULL DEFAULT '');
 CREATE INDEX notes_now ON notes(kind) WHERE until IS NULL;
 CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE VIRTUAL TABLE events_fts USING fts5(text, content='events', content_rowid='id',
@@ -222,6 +222,7 @@ class Memory:
             if version == 1:  # until 2026-12-24 a reminder came only once, and woke nobody
                 con.execute("ALTER TABLE notes ADD COLUMN every TEXT NOT NULL DEFAULT ''")
                 con.execute("ALTER TABLE notes ADD COLUMN wake INTEGER NOT NULL DEFAULT 0")
+                con.execute("ALTER TABLE notes ADD COLUMN skip TEXT NOT NULL DEFAULT ''")
             elif not version:
                 for line in _SCHEMA.splitlines():
                     statement += line + "\n"
@@ -382,10 +383,22 @@ class Memory:
         """He has done what was promised: that ends it, or it comes again."""
         now, nid = time.time() if now is None else now, int(promise["id"][1:])
         if due := when.again(promise["due"], promise["every"], now):
+            while when.date(due) in promise["skip"]:
+                due = when.again(due, promise["every"], due)
             with self.writing() as db:
                 db.execute("UPDATE notes SET due = ? WHERE id = ? AND until IS NULL", (due, nid))
         else:
             self.end([nid], now)
+
+    def leave_out(self, promise: dict, t: float) -> dict:
+        """What comes again and again does not come on the day of this time. Returns the promise as it is now."""
+        day, today = when.date(t), when.date(time.time())
+        promise = {**promise, "skip": " ".join(sorted({d for d in promise["skip"].split() if d >= today} | {day}))}
+        with self.writing() as db:
+            db.execute("UPDATE notes SET skip = ? WHERE id = ?", (promise["skip"], int(promise["id"][1:])))
+        if when.date(promise["due"]) == day:
+            self.kept(promise, promise["due"])
+        return next(n for n in self.notes() if n["id"] == promise["id"])
 
     # ---- recall -----------------------------------------------------------------------------------------------------
 
@@ -718,7 +731,7 @@ def _join(ids: Iterable[int]) -> str:
 
 def _note(r: sqlite3.Row) -> dict:
     return {"id": f"n{r['id']}", **{k: r[k] for k in ("kind", "about", "text", "keys", "weight", "source", "t", "until",
-                                                       "due", "say", "every", "wake", "used", "uses")},
+                                                       "due", "say", "every", "wake", "skip", "used", "uses")},
             "was": _ids(r["was"]), "evidence": _ids(r["evidence"])}
 
 

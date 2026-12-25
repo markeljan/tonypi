@@ -317,15 +317,19 @@ of me"), he gets his last pictures with what is on them, and deletes the one tha
 eight in the morning" (`when.spoken`). With its own sums the model said "half past ten" for ten, 2 times in 5. "Make it five
 minutes" counts from when the timer was set, "two more minutes" come on top (`when.moved`), and how long one still has he is
 told along with the clock whenever somebody begins to talk: he guessed that, 3 of 4 times. A reminder may come again every day,
-weekday or week, or every two hours, and "tomorrow at eight", "five more minutes" or "not tomorrow" does not end such a one.
-Called off (`forget` with its id), it ends, and what was said around it stays.
+weekday or week, or every two hours. "On Monday at eight instead" (`remember` with its id) and "not on Monday" (`forget` with
+that day) leave out one day of such a one, and "five more minutes" changes nothing about it. Whoever has an alarm for that day
+already is not woken twice: he is told of the other one when he sets the new one. Called off (`forget` with its id), a reminder
+ends, and what was said around it stays.
 
 When its time has come he says it, and somebody noticed within a minute has heard it; otherwise they may be asleep or next
 door, and he says it again after 1, 3, 7, 15 and 31 minutes (`Hub.remind`). After an hour he keeps it for the next conversation.
 What comes every few hours he says once each time, and at night only to somebody who is up. An alarm that is to wake somebody
 (`wake`) he calls three times as often and louder each time, until they say something, touch him or wave: that his camera sees
-them is no sign that they are awake. What he is to say within a week he records as soon as the conversation is over
-(`eleven.recorded`), so no reminder needs the internet when its time comes.
+them is no sign that they are awake. Whoever then says "ten more minutes" gets them: he is told what has just rung and that a
+new one has to be set (`talk.has_rung`). Without that he said "Go on, then" and set nothing, or sent them out of bed, 4 of 4
+times. What he is to say within a week he records as soon as the conversation is over (`eleven.recorded`), so no reminder needs
+the internet when its time comes.
 
 **Nothing goes for good at the first call.** Asked what he knew, the model tidied up among his notes, unasked, twice in 75
 answers. So `forget` first shows what would go, and deletes it when it is called again; more than 8 memories need somebody's

@@ -72,7 +72,7 @@ from tonypi.voice.audio import (
     resample,
 )
 from tonypi.voice.live import SHUT_OUT, LiveBrain
-from tonypi.voice.talk import part_of
+from tonypi.voice.talk import has_rung, part_of
 
 log = logging.getLogger("tonypi.voice")
 
@@ -109,6 +109,7 @@ SIGHT_EVERY_S = float(os.environ.get("TONYPI_SIGHT_S", "1.0"))  # camera motion 
 LOOK_GAP_S = {"gemini": 8, "anthropic": 8}  # between two looks by a model; a subscription's route gets a minute
 HEARD_S = 60  # whoever is noticed this shortly before or after a reminder has heard it
 UP_S, DAY = 900, range(7, 22)  # at any other hour whoever was noticed this long ago is still up
+CALLED_S = 1800  # so long after an alarm or a reminder "ten more minutes" may mean that one
 WAKE_S, LOUDER = 20, 15  # to wake somebody: the second call comes after this long, and each is this many percent louder
 HERE_S = 150  # whoever he saw, heard or felt this long ago is still here: after 120 s without any motion he looks again
 SWITCH_LABEL = {"local": "the local agent", "live": "live mode"}
@@ -179,6 +180,7 @@ class Hub:
         self.ears = None  # the local ones, loaded on first use
         self.piper: Piper | None = None
         self.calls: dict[str, tuple[int, float]] = {}  # reminders nobody seems to have heard: how often said, and when last
+        self.rang: tuple[float, str] = (NEVER, "")  # when he last woke or reminded somebody, and what he has to know of it
         self.no_voice_until = NEVER  # no reminder before then
         self._parts: list[str] = []  # of an utterance, from GPT-Live
         self._pause_timer: asyncio.TimerHandle | None = None
@@ -519,6 +521,9 @@ class Hub:
             self.calls.pop(text, None)
         else:
             self.calls[text] = calls + 1, time.monotonic()
+        self.rang = time.monotonic(), has_rung(text, wake)
+        if self.live.talk:
+            self._loop.call_soon_threadsafe(self.notice, self.rang[1], True)
         return here
 
     def _call(self, text: str, percent: float = 0) -> bool:
@@ -642,7 +647,8 @@ class Hub:
         """What he did and found out while nobody talked to him, for the beginning of a conversation."""
         away = self.live.shut_out and (f"{SHUT_OUT}. Claude does your deep thinking meanwhile. Wandering about and long tasks "
                                        "in the background have to wait.")
-        return " ".join(filter(None, [self.dreamed, *self.news[-5:], away]))
+        rang = time.monotonic() - self.rang[0] < CALLED_S and self.rang[1]
+        return " ".join(filter(None, [self.dreamed, *self.news[-5:], away, rang]))
 
     async def sleep_voice(self, why: str) -> None:
         async with self._voice_lock:

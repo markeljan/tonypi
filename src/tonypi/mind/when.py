@@ -258,11 +258,15 @@ def moment(text: str, now: float) -> float | None:
     return d.timestamp()
 
 
-def that_day(day: str, t: float, now: float) -> bool:
-    """Is this time on that day: "tomorrow", "Friday", "2026-12-31"?"""
-    at, name = datetime.fromtimestamp(t), _WHICH.search(day)
-    then = moment(f"{name[0] if name else day} {at:%H:%M}", now)
-    return then is not None and datetime.fromtimestamp(then).date() == at.date()
+def that_day(day: str, t: float, now: float) -> float | None:
+    """The same time of the clock on that day: "tomorrow", "Friday", "2026-12-31"."""
+    name = _WHICH.search(day)
+    return moment(f"{name[0] if name else day} {datetime.fromtimestamp(t):%H:%M}", now)
+
+
+def is_timer(since: float, due: float) -> bool:
+    """Was this time given as a length when it was noted, "in ten minutes"? Then it is whole minutes after that."""
+    return abs(due - since - round((due - since) / 60) * 60) < 1
 
 
 def moved(text: str, since: float, due: float, now: float) -> float | None:
@@ -272,8 +276,7 @@ def moved(text: str, since: float, due: float, now: float) -> float | None:
         return None
     if _MORE.search(text):
         return due + s
-    is_timer = abs(due - since - round((due - since) / 60) * 60) < 1
-    return since + s if is_timer and since + s > now else now + s
+    return since + s if is_timer(since, due) and since + s > now else now + s
 
 
 def often(every: str) -> str:
@@ -304,6 +307,16 @@ def again(due: float, every: str, now: float) -> float | None:
     while d.timestamp() <= now or often(every) == "weekday" and d.weekday() > 4:
         d += timedelta(seconds=s)
     return d.timestamp()
+
+
+def comes_on(day: float, due: float, every: str) -> bool:
+    """Does something that is due then, and comes round, come on the day of this time?"""
+    begins = datetime.fromtimestamp(day).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    return date((again(due, every, begins - 1) if every else None) or due) == date(day)
+
+
+def date(t: float) -> str:
+    return f"{datetime.fromtimestamp(t):%Y-%m-%d}"
 
 
 def stamp(t: float, now: float | None = None) -> str:

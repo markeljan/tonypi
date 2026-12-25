@@ -193,8 +193,32 @@ def test_a_timer_that_runs_is_changed_without_sums():
     got = ask(remind_at="5 minutes", changes="n1")  # in all, not from now on
     assert "remind them in 4 minutes and 10 seconds, once" in got and "its new whole length, or \"2 more minutes\"" in got
     assert "remind them in 6 minutes and 10 seconds, once" in ask(remind_at="2 more minutes", changes="n2")
+    assert "remind them in 3 minutes and 10 seconds, once" in ask(remind_at="4 minutes", changes="n3")  # still since the start
     assert "in 5 minutes" in ask(remind_at="five more minutes")  # nothing is running any more
     assert "whole length" not in ask(remind_at="tomorrow 08:00")
+
+
+def test_an_alarm_stays_one_when_its_time_is_changed():
+    ask = {"text": "Wake Sam from the nap.", "say": "Time to get up."}
+    tools.call("remember", {**ask, "remind_at": "20 minutes", "wake": True})
+    got = tools.call("remember", {**ask, "remind_at": "30 minutes", "changes": "n1"})
+    assert "You will wake them in 30 minutes, once" in got
+    got = tools.call("remember", {**ask, "remind_at": "40 minutes", "changes": "n2", "wake": False})
+    assert "You will remind them in 40 minutes, once" in got
+
+
+def test_at_eight_instead_does_not_wake_them_at_half_past_six_as_well():
+    ask = {"text": "Wake Sam.", "say": "Time to get up.", "wake": True}
+    tools.call("remember", {**ask, "remind_at": "06:30", "every": "day"})
+    first = datetime.fromtimestamp(memory().notes()[0]["due"])
+    got = tools.call("remember", {**ask, "remind_at": f"{first:%Y-%m-%d}T08:00"})
+    assert "But that day you also wake them" in got and f'`forget` with what="n1" and day="{first:%Y-%m-%d}"' in got
+    tools.call("forget", {"what": "n1", "day": f"{first:%Y-%m-%d}"})
+    memory().end([2])
+    assert "also wake them" not in tools.call("remember", {**ask, "remind_at": f"{first:%Y-%m-%d}T09:00"})
+    assert "also wake them" not in tools.call("remember", {**ask, "remind_at": "5 minutes"})  # a nap
+    later = f"{first + timedelta(days=3):%Y-%m-%d}"
+    assert f'and day="{later}"' in tools.call("remember", {**ask, "remind_at": f"{later}T09:00"})
 
 
 def test_five_more_minutes_do_not_end_the_alarm_of_every_morning():
@@ -206,22 +230,28 @@ def test_five_more_minutes_do_not_end_the_alarm_of_every_morning():
     assert [(n["id"], n["every"]) for n in memory().notes()] == [("n1", "weekday"), ("n2", "")]
     got = tools.call("remember", {**ask, "remind_at": f"{datetime.fromtimestamp(first):%Y-%m-%d}T08:00", "changes": "n1"})
     assert memory().notes()[0]["due"] == when.again(first, "weekday", first) > first  # that day they sleep until eight
-    memory().end([3])
+    then = when.again(first, "weekday", first + 86400 * 4)
+    tools.call("remember", {**ask, "remind_at": f"{when.date(then)}T09:00", "changes": "n1"})  # and on a day of next week
+    assert memory().notes()[0]["skip"].split() == [when.date(first), when.date(then)]
+    memory().end([3, 4])
     tools.call("remember", {**ask, "remind_at": "07:00", "every": "weekday", "changes": "n1"})
-    assert [n["id"] for n in memory().notes()] == ["n2", "n4"]
+    assert [n["id"] for n in memory().notes()] == ["n2", "n5"]
 
 
 def test_not_tomorrow_leaves_the_alarm_of_every_morning_as_it_is():
-    tools.call("remember", {"text": "Wake Sam.", "remind_at": "tomorrow 06:30", "every": "day", "wake": True})
+    tools.call("remember", {"text": "Wake Sam.", "say": "Get up.", "remind_at": "tomorrow 06:30", "every": "day", "wake": True})
     first = datetime.fromtimestamp(memory().notes()[0]["due"])
-    then = first + timedelta(days=1)
-    assert "only the next day it comes, and that is " in tools.call("forget", {"what": "n1", "day": f"{then:%A}"})
+    second, third = first + timedelta(days=1), first + timedelta(days=2)
+    got = tools.call("forget", {"what": "n1", "day": f"{second:%A}"})
+    assert got.startswith(f"Left out on {second:%A}, and only then. It is due ")
+    assert got.endswith(", every day: Wake Sam. Tell them.")
     assert memory().notes()[0]["due"] == first.timestamp()
-    got = tools.call("forget", {"what": "n1 wake", "day": f"{first:%A} {first.day}"})
-    assert got.startswith("Left out that day. It comes again ") and got.endswith(", every day: Wake Sam. Tell them.")
-    assert memory().notes()[0]["due"] == then.timestamp()
+    tools.call("forget", {"what": "n1 wake", "day": f"{first:%A} {first.day}"})
+    assert memory().notes()[0]["due"] == third.timestamp()  # both days are left out now
+    assert "it does not come" in tools.call("forget", {"what": "n1", "day": f"{second:%Y-%m-%d}"})
+    assert tools.call("forget", {"what": "n1", "day": "soon"}).startswith("Nothing changed: 'soon' is not a day")
     assert tools.call("forget", {"what": "n1"}) == "Called off: Wake Sam. (every day) Tell them."
-    tools.call("remember", {"text": "Drink some water.", "every": "2 hours"})
+    tools.call("remember", {"text": "Drink some water.", "say": "Water.", "every": "2 hours"})
     today = when.day(memory().notes()[0]["due"]) == when.day(time.time())
     tools.call("forget", {"what": "n2", "day": "today" if today else "tomorrow"})
     assert datetime.fromtimestamp(memory().notes()[0]["due"]).hour < 2  # after midnight it goes on
@@ -229,7 +259,7 @@ def test_not_tomorrow_leaves_the_alarm_of_every_morning_as_it_is():
 
 def test_the_wrong_id_calls_off_nothing():
     for text in ("Remind Sam of the vitamins.", "Take the vitamins.", "Call the dentist."):
-        tools.call("remember", {"text": text, "remind_at": "tomorrow 08:00", "every": "day"})
+        tools.call("remember", {"text": text, "say": text, "remind_at": "tomorrow 08:00", "every": "day"})
     got = tools.call("forget", {"what": "n3 vitamins", "sure": True})
     assert got.startswith("Nothing deleted yet") and "[n1]" in got and "[n2]" in got and "dentist" not in got
     assert "just one reminder, give its id and a word of it (\"n1 ...\")" in got and len(memory().notes()) == 3
@@ -251,8 +281,9 @@ def test_memory_tools():
     assert tools.call("remember", {"text": "Their sister Kayleigh lives in York.", "about": "Kayleigh", "changes": "[n1]"}
                       ) == "Noted. [n2]"
     assert [x["text"] for x in memory().notes()] == ["Their sister Kayleigh lives in York."]
-    assert "in the past" in tools.call("remember", {"text": "tea", "remind_at": "2020-01-01T10:00"})
-    assert tools.call("remember", {"text": "tea", "remind_at": "soon"}).startswith("Not noted")
+    assert "in the past" in tools.call("remember", {"text": "tea", "say": "Tea.", "remind_at": "2020-01-01T10:00"})
+    assert "neither a time like" in tools.call("remember", {"text": "tea", "say": "Tea.", "remind_at": "soon"})
+    assert "`say` is missing" in tools.call("remember", {"text": "tea", "remind_at": "10 minutes"})
     assert tools.call("remember", {}).startswith("That did not work")
 
 

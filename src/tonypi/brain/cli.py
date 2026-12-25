@@ -175,7 +175,8 @@ def cmd_volume(args) -> int:
 def cmd_remember(args) -> int:
     text = " ".join(args.text)
     if args.at:
-        said = tools.call("remember", {"text": text, "about": args.about or "human", "remind_at": args.at, "say": args.say,
+        said = tools.call("remember", {"text": text, "about": args.about or "human", "remind_at": args.at,
+                                       "say": args.say or text,
                                        "every": args.every, "wake": args.wake})
         print(said)
         return int(not said.startswith("Noted"))

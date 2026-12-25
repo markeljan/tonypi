@@ -1407,7 +1407,7 @@ def test_he_knows_what_time_it_is_an_hour_later(house):
             assert len(told()) == 1
             h.hub.live.talk.clock_t -= 10
             await ask(h, "How long is left?", lambda e: e.speaks("Two minutes."))
-            assert len(told()) == 2 and " In 2 minutes and 10 seconds you will say: Your eggs are done.</" in told()[1]
+            assert len(told()) == 2 and " In 2 minutes and 10 seconds you will say: Your eggs are done. [n1]</" in told()[1]
     asyncio.run(run())
 
 
@@ -2379,6 +2379,25 @@ def test_a_reminder_that_nobody_seems_to_hear(house, monkeypatch):
                 monkeypatch.setattr("tonypi.voice.service.DAY", day)  # only to somebody who is up
                 noticed[0] = up
                 assert await asked(0.2, "2 hours") and len(h.eleven.read_out) == said and not hub.calls
+    asyncio.run(run())
+
+
+def test_ten_more_minutes_said_to_an_alarm_mean_that_alarm(house):
+    async def run():
+        async with house() as h:
+            hub = h.hub
+            await asyncio.to_thread(hub.remind, promise("It is seven.", wake=True))
+            await soon(lambda: not hub.talks())
+            await h.somebody_says("Teddy, ten more minutes.")  # their words open the conversation
+            await soon(lambda: hub.voice == "on")
+            now = h.eleven.prompt.partition("# Now")[2]
+            assert 'you woke them: "It is seven." That is over now.' in now and "`remember` and wake=true before" in now
+            await asyncio.to_thread(hub.remind, promise("Your eggs are done."))  # in the middle of one he is told in passing
+            await soon(lambda: [m["type"] for m in h.eleven.got if 'you reminded them: "Your eggs' in m.get("text", "")] == [
+                "contextual_update"])
+            hub.rang = time.monotonic() - 3600, hub.rang[1]
+            assert "Your eggs" not in hub.lately()  # an hour later nobody means that one
+    asyncio.run(run())
 
 
 def test_he_wakes_somebody(house, monkeypatch):

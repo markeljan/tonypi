@@ -40,20 +40,23 @@ def recall(query: str, **_) -> str:
     return "\n".join(tell(h) for h in hits) or "Nothing more in your notes. What your instructions say still holds."
 
 
-def remember(text: str, about: str = "human", remind_at: str = "", say: str = "", every: str = "", wake: bool = False,
+def remember(text: str, about: str = "human", remind_at: str = "", say: str = "", every: str = "", wake: bool | None = None,
              changes: str = "", **_) -> str:
     m, now = memory(), time.time()
     old = next((n for n in m.notes() if n["id"] == changes.strip(" []")), None)
-    due = None
+    due = since = None
     if every and not (every := when.often(every)):
         return "Not noted: every is day, weekday, week or a length like 2 hours. For two days of the week set two reminders."
     if every and not remind_at:
         if every in when.EVERY:
             return "Not noted: give the first time as remind_at too."
         remind_at = f"{when.step(every):.0f} seconds"
+    if remind_at and not say:  # "Make it half an hour" came without it, 4 of 14 times, and he would have read out the note
+        return "Not noted yet: `say` is missing, the one short sentence you will say then. Call `remember` again with it."
     if remind_at:
         timer = when.length(remind_at)
         due = when.moved(remind_at, old["t"], old["due"], now) if old and old["due"] else None
+        since = old["t"] if due and when.is_timer(old["t"], old["due"]) else None  # it has been running since then
         if (due := due or when.moment(remind_at, now)) is None:
             return (f"Not noted: {remind_at!r} is neither a time like 18:30, tomorrow 08:00 or 2026-12-31T18:00 nor a length "
                     "like 10 minutes.")
@@ -61,23 +64,30 @@ def remember(text: str, about: str = "human", remind_at: str = "", say: str = ""
         if due <= now:
             return f"Not noted: {when.stamp(due, now)} is in the past. It is {when.stamp(now, now)} now."
     fits = old and (due and old["kind"] == "promise" or related(text, old["text"]))  # else he has guessed the id
+    wake = bool(fits and old["wake"] if wake is None else wake)
     stays = fits and due and old["every"] and not every  # "five more minutes", said to the alarm of every morning
-    if stays and when.step(old["every"]) >= 86400 and when.day(due) == when.day(old["due"]):  # "tomorrow at eight": only then
-        m.kept(old, old["due"])
-        old = next(n for n in m.notes() if n["id"] == old["id"])
+    if stays and not timer and when.step(old["every"]) >= 86400 and when.comes_on(due, old["due"], old["every"]):
+        old = m.leave_out(old, due)  # "tomorrow at eight": and not at half past six as well
     heard = [int(e["id"][1:]) for e in m.events(("heard",), since=now - 300, n=2)]
-    n = m.note(text, "promise" if due else "fact", about, weight=4, source="owner", due=due, say=say, every=every, wake=wake,
-               replaces=[int(old["id"][1:])] if fits and not stays else [], evidence=heard)
+    n = m.note(text, "promise" if due else "fact", about, weight=4, source="owner", t=since, due=due, say=say, every=every,
+               wake=wake, replaces=[int(old["id"][1:])] if fits and not stays else [], evidence=heard)
     if not due:
         return f"Noted. [n{n}]" + ("" if fits or not changes else f" But {changes} is " + (
             f"about something else: {old['text']}" if old else "none of your memories") + " Nothing else has changed.")
-    return (f"Noted as n{n}. You will {'wake' if wake else 'remind'} them {when.spoken(due, now)}, " +
-            (f"and every {every} from then on" + (", at night only if they are up" if when.step(every) < 43200 else "")
-             if every else "once") + (": you call, louder each time, until they answer" if wake else "") +
-            (f". What they have every {old['every']} stays: {tell(old, now)}" if stays else "") +
-            f". To change it: `remember` with changes=\"n{n}\"" +
-            (" and its new whole length, or \"2 more minutes\"" if timer and not every else "") +
-            f". To call it off: `forget` with what=\"n{n}\".")
+    got = [f"Noted as n{n}. You will {'wake' if wake else 'remind'} them {when.spoken(due, now)}, " + (
+        f"and every {every} from then on" + (", at night only if they are up" if when.step(every) < 43200 else "")
+        if every else "once") + (": you call, louder each time, until they answer." if wake else ".")]
+    if stays:
+        got.append(f"What they have every {old['every']} stays: {tell(old, now)}")
+    if wake and not fits and not timer:  # "tomorrow you can wake me at eight": and not at half past six as well
+        got += [f"But that day you also wake them {when.clock(when.that_day(when.date(due), o['due'], now), now)}. If the new "
+                f"time is instead of that, leave that out now: `forget` with what=\"{o['id']}\"" +
+                (f" and day=\"{when.date(due)}\"." if o["every"] else ".")
+                for o in m.notes(("promise",)) if o["wake"] and o["id"] != f"n{n}" and when.date(due) not in o["skip"]
+                and when.comes_on(due, o["due"], o["every"])]
+    got.append(f"To change it: `remember` with changes=\"n{n}\"" + (
+        " and its new whole length, or \"2 more minutes\"." if timer and not every else "."))
+    return " ".join([*got, f"To call it off: `forget` with what=\"n{n}\"."])
 
 
 def _named(what: str) -> tuple[set[str], str]:
@@ -129,12 +139,13 @@ def forget(what: str, sure: bool = False, day: str = "", **_) -> str:
 
 def _leave_out(promise: dict, day: str, now: float) -> str:
     """"Do not wake me tomorrow": the alarm of every morning goes on after that."""
-    m, due = memory(), promise["due"]
-    if not when.that_day(day, due, now):
-        return f"Nothing changed. You can leave out only the next day it comes, and that is {when.spoken(due, now)}."
-    m.kept(promise, datetime.fromtimestamp(due).replace(hour=23, minute=59, second=59).timestamp())
-    n = next(n for n in m.notes() if n["id"] == promise["id"])
-    return f"Left out that day. It comes again {when.spoken(n['due'], now)}, every {n['every']}: {n['text']} Tell them."
+    if (t := when.that_day(day, promise["due"], now)) is None:
+        return f"Nothing changed: {day!r} is not a day like \"tomorrow\", \"Friday\" or \"2026-12-31\"."
+    if not when.comes_on(t, promise["due"], promise["every"]):
+        return f"Nothing changed: on that day it does not come. It is due {when.spoken(promise['due'], now)}."
+    n = memory().leave_out(promise, t)
+    return (f"Left out on {datetime.fromtimestamp(t):%A}, and only then. It is due {when.spoken(n['due'], now)}, every "
+            f"{n['every']}: {n['text']} Tell them.")
 
 
 def _show(now: float, ids: set[str]) -> None:
@@ -175,12 +186,15 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
           "remind_at": {**_S, "description": "Only for a reminder, and without doing sums: how long from now, as \"10 "
                                              "minutes\" (or for one that is set \"5 more minutes\"), or the time, as "
                                              "\"18:30\", \"tomorrow 08:00\", \"Monday 08:00\" or \"2026-12-31T18:00\"."},
-          "say": {**_S, "description": "Only for a reminder: the one short sentence you will say then."},
+          "say": {**_S, "description": "Only for a reminder: the one short sentence you will say then (\"Your eggs are "
+                                       "done.\"), without how long it took: that may change."},
           "every": {**_S, "description": "Only for a reminder that is to come again and again: \"day\", \"weekday\", "
                                          "\"week\", or a length like \"2 hours\"."},
           "wake": {"type": "boolean", "description": "true only for an alarm that is to wake them: then you call until they "
                                                      "answer."},
-          "changes": {**_S, "description": "The id (n12) of a memory this corrects, if you saw one."}}, ("text",), remember),
+          "changes": {**_S, "description": "The id (n12) of a memory this corrects, if you saw one. One day of a reminder that "
+                                           "comes again you change like this, too, without `every`: the other days stay."}},
+         ("text",), remember),
     Tool("forget", "Delete memories for good, and the pictures and videos that belong to them, or call off a reminder by its "
          "id. Only when your human asks for exactly that: never for \"forget it\" or \"never mind\", and never to tidy up "
          "what is there twice.",
@@ -209,8 +223,8 @@ def register(mcp) -> tuple[str, ...]:
     def _recall(query: str) -> str:
         return call("recall", {"query": query})
 
-    def _remember(text: str, about: str = "human", remind_at: str = "", say: str = "", every: str = "", wake: bool = False,
-                  changes: str = "") -> str:
+    def _remember(text: str, about: str = "human", remind_at: str = "", say: str = "", every: str = "",
+                  wake: bool | None = None, changes: str = "") -> str:
         return call("remember", dict(text=text, about=about, remind_at=remind_at, say=say, every=every, wake=wake,
                                      changes=changes))
 

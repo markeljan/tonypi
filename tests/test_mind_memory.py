@@ -294,7 +294,7 @@ def test_forgetting_too_much_asks_first(m):
 
 def test_a_file_from_before_reminders_came_again(m):
     m.note("Call the dentist", kind="promise", due=NOW + H, now=NOW)
-    for column in ("every", "wake"):
+    for column in ("every", "wake", "skip"):
         m.db.execute(f"ALTER TABLE notes DROP COLUMN {column}")
     m.db.execute("PRAGMA user_version = 1")
     m.close()
