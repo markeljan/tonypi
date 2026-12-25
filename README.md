@@ -20,7 +20,7 @@ flowchart LR
   Local["offline fallback<br/>LFM3-Omni + Piper, off by default"] --> Body
 ```
 
-Everyday motion uses [ten named tools](docs/MOTION_LAYER.md). `tonyd` plays [a move](docs/MOVES.md) only while its file carries the proof that exactly this content held up in simulation. Joint control (`play_frames`, `set_pose`) is available only from a separate, loopback-only learning server that runs when you start it (`tonypi-mcp-learning.service`, `127.0.0.1:8768`). Hardware acceptance remains supervised.
+Everyday motion uses [a few named tools](docs/MOTION_LAYER.md). `tonyd` plays [a move](docs/MOVES.md) only while its file carries the proof that exactly this content held up in simulation. Joint control (`play_frames`, `set_pose`) is available only from a separate, loopback-only learning server that runs when you start it (`tonypi-mcp-learning.service`, `127.0.0.1:8768`). Hardware acceptance remains supervised.
 
 ## Hardware
 
@@ -51,6 +51,8 @@ GEMINI_API_KEY=
 ```
 
 ChatGPT comes through a Codex sign-in instead of a key ([the brain](docs/BRAIN.md)). Everything is optional: each job has a list of models, the first one that works does it, and `tony models` shows which that is and what is missing. [Which model does what, and why](docs/MIND.md#which-model-does-which-job).
+
+A newer version later: tell him "update yourself", or run `tools/update.sh` on the robot. It checks every part of him at the end and says how to go back.
 
 ### RoboHarness Streamable HTTP MCP
 
