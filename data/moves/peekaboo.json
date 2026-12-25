@@ -5,12 +5,12 @@
   {
    "ms": 900,
    "pose": {
-    "left_shoulder_pitch": -108,
-    "right_shoulder_pitch": -108,
-    "left_shoulder_roll": 44,
-    "right_shoulder_roll": -44,
-    "left_elbow": -20,
-    "right_elbow": 20,
+    "left_shoulder_pitch": -108.0,
+    "right_shoulder_pitch": -108.0,
+    "left_shoulder_roll": 44.0,
+    "right_shoulder_roll": -44.0,
+    "left_elbow": -20.0,
+    "right_elbow": 20.0,
     "left_hip_roll": -0.2,
     "left_hip_pitch": -30.2,
     "left_knee": 43.6,
@@ -25,36 +25,35 @@
   },
   {
    "ms": 700,
-   "hold_ms": 1500,
    "pose": {
-    "left_shoulder_pitch": -138,
-    "right_shoulder_pitch": -138,
-    "left_shoulder_roll": 24,
-    "right_shoulder_roll": -24,
-    "left_elbow": -72,
-    "right_elbow": 72,
+    "left_shoulder_pitch": -135.0,
+    "right_shoulder_pitch": -135.0,
+    "left_shoulder_roll": 17.0,
+    "right_shoulder_roll": -17.0,
+    "left_elbow": -64.0,
+    "right_elbow": 64.0,
     "left_hip_roll": -0.2,
-    "left_hip_pitch": -30.0,
-    "left_knee": 44.5,
-    "left_ankle_pitch": -14.5,
+    "left_hip_pitch": -30.2,
+    "left_knee": 44.3,
+    "left_ankle_pitch": -14.1,
     "left_ankle_roll": 0.2,
     "right_hip_roll": 0.2,
-    "right_hip_pitch": -30.0,
-    "right_knee": 44.5,
-    "right_ankle_pitch": -14.5,
+    "right_hip_pitch": -30.2,
+    "right_knee": 44.3,
+    "right_ankle_pitch": -14.1,
     "right_ankle_roll": -0.2
-   }
+   },
+   "hold_ms": 1500
   },
   {
    "ms": 420,
-   "hold_ms": 900,
    "pose": {
-    "left_shoulder_pitch": -108,
-    "right_shoulder_pitch": -108,
-    "left_shoulder_roll": 58,
-    "right_shoulder_roll": -58,
-    "left_elbow": -10,
-    "right_elbow": 10,
+    "left_shoulder_pitch": -108.0,
+    "right_shoulder_pitch": -108.0,
+    "left_shoulder_roll": 58.0,
+    "right_shoulder_roll": -58.0,
+    "left_elbow": -10.0,
+    "right_elbow": 10.0,
     "left_hip_roll": -0.2,
     "left_hip_pitch": -29.8,
     "left_knee": 45.0,
@@ -65,7 +64,8 @@
     "right_knee": 45.0,
     "right_ankle_pitch": -15.1,
     "right_ankle_roll": -0.2
-   }
+   },
+   "hold_ms": 900
   },
   {
    "ms": 1000,
@@ -94,7 +94,7 @@
   "fun"
  ],
  "verified": {
-  "digest": "8e4a7de76b20c2b07ac2",
+  "digest": "d67804954edf7218aaac",
   "worlds": 64,
   "passed": 63,
   "tilt_deg": 11.9,

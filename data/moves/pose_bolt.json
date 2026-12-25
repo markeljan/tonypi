@@ -1,0 +1,102 @@
+{
+ "name": "pose_bolt",
+ "description": "the lightning bolt of a sprinter who has won: left arm pointing up and away, right fist drawn to the shoulder, leaning back a little",
+ "keyframes": [
+  {
+   "ms": 600,
+   "pose": {
+    "left_shoulder_pitch": -10.0,
+    "right_shoulder_pitch": -50.0,
+    "left_shoulder_roll": 70.0,
+    "right_shoulder_roll": -50.0,
+    "left_elbow": -10.0,
+    "right_elbow": 30.0,
+    "left_hip_roll": 2.8,
+    "left_hip_pitch": -28.1,
+    "left_knee": 44.2,
+    "left_ankle_pitch": -16.1,
+    "left_ankle_roll": 0.2,
+    "right_hip_roll": 3.2,
+    "right_hip_pitch": -32.3,
+    "right_knee": 52.4,
+    "right_ankle_pitch": -20.0,
+    "right_ankle_roll": -0.2
+   }
+  },
+  {
+   "ms": 700,
+   "pose": {
+    "left_shoulder_pitch": -12.0,
+    "right_shoulder_pitch": -116.0,
+    "left_shoulder_roll": 130.0,
+    "right_shoulder_roll": -54.0,
+    "left_elbow": 0.0,
+    "right_elbow": 106.0,
+    "left_hip_roll": 9.3,
+    "left_hip_pitch": -28.4,
+    "left_knee": 52.2,
+    "left_ankle_pitch": -21.8,
+    "left_ankle_roll": -1.3,
+    "right_hip_roll": 10.0,
+    "right_hip_pitch": -37.3,
+    "right_knee": 69.7,
+    "right_ankle_pitch": -30.4,
+    "right_ankle_roll": -2.0
+   },
+   "hold_ms": 2000
+  },
+  {
+   "ms": 700,
+   "pose": {
+    "left_shoulder_pitch": -10.0,
+    "right_shoulder_pitch": -50.0,
+    "left_shoulder_roll": 70.0,
+    "right_shoulder_roll": -50.0,
+    "left_elbow": -10.0,
+    "right_elbow": 30.0,
+    "left_hip_roll": 2.8,
+    "left_hip_pitch": -28.1,
+    "left_knee": 44.2,
+    "left_ankle_pitch": -16.1,
+    "left_ankle_roll": 0.2,
+    "right_hip_roll": 3.2,
+    "right_hip_pitch": -32.3,
+    "right_knee": 52.4,
+    "right_ankle_pitch": -20.0,
+    "right_ankle_roll": -0.2
+   }
+  },
+  {
+   "ms": 700,
+   "pose": {
+    "left_shoulder_pitch": 4.0,
+    "right_shoulder_pitch": 4.0,
+    "left_shoulder_roll": 10.0,
+    "right_shoulder_roll": -10.0,
+    "left_elbow": -8.0,
+    "right_elbow": 8.0,
+    "left_hip_roll": -0.2,
+    "left_hip_pitch": -28.3,
+    "left_knee": 48.6,
+    "left_ankle_pitch": -20.2,
+    "left_ankle_roll": 0.2,
+    "right_hip_roll": 0.2,
+    "right_hip_pitch": -28.3,
+    "right_knee": 48.6,
+    "right_ankle_pitch": -20.2,
+    "right_ankle_roll": -0.2
+   }
+  }
+ ],
+ "tags": [
+  "pose"
+ ],
+ "verified": {
+  "digest": "cc4e1d1a6fda235b2cf2",
+  "worlds": 64,
+  "passed": 64,
+  "tilt_deg": 14.9,
+  "t": "2026-12-25",
+  "simulator": "a40d6ff121"
+ }
+}
