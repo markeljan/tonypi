@@ -1282,6 +1282,66 @@ def test_he_finds_out_how_far_his_head_goes(house, monkeypatch):
     asyncio.run(run())
 
 
+def test_his_neck_is_free_when_his_human_says_so(house):
+    """Never by his own idea, and "look up" alone is no such word."""
+    async def run():
+        async with house() as h:
+            def tried():
+                asked.append(1)
+                bus.publish("looked", {"ok": True, "why": "", "pan": 0.0})  # the look before it
+                bus.publish("looked", {"ok": not still, "why": still, "freed": [] if still else ["tilt"]})
+                if not still:
+                    locked.clear()
+                return ["tilt"]
+            asked, still, locked = [], "tilt is locked: it did not follow", h.tony.d.head.neck.locked
+            h.tony.d.head.neck.lock("tilt", "it did not follow")
+
+            async def up(e):
+                h.hub.live.talk.body.free_neck = tried
+                got = (await e.calls("look", to="up"))["result"]
+                assert not got["ok"] and "tell you that it is free" in got["why"] and "it did not follow" in got["why"]
+                got = (await e.calls("act", move="free_neck"))["result"]
+                assert not got["ok"] and "nobody has told you" in got["why"] and not asked
+
+            async def free(e):
+                return (await e.calls("act", move="free_neck", then=["look_up"]))["result"]
+            await h.somebody_says("Hello, Teddy.")
+            await soon(lambda: memory().events(("heard",)))
+            await ask(h, "Look up.", up)
+            got = await ask(h, "I have looked at your neck, and it is free.", free)
+            assert asked == [1] and not got["ok"] and "still locked: tilt is locked" in got["why"]
+            still = ""
+            assert (await ask(h, "Now it is free.", free))["then"] == ["look_up"]
+            await soon(lambda: h.tony.d.head.goal["tilt"] > 0)
+            assert asked == [1, 1] and "tilt" not in h.tony.d.head.state()["locked"]
+    asyncio.run(run())
+
+
+def test_a_fall_that_he_made_up_does_not_break_off_his_walk(house):
+    async def run():
+        async with house() as h:
+            async def ups(e):
+                return (await e.calls("act", move="get_up"))["result"]
+
+            async def does(move, *then):
+                got = await ask(h, "Do it.", lambda e: e.calls("act", move=move, then=list(then)))
+                assert got["result"]["ok"]
+                await soon(lambda: h.hub.body_now().move == move.split()[0])
+            await does("walk_forward 5")
+            got = await ask(h, "How are you?", ups)
+            assert not got["ok"] and got["why"].endswith("nothing to get up from. What you are doing goes on")
+            assert h.hub.body_now().move == "walk_forward"
+            await soon(lambda: not h.hub.body_now().busy, 10)
+            got = await ask(h, "Get up, and wave.", lambda e: e.calls("act", move="get_up", then=["wave"]))
+            assert got["result"]["why"].endswith("nothing to get up from") and "gone on with: wave" in got["result"]["and_then"]
+            await soon(lambda: h.hub.body_now().move.startswith("wave"))
+            await does("bow", "get_up", "shrug")
+            await soon(lambda: h.hub.body_now().move == "shrug", 8)
+            await does("lie_down")
+            assert (await ask(h, "No, get up again.", ups))["ok"]  # they have changed their mind
+    asyncio.run(run())
+
+
 def test_what_goes_wrong_later_does_not_end_the_conversation(house):
     async def run():
         async with house() as h:

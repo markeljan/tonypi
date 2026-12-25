@@ -29,10 +29,11 @@ from tonypi.companion import sight
 from tonypi.companion.sight import MODEST
 from tonypi.core import bus
 from tonypi.core.client import LOOKS, WAYS, BodyClient, BodyError
+from tonypi.core.feed import BodyState
 from tonypi.home import desk
 from tonypi.mind import models, pictures, soul
 from tonypi.mind import tools as memory_tools
-from tonypi.mind.memory import working_memory
+from tonypi.mind.memory import memory, working_memory
 from tonypi.mind.tools import Tool
 from tonypi.motion.around import GLANCES, NEAR_DEG, QUIET_S, SIDE_DEG, Ended, Turning, bearing, pixels
 from tonypi.motion.tunes import TUNES
@@ -52,7 +53,14 @@ ARMS_DOWN = "arms_down"  # one more: back into the pose he is in. Asked to stand
 LOOK_AT = "look_human"  # another one: his head alone finds them
 NECK, TESTING = "test_neck", "finding out how far your head goes"
 NECK_S, NECK_REST_S = 60, 15  # one side may take so long, and then his neck rests: a servo of it broke once
-MADE_HERE = {FACE, LOOK_AT, ARMS_DOWN, NECK, "get_up"}  # names that the body's own list does not have
+FREE_NECK, FREEING = "free_neck", "trying your neck, one small step"  # after it has locked itself
+LOCKED = ("your neck has locked itself and goes neither up nor down ({}). Only your human can take that off: they have to "
+          "look at your neck, and then tell you that it is free. Ask them for that")
+MADE_HERE = {FACE, LOOK_AT, ARMS_DOWN, NECK, FREE_NECK, "get_up"}  # names that the body's own list does not have
+TO_THE_FLOOR = ("lie_down", "sit_down", "kneel", "push_ups", "get_up")  # out of these he may want to get up at once
+LEANING_DEG = 20  # from there on he does not stand any more
+# Asked how he was while he walked, he once made up a fall, and getting up broke off his walk (2026-12-24)
+ON_FEET, GOES_ON = "you are on your feet, there is nothing to get up from", ". What you are doing goes on"
 BACK = "turn_back"  # and what comes after a look aside
 TURNS = {"turn_left": "turning left", "turn_right": "turning right", BACK: "turning back"}  # by degrees, not by steps
 TURN_DEG, LOOK_DEG, STEP_DEG = 45, 40, 15  # if nobody says how far; to look aside; of one step
@@ -269,9 +277,12 @@ def moves_text(body: BodyClient) -> str:
     at_you = {"name": LOOK_AT, "description": "look at whoever is there", "ok": True}
     neck = {"name": NECK, "description": "find out how far your head goes to each side, for a minute, only when you are "
                                          "asked to", "ok": True}
+    free = {"name": FREE_NECK, "description": "your neck may move again after it has locked itself, only when your human has "
+                                              "just told you that they have looked at it and that it is free, so ask them "
+                                              "for that first when you are to fix it", "ok": True}
     down = {"name": ARMS_DOWN, "description": "let both arms hang",
             "ok": any(m.get("ok") for m in rows if m["name"] == "stand")}
-    rows = [up, to_you, at_you, neck, down, *(m for m in in_rows(rows) if not m["name"].startswith("get_up"))]
+    rows = [up, to_you, at_you, neck, free, down, *(m for m in in_rows(rows) if not m["name"].startswith("get_up"))]
     lists = can, not_yet, own, dreams = [], [], [], []
     told: dict[tuple[int, str], str] = {}
     for m in (m for m in rows if m.get("ok")):
@@ -294,6 +305,12 @@ def moves_text(body: BodyClient) -> str:
              f"are asked for one of them, and then the smallest number first: {', '.join(dreams)}." if dreams else "") +
             (f"\nNot possible right now: {', '.join(cannot)}." if cannot else "") +
             (f"\n\nFor `daydream`: {', '.join(dream.properties['about']['enum'])}." if dream else ""))
+
+
+def on_his_feet(s: BodyState | None) -> bool:
+    """In the middle of a move he may lean as he likes: should he fall, his body gets up by itself and goes on."""
+    return s is not None and not (s.lying or s.kneeling or s.sitting or s.asleep or s.falling) and (
+        not s.move.startswith(TO_THE_FLOOR) if s.busy else s.tilt < LEANING_DEG)
 
 
 class Talk:
@@ -333,6 +350,7 @@ class Talk:
         self.was_cut = False  # somebody has talked over him in this conversation
         self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
         self.acted = False  # these words are what became of a move
+        self.their_word = False  # somebody has said something since he last felt something, or found his neck locked
         self.to_somebody = False  # what he says or does next answers what somebody said
         self.kept = False  # he has kept how he stands, and nobody has moved his joints since
         self.learns = {FACE, *LEARNING}  # what he is still learning, as far as his body has told
@@ -406,7 +424,8 @@ class Talk:
 
     def prompt(self, why: str = "") -> str:
         """What hardly changes comes first: providers keep the beginning of a prompt in a cache."""
-        now = f"It is {time.strftime('%A %d %B %Y, %H:%M')}. {self.body.context()} {self.hub.lately()}".strip()
+        now = " ".join(filter(None, [f"It is {time.strftime('%A %d %B %Y, %H:%M')}.", self.body.context(), memory().lately(),
+                                     self.hub.lately()]))
         know = working_memory(MEMORY_CHARS, ids=True, own=LESSONS)
         with suppress(BodyError, OSError):
             self.learns = learning(self.body.moves())
@@ -420,6 +439,7 @@ class Talk:
             self.asked_t = time.monotonic()
             self.to_somebody = self.to_somebody and not text.startswith("<")
             self.acted = self.acts and text.startswith("<")
+            self.their_word = not text.startswith("<senses>")
             self.at_it.clear()
             if not text.startswith("<senses>"):
                 self.n_said, self.unfinished, self.astray = 0, False, False
@@ -450,7 +470,7 @@ class Talk:
         self.at_it.clear()
         self.by_itself.clear()
         if text := text.strip():
-            self.to_somebody = True
+            self.to_somebody = self.their_word = True
             self.brain.on_words(text, final=True)
 
     def _answers(self) -> None:
@@ -717,8 +737,13 @@ class Talk:
             return self._turn(move, count, then)
         if move in HEAD_MOVES:
             return self._look_to(HEAD_MOVES[move], count, then)
+        if move == "get_up" and on_his_feet(s := self.body.now()):
+            return {"ok": False, "why": ON_FEET + GOES_ON * (s.busy and not then)}
         if move == NECK:
             return self._turns(TESTING, then, self._test_neck)
+        if move == FREE_NECK:
+            return self._turns(FREEING, then, self._free_neck) if self.their_word else {
+                "ok": False, "why": "nobody has told you that your neck is free. Ask your human to look at it, and to say so"}
         if move in SWINGS:
             return self._turns(SWINGS[move], then, partial(self._head_swings, move))
         self.row = (None, "", [])
@@ -823,6 +848,9 @@ class Talk:
         if way == "human":
             return self._turn(FACE, 0, then) if "pan" in head["locked"] else self._turns(HEAD[way], then, self._at_human)
         (pan, tilt), how_far = LOOKS[way], ""
+        if tilt and "tilt" in head["locked"]:
+            self.their_word = False  # whoever asked for this did not know that his neck is locked
+            return {"ok": False, "why": LOCKED.format(head["locked"]["tilt"])}
         if way == "ahead" and abs(self._aside(way)) >= NEAR_DEG or pan and "pan" in head["locked"]:
             if way == "ahead":
                 self.body.look(pan, tilt)
@@ -889,6 +917,18 @@ class Talk:
                 return False, "" if "stop" in why else f"You could not find out how far your head goes to the {side}: {why}"
             goes.append(f"{abs(end.data['pan']):.0f} degrees to the {side}")
         return True, f"You have found out how far your head goes: {' and '.join(goes)}."
+
+    def _free_neck(self) -> tuple[bool, str]:
+        """His human has looked at it and says that it is free. It goes one step beyond the middle and back while the camera
+        watches, and what still does not follow is locked again (motion/neck.py)."""
+        with self._keeping_still(), bus.subscribe("looked") as ends:
+            if not self.body.free_neck():
+                return False, "your neck is not locked"
+            while (end := ends.get(NECK_S)) and "freed" not in end.data:
+                pass
+        if why := end.data["why"] if end else "your neck does not answer":
+            return False, "" if "stop" in why else f"You have tried your neck, and it is still locked: {why}"
+        return True, "You have tried your neck, and it is free again."
 
     def _head_swings(self, move: str) -> tuple[bool, str]:
         if why := self.body.act(move, wait=True)["look"]["why"]:
@@ -1060,6 +1100,9 @@ class Talk:
             return  # he was stopped just now
         self.row = (None, "", [])  # else a look would take itself for one beside something, and never end
         name, _, count = move.partition(" ")
+        if name == "get_up" and on_his_feet(self.body.now()):  # "wave, and get up": there it is as good as done
+            self.row = (None, then[0], then[1:]) if then else self.row
+            return await self._next()
         got = await asyncio.to_thread(self._begin, name, int(count or 0), then)
         if not got["ok"]:
             self.went_wrong(f"{name.replace('_', ' ')}: did not begin. {got['why']}", ALL_OF_HIM.get(name, name), then)

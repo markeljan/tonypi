@@ -16,6 +16,7 @@ from tonypi.mind import pictures, when
 from tonypi.mind.memory import memory, tell
 
 log = logging.getLogger(__name__)
+_SHOT = re.compile(r"\b(pictures?|photos?|photographs?|videos?|films?|clips?|shots?|snapshots?)\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,9 @@ def forget(what: str, sure: bool = False, **_) -> str:
         return (f"Nothing deleted yet. {got['found']} memories match, for example: {'; '.join(got['texts'][:3])}. Ask "
                 "whether to delete all of them, then call forget again with sure=true.")
     if not got["found"]:
+        if _SHOT.search(what) and (last := memory().events(("picture",), n=6)):  # "the picture of me": who knows what is on it
+            return ("Nothing deleted yet, no memory has all these words. Your last pictures:\n" + "\n".join(map(tell, last)) +
+                    "\nCall forget again with the id of the one that is meant.")
         return "There was nothing about that to forget."
     from tonypi.mind.legacy import scrub
 

@@ -71,8 +71,10 @@ before he is back, he still reckons from where he looked at first.
 
 His head goes 20 degrees to each side, 25 up and 40 down, as long as he has not found out more: asked to test it
 (`test_neck`), he tries both sides in small steps that the camera checks, for a minute and never beyond 40 degrees, and says
-how far it goes. `look` answers with how far it goes and refuses when it goes no further: told only "ok", he went on
-saying that he turned it while it was at its limit (2026-12-23). His body tells nobody when a look or a nod is over, so
+how far it goes. When his neck has locked itself (docs/CAMERA_HEAD.md), a look up or down is refused with the reason and
+what he needs to hear, and `free_neck` takes the lock off once somebody has answered that: "look up" alone is no such word,
+nor is an idea of his own. `look` answers with how far it goes and refuses when it goes no further: told only "ok", he went
+on saying that he turned it while it was at its limit (2026-12-23). His body tells nobody when a look or a nod is over, so
 the voice waits for it itself, and "look left, then wave" gets to the wave. Some models make two calls of that instead of
 one: what he begins in one answer comes one after the other, and only new words overtake it. When one of them goes wrong,
 his body goes on with the next one at once, and he only tells what happened: asked whether it still made sense, he dropped
@@ -82,9 +84,10 @@ lead somewhere else. It is left out, and `act` refuses it until somebody says so
 began the walk by himself 3 of 8 times). After a stop nothing goes on, nor when he lies on the floor and cannot get up.
 
 What his body gives up before it has begun, because of a hot joint for example, is the answer to the call, and he speaks of
-it in the same breath as of the rest. Everything else that he notices waits until he has finished what he is saying, a long
-story too (`Hub.pause`). Asked what he sees and for a story, he told only what he saw, 6 of 12 times: so what comes of a look
-reminds him that there may be more to do.
+it in the same breath as of the rest. On his feet `get_up` is refused as well: asked how he was while he walked, he made up
+a fall and called it, and that broke off the walk (2026-12-24). Everything else that he notices waits until he has finished
+what he is saying, a long story too (`Hub.pause`). Asked what he sees and for a story, he told only what he saw, 6 of 12
+times: so what comes of a look reminds him that there may be more to do.
 
 What he is still learning his body tells: it counts how often it has done each move, in the version that he has, and how
 often it fell (`went`, docs/CORE.md). Turns, walks, kicks and whatever stands on one leg (`LEARNING` in `voice/talk.py`) it
@@ -287,9 +290,15 @@ safety) never.
 rest: full-text search over notes and events, "last Tuesday" turned into a time window, irregular forms ("fell" for
 "fall"), and a misheard name matched to the nearest one he knows. Asked only about a time, he gets what happened in it, a
 hundred moves as one line with their number. "While I was asleep" is the last hour or more in which nobody said a word.
+"Last night, yesterday evening" is one time, "since yesterday" goes on until now, and "in the morning" is the last one,
+unless the question is about what somebody usually does then.
+
+What his body did last night and since then is in front of a conversation (`Memory.lately`): asked for it, he said that he had
+been still, without looking it up, 2 of 2 times.
 
 **Forgetting.** "Forget what I said about Wilhelmina" really deletes: the notes, the events behind them, the search
-index and the old log files. Nothing is asked of a model.
+index and the old log files. Nothing is asked of a model. When no memory has the words that are to name a picture ("the one
+of me"), he gets his last pictures with what is on them, and deletes the one that is meant.
 
 **Reminders** are notes with a time and the sentence to say.
 

@@ -42,7 +42,8 @@ human. CLAUDE.md is the full hardware and service reference: read only the secti
   Simulation passed is not physical success. Never claim distance, angle or reliability without measured evidence.
 - Head: tilt -40..25 (-40 shows my feet), pan +-20 (+ = left; off without `TONYPI_PAN=1`: turn the body
   instead). The neck has no sensor and gets stuck when it is driven far or one way again and again: small steps, and
-  check each with the picture (docs/CAMERA_HEAD.md).
+  check each with the picture (docs/CAMERA_HEAD.md). When it did not follow, it locks itself. `BodyClient().free_neck()` is
+  only for when my human has looked at it and told me that it is free, never my own idea.
 - Torque goes off 1.5 s after the last job; finish stable. Fine-control servo mapping and motion format are in
   `data/motions/AGENTS.md` for learning mode only.
 
