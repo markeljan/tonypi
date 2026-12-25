@@ -126,7 +126,8 @@ def test_only_his_human_frees_a_neck_that_did_not_follow(tmp_path):
     assert "stuck" in n.aim(12, 0).why and "stuck" in n.free().why and "pan" in n.locked
     head.end, head.world = 90.0, np.zeros_like(ROOM)  # nothing is caught any more, but it is dark
     sent = len(head.sent)
-    assert n.free().why == neck.TOO_LITTLE and "pan" in make(head, tmp_path).locked and len(head.sent) == sent
+    got = n.free()
+    assert not got.ok and got.why == neck.TOO_LITTLE and "pan" in make(head, tmp_path).locked and len(head.sent) == sent
     head.world = ROOM
     got = n.free()
     assert got.ok and got.seen and max(abs(s[0]) for s in head.sent[sent:]) == pytest.approx(neck.STEP_DEG, abs=0.1)

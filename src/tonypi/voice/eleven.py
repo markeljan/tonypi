@@ -397,6 +397,7 @@ class ElevenTalk(Talk):
     # ---- was he meant? ---------------------------------------------------------------------------------------------
 
     def reads(self, text: str, paused: bool) -> None:
+        super().reads(text, paused)
         self.whom.reads(text, paused)
 
     def doubted(self) -> None:

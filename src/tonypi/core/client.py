@@ -307,8 +307,7 @@ class BodyClient:
                f"Battery {s.battery_mv / 1000:.1f} V ({power})" + (f", hottest joint {hot} C." if (hot := max(s.temps)) else ".")]
         if last := bus.recent("moved", "fell", "felt", n=1, max_age_s=60):
             ev = last[0]
-            what = ev.data.get("text") or ("You fell over." if ev.topic == "fell" else
-                                           f"Your last move, {ev.data.get('move')}, ended: {ev.data.get('result')}"
+            what = ev.data.get("text") or (f"Your last move, {ev.data.get('move')}, ended: {ev.data.get('result')}"
                                            + (f" ({ev.data['error']})" if ev.data.get("error") else "") + ".")
             out.append(f"{ev.age():.0f} s ago: {what}")
         return " ".join(out)

@@ -65,6 +65,30 @@ def _between(x: np.ndarray, at: np.ndarray) -> np.ndarray:
     return x[:, i, k] + (at - i) * (x[:, i + 1, k] - x[:, i, k])
 
 
+def degrees(lab, counts: np.ndarray) -> np.ndarray:
+    """Joint positions as in the feed (servo counts, calibration trim taken out) as angles; nan = not read yet."""
+    trim, cal = lab.trim(), lab.cal
+    zero = np.array([cal.to_deg(s, trim.get(s, 0)) for s in SIDS])
+    per_count = np.array([cal.to_deg(s, 1) - cal.to_deg(s, 0) for s in SIDS])
+    return np.where(counts == UNKNOWN, np.nan, zero + per_count * counts)
+
+
+def play(lab, d: dict, state: np.ndarray, held: np.ndarray, worlds: list, models: list) -> tuple:
+    """What a `moving` event tells his servos, done in these worlds by simulated Tonys that begin in `state` and hold
+    `held` (degrees): the trace, and what they hold then. A walk and a balanced move each of them steers by himself."""
+    p, begin = lab.world.physics, dict(zip(SIDS, held))
+    poses = lab.in_degrees(d.get("frames") or [], begin)
+    if poses:
+        held = np.array([poses[-1]["pose"][s] for s in SIDS])
+    if "gait" in d or "balance" in d:
+        from tonypi.motion import gait
+
+        steered = lambda: (gait.MOVES[d["gait"]](d["count"]) if "gait" in d else  # noqa: E731
+                           balanced(poses, begin, d["balance"]))
+        return p.steer(state, [controller(steered(), lab.cal) for _ in worlds], worlds, models, gait.FRAME_S, settle_s=0.0), held
+    return p.run(state, [Program.of(poses, p.dt)] * len(worlds), worlds, models, settle_s=0.0), held
+
+
 class Twin:
     def __init__(self, lab) -> None:
         self.lab, self.p, self.jobs = lab, lab.world.physics, {}
@@ -108,7 +132,7 @@ class Twin:
         rows = rows[rows["mono"] <= began]
         if not len(rows) or (was := rows[-1])["tilt"] > gate.UPRIGHT_DEG:
             return None
-        q = np.radians(self._degrees(np.where(was["goals"] == UNKNOWN, was["joints"], was["goals"])))
+        q = np.radians(degrees(self.lab, np.where(was["goals"] == UNKNOWN, was["joints"], was["goals"])))
         if np.isnan(q).any():
             return None
         idx, worlds = self.lab.belief.suspects(WORLDS)
@@ -129,21 +153,7 @@ class Twin:
         if job is None or job["down"]:
             return
         worlds, job["to_floor"] = job["worlds"], bool(d.get("to_floor"))
-        begin = dict(zip(SIDS, job["goal"]))
-        poses = self.lab.in_degrees(d.get("frames") or [], begin)
-        if poses:
-            job["goal"] = np.array([poses[-1]["pose"][s] for s in SIDS])
-        if "gait" in d or "balance" in d:
-            from tonypi.motion import gait
-
-            cal = self.lab.cal
-            steered = lambda: (gait.MOVES[d["gait"]](d["count"]) if "gait" in d else  # noqa: E731
-                               balanced(poses, begin, d["balance"]))
-            each = [controller(steered(), cal) for _ in worlds]
-            trace = self.p.steer(job["state"], each, worlds, job["models"], gait.FRAME_S, settle_s=0.0)
-        else:
-            program = Program.of(poses, self.p.dt)
-            trace = self.p.run(job["state"], [program] * len(worlds), worlds, job["models"], settle_s=0.0)
+        trace, job["goal"] = play(self.lab, d, job["state"], job["goal"], worlds, job["models"])
         tilt = np.nan_to_num(trace.tilt, nan=180.0)
         job["state"], job["tilt"] = trace.end, np.maximum(job["tilt"], tilt.max(1))
         job["hold"] = trace.final_goal - np.radians([w.offsets for w in worlds])
@@ -248,13 +258,13 @@ class Twin:
         rows = rows[rows["mono"] > starts[0]] if starts else rows  # before that he may have got up
         fallen = np.flatnonzero(rows["tilt"] > FALL_DEG)
         rows = rows[:fallen[0]] if len(fallen) else rows
-        real, dt = self._degrees(rows["joints"]), self.p.dt
+        real, dt = degrees(self.lab, rows["joints"]), self.p.dt
         looks = []  # (how many readings, lean, course, delay)
         for began, lean, gives in job["walks"]:
             here = (rows["mono"] > began) & (rows["mono"] <= min([t for t in starts if t > began], default=job["ended"]))
             tips = np.flatnonzero(here & (rows["tilt"] > gate.UPRIGHT_DEG))
             here[tips[0] if len(tips) else len(here):] = False
-            gave = real[here] - self._degrees(rows["goals"][here])
+            gave = real[here] - degrees(self.lab, rows["goals"][here])
             if np.isfinite(gave).any(0).all():
                 felt = np.degrees(rows["up"][here, 1:].mean(0))
                 looks.append((here.sum(), ((lean - felt) ** 2).sum(-1) / LEAN_SD ** 2,
@@ -287,10 +297,3 @@ class Twin:
         lean, course = np.nan_to_num(np.moveaxis(fits, 1, 0), nan=100.0)
         best = course.argmin(0), np.arange(n)
         return lean[best], course[best], LATE_S[best[0]]
-
-    def _degrees(self, counts: np.ndarray) -> np.ndarray:
-        """Joint positions as in the feed (servo counts, calibration trim taken out) as angles; nan = not read yet."""
-        trim, cal = self.lab.robot.tonyd_calibration().get("trim") or {}, self.lab.cal
-        zero = np.array([cal.to_deg(s, trim.get(s, 0)) for s in SIDS])
-        per_count = np.array([cal.to_deg(s, 1) - cal.to_deg(s, 0) for s in SIDS])
-        return np.where(counts == UNKNOWN, np.nan, zero + per_count * counts)

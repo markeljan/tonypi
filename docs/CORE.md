@@ -75,7 +75,8 @@ his own computer one try in the simulator takes longer.
   last minute, unless hands have moved him since: on 2026-12-23 he talked with his hands while he said yes, and his legs
   went back to the old stand.
 - He does not go into it after a stop, in somebody's hands, or while somebody holds the robot lock.
-- When he falls out of it twice in ten minutes, all by himself, it is put aside and he says so (`warn`, kind `stance`).
+- When he falls out of it twice in ten minutes, as soon as he has taken it, it is put aside and he says so (`warn`, kind
+  `stance`). Not when somebody pushes him over: whoever falls by himself begins slowly (`Senses.pushed`).
   The file lists every stance he was ever shown, and one that is not wanted any more says why in `off`.
 
 ## How long things take
@@ -108,7 +109,7 @@ A topic is dot-separated words; subscribing to `felt` also gets `felt.lifted`. D
 | `moved` | tonyd | A job is over: `move`, `job`, `result` (done, failed, cancelled), `error` (why, whenever it failed), `t_start`, `t_end`, `max_tilt_deg`, `turn_deg` (+ = left), `went_cm` ([ahead, to his left] of where it began, as reckoned; none for a brain's own frames), `lying`, `recoveries` (falls on the way that he got up from), `got_up_first` (he was lying when it began; lean and turn count from his feet on), `guard` (what broke it off: tilt, hot, low_battery or no_imu), `label` |
 | `placed` | tonyd | After steps, a turn or a fall he has recognized the carpet: where he stands (`ahead_cm`, `left_cm`, `turned_deg` from where his cables were laid out), `off_cm` (so far off was what he had reckoned), `points` (places on the carpet that say so), `job` (the last one) |
 | `falling` | tonyd | He gave a move up because he falls: `tilt`, `ahead` (where the tilt is heading), `move` |
-| `fell`, `recovered` | tonyd | He lies there and did not lie down himself, told once: `tilt`, `up`; he stands again: `tries`, `moves` |
+| `fell`, `recovered` | tonyd | He lies there and did not lie down himself, told once: `text` (which way and during which move, or that somebody pushed him over), `tilt`, `up`; he stands again: `tries`, `moves` |
 | `caught` | tonyd | A joint hung on something and was let go for a moment: `servo`, `joint`, `at`, `goal`, `times` (in this job) |
 | `stopped` | tonyd | `latched` |
 | `looked` | tonyd | A look has arrived: `ok`, `pan`, `tilt`, `seen` (the camera agrees), `why`, `turn_body_deg`. After a test of how far his head goes (`BodyClient.explore_neck`) also `explored` (left or right), `range_deg` and the `steps`; after his human has freed his neck (`free_neck`) also `freed` (the axes that move again) |
@@ -225,7 +226,10 @@ No brain is needed for these and none can switch them off:
 - **Recorder** (`lab/recorder.py`): the body feed of every move, from half a second before it until he has stood still for
   eight seconds, with the frames he was given: `~/.local/share/tonypi/recordings/<time>-<move>.npz`, and `-fell` when he
   fell. The last 60 stay and 400 falls, about 100 KB each. `rows, about = recorder.read(path)`: which way he tipped first,
-  and which joint gave way.
+  and which joint gave way. "Watch again" on Tony live shows one of them (`lab/again.py`), without any camera: the real
+  one as his joints, the way up and his heading say, and beside him, in step, the simulated one with the same frames in
+  the world he takes for his own. How far he went nobody measures: his lower foot stays where it is. On the simulated
+  board that found his way again to within 1 cm in ten of thirteen moves and 2 cm in the others.
 - **Dreamer** (`lab/dream.py`, `tonypi-dream.service`): varies the moves he knows, keeps the best one for every step of
   32 effects (crouch 1 cm, 2 cm ..., reach, balance on one leg, kick, bob up and down 2 times, 3 times ...), and builds
   the next ones on those. From all of them together he makes up dances (`lab/dance.py`). Where a foot leaves the floor he

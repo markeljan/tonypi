@@ -29,10 +29,11 @@ from tonypi.companion import sight
 from tonypi.companion.sight import MODEST
 from tonypi.core import bus
 from tonypi.core.client import LOOKS, WAYS, BodyClient, BodyError
+from tonypi.core.feed import BodyState
 from tonypi.home import desk
 from tonypi.mind import models, pictures, soul
 from tonypi.mind import tools as memory_tools
-from tonypi.mind.memory import working_memory
+from tonypi.mind.memory import memory, working_memory
 from tonypi.mind.tools import Tool
 from tonypi.motion.around import GLANCES, NEAR_DEG, QUIET_S, SIDE_DEG, Ended, Turning, bearing, pixels
 from tonypi.motion.tunes import TUNES
@@ -52,7 +53,14 @@ ARMS_DOWN = "arms_down"  # one more: back into the pose he is in. Asked to stand
 LOOK_AT = "look_human"  # another one: his head alone finds them
 NECK, TESTING = "test_neck", "finding out how far your head goes"
 NECK_S, NECK_REST_S = 60, 15  # one side may take so long, and then his neck rests: a servo of it broke once
-MADE_HERE = {FACE, LOOK_AT, ARMS_DOWN, NECK, "get_up"}  # names that the body's own list does not have
+FREE_NECK, FREEING = "free_neck", "trying your neck, one small step"  # after it has locked itself
+LOCKED = ("your neck has locked itself and goes neither up nor down ({}). Only your human can take that off: they have to "
+          "look at your neck, and then tell you that it is free. Ask them for that")
+MADE_HERE = {FACE, LOOK_AT, ARMS_DOWN, NECK, FREE_NECK, "get_up"}  # names that the body's own list does not have
+TO_THE_FLOOR = ("lie_down", "sit_down", "kneel", "push_ups", "get_up")  # out of these he may want to get up at once
+LEANING_DEG = 20  # from there on he does not stand any more
+# Asked how he was while he walked, he once made up a fall, and getting up broke off his walk (2026-12-24)
+ON_FEET, GOES_ON = "you are on your feet, there is nothing to get up from", ". What you are doing goes on"
 BACK = "turn_back"  # and what comes after a look aside
 TURNS = {"turn_left": "turning left", "turn_right": "turning right", BACK: "turning back"}  # by degrees, not by steps
 TURN_DEG, LOOK_DEG, STEP_DEG = 45, 40, 15  # if nobody says how far; to look aside; of one step
@@ -85,8 +93,13 @@ NOT_TWICE = " Tell this and nothing else. Whatever else they wanted to hear, the
 FINISH = " Then finish what you had begun to say."  # "Let me look. The lighthouse was built by a man who..."
 # After a look, when he has said hardly anything yet: asked what he saw and for a story, 6 of 12 times he told no story
 AND_THEN = " If they asked you for something else besides, do that now, too."
-# Told so in his instructions he said it of waving and bowing, 4 of 9 times, and of walking never (2026-12-24)
-STILL_LEARNING = "You are still learning {}, and may fall: say so in a few words." + AND_THEN
+# Told so in his instructions he said it of waving and bowing, 4 of 9 times, and of walking never. Told as well that he may
+# fall, he thought a moment later that he had, 1 of 3 times (2026-12-24)
+STILL_LEARNING = "You are still learning {}: say so in a few words." + AND_THEN
+AT_IT = "<senses>You are in the middle of a move{}: {}. It goes on while you talk.</senses>"
+REST_S = 1.5  # nobody has said a word for so long: whoever talked over him has his answer
+REST = ("<senses>When they talked over you, this was still to come, and nobody has heard it: \"{}\" Go on with it only if they "
+        "ask you to.</senses>")
 ENOUGH = "A word, or none. What you were telling is over, too, until your human asks you to go on."
 MOVED_SINCE = ("<senses>Hands have moved your joints since you kept how you stand. This is another pose, and it is not "
                "saved.</senses>")
@@ -269,9 +282,12 @@ def moves_text(body: BodyClient) -> str:
     at_you = {"name": LOOK_AT, "description": "look at whoever is there", "ok": True}
     neck = {"name": NECK, "description": "find out how far your head goes to each side, for a minute, only when you are "
                                          "asked to", "ok": True}
+    free = {"name": FREE_NECK, "description": "your neck may move again after it has locked itself, only when your human has "
+                                              "just told you that they have looked at it and that it is free, so ask them "
+                                              "for that first when you are to fix it", "ok": True}
     down = {"name": ARMS_DOWN, "description": "let both arms hang",
             "ok": any(m.get("ok") for m in rows if m["name"] == "stand")}
-    rows = [up, to_you, at_you, neck, down, *(m for m in in_rows(rows) if not m["name"].startswith("get_up"))]
+    rows = [up, to_you, at_you, neck, free, down, *(m for m in in_rows(rows) if not m["name"].startswith("get_up"))]
     lists = can, not_yet, own, dreams = [], [], [], []
     told: dict[tuple[int, str], str] = {}
     for m in (m for m in rows if m.get("ok")):
@@ -294,6 +310,12 @@ def moves_text(body: BodyClient) -> str:
              f"are asked for one of them, and then the smallest number first: {', '.join(dreams)}." if dreams else "") +
             (f"\nNot possible right now: {', '.join(cannot)}." if cannot else "") +
             (f"\n\nFor `daydream`: {', '.join(dream.properties['about']['enum'])}." if dream else ""))
+
+
+def on_his_feet(s: BodyState | None) -> bool:
+    """In the middle of a move he may lean as he likes: should he fall, his body gets up by itself and goes on."""
+    return s is not None and not (s.lying or s.kneeling or s.sitting or s.asleep or s.falling) and (
+        not s.move.startswith(TO_THE_FLOOR) if s.busy else s.tilt < LEANING_DEG)
 
 
 class Talk:
@@ -323,7 +345,7 @@ class Talk:
         self.dreaming = ""  # the kind of move he was asked to think about, until he is through with it
         self.came_of_it: float | None = None  # ... and how far the best move goes that has come of it, if one has
         # at the latest: he practises, or dreams, and will tell how it went. Until then the conversation is not closed for quiet
-        self.practises_until = self.dreams_until = NEVER
+        self.practises_until = self.dreams_until = self.films_until = NEVER
         self.asked_t = NEVER  # when it last got words to answer
         self.saying = ""  # his answer, on its way through the loudspeaker
         self.gone_on = 0  # how often he was told to go on with his story
@@ -332,7 +354,10 @@ class Talk:
         self.last_heard = ""  # the last words of the answer that somebody talked over
         self.was_cut = False  # somebody has talked over him in this conversation
         self.at_it: dict[str, dict] = {}  # calls that will take a while, since he last got words to answer
+        self.mid_sentence = False  # the second pair of ears is in the middle of what somebody says
+        self.reminded: int | None = None  # the move that he was last reminded of
         self.acted = False  # these words are what became of a move
+        self.their_word = False  # somebody has said something since he last felt something, or found his neck locked
         self.to_somebody = False  # what he says or does next answers what somebody said
         self.kept = False  # he has kept how he stands, and nobody has moved his joints since
         self.learns = {FACE, *LEARNING}  # what he is still learning, as far as his body has told
@@ -406,7 +431,8 @@ class Talk:
 
     def prompt(self, why: str = "") -> str:
         """What hardly changes comes first: providers keep the beginning of a prompt in a cache."""
-        now = f"It is {time.strftime('%A %d %B %Y, %H:%M')}. {self.body.context()} {self.hub.lately()}".strip()
+        now = " ".join(filter(None, [f"It is {time.strftime('%A %d %B %Y, %H:%M')}.", self.body.context(), memory().lately(),
+                                     self.hub.lately()]))
         know = working_memory(MEMORY_CHARS, ids=True, own=LESSONS)
         with suppress(BodyError, OSError):
             self.learns = learning(self.body.moves())
@@ -420,6 +446,7 @@ class Talk:
             self.asked_t = time.monotonic()
             self.to_somebody = self.to_somebody and not text.startswith("<")
             self.acted = self.acts and text.startswith("<")
+            self.their_word = not text.startswith("<senses>")
             self.at_it.clear()
             if not text.startswith("<senses>"):
                 self.n_said, self.unfinished, self.astray = 0, False, False
@@ -434,7 +461,16 @@ class Talk:
     # ---- what is said --------------------------------------------------------------------------------------------
 
     def reads(self, text: str, paused: bool) -> None:
-        """The words so far, from the second pair of ears."""
+        """The words so far, from the second pair of ears. When somebody begins to talk to him in the middle of a move, he is
+        reminded of it before he answers: asked how he was he made up a fall, 1 of 3 times. Told here as well what `act` and
+        `after` do with that move, he did it twice or broke it off, 2 of 14 times (2026-12-24)."""
+        begins, self.mid_sentence, s = not self.mid_sentence, not paused, self.body.now()
+        doing = self.row[1] or (s.move if s and s.busy else "")
+        which, stopped = self.row[0] or (s.job if s else 0), time.monotonic() - self.hub.engine.stop_t < 1
+        if begins and doing and which != self.reminded and not stopped:
+            self.reminded = which
+            feet = ", on your feet" if on_his_feet(s) else ""
+            self.go(self.tell(AT_IT.format(feet, doing.replace("_", " ")), answer=False))
 
     def doubted(self) -> None:
         """He is just being told that they are probably not for him."""
@@ -450,7 +486,7 @@ class Talk:
         self.at_it.clear()
         self.by_itself.clear()
         if text := text.strip():
-            self.to_somebody = True
+            self.to_somebody = self.their_word = True
             self.brain.on_words(text, final=True)
 
     def _answers(self) -> None:
@@ -488,8 +524,21 @@ class Talk:
         self.hands.end()
         self.was_cut = self.was_cut or bool(self.saying)
         if text is not None:
+            rest = self.saying.split()[len(text.split()) - text.endswith("..."):]
             self.saying = text.strip()
             self._was_said()
+            if len(rest) >= LONG:
+                self.go(self._keep_the_rest(" ".join(rest)))
+
+    async def _keep_the_rest(self, rest: str) -> None:
+        """His voice forgets what nobody has heard. Asked to go on after a "wait", it added one sentence to its story, or began
+        it anew (2026-12-24)."""
+        talked_t = time.monotonic()
+        while time.monotonic() - talked_t < REST_S:
+            await asyncio.sleep(0.05)
+            if self.hub.talks():
+                talked_t = time.monotonic()
+        await self.tell(REST.format(rest[:MEMORY_CHARS // 4]), answer=False)
 
     def interrupted(self) -> None:
         """The second pair of ears noticed that somebody talks over him: he stops. The clock says how far he got."""
@@ -581,7 +630,11 @@ class Talk:
             if args.get("eye") == "desk":
                 return {"ok": False, "why": "the desk camera films you when you move: that is `act` with `film`"}
             seconds = max(VIDEO_S[0], min(VIDEO_S[1], int(film)))
-            self.later(self._film(seconds, question))
+            if (left := self.films_until - time.monotonic()) > 0:  # asked for the time meanwhile, he began the same film anew
+                seconds = max(1, round(left))
+            else:
+                self.films_until = time.monotonic() + seconds
+                self.later(self._film(seconds, question))
             return begun(f"filming the next {seconds} seconds", the_video_will_be=PAGE)
         if name == "see" and args.get("eye") == "around":
             self.hub.wait_unlatched()
@@ -717,8 +770,13 @@ class Talk:
             return self._turn(move, count, then)
         if move in HEAD_MOVES:
             return self._look_to(HEAD_MOVES[move], count, then)
+        if move == "get_up" and on_his_feet(s := self.body.now()):
+            return {"ok": False, "why": ON_FEET + GOES_ON * (s.busy and not then)}
         if move == NECK:
             return self._turns(TESTING, then, self._test_neck)
+        if move == FREE_NECK:
+            return self._turns(FREEING, then, self._free_neck) if self.their_word else {
+                "ok": False, "why": "nobody has told you that your neck is free. Ask your human to look at it, and to say so"}
         if move in SWINGS:
             return self._turns(SWINGS[move], then, partial(self._head_swings, move))
         self.row = (None, "", [])
@@ -823,6 +881,9 @@ class Talk:
         if way == "human":
             return self._turn(FACE, 0, then) if "pan" in head["locked"] else self._turns(HEAD[way], then, self._at_human)
         (pan, tilt), how_far = LOOKS[way], ""
+        if tilt and "tilt" in head["locked"]:
+            self.their_word = False  # whoever asked for this did not know that his neck is locked
+            return {"ok": False, "why": LOCKED.format(head["locked"]["tilt"])}
         if way == "ahead" and abs(self._aside(way)) >= NEAR_DEG or pan and "pan" in head["locked"]:
             if way == "ahead":
                 self.body.look(pan, tilt)
@@ -889,6 +950,18 @@ class Talk:
                 return False, "" if "stop" in why else f"You could not find out how far your head goes to the {side}: {why}"
             goes.append(f"{abs(end.data['pan']):.0f} degrees to the {side}")
         return True, f"You have found out how far your head goes: {' and '.join(goes)}."
+
+    def _free_neck(self) -> tuple[bool, str]:
+        """His human has looked at it and says that it is free. It goes one step beyond the middle and back while the camera
+        watches, and what still does not follow is locked again (motion/neck.py)."""
+        with self._keeping_still(), bus.subscribe("looked") as ends:
+            if not self.body.free_neck():
+                return False, "your neck is not locked"
+            while (end := ends.get(NECK_S)) and "freed" not in end.data:
+                pass
+        if why := end.data["why"] if end else "your neck does not answer":
+            return False, "" if "stop" in why else f"You have tried your neck, and it is still locked: {why}"
+        return True, "You have tried your neck, and it is free again."
 
     def _head_swings(self, move: str) -> tuple[bool, str]:
         if why := self.body.act(move, wait=True)["look"]["why"]:
@@ -1042,6 +1115,8 @@ class Talk:
         """A move has come of what he tries out in his head, or he is through with it. Is that worth a word? None: not even
         worth knowing. He dreams all night, and only what he was asked for is news: the first move that comes of it, one that
         goes further, or that there is none. Of the others he just knows."""
+        if ev.topic == "dreamed":
+            self.learns.add(str(ev.data.get("name")))  # his body has never done it
         if not self.dreaming or self.dreaming not in (ev.data.get("effect"), ev.data.get("about")):
             return None
         if ev.topic == "dreamed":
@@ -1060,6 +1135,9 @@ class Talk:
             return  # he was stopped just now
         self.row = (None, "", [])  # else a look would take itself for one beside something, and never end
         name, _, count = move.partition(" ")
+        if name == "get_up" and on_his_feet(self.body.now()):  # "wave, and get up": there it is as good as done
+            self.row = (None, then[0], then[1:]) if then else self.row
+            return await self._next()
         got = await asyncio.to_thread(self._begin, name, int(count or 0), then)
         if not got["ok"]:
             self.went_wrong(f"{name.replace('_', ' ')}: did not begin. {got['why']}", ALL_OF_HIM.get(name, name), then)
@@ -1101,6 +1179,7 @@ class Talk:
             news = f"Your video is finished. It is {PAGE}. On it: {await asyncio.to_thread(film)}"
         except Exception as e:
             log.exception("a video")
+            self.films_until = NEVER
             news = f"There is no video: {e}"
         finally:
             self.hands.still = False

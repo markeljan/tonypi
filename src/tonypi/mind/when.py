@@ -17,6 +17,9 @@ _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "augu
 _AHEAD = re.compile(r"\b(do i have|have i got|am i|will|going to|plans?|appointments?|schedule|calendar|due|remind(ers?)?)\b",
                     re.I)
 _BEHIND = re.compile(r"\b(did|was|were|had|happened|said|told)\b", re.I)
+_EACH = re.compile(r"\b(do|does|usually|always|every|each|often|normally|mostly|habits?|routine)\b", re.I)
+_LISTED = re.compile(r"[\s,;/-]*(?:and|or|to|till|until|through)?\s*", re.I)  # between two times that are meant together
+_SINCE = re.compile(r"^since\b|\bsince\s*$", re.I)
 _PART = {"morning": (5, 12), "afternoon": (12, 18), "evening": (17, 24), "night": (18, 32)}  # hours; 32 = 8 am next day
 _N = r"(\d{1,3}|" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")"
 _U = r"(minute|min|hour|day|week|month|year)s?"
@@ -168,18 +171,43 @@ def _rules():
     )]
 
 
+def _part_alone(m, now):
+    """"Did anybody come in the morning?" is about the last morning that is at least half over, "What do I drink in the
+    morning?" about any of them."""
+    if (_EACH.search(m.string) or m[0].lower().startswith("at ")) and not _BEHIND.search(m.string):
+        return None
+    start, end = _span(_day(now), 1, m[1])
+    back = timedelta(days=now < start + (end - start) / 2)
+    return start - back, end - back
+
+
 _RULES = _rules()
+_LOOSE = (re.compile(r"\b(?<!good )(?:in the |the |at )?(morning|afternoon|evening|night)\b", re.I), _part_alone)
 
 
-def window(text: str, now: float | None = None) -> tuple[tuple[float, float] | None, str]:
-    """((start, end), the text without the time phrase), or (None, text) when it names no time."""
-    at = datetime.fromtimestamp(time.time() if now is None else now)
-    for rx, fn in _RULES:
-        m = rx.search(text)
-        got = m and fn(m, at)
-        if got:
-            return (got[0].timestamp(), got[1].timestamp()), (text[:m.start()] + " " + text[m.end():]).strip()
-    return None, text
+def window(text: str, now: float | None = None, loosely: bool = False) -> tuple[tuple[float, float] | None, str]:
+    """((start, end), the text without the time phrase), or (None, text) when it names no time. Times that are listed
+    together ("last night, yesterday evening") or that run into one another are taken together. loosely: "morning" alone
+    is a time too."""
+    at, found = datetime.fromtimestamp(time.time() if now is None else now), []
+    for rx, fn in (*_RULES, *([_LOOSE] if loosely else [])):
+        for m in rx.finditer(text):
+            if all(m.end() <= a or b <= m.start() for a, b, _ in found) and (got := fn(m, at)):
+                since = _SINCE.search(text[:m.start()]) or _SINCE.search(m[0])
+                found.append((*m.span(), (got[0], max(at, got[1])) if since else got))
+    if not found:
+        return None, text
+    a, b, (start, end) = found.pop(0)  # the first rule that fits has the say
+    taken = [(a, b)]
+    for a, b, (from_, to) in sorted(found, key=lambda f: abs(f[0] - taken[0][0])):
+        within = from_ <= start and end <= to or start <= from_ and to <= end
+        if (any(_LISTED.fullmatch(text[min(b, y):max(a, x)]) for x, y in taken)
+                or from_ < end and start < to and not within):
+            taken.append((a, b))
+            start, end = min(start, from_), max(end, to)
+    for a, b in sorted(taken, reverse=True):
+        text = f"{text[:a]} {text[b:]}"
+    return (start.timestamp(), end.timestamp()), text.strip()
 
 
 def stamp(t: float, now: float | None = None) -> str:

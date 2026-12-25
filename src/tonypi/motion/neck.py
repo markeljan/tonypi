@@ -242,7 +242,7 @@ class Glance:
     body: np.ndarray | None  # the torso's `attitude` when it was taken
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Look:
     """How a look went. `ok` means the head arrived; `seen` that the camera confirmed it."""
 
@@ -302,7 +302,7 @@ class Neck:
         beyond the middle, and he looks ahead: what still does not follow is locked again. While the camera sees too little
         to watch that, everything stays as it is."""
         if (now := self._calm(cancelled)) is None or plain(now.image) or cancelled():
-            return Look(self.angle["pan"], self.angle["tilt"], why="stopped" if cancelled() else TOO_LITTLE)
+            return Look(pan=self.angle["pan"], tilt=self.angle["tilt"], why="stopped" if cancelled() else TOO_LITTLE)
         was, self.locked = self.locked, {}
         self.one_way |= dict.fromkeys(was, 0.0)
         self._save()

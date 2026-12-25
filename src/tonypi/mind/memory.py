@@ -39,6 +39,7 @@ COMMON = 4000  # a word in this many entries tells nothing apart, and ranking al
 NOTE_MAX = 300  # characters: a note is one line
 TALK = ("heard", "said")
 MANY_MOVES = 6  # in the time asked about: then they are told as one memory
+SIGHTS = 5  # so many of the last ones are in front of a conversation
 _FALLS = "kind = 'fell' OR kind = 'felt' AND text LIKE 'Got up again%'"
 VERSION = 1
 
@@ -82,7 +83,7 @@ INSERT INTO notes_fts(notes_fts, rank) VALUES ('secure-delete', 1);
 _STOP = frozenset("""a about after again ago all also am an and any anything are as at be because been before but by can
 could did do does doing done ever every everything for from get go going got had happen happened happening happens has
 have having he her here hers him his how i if in into is it its just know let like ll make me mine more most much my
-no not now of off ok okay on once one or our out over please really remember right s said say she should so some
+no not now of off ok okay on once one or our out over please really remember right s said say she should since so some
 something still t teddy tell than that the their them then there these they thing things think this those to told tony
 too up us used usually ve very want was we well went were what when where which while who whom whose why will with
 would yes you your yours""".split())
@@ -90,6 +91,7 @@ _PAST = re.compile(r"\b(used to|before|previous(ly)?|former(ly)?|original(ly)?|a
                    r"(my|his|her|the|their|our) old)\b", re.I)
 _AWAY = re.compile(r"\bbeen (?:up to|doing)\b|\bwhile [\w' ]{1,30}?\b(?:asleep|sleeping|slept|away|out|gone|in bed|at work)\b|"
                    r"\bwhen \w+ (?:was|were) (?:asleep|sleeping|away|out|gone|in bed|at work)\b", re.I)
+_ASLEEP = re.compile(r"\b(?:asleep|sleeping|slept|in bed)\b", re.I)
 _NOT = re.compile(r"\b(no|not|never|without|cannot|nobody|nothing|(?:do|does|did|is|are|was|were|has|have|had|ca|wo|could|"
                   r"would|should)n['’]?t)\b", re.I)
 # Forms the stemmer cannot join: asked "did you fall?", the memory says "fell".
@@ -370,7 +372,9 @@ class Memory:
         touch keeps the notes found from fading."""
         now, kinds = time.time() if now is None else now, tuple(kinds)
         away = _AWAY.search(query)
-        span, rest = (self._alone(now), query[:away.start()] + query[away.end():]) if away else when.window(query, now)
+        span, rest = when.window(query[:away.start()] + query[away.end():] if away else query, now, loosely=True)
+        if away and not span:  # "while I was asleep last night" says itself when that was
+            span = _ASLEEP.search(away[0]) and self._asleep(now) or self._alone(now)
         want = terms(rest)
         if not want:  # "what happened yesterday?", "what do you know about me?"
             hits = self._during(span, k, kinds, now) if span else sorted(
@@ -449,30 +453,69 @@ class Memory:
 
     def _did(self, span: tuple[float, float]) -> list[dict]:
         """What his body did in that time as one memory, when it was a lot: a night of practice, not a hundred moves."""
-        rows = self.db.execute(f"SELECT * FROM events WHERE t >= ? AND t < ? AND (kind = 'moved' OR {_FALLS}) ORDER BY t",
-                               span).fetchall()
+        n, text, first = self._moves(span)
+        return [{**_event(first), "id": "e0", "kind": "moved", "text": text, "n": 1}] if n >= MANY_MOVES else []
+
+    def lately(self, now: float | None = None) -> str:
+        """What he did last night and since then, and whom he has seen, for the beginning of a conversation. Asked what he
+        had done last night, he said without looking it up that he had been still, and he had practised for five hours. Told
+        what "his body" had done from 18:00 to 08:00, he said that he had moved in his sleep and remembered none of it, and
+        nothing of the evening. Asked who had come by, he did not look it up, 1 of 3 times, and asked in the evening, he had
+        not practised "while I was asleep", 2 of 3 times: moves were not practice to him (2026-12-24)."""
+        now = time.time() if now is None else now
+        (night, morning), _ = when.window("last night", now)
+        last, since = (self._moves(span)[1] for span in ((night, morning), (morning, now)))
+        bed = last and self._asleep(now)
+        alone = bed and self._moves((bed[0], min(bed[1], morning)))[0]
+        seen = "; ".join(f"{when.stamp(e['t'], now)} {clean(e['text'], 100).rstrip('.')}"
+                         for e in self.events(("seen",), since=night, n=SIGHTS))
+        return " ".join(filter(None, [
+            f"Last night you did {last}." if last else "Last night you did not move.",
+            bed and f"{f'{alone} of these were practice' if alone else 'None of these'} while your human slept: nobody talked "
+                    f"to you from {' to '.join(when.stamp(t, t) for t in bed)}.",
+            now > morning and (f"Since then you have done {since}." if since else "Since then you have not moved."),
+            seen and f"Who has come by since last evening, and what else you have seen: {seen}."]))
+
+    def _moves(self, span: tuple[float, float]) -> tuple[int, str, sqlite3.Row | None]:
+        """How many moves his body did in that time, all of them in one line with the time of the first and of the last, and
+        the first thing that happened to it."""
+        rows = [r for r in self.db.execute(
+            f"SELECT * FROM events WHERE t >= ? AND t < ? AND (kind = 'moved' OR {_FALLS}) ORDER BY t", span)
+            if r["text"].partition(": ")[0] not in ("stand", "rest")]
         moves, broken_off, falls = collections.Counter(), 0, 0
         for r in rows:
             name, _, how = r["text"].partition(": ")
             if r["kind"] == "fell":
                 falls += r["n"]
-            elif r["kind"] == "moved" and name not in ("stand", "rest"):
+            elif r["kind"] == "moved":
                 moves[name] += r["n"]
                 broken_off += 0 if how.startswith("done") else r["n"]
-        if moves.total() < MANY_MOVES:
-            return []
-        minutes = (rows[-1]["t"] - rows[0]["t"]) / 60
+        if not (n := moves.total()) and not falls:
+            return 0, "", None
+        first, last = rows[0]["t"], rows[-1]["t_last"]
+        at = when.stamp if last - first < 20 * 3600 else when.day
+        begun, over = at(first, first), at(last, last)
         most = ", ".join(f"{name} {n}" for name, n in moves.most_common(7)) + (", and others" if len(moves) > 7 else "")
-        text = (f"{moves.total()} moves within {f'{minutes / 60:.0f} hours' if minutes > 100 else f'{minutes:.0f} minutes'}: "
-                f"{most}. Broken off: {broken_off or 'none'}. Falls: {falls or 'none'}")
-        return [{**_event(rows[0]), "id": "e0", "kind": "moved", "text": text, "n": 1}]
+        return n, (f"{n or 'no'} move{'s' * (n != 1)} {f'at {begun}' if begun == over else f'from {begun} to {over}'}"
+                   f"{most and f': {most}'}. Broken off: {broken_off or 'none'}. Falls: {falls or 'none'}"), rows[0]
 
     def _alone(self, now: float) -> tuple[float, float]:
         """The last time that nobody said a word to him for an hour or more."""
-        said = [now - 86400, *(r[0] for r in self.db.execute(
-            "SELECT t FROM events WHERE kind = 'heard' AND t > ? AND t < ? ORDER BY t", (now - 86400, now))), now]
-        pauses = list(zip(said, said[1:]))
+        pauses = self._pauses(now)
         return next((p for p in reversed(pauses) if p[1] - p[0] > 3600), max(pauses, key=lambda p: p[1] - p[0]))
+
+    def _asleep(self, now: float) -> tuple[float, float] | None:
+        """That of last night, from the last word before 2 o'clock to the first one after 6. Whoever asks may have been up for
+        hours since. Who said nothing for 16 hours was somewhere else."""
+        (_, eight), _ = when.window("last night", now)
+        bed = [(a, b) for a, b in self._pauses(now)
+               if 3600 < b - a < 16 * 3600 and a < eight - 2 * 3600 and b > eight - 6 * 3600]
+        return (bed[0][0], bed[-1][1]) if bed else None
+
+    def _pauses(self, now: float) -> list[tuple[float, float]]:
+        said = [now - 1.5 * 86400, *(r[0] for r in self.db.execute(
+            "SELECT t FROM events WHERE kind = 'heard' AND t > ? AND t < ? ORDER BY t", (now - 1.5 * 86400, now))), now]
+        return list(zip(said, said[1:]))
 
     def _heard_right(self, want: list[str]) -> list[str]:
         """Swap a word he has never come across for the closest one he knows: names arrive misheard."""

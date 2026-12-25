@@ -46,9 +46,31 @@ def span(text):
     ("next week", "12-28 00:00", "01-04 00:00"),
     ("do I have anything on Thursday?", "12-24 00:00", "12-25 00:00"),
     ("what plans did we make on Thursday", "12-17 00:00", "12-18 00:00"),
+    ("last night, yesterday evening", "12-21 17:00", "12-22 08:00"),  # listed, or one runs into the other: both
+    ("what did you do last night and this morning", "12-21 18:00", "12-22 12:00"),
+    ("from Friday to Sunday", "12-18 00:00", "12-21 00:00"),
+    ("what did I say yesterday about this week", "12-21 00:00", "12-22 00:00"),
+    ("what have you learned since yesterday", "12-21 00:00", "12-22 15:30"),
+    ("since October", "10-01 00:00", "12-22 15:30"),
 ])
 def test_time_phrases(text, start, end):
     assert span(text)[0] == (start, end)
+
+
+def test_two_times_that_have_nothing_to_do_with_each_other():
+    assert span("what did I say on Monday about Tuesday") == (("12-21 00:00", "12-22 00:00"), "what did I say   about Tuesday")
+
+
+def test_a_part_of_the_day_alone_is_the_last_one():
+    def part(text, *at):
+        got, _ = when.window(text, datetime(2026, 12, *(at or (22, 15, 30))).timestamp(), loosely=True)
+        return got and datetime.fromtimestamp(got[0]).strftime("%d %H:%M")
+    assert part("did anybody come in the morning") == part("visitors morning") == "22 05:00"
+    assert part("visitors evening") == part("visitors evening", 22, 18, 0) == "21 17:00" != part("evening", 22, 21, 0)
+    assert part("did you hear anything at night") == part("noises, night", 22, 2, 0) == "21 18:00"
+    for text in ("what do I drink in the morning", "my evening routine", "when did I last say good morning", "at night"):
+        assert part(text) is None, text
+    assert span("did anybody come in the morning")[0] is None  # nothing is forgotten by that alone
 
 
 def test_tonight_after_midnight_is_the_night_that_has_begun():
@@ -105,6 +127,7 @@ def test_recall_finds_by_words_time_and_sound(m):
     assert m.recall("where does Cayley live", now=NOW)[0]["id"] == f"n{n}"  # misheard name
     assert "walnuts" in m.recall("which foods is he allergic to", now=NOW)[0]["text"]  # through the keys
     assert m.recall("zebra", now=NOW) == []
+    assert [h["kind"] for h in m.recall("visitors, in the afternoon", now=NOW)] == ["moved"]  # what else happened then
     assert "walnuts" in m.recall("what do you know about me?", now=NOW)[0]["text"]  # no words to look for: his human
 
 
@@ -119,13 +142,47 @@ def test_a_night_of_practice_is_one_memory(m):
     m.event("learn", "Worked out a new move in a daydream: slow salute", weight=3, t=bed + 2 * H)
     m.event("heard", "Good morning.", t=morning)
     night = m.recall("what did you do last night", now=morning)
-    assert [h["text"][:20] for h in night] == ["Goodnight.", "54 moves within 7 ho", "Worked out a new mov"]
+    assert [h["text"][:28] for h in night] == ["Goodnight.", "54 moves from 22:35 to 05:10", "Worked out a new move in a d"]
     assert "walk forward 27, bow 27. Broken off: 1. Falls: 1" in tell(night[1], morning)
     for words in ("what happened while I was asleep", "what have you been up to", "last night's activities"):
         assert any(h["text"] == night[1]["text"] for h in m.recall(words, now=morning)), words
     assert m.recall("when did you fall", now=morning)[0]["kind"] == "fell"
     assert m.recall("the bow you did last night", now=morning)[0]["text"].startswith(("Fell over during bow", "bow:"))
     assert not m.forget(ids=["e0"])["events"]
+    m.event("moved", "wave: done (6.2 s)", t=morning + 0.7 * H)
+    m.event("seen", "Somebody in a green raincoat brings a letter.", t=morning + 0.8 * H)
+    assert m.lately(morning + H) == (
+        "Last night you did 54 moves from 22:35 to 05:10: walk forward 27, bow 27. Broken off: 1. Falls: 1. 54 of these were "
+        "practice while your human slept: nobody talked to you from 22:30 to 07:30. Since then you have done 1 move at 08:12: "
+        "wave 1. Broken off: none. Falls: none. Who has come by since last evening, and what else you have seen: 08:18 "
+        "Somebody in a green raincoat brings a letter.")
+    assert m.lately(morning + 30 * H) == "Last night you did not move. Since then you have not moved."
+    assert m.lately(bed + 2 * H).startswith("Last night you did 54 moves from")  # in the middle of the night
+
+
+def test_asleep_is_last_night_also_hours_later(m):
+    """Asked in the evening whether he had practised while they slept, he took the quiet day for it, 2 of 3 times."""
+    bed, up = NOW - 17.5 * H, NOW - 9 * H  # 22:00 and 6:30
+    m.event("heard", "Goodnight.", t=bed)
+    m.event("moved", "wave: done (6.0 s)", t=bed + H)
+    m.event("heard", "Is it still dark?", t=bed + 5 * H)  # 3:00, and nobody was up
+    m.event("moved", "bow: done (4.0 s)", t=bed + 7 * H)
+    m.event("heard", "Good morning.", t=up)
+    m.event("moved", "high five: done (4.0 s)", t=up + 2 * H)
+
+    def of(words, now=NOW):
+        return " ".join(h["text"] for h in m.recall(words, now=now))
+    for words in ("what happened while I was asleep", "what did you do when I was in bed", "while I slept last night"):
+        assert "wave" in of(words) and "bow" in of(words) and "high five" not in of(words), words
+    for words in ("what happened while I was away", "what have you been up to", "while I was out this morning"):
+        assert "high five" in of(words) and "wave" not in of(words), words
+    m.event("moved", "squat: done (3.0 s)", t=bed - H)
+    assert "Last night you did 3 moves from 21:00 to 05:00" in m.lately(NOW)
+    assert "2 of these were practice while your human slept: nobody talked to you from 22:00 to 06:30." in m.lately(NOW)
+    m.event("heard", "Teddy?", t=NOW)
+    assert "high five" in of("what happened while I was gone", NOW + 60)
+    m.event("moved", "wave: done (6.0 s)", t=NOW + 12 * H)
+    assert m.lately(NOW + 20 * H).startswith("Last night you did 1 move") and "slept" not in m.lately(NOW + 20 * H)
 
 
 def test_a_fact_that_changed_keeps_its_past(m):
