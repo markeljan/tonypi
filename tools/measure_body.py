@@ -29,6 +29,8 @@ from tonypi.lab.joints import JOINTS
 from tonypi.lab.physics import SIDS, Physics, Variant
 from tonypi.lab.robot import robot_lock
 from tonypi.lab.sim import model_path
+from tonypi.lab.worlds import FIELDS, variant
+from tonypi.motion.body_model import RUBS
 from tonypi.tonyd.client import TonydClient, TonydError
 from tonypi.tonyd.studio import USER_DIR
 
@@ -106,13 +108,14 @@ def loads(physics: Physics, joints_deg: np.ndarray, up) -> np.ndarray:
 
 
 def stiffness(stops: list[dict], torques: list[np.ndarray], part: str) -> dict | None:
-    """One line through all pauses of a pair of joints: error = (load + rubbing * side it came from) / stiffness."""
+    """One line through all pauses of a pair of joints: error = (load + rubbing * side it came from) / stiffness. None
+    where his weight hardly loads them: then their gears hold them, and how far they are off says nothing."""
     columns = [SIDS.index(s) for s in SIDS if JOINTS[s].name.endswith(part)]
     rows = [(t[c], p["came"][c], np.radians(p["told"][c] - p["is"][c]))
             for p, t in zip(stops, torques) for c in columns if p["came"][c]]
-    if len(rows) < 4:
-        return None
     a = np.array(rows)
+    if len(rows) < 4 or np.abs(a[:, 0]).max() < 2 * RUBS:
+        return None
     (per_load, per_side), *_ = np.linalg.lstsq(a[:, :2], a[:, 2], rcond=None)
     off = a[:, 2] - a[:, :2] @ (per_load, per_side)
     if per_load <= 0:
@@ -121,6 +124,13 @@ def stiffness(stops: list[dict], torques: list[np.ndarray], part: str) -> dict |
             "load_n_m": [round(float(np.abs(a[:, 0]).min()), 2), round(float(np.abs(a[:, 0]).max()), 2)],
             "error_deg": round(float(np.degrees(np.abs(a[:, 2]).max())), 2),
             "unexplained_deg": round(float(np.degrees(np.sqrt(np.mean(off ** 2)))), 2)}
+
+
+def usual_stiffness(physics: Physics) -> dict[str, float]:
+    """What the simulator takes for granted before his own moves tell it better, to compare the measured ones with."""
+    model = physics.variant(variant([typical for typical, _ in FIELDS.values()]))
+    gains = {JOINTS[s].name: float(model.actuator_gainprm[a, 0]) for s, a in zip(SIDS, physics.act)}
+    return {part: round(gains[f"left_{part}"], 1) for part in BENDING}
 
 
 def main() -> int:
@@ -144,7 +154,7 @@ def main() -> int:
         out["pauses"] = [{"lean": lean(p["up"]), "sways_deg": p["sways_deg"],
                           **{k: p[k].round(2).tolist() for k in ("told", "is")},
                           "load_n_m": t.round(3).tolist()} for p, t in zip(stops, torques)]
-        out["model"] = {"n_m_per_rad": float(physics.model.actuator_gainprm[physics.act[SIDS.index(3)], 0])}
+        out["model"] = {"n_m_per_rad": usual_stiffness(physics)}
     (folder / "measured.json").write_text(json.dumps(out, indent=1))
     print(json.dumps({k: v for k, v in out.items() if k != "pauses"}, indent=1))
     print(folder)
