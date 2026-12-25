@@ -109,20 +109,20 @@ class Gait:
 # really has (docs/MOVES.md). There the ankles do the balancing, and most of it against how fast he tips (pitch_d). More
 # than this held him even better, but not if his servos answered 25 ms later than we think.
 # Forward, back, sideways and curves ...
-WALK = Gait(period=0.97, height=198.5, out=50.0, ahead=19.7, lean=0.6, lean_speed=2.8, sway=20.2, sway_lead=0.023,
+WALK = Gait(period=0.97, height=198.5, out=50.0, ahead=19.7, lean=0.6, lean_speed=2.2, sway=20.2, sway_lead=0.023,
             rock=0.75, dwell=1.73, lift=13.0, swing=0.255, push=1.0, hip_out=1.55, ankle_out=-0.15, arms=12.0,
             turn_wide=3.0, roll_p=0.03, roll_d=0.011, pitch_p=0.026, pitch_d=0.04, ankle_share=2.4, upright=0.5,
-            max_turn=8.0, slip=0.66, back_slip=0.56, side_slip=0.78, turn_slip=0.2, creep=0.0, side_wide=2.0, level=0.7,
+            max_turn=8.0, slip=0.86, back_slip=0.84, side_slip=0.84, turn_slip=0.2, creep=0.0, side_wide=2.0, level=0.7,
             level_share=1.0, level_rate=0.3, level_at=0.9, side_level=3.0)
 # ... and turning on the spot: slower steps with more time on both feet, because that is when he turns. The sway and the
 # ankles bring him further over the standing foot than in a walk: a foot that still drags when it swings back turns him
 # back too. max_turn is how far the feet slide, and the more a carpet grips them, the more that shakes him: with 15 he
 # fell in 13 of 100 turns on carpets that grip like rubber, with 12 in 5.
-SPIN = Gait(period=1.19, height=194.0, out=48.0, ahead=17.5, lean=7.0, lean_speed=-2.5, sway=22.0, sway_lead=-0.035,
-            dwell=1.62, lift=18.0, swing=0.34, hip_out=3.4, ankle_out=-4.5, arms=12.0, turn_wide=5.0, roll_p=0.38,
-            roll_d=0.045, pitch_p=0.08, pitch_d=0.035, ankle_share=4.0, max_turn=12.0, slip=0.83, back_slip=0.87,
-            side_slip=0.55, turn_slip=0.34, creep=3.0, side_wide=10.0, level=0.7, level_share=1.0,
-            level_rate=0.3, level_at=5.0, side_level=2.0)
+SPIN = Gait(period=0.925, height=188.5, out=51.7, ahead=18.5, lean=0.9, lean_speed=5.3, sway=17.7, sway_lead=0.038,
+            rock=0.77, dwell=1.6, lift=11.3, swing=0.195, push=1.6, hip_out=2.4, ankle_out=-1.65, arms=12.0,
+            turn_wide=5.0, roll_p=0.1, roll_d=0.022, pitch_p=0.0, pitch_d=0.039, ankle_share=3.0, upright=0.5,
+            max_turn=12.0, slip=0.83, back_slip=0.87, side_slip=0.55, turn_slip=0.34, creep=3.0, side_wide=3.0,
+            level=0.7, level_share=1.0, level_rate=0.53, level_at=0.5, side_level=3.8)
 # Both feet flat, his weight over the middle of the soles. His hips are 7 mm further back than in Hiwonder's stand,
 # because his joints give way forward under load: like this the moves that begin here forgive 14 mm to either side. The
 # stand before was made for the weight in the CAD (body_model.FRONT_MM), with the hips 2.5 cm further forward: from
@@ -343,10 +343,10 @@ class Walk:
 
 # The everyday walks. One count is a left and a right step, as in the original moves: about 4 cm, or 13 degrees.
 MOVES = {
-    "walk_forward": lambda count: Walk(forward=39, seconds=count * WALK.period),
-    "walk_backward": lambda count: Walk(forward=-25, seconds=count * WALK.period),
-    "step_left": lambda count: Walk(side=20, seconds=count * WALK.period),
-    "step_right": lambda count: Walk(side=-20, seconds=count * WALK.period),
+    "walk_forward": lambda count: Walk(forward=50, seconds=count * WALK.period),
+    "walk_backward": lambda count: Walk(forward=-37, seconds=count * WALK.period),
+    "step_left": lambda count: Walk(side=21, seconds=count * WALK.period),
+    "step_right": lambda count: Walk(side=-21, seconds=count * WALK.period),
     "step_in_place": lambda count: Walk(seconds=count * WALK.period),
     "turn_left": lambda count: Walk(heading=15 * count),
     "turn_right": lambda count: Walk(heading=-15 * count),

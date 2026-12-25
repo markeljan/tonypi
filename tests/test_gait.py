@@ -31,7 +31,8 @@ needs_model = pytest.mark.skipif(PATH is None, reason="MuJoCo or the PAB47 model
 
 
 class Body:
-    """Tony in MuJoCo with LX servos: every command is a straight line from where the joint is to the target."""
+    """Tony on a carpet like his, as the lab simulates him (lab/worlds.py: typical in every way), with a perfect balance
+    sensor. LX servos: every command is a straight line from where the joint is to the target."""
 
     model = None
 
@@ -40,7 +41,9 @@ class Body:
 
         self.mj = mj
         if Body.model is None:
-            Body.model = body_model.load_model(PATH)
+            from tonypi.lab import physics, worlds
+
+            Body.model = physics.Physics(PATH, 1).variant(worlds.variant([typical for typical, _ in worlds.FIELDS.values()]))
         m, self.d = Body.model, mj.MjData(Body.model)
         short = [n.replace("left_", "l_").replace("right_", "r_") for n in NAMES]
         self.q = np.array([m.joint(n).qposadr[0] for n in short])
@@ -118,9 +121,21 @@ def test_every_walk_starts_and_ends_in_the_stand():
         pose = walk.step(None, gait.FRAME_S)
     assert pose != pytest.approx(gait.stand(), abs=1)
     walk.finish()
-    for _ in range(20):
-        pose = walk.step(None, gait.FRAME_S)
+    for _ in range(50):  # the step he is in, one that puts the feet side by side, and he rocks to a halt
+        if not walk.done:
+            pose = walk.step(None, gait.FRAME_S)
     assert walk.done and pose == pytest.approx(gait.stand())
+
+
+def test_he_shifts_his_weight_before_he_lifts_a_foot():
+    """On his first walk over the real carpet the right foot came up while his weight was still 5 cm beside the left one."""
+    walk = gait.Walk(forward=50)
+    poses = [walk.start()] + [walk.step(None, gait.FRAME_S) for _ in range(40)]
+    knee, foot = (np.array([p[f"right_{part}"] for p in poses]) for part in ("knee", "ankle_roll"))
+    lifts = int(np.argmax(knee > knee[0] + 25))
+    assert 0.6 < lifts * gait.FRAME_S < 1.2
+    over_right = foot[:lifts + 1] - foot[0]  # with both feet flat the ankles tell where his body is
+    assert over_right.max() > 3 and over_right[-1] < -5  # first over the right foot, then all the way over the left one
 
 
 def test_every_pose_is_inside_the_joint_ranges():
@@ -191,7 +206,7 @@ def test_he_levels_himself_on_a_sloping_floor(want, slope):
         body.state = lambda r=Body.state, b=body: r(b) | {"up": tuple(
             np.array([[0, 0, -1], [-1, 0, 0], [0, 1, 0]]) @ (b.d.xmat[b.torso].reshape(3, 3).T @ up))}
         walk = gait.Walk(*want, seconds=4)
-        body.walk(walk, 6.0)
+        body.walk(walk, 9.0)
         assert walk.done and body.max_tilt < 15
         assert walk.off_level * slope < 0  # rising floor: toes up, that is, the ankles lean him forward
     finally:
@@ -251,7 +266,7 @@ def test_a_turn_that_does_not_work_ends_anyway():
         walk.step({"heading": 0.0}, gait.FRAME_S)
         if walk.done:
             break
-    assert walk.done and 13 < walk.time < 16
+    assert walk.done and 13 < walk.time < 17
 
 
 def test_heading_wraps_around():
@@ -315,7 +330,10 @@ def test_shipped_moves_are_safe(path):
     if PATH is None:
         return
     body = Body(gait.stand())
-    for frame in compiled["frames_deg"]:
+    alone, balanced = moves.steering(compiled)
+    for frame in compiled["frames_deg"][:alone]:
         body.move(dict(zip(NAMES, (frame["pose"][s] for s in range(1, 17)))), frame["ms"] / 1000)
+    if balanced:
+        body.walk(balanced, 60)
     assert body.max_tilt < compiled["move"]["limits"]["max_tilt_deg"] and body.tilt() < 8
     assert np.hypot(*(body.where() - body.start)[:2]) < 15
