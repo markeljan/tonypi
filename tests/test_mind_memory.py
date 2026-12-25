@@ -142,7 +142,7 @@ def test_a_night_of_practice_is_one_memory(m):
     m.event("learn", "Worked out a new move in a daydream: slow salute", weight=3, t=bed + 2 * H)
     m.event("heard", "Good morning.", t=morning)
     night = m.recall("what did you do last night", now=morning)
-    assert [h["text"][:20] for h in night] == ["Goodnight.", "54 moves within 7 ho", "Worked out a new mov"]
+    assert [h["text"][:28] for h in night] == ["Goodnight.", "54 moves from 22:35 to 05:10", "Worked out a new move in a d"]
     assert "walk forward 27, bow 27. Broken off: 1. Falls: 1" in tell(night[1], morning)
     for words in ("what happened while I was asleep", "what have you been up to", "last night's activities"):
         assert any(h["text"] == night[1]["text"] for h in m.recall(words, now=morning)), words
@@ -150,11 +150,39 @@ def test_a_night_of_practice_is_one_memory(m):
     assert m.recall("the bow you did last night", now=morning)[0]["text"].startswith(("Fell over during bow", "bow:"))
     assert not m.forget(ids=["e0"])["events"]
     m.event("moved", "wave: done (6.2 s)", t=morning + 0.7 * H)
+    m.event("seen", "Somebody in a green raincoat brings a letter.", t=morning + 0.8 * H)
     assert m.lately(morning + H) == (
-        "Last night, from 18:00 to 08:00, your body did 54 moves within 7 hours: walk forward 27, bow 27. Broken off: 1. "
-        "Falls: 1. Since then it has done wave 1. Broken off: none. Falls: none.")
-    assert m.lately(morning + 30 * H).count("nothing that you remember") == 2
-    assert m.lately(bed + 2 * H).startswith("Since 18:00 your body has done 54 moves within")  # in the middle of the night
+        "Last night you did 54 moves from 22:35 to 05:10: walk forward 27, bow 27. Broken off: 1. Falls: 1. 54 of these were "
+        "practice while your human slept: nobody talked to you from 22:30 to 07:30. Since then you have done 1 move at 08:12: "
+        "wave 1. Broken off: none. Falls: none. Who has come by since last evening, and what else you have seen: 08:18 "
+        "Somebody in a green raincoat brings a letter.")
+    assert m.lately(morning + 30 * H) == "Last night you did not move. Since then you have not moved."
+    assert m.lately(bed + 2 * H).startswith("Last night you did 54 moves from")  # in the middle of the night
+
+
+def test_asleep_is_last_night_also_hours_later(m):
+    """Asked in the evening whether he had practised while they slept, he took the quiet day for it, 2 of 3 times."""
+    bed, up = NOW - 17.5 * H, NOW - 9 * H  # 22:00 and 6:30
+    m.event("heard", "Goodnight.", t=bed)
+    m.event("moved", "wave: done (6.0 s)", t=bed + H)
+    m.event("heard", "Is it still dark?", t=bed + 5 * H)  # 3:00, and nobody was up
+    m.event("moved", "bow: done (4.0 s)", t=bed + 7 * H)
+    m.event("heard", "Good morning.", t=up)
+    m.event("moved", "high five: done (4.0 s)", t=up + 2 * H)
+
+    def of(words, now=NOW):
+        return " ".join(h["text"] for h in m.recall(words, now=now))
+    for words in ("what happened while I was asleep", "what did you do when I was in bed", "while I slept last night"):
+        assert "wave" in of(words) and "bow" in of(words) and "high five" not in of(words), words
+    for words in ("what happened while I was away", "what have you been up to", "while I was out this morning"):
+        assert "high five" in of(words) and "wave" not in of(words), words
+    m.event("moved", "squat: done (3.0 s)", t=bed - H)
+    assert "Last night you did 3 moves from 21:00 to 05:00" in m.lately(NOW)
+    assert "2 of these were practice while your human slept: nobody talked to you from 22:00 to 06:30." in m.lately(NOW)
+    m.event("heard", "Teddy?", t=NOW)
+    assert "high five" in of("what happened while I was gone", NOW + 60)
+    m.event("moved", "wave: done (6.0 s)", t=NOW + 12 * H)
+    assert m.lately(NOW + 20 * H).startswith("Last night you did 1 move") and "slept" not in m.lately(NOW + 20 * H)
 
 
 def test_a_fact_that_changed_keeps_its_past(m):

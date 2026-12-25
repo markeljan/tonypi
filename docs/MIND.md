@@ -85,9 +85,13 @@ began the walk by himself 3 of 8 times). After a stop nothing goes on, nor when 
 
 What his body gives up before it has begun, because of a hot joint for example, is the answer to the call, and he speaks of
 it in the same breath as of the rest. On his feet `get_up` is refused as well: asked how he was while he walked, he made up
-a fall and called it, and that broke off the walk (2026-12-24). Everything else that he notices waits until he has finished
-what he is saying, a long story too (`Hub.pause`). Asked what he sees and for a story, he told only what he saw, 6 of 12
-times: so what comes of a look reminds him that there may be more to do.
+a fall and called it, and that broke off the walk (2026-12-24). So whoever talks to him in the middle of a move also has him
+reminded of it, before he answers (`Talk.reads`): what he is doing, that it goes on, and that he is on his feet. 6 of 6
+times he then said how he was, without a fall.
+
+Everything else that he notices waits until he has finished what he is saying, a long story too (`Hub.pause`). Asked what
+he sees and for a story, he told only what he saw, 6 of 12 times: so what comes of a look reminds him that there may be more
+to do.
 
 What he is still learning his body tells: it counts how often it has done each move, in the version that he has, and how
 often it fell (`went`, docs/CORE.md). Turns, walks, kicks and whatever stands on one leg (`LEARNING` in `voice/talk.py`) it
@@ -170,7 +174,9 @@ ask("Did he fall?", images=[jpeg], schema={"type": "object", ...}, job="judge") 
 - **Told to stop in a story** he is told in the same line that he is quiet now, and what they last heard of him
   (`Talk.stopped`). With the word alone he called the `stop` tool, too, 8 of 30 times; told first that his body is still,
   he talked on or began the story anew, 8 of 60. Like this he did neither in 30, and "go on" took him to where he had
-  been instead of back to the beginning (2026-12-23).
+  been instead of back to the beginning (2026-12-23). The rest of the story is not in its history, though, and it went on
+  for one sentence, or began anew after all. So as soon as he has answered whoever talked over him, he is told in passing
+  what was still to come (`Talk._keep_the_rest`).
 - **What the prompt leaves out.** The factory's recordings (nobody has written down what they look like), and all but four
   of the lessons about his own servos. He can `recall` those. Moves he dreamed up that differ in one number are one entry,
   `crouch_2cm/3cm/4cm/5cm`: half the words, and "Lift your left foot three centimetres" was right 6 of 6 times.
@@ -289,12 +295,16 @@ safety) never.
 **Remembering.** The notes that matter now and the last things said are in front of every prompt. `recall` finds the
 rest: full-text search over notes and events, "last Tuesday" turned into a time window, irregular forms ("fell" for
 "fall"), and a misheard name matched to the nearest one he knows. Asked only about a time, he gets what happened in it, a
-hundred moves as one line with their number. "While I was asleep" is the last hour or more in which nobody said a word.
-"Last night, yesterday evening" is one time, "since yesterday" goes on until now, and "in the morning" is the last one,
-unless the question is about what somebody usually does then.
+hundred moves as one line with their number and the times of the first and the last. "While I was away" is the last hour or
+more in which nobody said a word, and "while I was asleep" that of last night, however long ago it is. "Last night,
+yesterday evening" is one time, "since yesterday" goes on until now, and "in the morning" is the last one, unless the
+question is about what somebody usually does then.
 
-What his body did last night and since then is in front of a conversation (`Memory.lately`): asked for it, he said that he had
-been still, without looking it up, 2 of 2 times.
+What he did last night and since then, and the last five things he has seen, are in front of a conversation
+(`Memory.lately`): asked for it, he said that he had been still, without looking it up, 2 of 2 times, and did not know who had
+come by, 2 of 3 times. It has to say "you" and real times. Of "from 18:00 to 08:00 your body did 130 moves" he told that he
+had moved in his sleep and remembered none of it, 4 of 4 times. And it has to say how much of that was while his human slept:
+asked for that in the evening he denied it, 2 of 3 times (2026-12-24).
 
 **Forgetting.** "Forget what I said about Wilhelmina" really deletes: the notes, the events behind them, the search
 index and the old log files. Nothing is asked of a model. When no memory has the words that are to name a picture ("the one
