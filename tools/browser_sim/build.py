@@ -38,6 +38,7 @@ from tonypi.lab.calibration import Calibration
 from tonypi.lab.joints import JOINTS
 from tonypi.lab.physics import BOARD_MM, LIMP_FRICTION, LYING, SIDS, TWIST, Physics, Program, Variant, build
 from tonypi.lab.sim import World, model_path
+from tonypi.lab.worlds import TYPICAL
 from tonypi.motion import balance, gait
 from tonypi.motion.library import ORIGINAL_DIR, REPO_DATA_DIR
 from tonypi.motion.recovery import OFF_HIS_SOLES_DEG, SIDE_LEAN, TRIES, UPRIGHT_DEG
@@ -49,7 +50,6 @@ ROOT = HERE.parents[1]
 PAGE = ("index.html", "page.css", "page.js", "tony.js")
 VENDOR = ROOT / "src/tonypi/lab/web/vendor"
 BALLS, BALL_R, BALL_KG = 3, 0.033, 0.11
-TYPICAL = worlds.variant([typical for typical, _ in worlds.FIELDS.values()])  # the world his real servos are like
 CREASE = math.cos(math.radians(35))  # edges sharper than this stay sharp in the picture
 DOWN = {"kneeling": "kneel", "sitting": "sit_down"}  # how he can be, and the move that takes him there
 BEGINS = {"get_up_back": "on_back", "get_up_front": "face_down", "get_up_kneeling": "kneeling", "get_up_sitting": "sitting",

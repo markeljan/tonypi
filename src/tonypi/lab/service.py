@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 from tonypi.core import bus
@@ -28,11 +29,11 @@ from .check import STEPS, walked
 from .joints import JOINTS, resolve, table
 from .library import BASIC, Library
 from .moves import MoveError, compile_move, full_pose, mirror_move, read_file, standing, validate
-from .physics import LYING, Variant
+from .physics import LYING
 from .practice import Practice
 from .robot import NoRobot, RobotError
 from .sim import LiveSim, radians, torso_up
-from .worlds import Belief
+from .worlds import TYPICAL, Belief
 
 log = logging.getLogger(__name__)
 
@@ -239,7 +240,7 @@ class Lab:
             out.append({"ms": ms, "pose": pose})
         return out
 
-    def simulate_frames(self, frames: list[dict], start="auto", friction: float = 1.0, settle_s: float = 1.0,
+    def simulate_frames(self, frames: list[dict], start="auto", friction: float = TYPICAL.friction, settle_s: float = 1.0,
                         render: bool = False) -> dict:
         """What tonyd's `play` would do with these frames ([{"ms", "pos": {servo: counts}}]). Nothing judges them: a bad
         one falls over, here, and nothing leads from here to the body."""
@@ -248,7 +249,7 @@ class Lab:
             raise LabError(f"longer than {LONGEST_S} s")
         pose, up, source = self.start_pose(start)
         compiled = {"start_deg": pose, "frames_deg": self.in_degrees([(f.ms, f.pos) for f in parsed], pose), "move": {}}
-        p = self.world.evaluate(compiled, up, min(10.0, max(0.0, settle_s)), render, world=Variant(friction=friction))
+        p = self.world.evaluate(compiled, up, min(10.0, max(0.0, settle_s)), render, world=replace(TYPICAL, friction=friction))
         if self.live:
             self.live.play_trajectory(p["trajectory"], "sim: frames that nobody checked")
         tilt = p["max_tilt_deg" if up is None else "end_tilt_deg"]

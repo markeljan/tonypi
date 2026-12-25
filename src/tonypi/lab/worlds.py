@@ -71,6 +71,9 @@ def sample(n: int, seed: int = 0) -> list[Variant]:
     return [variant(row, rng) for row in prior(n, rng)]
 
 
+TYPICAL = variant([typical for typical, _ in FIELDS.values()])  # the one that is most like his, to begin with
+
+
 class Belief:
     """A few dozen candidate worlds, each as likely as his real moves make it (a particle filter).
 

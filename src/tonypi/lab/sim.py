@@ -26,6 +26,7 @@ from .joints import JOINTS
 from .model import repository
 from .moves import steering
 from .physics import SIDS, Physics, Program, Trace, Variant
+from .worlds import TYPICAL
 
 SAMPLE_HZ = 30
 FREE_S = 12.0  # so long after a person used the picture, dreams may have it
@@ -107,15 +108,16 @@ class World:
 
     def run(self, compiled: list[dict], worlds: list[Variant] | None = None, ups: list | None = None,
             settle_s: float = 1.0, seed: int | None = None) -> Trace:
-        """Play compiled moves (moves.compile_move) side by side, each from its own start pose in its own world.
-        ups: the world's up direction in the torso frame where Tony is not standing. seed: see `play`.
+        """Play compiled moves (moves.compile_move) side by side, each from its own start pose in its own world, or all of
+        them in the one that is most like his. ups: the world's up direction in the torso frame where Tony is not standing.
+        seed: see `play`.
 
         Body parts that overlap in the start pose already (usually a measured pose under a rough calibration: the
         model's shapes are fatter than the real parts) do not push on each other in that run. Otherwise the simulation
         shoves the legs apart and the hip servos fight a collision the real robot does not have. `Trace.overlaps` has
         the pairs and how deep they start."""
         p, n = self.physics, len(compiled)
-        worlds = worlds or [Variant()] * n
+        worlds = worlds or [TYPICAL] * n
         ups = ups or [None] * n
         starts = np.array([radians(c["start_deg"]) for c in compiled])
         probe, overlaps = self.mj.MjData(self.model), []
@@ -163,7 +165,7 @@ class World:
         return rows
 
     def evaluate(self, compiled: dict, up=None, settle_s: float = 1.0, render: bool = False,
-                 sample_hz: int = SAMPLE_HZ, world: Variant = Variant()) -> dict:
+                 sample_hz: int = SAMPLE_HZ, world: Variant = TYPICAL) -> dict:
         """One move in one world, with everything a person or a model wants to know about it."""
         trace = self.run([compiled], [world], [up], settle_s)
         out = self.judged(trace)[0]
@@ -201,7 +203,7 @@ class World:
     def settled_tilt(self, poses_deg: list[dict[int, float]], seconds: float = 1.2) -> list[float]:
         """How far the torso leans after holding each pose on the floor (calibration compares it with the IMU)."""
         n = len(poses_deg)
-        worlds, models = [Variant()] * n, [self.model] * n
+        worlds, models = [TYPICAL] * n, [self.physics.variant(TYPICAL)] * n
         end = self.physics.settle(np.array([radians(q) for q in poses_deg]), worlds, models, seconds=seconds)
         x, y = end[:, self.physics.q0 + 4], end[:, self.physics.q0 + 5]
         return [float(t) for t in np.degrees(np.arccos(np.clip(1 - 2 * (x * x + y * y), -1, 1)))]

@@ -655,12 +655,12 @@ def library() -> dict:
 
 
 @_tool()
-def simulate_motion(frames: list[dict] | None = None, motion: str = "", start: str = "auto", friction: float = 1.0,
+def simulate_motion(frames: list[dict] | None = None, motion: str = "", start: str = "auto", friction: float = 0.6,
                     settle_s: float = 1.0, render: bool = False) -> dict:
     """Your keyframes (as for play_frames), or a recording by name (list_motions), in the Motion Lab's simulator and never
     on the body. Nothing judges them here, a bad one falls over: lab_try is for moves that shall reach the body.
-    start: auto (as he is now), stand, home (all joints straight), face_down, on_back, on_side. friction: 1 = his floor,
-    0.5 = half the grip. render: the last moment as a JPEG in frame_b64."""
+    start: auto (as he is now), stand, home (all joints straight), face_down, on_back, on_side. friction: 0.6 = his carpet,
+    0.3 = half the grip. render: the last moment as a JPEG in frame_b64."""
     with _robot():
         frames = frames or tonyd.call("motion_get", name=motion)["frames"]
         return lab.call("frames", timeout=90, frames=frames, start=start, friction=friction, settle_s=settle_s, render=render)
