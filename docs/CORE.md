@@ -137,10 +137,10 @@ In 24 simulated worlds with a carpet that swings like his, and with his joints a
 
 | | his usual step | his legs |
 |---|---|---|
-| five steps forward | 4.8 cm, at worst 16 | 1.3 cm, at worst 7 |
-| five steps backward | 3.3 | 1.5 |
-| five steps to a side | 3.8 | 1.7 |
-| four turns | 7.9 | 6.0 |
+| five steps forward | 3.2 cm, at worst 8 | 2.2 cm, at worst 8 |
+| five steps backward | 2.7 | 1.9 |
+| five steps to a side | 2.8 | 2.0 |
+| four turns | 3.6 | 3.0 |
 
 A foot that slides they do not notice, and so it goes wrong in the end: on one and the same carpet a turn of 40 degrees
 carries him 3 cm further or less far each time.
